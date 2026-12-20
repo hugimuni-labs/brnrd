@@ -32,6 +32,7 @@ export interface LoomPresence {
 }
 
 export interface LoomGauge {
+	ai_credit_total?: number;
 	window: string;
 	left_pct?: number;
 	resets_at?: string;
@@ -426,6 +427,7 @@ export function barGauge(gauges: readonly LoomGauge[] | undefined): LoomGauge | 
 	return (
 		list.find((gauge) => isFiveHour(gauge.window) && readablePct(gauge)) ??
 		list.find((gauge) => isWeek(gauge.window) && readablePct(gauge)) ??
+		list.find((gauge) => gauge.ai_credit_total && readablePct(gauge)) ??
 		null
 	);
 }
@@ -446,6 +448,12 @@ export function sortGauge(gauges: readonly LoomGauge[] | undefined): LoomGauge |
 
 /** A percent for the fixed-width slot beside the bar. One decimal when the
  * reading has one, so `week 100%` and `week 99.9%` share a width. */
+export function gaugeBalance(gauge: LoomGauge): string {
+	const { ai_credit_total: total, left_pct: pct } = gauge;
+	if (!total || pct === undefined) return formatPct(pct);
+	return `≈${Math.round((total * pct) / 10) / 10} / ${total} AI credits`;
+}
+
 export function formatPct(left: number | undefined): string {
 	if (typeof left !== 'number' || !Number.isFinite(left)) return '—';
 	const n = Math.round(left * 10) / 10;

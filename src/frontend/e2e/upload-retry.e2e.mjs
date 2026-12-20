@@ -36,8 +36,11 @@ for (const failure of ['network', 503]) {
 			);
 			await composer.locator('#say').fill('both attachments, once');
 			await composer.getByRole('button', { name: 'send', exact: true }).click();
-			await composer.locator('.err').waitFor();
-			match(await composer.locator('.err').innerText(), /not sent yet, trying again/);
+			const status = page.locator('.conversation-sheet .chat-queue [role=status]').filter({
+				hasText: 'not sent yet, trying again'
+			});
+			await status.waitFor();
+			match(await status.innerText(), /not sent yet, trying again/);
 			releaseRetry();
 			await page.waitForFunction(() => !window.__board.sendingMessage);
 			equal(B.loom.sent.length, 1, 'one letter, without a second press');
@@ -86,11 +89,13 @@ for (const status of [410, 400])
 				equal(letters, 2, 'only one automatic repair');
 				if (refusals === 2) {
 					equal(B.loom.sent.length, 0);
-					equal(await composer.locator('.err').innerText(), 'not sent: ' + error);
-					equal(await composer.locator('#say').inputValue(), 'keep the text too');
-					equal(await composer.locator('.attached-file').count(), 1);
-					await composer.getByRole('button', { name: 'send', exact: true }).click();
-					await page.waitForFunction(() => !window.__board.sendingMessage);
+					const bubble = page.locator('.conversation-sheet article[data-outbox]');
+					equal(await bubble.getByRole('status').innerText(), 'not sent: ' + error);
+					equal(await bubble.getByText('keep the text too', { exact: true }).isVisible(), true);
+					equal(await bubble.getByText('kept.txt', { exact: true }).isVisible(), true);
+					equal(await composer.locator('#say').inputValue(), '');
+					await bubble.getByRole('button', { name: 'Retry' }).click();
+					await bubble.waitFor({ state: 'detached' });
 					equal(uploads, 3, 'a later press replaces the second dead token too');
 				}
 				equal(B.loom.sent.length, 1);

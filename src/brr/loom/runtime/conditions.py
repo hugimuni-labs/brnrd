@@ -272,7 +272,10 @@ def next_pass(home, facts, now: datetime) -> datetime | None:
 def pass_due(home, facts, now: datetime, known: set[str]) -> list[Firing]:
     """One firing for today's local date, once the local hour has been reached."""
     from .home import HOME_THREAD
+    from .welcome import first_wake_pending
 
+    if first_wake_pending(home, facts):
+        return []
     schedule = _pass_schedule(home, facts, now, known)
     if schedule is None or now < schedule[1]:
         return []

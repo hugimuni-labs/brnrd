@@ -46,7 +46,7 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
         return {"id": f"letter-{i}", "at": f"{i:04}", "from": sender, "to": to, "body": "text", **fields}
 
     rows = [letter(i, "person:ada", person=True) for i in range(250)]
-    rows.append(letter(250, "person:ada", person=True, body="", blobs=[{"sha": "a" * 64, "mime": "image/png",
+    rows.append(letter(250, "person:ada", person=True, body="", from_draft="local-draft-id", blobs=[{"sha": "a" * 64, "mime": "image/png",
                                                                           "size": 9}]))
     rows += [
         letter(251, "s-test/x", "channel:chat/42"),
@@ -69,6 +69,7 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
         status, _, body = get(port, "/v1/loom/conversation/4")
         assert status == 200
         assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(200, 252)] + ["loom/auth-block-ada"]
+        assert json.loads(body)[50]["from_draft"] == "local-draft-id"
         assert json.loads(body)[50]["blobs"] == [{"sha": "a" * 64, "mime": "image/png", "size": 9}]
         status, _, body = get(port, "/v1/loom/conversation/0")
         assert status == 200
@@ -316,6 +317,26 @@ def test_an_index_row_marks_its_newest_wishes_by_what_waits_on_the_person(parts)
     kinds = [(e["kind"], e.get("wish")) for e in index["activity"]]
     assert ("merged", None) in kinds and ("ask", "w-ask") in kinds and ("delivered", "w-03") in kinds
     assert [e["at"] for e in index["activity"]] == sorted((e["at"] for e in index["activity"]), reverse=True)
+
+
+
+def test_internal_assignment_ships_as_work_without_a_person_call(parts):
+    root = parts.home.root
+    write_thread(
+        root, "docs",
+        readme("docs").replace("thread:inbox", "thread:web\nopened-for: [w-internal]"),
+        "answer-fast", wait="0",
+    )
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-internal", data={
+        "wish": "w-internal", "says": [], "from": "resident", "line": "Check the docs",
+        "thread": "docs", "parent": "w-parent",
+    }))
+    assert parts.step()
+    docs = parts.parts["thread/docs"]
+    assignment = next(w for w in docs["wishes"] if w["wish"] == "w-internal")
+    assert assignment["internal_assignment"] is True
+    assert all(call["wish"] != "w-internal" for call in docs["board"].get("calls", []))
+    assert not any(event.get("wish") == "w-internal" for event in parts.parts["index"]["activity"])
 
 
 def test_a_letter_row_carries_its_triage(parts):

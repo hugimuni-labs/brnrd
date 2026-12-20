@@ -85,7 +85,9 @@ SAMPLES_KEEP = 50
 FLOOR_BYTES = 5 * 1024 ** 3
 # What the loom and the harness put at a room's root; checkouts are read by leftovers.
 # lib/ holds links into a person's own folders; nothing here follows a link.
-PLUMBING = {"self", "port", ".body", ".starting", ".claude", ".pytest-tmp", "delegates", "lib", "tmp"}
+#: ``.agents`` is agy's room hook folder, as ``.claude`` is Claude's: plumbing,
+#: never a loose leftover at the room's root (it would hold every agy stop).
+PLUMBING = {"self", "port", ".body", ".starting", ".claude", ".agents", ".pytest-tmp", "delegates", "lib", "tmp"}
 # Scratch dirs a body leaves at the root that nobody settles: loose, but never a reason to keep.
 DISPOSABLE = {"shots", "runs", "cache-probes", "scratch"}
 # Reasons only a body can settle; the rest are the loom's or time's.
@@ -331,6 +333,7 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     passed in by a pass over every room: the fold reads the whole ledger.
     """
     from .loom import body_alive
+    from .openings import unfinished
     room = home.room(strand)
     leases = [f for f in facts if f.kind == "lease" and f.data.get("strand") == strand]
     if not leases:
@@ -352,6 +355,8 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     out = room / "port" / "out"
     if out.is_dir() and any(out.iterdir()):
         return "port/out is not empty"
+    if unfinished(room):
+        return "a thread opening is interrupted"
     done = {(str(f.data.get("strand")), int(f.data.get("gen") or 0))
             for f in facts if f.kind == "released"}
     for lease in facts:

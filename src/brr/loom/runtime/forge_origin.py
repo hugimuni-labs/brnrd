@@ -40,10 +40,126 @@ PR_BODY_LIMIT = 1500
 #: The deliberate flag a caller adds to write a PR body over the limit; stripped before gh runs.
 PR_BODY_OVERRIDE = "--pr-body-override"
 
+# A repo's library page may pin how its pull requests merge (``merge_method: merge``).
+# gh pr merge must carry that method's flag, and gh api's pulls/N/merge and merge-async
+# endpoints must carry that merge_method; another method is refused too.
+_MERGE_FLAG = {"merge": "--merge", "squash": "--squash", "rebase": "--rebase"}
+_PR_MERGE_FLAGS = {"--merge": "merge", "-m": "merge", "--squash": "squash", "-s": "squash",
+                   "--rebase": "rebase", "-r": "rebase"}
+_PR_MERGE_VALUE_FLAGS = {"--body", "-b", "--body-file", "-F", "--subject", "-t",
+                         "--match-head-commit", "--repo", "-R"}
+# pulls/N/merge is the sync merge endpoint; merge-async is the queued one.
+_API_MERGE = re.compile(r"pulls/\d+/merge(?:-async)?")
+
 
 class _Refused(Exception):
     def __init__(self, length: int):
         self.length = length
+
+
+class _MergeRefused(Exception):
+    def __init__(self, message: str):
+        self.message = message
+
+
+def _repo_slug(value: str) -> str:
+    """``owner/name`` from a repo URL, ``gh --repo`` value or scp-like remote; empty if none."""
+    text = (value or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/]+/?", "", text)
+    scp = re.match(r"^[^/@:]+@[^/:]+:(.+)$", text)
+    if scp:
+        text = scp.group(1)
+    parts = [part for part in text.strip("/").split("/") if part]
+    if len(parts) < 2:
+        return ""
+    owner, name = parts[-2], parts[-1].removesuffix(".git")
+    return f"{owner}/{name}".lower()
+
+
+def _target_repo(options, cwd: str | None = None) -> str:
+    """The repo the call addresses: ``--repo``/``-R``, ``GH_REPO``, else cwd's origin remote."""
+    named = next((value for _, flag, value, _ in options
+                  if flag in {"--repo", "-R"} and value), None)
+    if named:
+        return _repo_slug(named)
+    env = os.environ.get("GH_REPO", "")
+    if env:
+        return _repo_slug(env)
+    try:
+        proc = subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=cwd,
+                              capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return _repo_slug(proc.stdout) if proc.returncode == 0 else ""
+
+
+def _merge_setting(room: Path, slug: str) -> tuple[str, str] | None:
+    """(library page name, merge_method) for the repo ``slug``, when its page sets one."""
+    if not slug:
+        return None
+    try:
+        from .library import entries
+        found, _ = entries(home_of_room(room))
+    except Exception:  # a missing or unreadable self never blocks a merge
+        return None
+    for entry in found:
+        if entry.merge_method and entry.source and _repo_slug(entry.source) == slug:
+            return entry.name, entry.merge_method
+    return None
+
+
+def _merge_refusal(slug: str, page: str, required: str, given: str = "",
+                   *, api: bool = False) -> str:
+    if api:
+        want = f"merge_method={required}"
+        fix = f"pass -f {want} on this gh api call"
+        act = f"requires {want} on gh api"
+    else:
+        want = _MERGE_FLAG[required]
+        fix = f"add {want} to this gh pr merge call"
+        act = f"requires {want} on gh pr merge"
+    lines = [f"gh: refused: {slug} {act}; library/{page}.md sets merge_method: {required}."]
+    if given:
+        lines.append(f"This call gave {given} instead.")
+    lines += [
+        "",
+        "Why: the library page pins how this repo's pull requests must merge.",
+        "",
+        f"Fix: {fix}.",
+    ]
+    return "\n".join(lines)
+
+
+def _check_pr_merge(room: Path, args: list[str], cwd: str | None = None) -> None:
+    options = list(_options(args, 2, _PR_MERGE_VALUE_FLAGS))
+    if any(flag in {"--help", "-h"} for _, flag, _, _ in options):
+        return
+    slug = _target_repo(options, cwd)
+    setting = _merge_setting(room, slug)
+    if setting is None:
+        return
+    page, required = setting
+    given: list[str] = []
+    for _, flag, value, _ in options:
+        if flag is None or not flag.startswith("-"):
+            continue
+        if flag in _PR_MERGE_FLAGS:
+            if value in {"false", "0"}:
+                continue
+            methods = [_PR_MERGE_FLAGS[flag]]
+        elif not flag.startswith("--") and len(flag) > 2 and flag[1:].isalpha():
+            methods = [_PR_MERGE_FLAGS["-" + char] for char in flag[1:] if char in "msr"]
+        else:
+            continue
+        for method in methods:
+            if method not in given:
+                given.append(method)
+    if given == [required]:
+        return
+    words = ", ".join(_MERGE_FLAG[method] for method in given)
+    raise _MergeRefused(_merge_refusal(slug, page, required, words))
 
 
 def _refusal(length: int) -> str:
@@ -169,7 +285,8 @@ def _body(args: list[str], stamp: Callable[[str], str], *, override: bool = Fals
     return None
 
 
-def _api(args: list[str], stamp: Callable[[str], str], *, override: bool = False) -> tuple[bytes, int | None] | None:
+def _api(args: list[str], stamp: Callable[[str], str], *, override: bool = False,
+         room: Path | None = None, cwd: str | None = None) -> tuple[bytes, int | None] | None:
     options = list(_options(args, 1, _API_FLAGS))
     if any(flag in {"--help", "-h", "--paginate", "--slurp"} for _, flag, _, _ in options):
         return None
@@ -184,7 +301,28 @@ def _api(args: list[str], stamp: Callable[[str], str], *, override: bool = False
     # gh defaults to POST when it receives fields. An input stream alone can
     # still be a GET, so require an explicit write method in that case.
     method = (method or ("POST" if fields else "GET")).upper()
-    route = {"POST": _POST, "PATCH": _PATCH}.get(method)
+    merge_check = None
+    if room is not None and method != "GET" and _API_MERGE.fullmatch(resource):
+        owner, repo = parts[1], parts[2]
+        slug = _target_repo(options, cwd) if "{" in owner or "{" in repo else f"{owner}/{repo}".lower()
+        setting = _merge_setting(room, slug)
+        if setting is not None:
+            page, required = setting
+            picks = [option for option in fields if (option[2] or "").startswith("merge_method=")]
+            given = picks[-1][2].partition("=")[2] if picks else None
+            if given is not None and given != required:
+                raise _MergeRefused(_merge_refusal(
+                    slug, page, required,
+                    f"merge_method={given}" if given else "an empty merge_method", api=True))
+            inputs = [option for option in options if option[1] == "--input"]
+            if inputs:
+                if len(inputs) != 1 or inputs[0][2] is None:
+                    raise _MergeRefused(_merge_refusal(slug, page, required, api=True))
+                merge_check = (slug, page, required, not picks)
+            elif given is None:
+                raise _MergeRefused(_merge_refusal(slug, page, required, api=True))
+
+    route = {"POST": _POST, "PATCH": _PATCH, "PUT": _API_MERGE}.get(method)
     if route is None or not route.fullmatch(resource):
         return None
     pr_body = (not override and ((method == "POST" and resource == "pulls")
@@ -205,6 +343,15 @@ def _api(args: list[str], stamp: Callable[[str], str], *, override: bool = False
             return payload, target
         if not isinstance(data, dict):
             return payload, target
+        if merge_check is not None:
+            slug, page, required, need = merge_check
+            supplied = data.get("merge_method")
+            if isinstance(supplied, str) and supplied:
+                if supplied != required:
+                    raise _MergeRefused(_merge_refusal(
+                        slug, page, required, f"merge_method={supplied}", api=True))
+            elif need:
+                raise _MergeRefused(_merge_refusal(slug, page, required, api=True))
         if pr_body and isinstance(data.get("body"), str):
             _check_pr_body(len(data["body"]))
         rows = [data]
@@ -266,10 +413,21 @@ def main(argv: list[str]) -> int:
             print(f"gh: could not read resident attribution ({type(exc).__name__})", file=sys.stderr)
             return body
 
+    if args[:2] == ["pr", "merge"]:
+        try:
+            _check_pr_merge(Path(room), args, os.getcwd())
+        except _MergeRefused as exc:
+            print(exc.message, file=sys.stderr)
+            return 1
+        os.execv(gh, [gh, *args])
     override = _take_override(args)
     try:
-        payload = (_api(args, stamp, override=override) if args[0] == "api"
+        payload = (_api(args, stamp, override=override, room=Path(room), cwd=os.getcwd())
+                   if args[:1] == ["api"]
                    else _body(args, stamp, override=override))
+    except _MergeRefused as exc:
+        print(exc.message, file=sys.stderr)
+        return 1
     except _Refused as exc:
         print(_refusal(exc.length), file=sys.stderr)
         return 1

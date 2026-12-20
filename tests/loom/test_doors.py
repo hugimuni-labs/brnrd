@@ -326,16 +326,16 @@ print(json.dumps(dict(args=args, body=body)))
 
     env = _env(room)
 
-    def call(args, *, stdin=None):
+    def call(args, *, stdin=None, cwd=None):
         proc = subprocess.run(["gh", *args], env=env, input=stdin, capture_output=True,
-                              text=True, timeout=30)
+                              text=True, timeout=30, cwd=cwd)
         assert proc.returncode == 0, proc.stderr
         assert proc.stderr == ""
         return json.loads(proc.stdout)
 
-    def raw(args, *, stdin=None):
+    def raw(args, *, stdin=None, cwd=None):
         return subprocess.run(["gh", *args], env=env, input=stdin, capture_output=True,
-                              text=True, timeout=30)
+                              text=True, timeout=30, cwd=cwd)
 
     call.raw = raw
     return call, cite_person
@@ -482,3 +482,127 @@ def test_a_long_pr_comment_via_the_api_is_not_limited(recording_gh):
     gh, _ = recording_gh
     got = gh(["api", "repos/org/repo/pulls/7/comments", "-X", "POST", "-f", "body=" + "w" * 5000])
     assert "w" * 5000 in got["body"]
+
+
+def _lib_page(home, name, source, merge_method=None):
+    self_dir = home.root / "self"
+    (self_dir / "library").mkdir(parents=True, exist_ok=True)
+    if not (self_dir / ".git").exists():
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self_dir)], check=True,
+                       capture_output=True)
+    keys = ["---", "kind: known", f"source: {source}", "whose: Ada", "for: test repo"]
+    if merge_method:
+        keys.append(f"merge_method: {merge_method}")
+    keys += ["---", f"# {name}", ""]
+    (self_dir / "library" / f"{name}.md").write_text("\n".join(keys))
+    subprocess.run(["git", "-C", str(self_dir), "add", f"library/{name}.md"], check=True)
+    subprocess.run(["git", "-C", str(self_dir), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "-q", "-m", f"library: {name}"], check=True)
+
+
+@pytest.mark.parametrize("args, given", [
+    (["pr", "merge", "12", "--repo", "hugimuni-labs/brnrd"], None),
+    (["pr", "merge", "12", "--squash", "--repo", "hugimuni-labs/brnrd"], "--squash"),
+    (["pr", "merge", "12", "-s", "--repo=hugimuni-labs/brnrd"], "--squash"),
+    (["pr", "merge", "12", "--rebase", "-R", "hugimuni-labs/brnrd"], "--rebase"),
+])
+def test_pr_merge_refuses_a_method_the_library_page_disallows(tmp_path, recording_gh, args, given):
+    gh, _ = recording_gh
+    _lib_page(Home(tmp_path / "home"), "brnrd", "https://github.com/hugimuni-labs/brnrd", "merge")
+    proc = gh.raw(args)
+    assert proc.returncode != 0
+    assert proc.stdout == ""
+    assert "gh: refused:" in proc.stderr
+    assert "--merge" in proc.stderr
+    assert "library/brnrd.md" in proc.stderr
+    if given:
+        assert given in proc.stderr
+
+
+@pytest.mark.parametrize("args", [
+    ["pr", "merge", "12", "--merge", "--repo", "hugimuni-labs/brnrd"],
+    ["pr", "merge", "12", "-m", "--repo=hugimuni-labs/brnrd"],
+])
+def test_pr_merge_with_the_pages_method_passes(tmp_path, recording_gh, args):
+    gh, _ = recording_gh
+    _lib_page(Home(tmp_path / "home"), "brnrd", "https://github.com/hugimuni-labs/brnrd", "merge")
+    assert gh(args)["args"] == args
+
+
+def test_pr_merge_on_a_repo_with_no_method_set_is_left_alone(tmp_path, recording_gh):
+    gh, _ = recording_gh
+    _lib_page(Home(tmp_path / "home"), "other", "https://github.com/acme/other")
+    args = ["pr", "merge", "4", "--squash", "--repo", "acme/other"]
+    assert gh(args)["args"] == args
+
+
+def test_pr_merge_reads_the_method_from_the_checkouts_origin(tmp_path, recording_gh):
+    gh, _ = recording_gh
+    _lib_page(Home(tmp_path / "home"), "brnrd", "https://github.com/hugimuni-labs/brnrd", "merge")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin",
+                    "https://github.com/hugimuni-labs/brnrd.git"], check=True)
+    proc = gh.raw(["pr", "merge", "12", "--squash"], cwd=checkout)
+    assert proc.returncode != 0 and "--merge" in proc.stderr
+    assert gh(["pr", "merge", "12", "--merge"], cwd=checkout)["args"] == ["pr", "merge", "12", "--merge"]
+
+
+@pytest.mark.parametrize("args, wants", [
+    (["api", "-X", "PUT", "repos/hugimuni-labs/brnrd/pulls/12/merge",
+      "-f", "merge_method=squash"], "merge_method=merge"),
+    (["api", "-X", "PUT", "repos/hugimuni-labs/brnrd/pulls/12/merge"], "-f merge_method=merge"),
+    (["api", "-X", "PUT", "repos/hugimuni-labs/brnrd/pulls/12/merge-async",
+      "--raw-field", "merge_method=rebase"], "merge_method=merge"),
+    (["api", "repos/hugimuni-labs/brnrd/pulls/12/merge", "-X", "PUT"], "-f merge_method=merge"),
+])
+def test_api_merge_refuses_another_or_missing_method(tmp_path, recording_gh, args, wants):
+    gh, _ = recording_gh
+    _lib_page(Home(tmp_path / "home"), "brnrd", "https://github.com/hugimuni-labs/brnrd", "merge")
+    proc = gh.raw(args)
+    assert proc.returncode != 0
+    assert proc.stdout == ""
+    assert "gh: refused:" in proc.stderr and "merge_method=merge" in proc.stderr
+    assert wants in proc.stderr
+
+
+@pytest.mark.parametrize("args", [
+    ["api", "-X", "PUT", "repos/hugimuni-labs/brnrd/pulls/12/merge", "-f", "merge_method=merge"],
+    ["api", "-X", "PUT", "repos/hugimuni-labs/brnrd/pulls/12/merge-async",
+     "-f", "merge_method=merge", "-f", "merge_action=direct_merge"],
+    ["api", "repos/hugimuni-labs/brnrd/pulls/12/merge", "-X", "PUT",
+     "--raw-field", "merge_method=merge"],
+])
+def test_api_merge_with_the_pages_method_passes(tmp_path, recording_gh, args):
+    gh, _ = recording_gh
+    _lib_page(Home(tmp_path / "home"), "brnrd", "https://github.com/hugimuni-labs/brnrd", "merge")
+    assert gh(args)["args"] == args
+
+
+def test_api_merge_input_json_checks_merge_method(tmp_path, recording_gh):
+    gh, _ = recording_gh
+    _lib_page(Home(tmp_path / "home"), "brnrd", "https://github.com/hugimuni-labs/brnrd", "merge")
+    call = ["api", "-X", "PUT", "repos/hugimuni-labs/brnrd/pulls/12/merge", "--input", "-"]
+    for payload in ('{"merge_method": "squash"}', "{}"):
+        proc = gh.raw(call, stdin=payload)
+        assert proc.returncode != 0 and "merge_method=merge" in proc.stderr
+    good = gh.raw(call, stdin='{"merge_method": "merge", "sha": "abc"}')
+    assert good.returncode == 0, good.stderr
+    assert json.loads(good.stdout)["args"] == call
+
+
+def test_api_merge_resolves_braces_from_the_checkout_and_leaves_unset_repos(tmp_path, recording_gh):
+    gh, _ = recording_gh
+    _lib_page(Home(tmp_path / "home"), "brnrd", "https://github.com/hugimuni-labs/brnrd", "merge")
+    _lib_page(Home(tmp_path / "home"), "other", "https://github.com/acme/other")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin",
+                    "https://github.com/hugimuni-labs/brnrd.git"], check=True)
+    args = ["api", "-X", "PUT", "repos/{owner}/{repo}/pulls/12/merge", "-f", "merge_method=squash"]
+    proc = gh.raw(args, cwd=checkout)
+    assert proc.returncode != 0 and "--merge" not in proc.stderr and "merge_method=merge" in proc.stderr
+    free = ["api", "-X", "PUT", "repos/acme/other/pulls/1/merge", "-f", "merge_method=squash"]
+    assert gh(free)["args"] == free

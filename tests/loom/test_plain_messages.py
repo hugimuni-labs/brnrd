@@ -285,3 +285,42 @@ def to_chat_on(home, channel, ident):
              and ident in f.data.get("body", "")]
     assert len(found) == 1, found
     return found[0]
+
+
+@pytest.mark.parametrize("onboarding", [False, True])
+def test_first_web_question_refusal_gives_a_runnable_reply(web, onboarding):
+    import shlex
+
+    home, seat, board = web
+    letter = typed(home, board, "Hi, what can you do?")
+    if onboarding:
+        from brr.loom.runtime.setup_channel import onboarding_asks
+        question = "What do you want help with first?"
+        onboarding_asks(home, also=[question])
+        ask = next(w for w in wishes(read_facts(home)).values() if w.line == question)
+        parent = ask.parent
+    else:
+        assert not wishes(read_facts(home))
+    args = ["send", "--room", str(seat), "--re", letter.id, "--to", WEB]
+    body = "I can help with your work. What's on your mind?"
+    first = cli([*args, body])
+    assert first.returncode == 1
+    if onboarding:
+        for flags, words, message in (
+            (["--for", ask.id], body, "no disposition yet"),
+            (["--wish", parent, "--no-need", "--for", parent], body, "an ask needs the wish it unblocks"),
+            (["--for", parent], "Test?", "no disposition yet"),
+        ):
+            refused = cli([*args, *flags, words])
+            assert refused.returncode == 1 and message in refused.stderr, refused.stderr
+    assert not list((seat / "port/out").glob("*.md"))
+    retry = next((line for line in first.stderr.splitlines() if line.startswith("brnrd runtime send ")), "")
+    assert retry, first.stderr
+    sent = cli(shlex.split(retry)[2:])
+    assert sent.returncode == 0, sent.stderr
+    out = seat / "port/out" / (sent.stdout.strip().split("/")[-1] + ".md")
+    from brr.loom.runtime.port import parse_frontmatter
+    reply = parse_frontmatter(out.read_text())
+    assert reply["body"].strip() == body and reply["chatter"] == letter.id
+    help_text = cli(["send", "--help"])
+    assert help_text.returncode == 0 and "conversational question" in help_text.stdout

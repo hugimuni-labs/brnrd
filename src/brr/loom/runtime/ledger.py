@@ -45,7 +45,7 @@ def _freeze(data: dict) -> dict:
 _LOOM_KINDS = {
     "connector.declared", "loom.github-credential",
     "letter.presence", "lease", "released", "attention", "router", "router.renewed",
-    "speech", "speech.part", "sense.said", "sense.exited", "thread.closed", "attempt.ended", "port.drained", "letter.disposed", "letter.due",
+    "speech", "speech.part", "sense.said", "sense.exited", "run.ended", "thread.closed", "attempt.ended", "port.drained", "letter.disposed", "letter.due",
     "loom.started", "home.migrated", "loom.degraded", "loom.recovered", "loom.moved", "loom.pruned", "loom.stopped", "lease.fenced", "lease.handed", "machines.prefer", "machines.pin", "machines.name", "self.healed",
     "update.offered", "update.decided", "update.checked",
     "library.problem", "library.cleared", "place.offered", "interview.offer", "interview.offered",
@@ -260,6 +260,7 @@ class LedgerView(list):
         self.sources_by_blob = defaultdict(set)
         self.letter_projections = {}
         self.noncanonical_letters = False
+        self.seat_history = defaultdict(list)
         self.by_body = defaultdict(list)
         self.by_strand = defaultdict(list)
         self.latest = {}
@@ -288,6 +289,8 @@ class LedgerView(list):
         super().append(fact)
         self.by_id[fact.id] = fact
         self.by_kind[fact.kind].append(fact)
+        if fact.kind in {"lease", "attempt.ended"}:
+            self.seat_history[fact.data.get("thread")].append(fact)
         if fact.kind in {"letter", "source"} and str(fact.data.get("from", "")).startswith(("person:", "p-")):
             target = str(fact.data.get("to", ""))
             self.person_inputs[target.removeprefix("thread:") if target.startswith("thread:") else "*"] += 1

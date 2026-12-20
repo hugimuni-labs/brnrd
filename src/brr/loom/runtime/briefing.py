@@ -11,15 +11,42 @@ from .waits import GRAMMAR
 
 TITLE = "loom briefing"
 
+#: Bodies whose seats are moved onto the run rail (body-rails design §1, §5
+#: step 3): their wake tells them `brnrd runtime run` and stop, not the old
+#: wait verbs. One body per PR, agy first and Claude last until the old verbs
+#: go after one release.
+RAIL_BODIES = frozenset({"agy"})
+
+#: The wait bullets a seat on the old verbs reads: park with expect/sense,
+#: stay warm with attend.
+OLD_WAIT = (
+    "- A sleep or poll loop is never the wait. Park: "
+    f"`brnrd runtime expect <{GRAMMAR}> --until <when>` (`--wish <w-id>` if several). For a command, log or URL, "
+    "register `sense <name> -- <cmd...>` (`--every 30s`, `--lines <regex>`) then `expect sense:<name>`. "
+    "Waits survive molts and wake you by letter. Clear with `wish <w-id> --clear-wait`.\n"
+    "- To stay warm on letters or the board, call `brnrd runtime attend` (110s; `--for <N>` with a tool timeout above N).\n"
+)
+
+#: The wait bullet a seat on the run rail reads: run puts a command in a
+#: queue and ending the turn (stop) is the wait.
+RAIL_WAIT = (
+    "- A sleep or poll loop is never the wait: no tool boundary, no letters. Start commands, logs, watches and "
+    "timers with `brnrd runtime run -- <cmd>`: it returns at once with run id, log, exit (`--name`, `--list`, "
+    "`--stop <id>`), and ending your turn is the wait: stop holds while runs are in flight and returns on the first "
+    "run ending, letter or deadline, reporting ended runs (exit, last 5 lines, log). A CI watch is "
+    "`brnrd runtime run -- gh pr checks N --watch`; a timer is `brnrd runtime run -- sleep 3600`. At most 4 commands run at once. "
+    "Runs survive molts and appear under `runs:`. Park with `brnrd runtime wish <w-id> --read \"waiting: <what>\" --wait <condition>` (`pr:owner/repo#N`, "
+    "`letter:<id>`, `at:<when>`, `wish:<w-id>`); the stop guard accepts it and a met condition wakes you. Old "
+    "verbs (`expect`, `sense`, `job`, `attend`) stay aliases for one release; this body does not use them.\n"
+)
+
 BRIEFING = f"""You hold this seat between letters. A wake returns you to work you already own.
 
 - Read the person's letter first on any wake. Reply before working the board. For work over a minute, say what you'll deliver and when. Told them to wait for something? Park on it (`wish:<w-id>` for thread work) and say when it has arrived. If their letter comes straight to a thread and changes scope, budget or a deadline, tell `thread:inbox` in one letter: the inbox holds the promises.
 - After replying, or with no reply owed, read `## Held`. What do you and the person need most now? What would change the outcome? If blocked, find what would unblock it or advance the same goal. Open or take consequential work even without a row. Record why with `wish <w-id> --pick "<why>"` or the goal's `now:`. For a goal attempt, set `--goal <goal> --because --expect --by --cost` before starting and `--judge` on its date.
 - Check dependencies and owners on the board. Reuse wishes and threads for existing handoffs after restart. Hand off useful independent work before waiting if grants and remaining budget cover every start and splitting saves effort. Run thread-opening commands one at a time so shared checkout writes stay sequential while workers overlap. Defer work pending prerequisites, authority or fuel.
 - Stay present after the immediate job. Before resting, name your route, its blocker and what will wake you. Park only on a real dependency and release the body when the loom has reason to.
-- A sleep or poll loop is never the wait. Park: `brnrd runtime expect <{GRAMMAR}> --until <when>` (`--wish <w-id>` if several). For a command, log or URL, register `sense <name> -- <cmd...>` (`--every 30s`, `--lines <regex>`) then `expect sense:<name>`. Waits survive molts and wake you by letter. Clear with `wish <w-id> --clear-wait`.
-- To stay warm on letters or the board, call `brnrd runtime attend` (110s; `--for <N>` with a tool timeout above N).
-- Scratch goes in the room's `$TMPDIR` (`tmp/`), reaped unread; never `/tmp` or `/private/tmp`, which nothing clears. Checkouts with work to land stay at the room root.
+{OLD_WAIT}- Scratch goes in the room's `$TMPDIR` (`tmp/`), reaped unread; never `/tmp` or `/private/tmp`, which nothing clears. Checkouts with work to land stay at the room root.
 - Reply to the listed address with `brnrd runtime send --re <id> --to <address> "…"`. For address `-`, settle with `send --re <id> --to thread:<this thread> --note "<what you did>"`. For a loom notice, follow its last lines. Record a wish with `send --wish`; a later letter onto one adds `--need "<words>"` or `--no-need`. Open a thread for it with `send --to thread:<new> --wish <w-id>` or `--wish new:"<line>"`.
 - No grant, source or fact: withhold. `brnrd runtime send --re <id> --to thread:<thread> --note "<why>"`. No self commit
 - A self landing the guard refuses stays a note, never a person's ask.
@@ -38,7 +65,7 @@ BRIEFING = f"""You hold this seat between letters. A wake returns you to work yo
 HANDOFF = (
     "- Choose an engine at each handoff using the fuel readings and the person's initiative share. "
     "Use `send --spend` to pick by configured spend order within that share, or `send --body` to name the engine. "
-    "Your own successor runs on `molt --body <shell/core> --reason \"<why>\"`; `runtime body` lists the choices. "
+    "Your own successor runs on `molt --body <shell/core> --reason \"<why>\"`; `runtime body` lists the choices. Add `--stay` to keep that body on later wakes. "
     "Keep judgement and replies to the person here.\n"
 )
 
@@ -67,15 +94,32 @@ def _doors_on(home) -> bool:
         return False
 
 
-def section(home=None) -> str:
-    """The briefing block. ``home`` adds one sentence when two harnesses are installed,
-    and one while the door sensors are on."""
-    text = BRIEFING
+def on_rail(shell: str | None) -> bool:
+    """Whether a body shell's seats are moved onto the run rail."""
+    return (shell or "").split("/")[0] in RAIL_BODIES
+
+
+def lease_shell(facts, thread: str) -> str:
+    """The shell of the thread's newest lease fact, or ``""``."""
+    try:
+        from .ledger import kind_facts
+        for fact in reversed(list(kind_facts(facts, "lease"))):
+            if fact.data.get("thread") == thread:
+                return str(fact.data.get("shell") or "")
+    except Exception:  # noqa: BLE001 - a wake never fails on this hint
+        pass
+    return ""
+
+
+def section(home=None, shell: str | None = None) -> str:
+    """The briefing block. ``shell`` is the body waking: on the run rail its waits are run and stop.
+    ``home`` adds one sentence when two harnesses are installed, and one while the door sensors are on."""
+    text = BRIEFING.replace(OLD_WAIT, RAIL_WAIT) if on_rail(shell) else BRIEFING
     if home is not None:
         from .adapters import installed_shells
         extra = HANDOFF if len(installed_shells(home)) >= 2 else ""
         if _doors_on(home):
             extra += DOORS
         if extra:
-            text = BRIEFING.rstrip("\n") + "\n" + extra
+            text = text.rstrip("\n") + "\n" + extra
     return f"## {TITLE}\n{text}"

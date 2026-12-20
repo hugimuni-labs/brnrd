@@ -519,14 +519,19 @@ def note_key_room(home, shell: str, room: Path) -> None:
             handle.write(f"{folder}\n")
 
 
+def below_seat_floor(window: dict, floor: float) -> bool:
+    """AI credit balances wait only at exhaustion."""
+    return window["left_pct"] <= (0 if "ai_credit_total" in window else floor)
+
+
 def plan_ok(gauge, config) -> bool:
-    """A fresh, successful reading with every window above the floor."""
+    """A fresh, successful reading with every gating window above the floor."""
     from .usage import collector_failed
 
     if not gauge or collector_failed(gauge) or not gauge.get("windows"):
         return False
     return all(isinstance(window, dict) and isinstance(window.get("left_pct"), (int, float))
-               and window["left_pct"] > config.hold_floor_pct
+               and not below_seat_floor(window, config.hold_floor_pct)
                for window in gauge["windows"])
 
 
@@ -542,7 +547,7 @@ def dry_windows(home, shell: str, gauge, config, *, on_key: bool = False, tank: 
 
     A dry plan window is covered by the native credits tank (the provider pays
     past the plan on the same login), or, for a seat already booted on the key
-    tank, by the key tank. Any other window at or below the floor always gates.
+    tank, by the key tank. Other windows gate at the floor. AI credit balances gate only at exhaustion.
     A seat that named ``@key`` gates on the key tank itself when it cannot pay;
     a key-booted seat whose plan is not dry gates the same way so the jack holds.
     """
@@ -555,7 +560,7 @@ def dry_windows(home, shell: str, gauge, config, *, on_key: bool = False, tank: 
     for window in (gauge or {}).get("windows", ()):
         if not isinstance(window, dict) or not isinstance(window.get("left_pct"), (int, float)):
             continue
-        if window["left_pct"] > config.hold_floor_pct:
+        if not below_seat_floor(window, config.hold_floor_pct):
             continue
         if is_plan_window(window) and (native or key):
             continue

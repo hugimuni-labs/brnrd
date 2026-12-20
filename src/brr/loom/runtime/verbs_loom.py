@@ -177,6 +177,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--off-topic", action="store_true",
                         help="send the --re letter back to the inbox; no --to")
     parser.add_argument("--note")
+    parser.add_argument("--ack", action="store_true",
+                        help="acknowledge a person letter with explicit wish stamps, leaving unresolved asks open")
     parser.add_argument("--wish", "--answer", dest="wish", action=_Wish, default=None,
                         help='w-id or new:"<line>"; --answer is the explicit verdict on an ask')
     parser.add_argument("--says", action=_Wish, help='"quote" or <letter id>:"quote"; never refused')
@@ -190,7 +192,8 @@ def _send(argv: list[str]) -> int:
                         help="after --wish ... --answered: the waiting rows this delivery leaves")
     parser.add_argument("--without", metavar="N,N",
                         help="a forwarded letter's child wish leaves these parent rows out, recorded")
-    parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")
+    parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish; use for a first reply, "
+                             "including a conversational question, when the letter requests no work")
     parser.add_argument("--not-answer", dest="not_answer", action="append", default=[], metavar="ASK",
                         help="an open ask the --re letter's thread carried that this person letter does not answer; 'all' skips asks needing an explicit verdict")
     parser.add_argument("--correction", metavar="PATH", help="the --re letter changes this page, scar or README")
@@ -272,6 +275,8 @@ def _send(argv: list[str]) -> int:
                     or args.repo or args.spend or args.may_deliver):
                 raise PortError("send: --reopen supplies the letter text; drop the body, --note, --spend and --may-deliver")
             land_status(room, thread_of(args.to), "open", f"reopen {thread_of(args.to)}")
+        if args.ack and (args.attach or args.page or args.reopen):
+            raise PortError("send --ack: an acknowledgment carries only text and wish stamps")
         attach = None
         if args.attach is not None:
             from .home import home_of_room, is_channel
@@ -306,7 +311,7 @@ def _send(argv: list[str]) -> int:
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
             chatter=chatter, ask_for=args.ask_for, choices=choices_of(args.choice, args.ask_for), triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
-            without=args.without, not_answer=args.not_answer,
+            without=args.without, not_answer=args.not_answer, ack=args.ack,
         )
     except Missing as exc:
         return refuse("send", f"{exc}{corrected_send(room, args, argv, exc)}")
@@ -398,7 +403,7 @@ def _ready_reply(room: Path, args, argv: list[str], exc: object, branches: list,
 
 def _move_extras(args) -> bool:
     """A forward or a return carries the letter that already exists."""
-    return bool(args.body or args.note or args.wish or args.without or args.chatter or args.chatter_of
+    return bool(args.ack or args.body or args.note or args.wish or args.without or args.chatter or args.chatter_of
                 or args.correction or args.silent or args.hold or args.ask_for
                 or args.reopen or args.at or args.body_choice or args.spend
                 or args.may_deliver or args.repo or args.budget or args.clean
@@ -417,6 +422,7 @@ def _molt(argv: list[str]) -> int:
     parser.add_argument("--body", metavar="SHELL[/CORE][@TANK]",
                         help=_body_help(argv, "the body the next context runs on"))
     parser.add_argument("--reason", metavar="WHY", help="why that body (with --body); the board shows it")
+    parser.add_argument("--stay", action="store_true", help="continue on --body after the successor rests")
     from .friction import SINKS
     parser.add_argument("--friction", metavar="LINE", help="what cost this gen most, recorded as brnrd runtime friction")
     parser.add_argument("--sink", choices=SINKS, help="where the friction went (with --friction)")
@@ -442,12 +448,14 @@ def _molt(argv: list[str]) -> int:
             if not fresh:
                 sys.stderr.write(_stakes(room))
         fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites, friction=friction,
-                                    body=args.body, reason=args.reason)
+                                    body=args.body, reason=args.reason, stay=args.stay)
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("molt", exc)
     if not fresh:
         from .reincarnate import wake_preview
         sys.stderr.write(wake_preview(room, why, carry, args.carry))
+    if args.body and not args.stay:
+        sys.stderr.write("This body is for the next session. The seat pin and standing continuation still apply on later wakes.\n")
     sys.stdout.write(fact_id + "\n")
     return 0
 

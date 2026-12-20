@@ -1,4 +1,5 @@
 import {
+	isChatQueued,
 	directSend,
 	keepOrSend,
 	keepQueued,
@@ -1041,6 +1042,7 @@ export class Board {
 	// The durable queue owns delivery. The editor mirrors its current press until acknowledgment;
 	// typing detaches a new draft, so a second offline press never replaces the first.
 	outbox = $state<Queued[]>([]);
+	outboxFailures = new SvelteMap<string, string>();
 	#owner = '';
 	#draining = false;
 	#outboxAttempt = 0;
@@ -1061,7 +1063,8 @@ export class Board {
 	}
 	// What a queued message answers went with it (it holds its own copy): the next one does not carry it.
 	#releaseContext({ extra: { wish, re } }: Queued) {
-		if (re && this.replying?.id === re) this.replying = null;
+		if (this.replying && (this.replying.id === re || this.replying.id === wish))
+			this.replying = null;
 		if (!wish) return;
 		if (this.answering === wish) this.answering = null;
 		if (this.armed === wish) {
@@ -1074,7 +1077,7 @@ export class Board {
 	}
 	#restoreEditor() {
 		if (this.draft || this.attached.length) return;
-		const q = this.outbox.at(-1);
+		const q = this.outbox.findLast((entry) => !isChatQueued(entry));
 		if (!q) return;
 		this.draftId = q.id;
 		this.draft = q.body;
@@ -1087,6 +1090,7 @@ export class Board {
 		this.keep();
 	}
 	async #finishQueued(q: Queued) {
+		this.outboxFailures.delete(q.id);
 		const mirrored = this.#mirror(q);
 		await removeQueued(q.owner, q.id);
 		this.outbox = this.outbox.filter((x) => x.id !== q.id);
@@ -1132,6 +1136,18 @@ export class Board {
 			void this.#drainOutbox();
 		} catch {
 			if (this.outbox.length) this.#retryOutbox();
+		}
+	}
+	async retryQueued(id: string) {
+		if (this.activeSend === id) return;
+		try {
+			await navigator.locks.request('board.outbox:' + this.#owner, async () => {
+				const q = (await readQueued(this.#owner)).find((entry) => entry.id === id);
+				if (q?.held) await keepQueued({ ...q, held: undefined, renewedFiles: false });
+			});
+			await this.resumeOutbox();
+		} catch {
+			this.sendError = 'not retried: device storage refused the change';
 		}
 	}
 	async dropQueued(id: string) {
@@ -1248,10 +1264,11 @@ export class Board {
 					break;
 				}
 				traceSend(step, this.#outboxAttempt);
-				if (this.#mirror(q))
-					this.sendError = offline()
-						? 'offline: not sent yet, trying again'
-						: 'not sent yet, trying again';
+				const status = offline()
+					? 'offline: not sent yet, trying again'
+					: 'not sent yet, trying again';
+				this.outboxFailures.set(q.id, status);
+				if (this.#mirror(q)) this.sendError = status;
 				this.#retryOutbox();
 				break;
 			} finally {
@@ -1342,7 +1359,7 @@ export class Board {
 		if (!q.extra.aside) void this.#showSent(sent.thread ?? q.extra.thread ?? 'inbox', sent.id);
 		return true;
 	}
-	async send(screen?: string, o?: { aside?: boolean }) {
+	async send(screen?: string, o?: { aside?: boolean; chatBubble?: boolean }) {
 		const body = this.draft,
 			files = this.attached;
 		if ((!body.trim() && !files.length) || this.enqueuing) return;
@@ -1355,10 +1372,11 @@ export class Board {
 		const answer = this.answering,
 			armed = this.armed,
 			oldThread = this.draftThread;
+		const replyWish = this.replying?.id.startsWith('w-') ? this.replying.id : undefined;
 		const on = oldThread ?? screen,
 			// An answer to an ask replies to the letter that asked it, so the loom binds it as a reply and the chat
 			// quotes the question; else the message of mine a swipe picked.
-			re = (answer && this.askLetter(answer)) || this.replying?.id,
+			re = (answer && this.askLetter(answer)) || (replyWish ? undefined : this.replying?.id),
 			delivery_id = this.armedDelivery;
 		const verdict = aside ? {} : answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
 		const thread =
@@ -1389,6 +1407,7 @@ export class Board {
 				: {
 						id,
 						owner: this.#owner,
+						chatBubble: o?.chatBubble,
 						body,
 						at,
 						typedBy: this.typedBy,
@@ -1409,7 +1428,8 @@ export class Board {
 										...verdict,
 										thread,
 										delivery_id: !answer && verdict.wish ? delivery_id : undefined,
-										...(re ? { re } : {})
+										...(re ? { re } : {}),
+										...(replyWish ? { wish: replyWish } : {})
 									})
 						}
 					};
@@ -1423,7 +1443,10 @@ export class Board {
 			this.outbox = [...this.outbox.filter((x) => x.id !== q.id), q];
 			this.force = false;
 			this.draftItems = this.draftItems.filter((d) => d.id !== id);
-			if (this.draftId === id && this.draft !== body) {
+			if (isChatQueued(q) && this.#mirror(q)) {
+				this.clearDraft();
+				this.attached = this.attached.filter((a) => !files.includes(a));
+			} else if (this.draftId === id && this.draft !== body) {
 				this.draftId = undefined;
 				this.#releaseContext(q);
 				this.attached = this.attached.filter((a) => !files.includes(a));

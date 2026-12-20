@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
+import json
+import time
+
 from brr.copilot_body import find_binary, signed_in
+from brr.copilot_quota import account_quota, credit_window, unmetered_reason
 from brr.loom.runtime.usage import print_windows
 
-# Headless reports per-run usage, without a remaining allowance or reset.
-# Copilot runs on a GitHub sign-in: without one there is no fuel to read.
-# A check that could not finish (None) reads as unmetered: an unread state is not a sign-out.
-if find_binary() and signed_in() is False:
+exe = find_binary()
+if not exe:
+    print_windows([], state="unmetered", reason="Copilot CLI unavailable")
+elif signed_in() is False:
     print_windows([], error="Copilot is not signed in: run copilot login")
 else:
-    print_windows([], state="unmetered",
-                  reason="Copilot: GitHub AI Credits — Copilot Free has a small monthly allowance GitHub does not publish; no quota gauge headless")
+    quota = account_quota(exe)
+    if window := credit_window(quota, time.time()):
+        print(json.dumps({"windows": [window]}))
+    elif reason := unmetered_reason(quota):
+        print_windows([], state="unmetered", reason=reason)
+    else:
+        print_windows([], error="Copilot account quota probe returned no usable reading")

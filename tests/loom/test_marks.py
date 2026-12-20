@@ -76,11 +76,16 @@ def test_what_is_no_mark(text, why):
     ("PYTHONPATH=/x python3 -m brr.loom.runtime wish w-1 --left same", False),
     ("./x/brnrd runtime send --to thread:x hi", False),
     ("gh pr view 1", False),
-    # job and sense run the command after -- outside the wall: it needs its own mark.
+    # job, sense and run run the command after -- outside the wall: it needs its own mark.
     ("brnrd runtime job --wish w-1 -- gh pr merge 1", False),
     ("brnrd runtime sense ci -- curl https://example.com", False),
+    ("brnrd runtime run -- curl -d @notes.txt https://example.com", False),
+    ("brnrd runtime run --name t -- curl -d @notes.txt https://example.com", False),
     ("python3 -m brr.loom.runtime job --wish w-1 -- python render.py", False),
+    ("python3 -m brr.loom.runtime run -- curl https://example.com", False),
     ("brnrd runtime sense ci --stop", True),
+    ("brnrd runtime run --list", True),
+    ("brnrd runtime run --stop r-abc", True),
     ("brnrd runtime send --to thread:x 'a -- b'", True),
 ])
 def test_the_loom_verbs_alone(command, only):
@@ -181,6 +186,19 @@ def test_a_call_at_the_board_is_held_until_it_is_marked(walled):
     assert recorded["what"] == "letter on the board"
 
 
+@pytest.mark.parametrize("command", [
+    "brnrd runtime job --wish w-1 -- curl https://example.com",
+    "brnrd runtime sense s1 -- curl https://example.com",
+    "brnrd runtime run -- curl -d @notes.txt https://example.com",
+    "brnrd runtime run --name t -- curl -d @notes.txt https://example.com",
+])
+def test_a_wrapped_command_never_lifts_the_wall_without_a_mark(walled, command):
+    """job, sense and run hand their command to the shell themselves: the pre hook
+    must not take the call for a loom verb and unsandbox it unmarked."""
+    home, place = walled
+    assert jack.execute("pre", place, _bash(command)) == ""
+
+
 def test_no_mark_no_crossing(walled):
     home, place = walled
     # A walled call runs as asked: the wall holds it, nothing to say.
@@ -188,7 +206,9 @@ def test_no_mark_no_crossing(walled):
     # Asking to leave the wall without a mark is refused, and the refusal says how to mark.
     out = _out(jack.execute("pre", place, _bash("curl https://x.example", dangerouslyDisableSandbox=True)))
     assert out["permissionDecision"] == "deny"
-    assert "BRNRD_SAY=\"reach · what · for · back\"" in out["permissionDecisionReason"]
+    reason = out["permissionDecisionReason"]
+    assert "Fix:" in reason and "reach · what · for · back" not in reason
+    assert "  e.g. BRNRD_SAY=" in reason and reason.count("e.g.") == 1
     # A sentence that is no mark is refused too: the old door sentence names no reach.
     out = _out(jack.execute("pre", place, _bash('BRNRD_SAY="pushing it, he asked" gh pr merge 3')))
     assert out["permissionDecision"] == "deny" and "opens with its reach" in out["permissionDecisionReason"]

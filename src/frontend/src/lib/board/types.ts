@@ -80,6 +80,7 @@ export type Wish = {
 	results?: Result[];
 	verdict?: Verdict | null;
 	sender?: string;
+	internal_assignment?: boolean;
 	// the goal it serves (wish --goal), the wish an ask unblocks, and whether a person asked for it: a say of theirs,
 	// or one replying to theirs (board.py letters_of)
 	goal?: string;
@@ -117,6 +118,7 @@ export type DailyTiming = {
 };
 
 export type Letter = {
+	from_draft?: string;
 	timing?: MessageTiming;
 	draft_comments?: DraftComment[];
 	id: string;
@@ -256,7 +258,7 @@ export type Live = {
 	paused_at?: string;
 };
 
-type Gauge = { window: string; left_pct: number; resets_at?: string };
+type Gauge = { window: string; left_pct: number; resets_at?: string; ai_credit_total?: number };
 type PresenceLetter = {
 	id: string;
 	filed: 'wish' | 'chatter' | 'open';

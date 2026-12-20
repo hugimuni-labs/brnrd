@@ -8,8 +8,15 @@
 	import { isSent, madeFromView, madeRows, type MadeRow } from '../made.ts';
 	import { board } from './board.svelte.ts';
 
-	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
-		$props();
+	let {
+		place = $bindable(),
+		picked = $bindable(),
+		decision
+	}: {
+		place: PlaceMark;
+		picked: string | null;
+		decision: import('svelte').Snippet;
+	} = $props();
 	const b = board();
 	let oldestFirst = $state(false);
 	let copyStatus = $state('');
@@ -94,6 +101,7 @@
 </nav>
 {#if place === 'yours'}
 	<div class="messages phone-feed" aria-label="Yours">
+		{@render decision()}
 		{#if copyStatus}<p role="status">{copyStatus}</p>{/if}
 		{#if picked}
 			<button
@@ -165,7 +173,7 @@
 		{/if}
 	</div>
 {:else if place === 'made'}
-	<Made {made} />
+	<Made {made} {decision} />
 {/if}
 
 <style>
@@ -178,6 +186,7 @@
 	}
 	.phone-places {
 		display: flex;
+		flex-wrap: wrap;
 		padding: 8px 10px;
 		gap: 8px;
 		border-bottom: 1px solid #ccc;
@@ -198,10 +207,9 @@
 		border-color: #222;
 		font-weight: 700;
 	}
-	/* The row holds the places only, at equal width; the iPhone app's Settings is behind the top row's account. */
+	/* The iPhone app's Settings is behind the top row's account. */
 	@media (max-width: 799px) {
 		.phone-places {
-			flex-wrap: wrap;
 			gap: 4px;
 			padding: 6px;
 		}
@@ -227,7 +235,8 @@
 		margin: 0;
 	}
 	.list-heading .order-toggle {
-		min-height: 28px;
+		min-height: 44px;
+		min-width: 44px;
 		color: #555;
 		font-size: 11px;
 		text-decoration: underline;

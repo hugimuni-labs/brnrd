@@ -53,7 +53,7 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal", "process", "view")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "run", "goal", "process", "view")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
@@ -106,7 +106,7 @@ REGISTRY = (
     _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source? tank?", "loom", "global", once=True),
     _kind("released",          "thread",  "thread strand gen why install router_gen?",        "loom",        "global",  once=True),
     _kind("shown",             "letter",  "strand gen ids wait? read?",                             "loom strand", "global"),
-    _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction? body? body_reason?", "strand",      "global"),
+    _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction? body? body_reason? continuation?", "strand",      "global"),
     # What cost a body, and the sink it went to (friction.py); an own wish names it back.
     _kind("friction",          "friction", "line sink thread strand version install at? gen? wish? home?", "strand", "global"),
     # A person's hold on the molt (blocks.py): the body sets it from their letter.
@@ -155,6 +155,9 @@ REGISTRY = (
     _kind("sense",             "sense",   "sense thread command every for lines pid install log",     "strand person", "global"),
     _kind("sense.said",        "sense",   "sense run line code?",                                       "loom",        "global"),
     _kind("sense.exited",      "sense",   "sense run code last why",                                    "loom",        "global"),
+    # A run: a command a thread started detached (runs.py). The run is the fact's id, "run:<rid>".
+    _kind("run",               "run",     "id thread strand name command pid install log exit started heavy? identity?", "strand",   "global"),
+    _kind("run.ended",         "run",     "run thread code at tail log",                               "loom",        "global"),
     # A live page. The token is the capability; a later fact with the same token revokes it or replaces the bytes.
     _kind("page",              "page",    "thread name sha token made revoked? replace?",              "strand",      "global"),
 )

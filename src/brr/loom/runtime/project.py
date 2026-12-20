@@ -23,6 +23,7 @@ class Fold:
     handled: set[str] = field(default_factory=set)
     shown: dict[str, set[str]] = field(default_factory=dict)
     channel_replies: dict[str, str] = field(default_factory=dict)
+    continuations: dict[str, str | None] = field(default_factory=dict)
     writers: dict = field(default_factory=dict, repr=False, compare=False)
     activity: dict = field(default_factory=dict, repr=False, compare=False)
     boundary: dict = field(default_factory=dict, repr=False, compare=False)
@@ -31,6 +32,7 @@ class Fold:
     origin_parents: dict = field(default_factory=lambda: defaultdict(list), repr=False, compare=False)
     # Latest accepted move of a letter. The letter's own `to` stays the first assignment.
     routes: dict = field(default_factory=dict, repr=False, compare=False)
+    merge_reminders: set[str] = field(default_factory=set, repr=False, compare=False)
 
 
 def _destination(data: dict) -> str | None:
@@ -111,6 +113,23 @@ def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
 
 
 def fold(facts: Iterable[Fact]) -> Fold:
+    if not isinstance(facts, (list, tuple)):
+        facts = tuple(facts)
+    state = _explicit_fold(facts)
+    if state.merge_reminders <= state.handled:
+        return state
+
+    from .merge_reminders import retired
+
+    # A resumable fold owns its handled set. Derived coverage can disappear
+    # after new evidence, so never add it to the reducer's published state.
+    if covered := retired(facts):
+        from dataclasses import replace
+        return replace(state, handled=state.handled | covered)
+    return state
+
+
+def _explicit_fold(facts: Iterable[Fact]) -> Fold:
     if isinstance(facts, LedgerView):
         if facts.reducer is None:
             facts.reducer = Reducer()
@@ -145,6 +164,12 @@ def _fold(facts: Iterable[Fact]) -> Fold:
     return state
 
 
+def failed_letter_notice(disposition):
+    """The channel successor reports failure. A later body still owes the work."""
+    return (disposition.get("outcome") == "done"
+            and disposition.get("reopen_on_lease") is True)
+
+
 class Reducer:
     """All replay variables survive a proven extension, including hidden state.
 
@@ -155,10 +180,13 @@ class Reducer:
     def __init__(self):
         self.state = Fold()
         self.live = {}
+        self.live_threads = {}
         self.dest = {}
         self.newest = None
         self.pending_replies = {}
         self.disposed = set()
+        self.failed_letters = defaultdict(set)
+        self.failure_thread = {}
         self.explicit = set()
         self.notice_edges = defaultdict(list)
         self.notice_count = 0
@@ -205,9 +233,17 @@ class Reducer:
                     if key in pending_replies:
                         mark(pending_replies[key])
                 for disposition in data.get("dispositions", ()):
+                    if fact.kind == "letter.disposed" and disposition.get("thread") and "continuation" in disposition:
+                        state.continuations[disposition["thread"]] = disposition["continuation"]
                     if disposition.get("outcome") == "done":
-                        disposed.add(str(disposition["id"]))
-                        self.published.add(str(disposition["id"]))
+                        ident = str(disposition["id"])
+                        disposed.add(ident)
+                        self.published.add(ident)
+                        if waiting := self.failure_thread.pop(ident, None):
+                            self.failed_letters[waiting].discard(ident)
+                        if failed_letter_notice(disposition) and data.get("thread"):
+                            self.failed_letters[data["thread"]].add(ident)
+                            self.failure_thread[ident] = data["thread"]
                     successor = disposition.get("successor")
                     if successor:
                         letter = Fact(kind="letter", by=fact.by, id=successor["id"],
@@ -234,6 +270,11 @@ class Reducer:
                     continue
                 strand, gen = str(data["strand"]), int(data["gen"])
                 thread = str(data["thread"])
+                for ident in self.failed_letters.pop(thread, ()):
+                    self.failure_thread.pop(ident, None)
+                    disposed.discard(ident)
+                    if ident not in self.explicit and ident not in self.available:
+                        self.published.discard(ident)
                 previous = state.holder.get(thread)
                 # A new holder fences the previous strand even across installs.
                 # Step 1 only replaced ``live`` when the same strand was leased
@@ -242,8 +283,10 @@ class Reducer:
                     old_strand, old_gen = previous
                     if live.get(old_strand) == old_gen:
                         live.pop(old_strand, None)
+                        self.live_threads.pop(old_strand, None)
                 state.holder[thread] = (strand, gen)
                 live[strand] = gen
+                self.live_threads[strand] = thread
                 state.accepted.append(fact)
                 continue
             if fact.kind == "released":
@@ -253,6 +296,7 @@ class Reducer:
                     state.holder.pop(thread, None)
                     if live.get(strand) == gen:
                         live.pop(strand, None)
+                    self.live_threads.pop(strand, None)
                     state.accepted.append(fact)
                 continue
             if fact.kind == "attention":
@@ -289,6 +333,10 @@ class Reducer:
                         state.channel_replies[re] = fact.id
                 else:
                     consider(strand, gen, re)
+            elif fact.kind == "reincarnate" and data.get("continuation"):
+                thread = self.live_threads.get(strand)
+                if thread is not None:
+                    state.continuations[thread] = data["continuation"]
             elif fact.kind == "note":
                 consider(strand, gen, data.get("re"))
             elif fact.kind == "letter.routed":
@@ -352,6 +400,10 @@ class Reducer:
                     self.origin_order += 1
             if not is_notice(fact):
                 continue
+            if fact.id.startswith("loom/wait-"):
+                first = str(data.get("body") or "").partition("\n")[0]
+                if " resolved: pr:" in first:
+                    state.merge_reminders.add(fact.id)
             pair = (fact.data.get('id'), fact.data.get('stands'))
             if None in pair:
                 continue

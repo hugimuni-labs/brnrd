@@ -860,3 +860,45 @@ def test_a_wake_names_only_the_waits_it_could_act_on_and_counts_the_rest(ledger)
     assert any(line.startswith(f"waiting: {fresh} on ci:") and line.endswith("overdue, past 2h") for line in lines)
     assert lines[-1] == "2 waiting, none to act on: 1 on you · 1 on dates", "never overdue: a date, a wait on him"
     assert waits.shown_lines(home, read_facts(home), "other", now) == []
+
+
+@pytest.mark.parametrize("same_revision", [True, False])
+def test_joined_rig_reminder(ledger, monkeypatch, same_revision):
+    from brr.loom.runtime import verify
+    from brr.loom.runtime.conditions import signal_unread
+    from brr.loom.runtime.ledger import LedgerView
+    from brr.loom.runtime.project import fold
+    from brr.loom.runtime.verbs_wishes import _verified
+
+    home, seat = ledger
+    ident = heard(home, seat, "Ship")
+    condition = f"pr:{REPO}#7"
+    read = park(home, seat, ident, "--wait", condition)
+    revision = "7996575c" + "0" * 32
+    other = "12345678" + "0" * 32
+    payload = {"merged_at": "2026-12-20T05:00:00Z", "merge_commit_sha": revision}
+    forge = verify.Forge(None)
+    monkeypatch.setattr(forge, "_call", lambda path, **kw: "" if kw else payload)
+    monkeypatch.setattr(verify, "forge_for", lambda _: forge)
+    observed = revision if same_revision else other
+    from io import StringIO
+    from types import SimpleNamespace
+    monkeypatch.setattr(waits.urllib.request, "urlopen",
+                        lambda *_args, **_kwargs: StringIO(json.dumps({**payload, "merge_commit_sha": observed})))
+    waited = waits.Forge(SimpleNamespace(_token=lambda: "fixture")).pull(REPO, 7)
+    now = datetime.now(timezone.utc)
+    notices = told(home, now, {condition: waited})
+    key = notice_id("wait", waits.subject(view(home, ident), read))
+    notice, = notices
+    assert notice.id == key
+    assert f"merged ({observed[:8]})" in notice.data["body"]
+    data = {"wish": ident, "kind": "pr", "ref": f"https://github.com/{REPO}/pull/7",
+            "line": "Shipped", "delivered": True}
+    assert _verified(home, read_facts(home), data) is None
+    assert data["verified"] == f"{REPO}#7 merged at {revision[:8]}"
+    append(home, Fact(kind="wish.result", by="strand:" + seat.name, data=data))
+    replay = LedgerView(read_facts(home))
+    state = fold(replay)
+    assert (key in state.handled) == same_revision
+    assert (key in {row.key for row in signal_unread(replay, state, now + timedelta(days=2))}) != same_revision
+    assert key in replay.by_id

@@ -31,6 +31,8 @@ from pathlib import Path
 from .selfrepo import SelfError, git
 
 KINDS = ("kept", "known")
+#: How a repo's pull requests must merge when its page sets one; absent leaves gh's choice.
+MERGE_METHODS = ("merge", "squash", "rebase")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # Each library entry takes at most one bounded line in the wake.
 LINE_CAP = 200
@@ -59,6 +61,7 @@ class Entry:
     source: str = ""
     machine: str = ""
     inode: str = ""
+    merge_method: str = ""
 
     @property
     def cloned(self) -> bool:
@@ -95,9 +98,14 @@ def parse(name: str, text: str) -> Entry:
     path, source = data.get("path", ""), data.get("source", "")
     if bool(path) == bool(source):
         raise LibraryError(f"library/{name}.md: needs exactly one of path or source")
+    merge_method = data.get("merge_method", "")
+    if merge_method and merge_method not in MERGE_METHODS:
+        raise LibraryError(
+            f"library/{name}.md: merge_method must be merge, squash or rebase, "
+            f"not {merge_method!r}")
     return Entry(name=name, kind=kind, whose=data.get("whose", ""), purpose=data.get("for", ""),
                  path=path, source=source, machine=data.get("machine", ""),
-                 inode=data.get("inode", ""))
+                 inode=data.get("inode", ""), merge_method=merge_method)
 
 
 def read(self_dir: Path, rev: str = "main") -> tuple[list[Entry], list[str]]:
@@ -275,7 +283,8 @@ def wake_text(home, room: Path | None = None) -> str:
 
 def page(entry: Entry) -> str:
     keys = [("kind", entry.kind), ("path", entry.path), ("source", entry.source),
-            ("machine", entry.machine), ("inode", entry.inode), ("whose", entry.whose),
+            ("machine", entry.machine), ("inode", entry.inode),
+            ("merge_method", entry.merge_method), ("whose", entry.whose),
             ("for", entry.purpose)]
     head = "".join(f"{key}: {value}\n" for key, value in keys if value)
     title = entry.purpose or (entry.source or entry.path)
@@ -288,25 +297,30 @@ def _is_source(target: str) -> bool:
 
 
 def add(self_dir: Path, name: str, target: str, *, kind: str, whose: str, purpose: str,
-        git_init: bool = False) -> Path:
+        git_init: bool = False, merge_method: str = "") -> Path:
     """Write ``library/<name>.md`` in ``self_dir`` and commit it there.
 
     A target with a scheme or ``host:path`` is a source to clone; anything
     else is a folder on this machine, recorded with its device and inode so
     a move can be traced. A kept folder must be a git repo of its own;
     ``git_init`` makes one of a plain folder, which the person agreed to.
+    ``merge_method`` pins how the repo's pull requests merge at the gh wall.
     """
     if not NAME.fullmatch(name) or name == "self":
         raise LibraryError(f"library name {name!r} is not a directory name")
     if kind not in KINDS:
         raise LibraryError(f"kind must be kept or known, not {kind!r}")
+    if merge_method and merge_method not in MERGE_METHODS:
+        raise LibraryError(
+            f"merge_method must be merge, squash or rebase, not {merge_method!r}")
     dest = self_dir / "library" / f"{name}.md"
     if dest.exists():
         raise LibraryError(f"library/{name}.md exists; drop it first")
     if any("\n" in value for value in (target, whose, purpose)):
         raise LibraryError("one line each for target, whose and for")
     if _is_source(target):
-        entry = Entry(name=name, kind=kind, whose=whose, purpose=purpose, source=target)
+        entry = Entry(name=name, kind=kind, whose=whose, purpose=purpose, source=target,
+                      merge_method=merge_method)
     else:
         folder = Path(os.path.expanduser(target))
         if not folder.is_absolute() or not folder.is_dir():
@@ -316,7 +330,8 @@ def add(self_dir: Path, name: str, target: str, *, kind: str, whose: str, purpos
             _keepable(folder, git_init)
         stat = folder.stat()
         entry = Entry(name=name, kind=kind, whose=whose, purpose=purpose, path=str(folder),
-                      machine=machine(), inode=f"{stat.st_dev}:{stat.st_ino}")
+                      machine=machine(), inode=f"{stat.st_dev}:{stat.st_ino}",
+                      merge_method=merge_method)
     dest.parent.mkdir(exist_ok=True)
     dest.write_text(page(entry))
     rel = f"library/{name}.md"
