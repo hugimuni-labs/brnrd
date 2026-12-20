@@ -1,0 +1,14 @@
+{
+	"wish": "w-synthetic123",
+	"delivery_id": "wish.result:synthetic",
+	"title": "Show the release evidence in chat",
+	"summary": "The fix is ready for review",
+	"ref": "https://example.test/files/release-proposal.pdf",
+	"details": [
+		"Still open: confirm how the proposal will be reviewed.",
+		"Cost: 2 minutes",
+		"The document opens and the proposal includes a review checklist.",
+		"The deployment itself still needs an independent check."
+	],
+	"body": "delivered &w-synthetic123: Show the release evidence in chat\nThe fix is ready for review: https://example.test/files/release-proposal.pdf\nStill open: confirm how the proposal will be reviewed.\nCost: 2 minutes\nThe document opens and the proposal includes a review checklist.\nThe deployment itself still needs an independent check.\nReply ok to accept, or say what is off.\n"
+}

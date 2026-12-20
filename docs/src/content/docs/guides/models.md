@@ -5,7 +5,7 @@ description: Pin, select, escalate, and downshift local Shell and Core profiles.
 
 brnrd separates the CLI process from the model it runs:
 
-- **Shell**: the CLI on `PATH` — `claude`, `codex`, `grok`, or `vibe`.
+- **Shell**: the CLI on `PATH` — <span data-support="shells/slugs"><code>claude</code>, <code>codex</code>, <code>grok</code>, or <code>vibe</code></span>.
 - **Core**: the model and its cost, capability, and quota metadata.
 
 Together they form the Runner for one wake. The resident remains the same when
@@ -54,7 +54,7 @@ Each `[profiles.<name>]` table may contain:
 - `cmd`: the headless command. The assembled prompt is piped on stdin unless
   `{prompt}` appears as its own argument.
 - `binary`: the executable to probe when the profile name is an alias.
-- `hooks`: the runner-specific Tier 2 hook adapter (`claude`, `codex`, `grok`, or `vibe`).
+- `hooks`: the runner-specific Tier 2 hook adapter (<span data-support="shells/slugs"><code>claude</code>, <code>codex</code>, <code>grok</code>, or <code>vibe</code></span>).
 - `provider`, `owner`, `class`, `cost_rank`, and `quota_source`: selection and
   quota metadata.
 - `model`: an optional pinned Core. The bundled Core registry also materializes
@@ -78,8 +78,7 @@ using Grok's own setup (or set `XAI_API_KEY`). Select `grok` as a runner
 profile, or dispatch a strand with `shell: grok`. The adapter writes the wake
 to a temp file and passes `--prompt-file`, because Grok does not read a piped
 prompt. The resident protonucleus is appended with `--rules`, leaving Grok's
-own tool instructions in place. A pinned core (`grok-4.7`, `grok-4.6`,
-`grok-4.5`, `grok-4.7-build-fast`) sets `-m` for that invocation only. The
+own tool instructions in place. A pinned core (<span data-support="cores/grok"><code>grok-4.5</code>, <code>grok-4.6</code>, <code>grok-4.7</code>, <code>grok-4.7-build-fast</code></span>) sets `-m` for that invocation only. The
 unpinned `grok` profile uses whatever model Grok itself would.
 
 Headless runs use `--permission-mode bypassPermissions` and `--trust`. Grok
@@ -127,11 +126,13 @@ opencode-go.key = "env: OPENCODE_API_KEY"
 opencode-go.model = "deepseek-v4.1-flash"
 ```
 
+<!-- support:providers -->
 | Body | Runs on | Default model | Fuel reading |
 | --- | --- | --- | --- |
 | `opencode-go` | [OpenCode Go](https://opencode.ai/docs/go/) | `deepseek-v4.1-flash` | 5-hour, week and month, from Go's usage endpoint |
 | `deepseek` | DeepSeek's Anthropic-compatible API | `deepseek-flash` | balance against `budget_usd`; `unmetered` without one |
 | `openrouter` | [OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) | `z-ai/glm-5.3:free` | the key's limit, or this month's use against `budget_usd` |
+<!-- /support -->
 
 Ask for one as `opencode-go` or `opencode-go/<model>`: in a thread's seat
 (`body:`), in `loom/preferences.toml`, or in a wake word. brnrd does not move

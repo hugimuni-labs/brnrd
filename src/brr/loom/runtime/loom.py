@@ -2045,7 +2045,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # A person's "wake" on their own DM is `threads --force`, said in a word;
     # "wake <shell>[/<core>]" ends this park so the next gen runs on that body.
     commands = _commands(home, facts, thread, (shell, core), parked=state.name == "parked", held=held) if not (closed or fenced or away) else []
-    same = any(named == (shell, core) for named in commands)
+    same = any(named[:2] == (shell, core) for named in commands)
     if same and held:
         atomic_write(room / "port/in/hold", "release\n")
     force = force or same and not held
@@ -2137,7 +2137,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         proven = _proven_body(room, pid, str(start.data.get("lstart") or "") if start else "",
                               body.proc if body else None, alive=alive)
     # The boundary lists every cached shell. Park still reads `empty`, the seated gauge only.
-    fuel = fuels(home, shell)
+    fuel = fuels(home, shell, facts)
     # The memory floor holds only a start, and never the inbox's or a first worker's:
     # a new worker waits only while another worker of this install is live.
     squeeze = None if alive or thread == home.main_thread() else pressed(home.root, config)
@@ -2364,9 +2364,13 @@ CONTINUE = re.compile(
 )
 
 
-MOLT_COMMAND = r"(?:molt|reincarnate)"
-WAKE_VERB = rf"/?(?:wake|{MOLT_COMMAND})"
-WAKE = re.compile(WAKE_VERB + r"(?:\s+([A-Za-z0-9][A-Za-z0-9._-]*)(?:/(\S+))?)?", re.IGNORECASE)
+MOLT_VERBS = ("molt", "reincarnate")
+WAKE_VERBS = ("wake", *MOLT_VERBS)
+MOLT_COMMAND = "(?:" + "|".join(MOLT_VERBS) + ")"
+WAKE_VERB = "/?(?:" + "|".join(WAKE_VERBS) + ")"
+# A body is ``shell[/core][@tank]``: the shell may carry a tank alone (``codex@key``),
+# and a core carries one after it (``claude/opus@key``).
+WAKE = re.compile(WAKE_VERB + r"(?:\s+([A-Za-z0-9][A-Za-z0-9._@-]*)(?:/(\S+))?)?", re.IGNORECASE)
 
 
 def _commands(home, facts, thread, default, *, parked=False, held=False, authorize=None):
@@ -2409,7 +2413,11 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
     freed = max((i for i, f in enumerate(facts) if f.kind == "released" and f.data.get("thread") == thread), default=-1)
     for letter, channel in dms:
         # Composer choices accompany work; on a live seat they keep their
-        # established meaning. Exact text controls apply in every state.
+        # established meaning. Exact text controls apply in every state: the
+        # switch beside the composer posts `/wake <choice>` as text. The hosted
+        # board's composer keeps its pick and sends the `wake` field on every
+        # letter to a thread its snapshot shows without a live strand, so a
+        # field on a live seat would restart the body on each message.
         if letter.data.get("wake"):
             if holder and not (parked or held):
                 continue
@@ -2448,25 +2456,31 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         named = _wake_body(home, facts, thread, leased, said)
     disposition = {"id": ident, "outcome": "done"}
     restart = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
+    # A named tank that differs from the tank paying now is a switch even on the
+    # same shell and core (plan to key, key back to plan).
+    if (not isinstance(named, str) and named[:2] == leased and named[2]
+            and named[2] != _lease_tank_for(facts, thread)):
+        restart = True
+    label = None if isinstance(named, str) else body_label(named[0], named[1], named[2])
     if isinstance(named, str):
         notice(home, facts, "wake-refused", letter.id, f"{named} Nothing was started.",
                "\n".join(_wake_lines(home, facts, thread, leased, None, held=held)),
                about=letter, channel=channel, passive=True)
         disposition["reason"] = "wake: refused, " + named
-    elif held and named == leased and not restart:
+    elif held and named[:2] == leased and not restart:
         disposition["reason"] = "wake: hold released before its reset"
-    elif parked and named == leased and not restart:
+    elif parked and named[:2] == leased and not restart:
         disposition["reason"] = "wake: started before its reset"
-    elif named == leased and thread in fold(facts).holder and not restart:
+    elif named[:2] == leased and thread in fold(facts).holder and not restart:
         disposition["reason"] = "wake: body already running"
     else:
-        disposition.update(reason=f"wake: on {body_label(*named)}", thread=thread, body=body_label(*named))
+        disposition.update(reason=f"wake: on {label}", thread=thread, body=label)
         if restart:
             disposition["restart"] = True
     if not isinstance(named, str) and (continuation or said[1]):
         # A named wake clears the preference but still selects only one lease.
         # Keep this separate from "body", which requests an immediate wake.
-        disposition.update(thread=thread, continuation=body_label(*named) if continuation else None)
+        disposition.update(thread=thread, continuation=label if continuation else None)
     try:
         facts.append(_record(home, "letter.disposed", {"dispositions": [disposition]},
                              f"letter.disposed:{ident}"))
@@ -2491,12 +2505,12 @@ def _continue_body(home, facts, thread, leased, said):
     if shell == "claude" and _auth_block(facts, thread, home.install_id()):
         # Keep the requested body while login recovery already owns the wake.
         return body
-    if ((shell == leased[0] and not (core and dry_core(facts, *body)))
-            or (not dry_core(facts, *body) and any(
+    if ((shell == leased[0] and not (core and dry_core(facts, body[0], body[1])))
+            or (not dry_core(facts, body[0], body[1]) and any(
                 target[0] == shell for target in _continue_targets(home, facts, thread, leased)))):
         return body
     return (f"{_subscription_name(shell)} isn't available with a healthy limit right now. "
-            f"Reply wake {body_label(*body) if core else shell} to start it anyway.")
+            f"Reply wake {body_label(body[0], body[1], body[2]) if core else shell} to start it anyway.")
 
 
 def _misworded_wake(home, leased, text):
@@ -2510,17 +2524,30 @@ def _misworded_wake(home, leased, text):
     return len(words) == 3 and words[1].lower() in _wake_shells(home, leased[0])
 
 
-def _shell_cores(home, facts, thread, shell, leased):
-    """The cores a wake may name on ``shell``: the catalog's and those on record."""
-    from brr.runner_cores import all_cores
-    known = {e["model"] for e in all_cores().values() if e["shell"] == shell and e.get("model")}
-    known.update(f.data["core"] for f in facts if f.kind == "lease" and f.data.get("shell") == shell and f.data.get("core"))
+def _lease_tank_for(facts, thread):
+    """The tank that funds the thread's latest lease: its requested tank, else key or plan."""
+    lease = next((f for f in reversed(facts) if f.kind == "lease" and f.data.get("thread") == thread), None)
+    if lease is None:
+        return ""
+    if lease.data.get("tank"):
+        return str(lease.data["tank"])
+    return "key" if lease.data.get("body_source") == "API credits" else "plan"
+
+
+def _shell_cores(home, facts, thread, shell, leased, *, allow_help=False):
+    """The cores a wake may name on ``shell``: the catalog's and those on record.
+
+    A core every lease of which failed before the body did any work is left out:
+    it was refused by the account, not runnable here. A core the login this
+    machine has now refuses (``core_refusal``) is left out too."""
+    from .adapters import lease_cores, selectable_cores, unproven_cores
+    recorded = lease_cores(facts).get(shell, [])
     if shell == leased[0] and leased[1]:
-        known.add(leased[1])
-    return known
+        recorded.append(leased[1])
+    return selectable_cores(shell, recorded, unproven_cores(facts), allow_help=allow_help)
 
 
-def _wake_catalog(home, facts, thread, leased):
+def _wake_catalog(home, facts, thread, leased, *, checked=None):
     """Every body a wake may name, each with its cores, as one sentence."""
     from .providers import PROVIDERS, words
     parts = []
@@ -2529,7 +2556,8 @@ def _wake_catalog(home, facts, thread, leased):
             # The same wording every body menu uses, from the one provider source.
             parts.append(words(home, shell))
             continue
-        cores = sorted(_shell_cores(home, facts, thread, shell, leased))
+        cores = sorted(checked[1] if checked and checked[0] == shell else
+                       _shell_cores(home, facts, thread, shell, leased))
         parts.append(f"{shell} ({', '.join(cores)})" if cores else f"{shell} (any core it takes)")
     return "Bodies and cores: " + "; ".join(parts) + "."
 
@@ -2542,40 +2570,58 @@ def _wake_shells(home, leased):
 
 def _core_for(home, facts, thread, shell, leased):
     """The core a bare ``wake <shell>`` means, or None when none is on record."""
-    if shell == leased[0]:
+    from .adapters import at_birth, core_refusal, unproven_cores
+    if shell == leased[0] and not core_refusal(shell, leased[1]):
         return leased[1]
-    from .adapters import at_birth
     try:
         seated = at_birth(home, thread, ("", ""))
     except (ValueError, OSError):
         seated = ("", "")
-    if seated[0] == shell:
+    if seated[0] == shell and not core_refusal(shell, seated[1]):
         return seated[1]
+    bad = unproven_cores(facts)
     return next((f.data["core"] for f in reversed(facts)
-                 if f.kind == "lease" and f.data.get("shell") == shell and f.data.get("core")), None)
+                 if f.kind == "lease" and f.data.get("shell") == shell and f.data.get("core")
+                 and (shell, f.data["core"]) not in bad
+                 and not core_refusal(shell, f.data["core"])), None)
 
 
 def _wake_body(home, facts, thread, leased, said):
-    """``(shell, core)`` a wake names, or the words for why it names none."""
+    """``(shell, core, tank)`` a wake names, or the words for why it names none."""
+    from .adapters import core_refusal, parse_choice, tank_refusal
     if not said[1]:
-        return leased
-    shell = said[1].lower()
+        refusal = core_refusal(leased[0], leased[1])
+        if refusal:
+            return f"{body_label(leased[0], leased[1])} cannot run: {refusal}."
+        return leased[0], leased[1], ""
+    label = f"{said[1]}/{said[2]}" if said[2] else said[1]
+    try:
+        shell, core, tank = parse_choice(label)
+    except ValueError as exc:
+        return f"Invalid body argument {label!r}: {exc}. {_wake_catalog(home, facts, thread, leased)}"
+    shell = shell.lower()
     valid = _wake_shells(home, leased[0])
     if shell not in valid:
         return f"No body {said[1]!r} here. {_wake_catalog(home, facts, thread, leased)}"
-    core = said[2] or _core_for(home, facts, thread, shell, leased)
+    core = core or _core_for(home, facts, thread, shell, leased)
     if core is None:
         core = ""  # no recorded model means the harness chooses its own default
-    known = _shell_cores(home, facts, thread, shell, leased)
-    # Custom harnesses own their core vocabulary. Bundled harnesses expose
-    # their catalog and previously selected exact model IDs.
-    if shell in {"claude", "codex", "grok", "vibe"} and core and core not in known:
-        from brr.runner_cores import probe_shell_models
-        known.update(probe_shell_models(shell))
-    if shell in {"claude", "codex", "grok", "vibe"} and core and core not in known:
-        return (f"No core {core!r} on {shell}; cores are {', '.join(sorted(known))}. "
-                f"{_wake_catalog(home, facts, thread, leased)}")
-    return shell, core
+    refusal = core_refusal(shell, core)
+    if refusal:
+        return f"{body_label(shell, core, tank)} cannot run: {refusal}."
+    from .adapters import DISCOVERABLE_SHELLS
+    if shell in DISCOVERABLE_SHELLS and core:
+        known = _shell_cores(home, facts, thread, shell, leased)
+        if core not in known:
+            known = _shell_cores(home, facts, thread, shell, leased, allow_help=True)
+            if core not in known:
+                catalog = _wake_catalog(home, facts, thread, leased, checked=(shell, known))
+                return f"No core {core!r} found on {shell}. {catalog} Local discovery may be incomplete."
+    if tank:
+        refusal = tank_refusal(home, shell, tank)
+        if refusal:
+            return f"{body_label(shell, core, tank)} cannot run: {refusal}."
+    return shell, core, tank
 
 
 def _wake_lines(home, facts, thread, leased, park, *, held=False):
@@ -2584,7 +2630,7 @@ def _wake_lines(home, facts, thread, leased, park, *, held=False):
     A held body is alive: ``wake`` lets it take its turn now, on what fuel is left.
     """
     from .usage import shell_fuels
-    found = shell_fuels(home)
+    found = shell_fuels(home, facts)
     retry = (f"wake: go on with {body_label(*leased)} now, the turn may fail on fuel" if held
              else f"wake: retry {body_label(*leased)}")
     if park:
@@ -3573,6 +3619,46 @@ def _displace(home: Home, facts: list[Fact]) -> None:
                    f" {len(live)} live bodies over max_held {limit:g}")
 
 
+def _release_warm(home: Home, facts: list[Fact]) -> None:
+    """A parked body warm past ``warm_body_seconds`` is asked to leave.
+
+    The same marker as ``_displace``: the jack exits at its stop hook, the wait
+    stays in the ledger, and the next letter cold-starts a fresh body. A body in
+    a live chat turn (``turn_open``) or still working (no ``held_at``) is never
+    cut, nor the home thread's. ``warm_body_seconds = 0`` turns it off.
+    """
+    from .config import load_config
+    from .jack import DISPLACED
+    from .router import install_of
+    limit = load_config(home.root).warm_body_seconds
+    if not limit:
+        return
+    main = home.main_thread()
+    now = time.time()
+    for thread, (strand, _gen) in fold(facts).holder.items():
+        if thread == main or install_of(strand) != home.install_id():
+            continue
+        room = home.room(strand)
+        if not body_alive(room) or (room / "port" / DISPLACED).exists():
+            continue
+        try:
+            state = json.loads((room / "port" / "jack-state.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(state, dict) or state.get("turn_open") is True:
+            continue
+        try:
+            held_at = float(state.get("held_at") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not held_at or now - held_at < limit:
+            continue
+        atomic_write(room / "port" / DISPLACED,
+                     f"warm {(now - held_at) / 60:.0f} min over warm_body_seconds {limit:g}\n")
+        _log(home, f"release {strand} thread {thread}: parked {(now - held_at) / 60:.0f} min,"
+                   f" past warm_body_seconds {limit:g}")
+
+
 @counted("tick")
 def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
               router=None) -> None:
@@ -3617,6 +3703,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         if presence is not None:
             presence.update(facts, armed=router.armed())
         _displace(home, facts)
+        _release_warm(home, facts)
         # Time enters the owner table once, using only the facts already held.
         facts = observe_due(home, facts, router.armed())
         # A park's condition is checked the same way; the forge is read off the loop.

@@ -51,10 +51,18 @@ def test_the_delivery_letter_names_the_file_and_stamps_it(monkeypatch, tmp_path)
     wish = SimpleNamespace(id="w-want", line="A report", sender="person", says=[Say("L1")], needs={})
     sha = "ab" * 32
     verbs_wishes._tell_delivered(Home(tmp_path), SimpleNamespace(room=None), wish, dict(
-        kind="host", ref="/h/report.pdf", line="The report", sha256=sha, size=1258291, name="report.pdf"), "inbox")
+        kind="host", ref="/h/report.pdf", line="The report", sha256=sha, size=1258291, name="report.pdf"), "inbox", "wish.result:report")
     assert sent[0]["body"] == ("delivered &w-want: A report\nThe report: /h/report.pdf\n"
                                f"file: report.pdf · 1.2 MB · sha256 {sha}\n"
                                "Reply ok to accept, or say what is off.\n")
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.board import letters_of
+    fact = fact_from_port(dict(kind="letter", id="s-aaaa-work/report", to=sent[0]["to"],
+                               body=sent[0]["body"], delivery_receipt=sent[0]["delivery_receipt"]),
+                          "s-aaaa-work", 1)
+    lease = Fact(kind="lease", by="loom:aaaa", data={"thread": "work", "strand": "s-aaaa-work", "gen": 1})
+    rows, _ = letters_of([lease, fact])
+    assert rows[0]["delivery_receipt"] == "wish.result:report"
     assert sent[0]["attach"] == f"{sha} report.pdf"
     assert sent[0]["receipt"] is True  # it passes the door under the wish's grant
 
@@ -122,3 +130,33 @@ def test_send_attach_stores_the_file_and_a_file_to_a_person_keeps_the_mark(perso
                 if "attach:" in p.read_text() and ident.rpartition("/")[2] in p.read_text()]
     assert letter["attach"] == f"{sha} board.png" and letter["to"] == "channel:mine/42"
     assert (home.root / "blobs" / sha).read_bytes() == b"\x89PNG board"
+
+
+def test_generated_file_url_receipt_keeps_delivery_details(monkeypatch, tmp_path):
+    from brr.loom.runtime import cost, needs, port, verbs_loom, verbs_wishes
+    from brr.loom.runtime.home import Home
+
+    sent = []
+    monkeypatch.setattr(verbs_wishes, "_delivery_target", lambda *args: "channel:mine/42")
+    monkeypatch.setattr(verbs_loom, "_room", lambda raw: tmp_path / "s-aaaa-work")
+    monkeypatch.setattr(verbs_wishes, "strand_of_room", lambda room: "s-aaaa-work")
+    monkeypatch.setattr(port, "write_send", lambda room, **kw: sent.append(kw))
+    monkeypatch.setattr(needs, "delivery_line", lambda wish, rows: "Still open: confirm how the proposal will be reviewed.")
+    monkeypatch.setattr(cost, "line", lambda data: "Cost: 2 minutes")
+
+    import json
+    fixture = Path(__file__).parents[2] / "src/frontend/e2e/chat-delivery.fixture.json"
+    delivery = json.loads(fixture.read_text())
+    wish = SimpleNamespace(id=delivery["wish"], line=delivery["title"], sender="person", needs={})
+    result = {
+        "kind": "file",
+        "ref": delivery["ref"],
+        "line": delivery["summary"],
+        "cost": {"wall_s": 120},
+        "verified": "The document opens and the proposal includes a review checklist.",
+        "weakened": "The deployment itself still needs an independent check.",
+    }
+    verbs_wishes._tell_delivered(
+        Home(tmp_path), SimpleNamespace(room=None), wish, result, "inbox", delivery["delivery_id"])
+    assert sent[0]["delivery_receipt"] == delivery["delivery_id"]
+    assert sent[0]["body"] == delivery["body"]

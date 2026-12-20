@@ -421,8 +421,8 @@ def _rest_recorded(room: Path, parsed: Boundary) -> bool:
     said = _state(room).get("rest_reason") or {}
     if said.get("gen") == parsed.gen and said.get("why"):
         return True
-    from .ledger import kind_facts, read_facts
-    for fact in kind_facts(read_facts(home_of_room(room)), "rest.why"):
+    from .ledger import read_kinds
+    for fact in read_kinds(home_of_room(room), ("rest.why",)):
         data = fact.data or {}
         if data.get("strand") == parsed.strand and data.get("gen") == parsed.gen:
             return True
@@ -492,6 +492,9 @@ def _poll(room: Path, stdin_text: str = '') -> str:
         room, parse_boundary(_boundary_text(room)))
     # A post the engine dropped carried letters the body never read: a stop shows them, once.
     dropped = _undelivered(room, stdin_text)
+    # A parked hook must not keep the ledger view in memory while it sleeps.
+    from .ledger import release_reader
+    release_reader(home_of_room(room))
     while True:
         order = _order(room)
         if _state(room).get("reincarnated") or order == "end":
@@ -1563,11 +1566,11 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
     from brr.daemon2.facts import Fact
 
     from .adapters import burn_fuel
-    from .ledger import append, kind_facts, read_facts
+    from .ledger import append, kind_facts, read_kinds
     from .lifecycle import main_snapshot
     from .queues import movable, queues
     from .waits import unresolved
-    from .wishes import told, waits_on
+    from .wishes import WISH_KINDS, told, waits_on
 
     thread = os.environ.get("BRNRD_THREAD")
     if not (thread and parsed.strand and parsed.gen) or _dry(room):
@@ -1582,11 +1585,21 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
     fuel = burn_fuel(home)
     if not (fuel or pending or held_wishes):
         return ""
-    facts = read_facts(home)
-    found = told(facts)
-    queue = queues(found, waits_on(found, main_snapshot(home)))
-    parked = {wish.id for wish, _ in unresolved(found, facts)}
-    free = [wish.id for wish in movable(queue, thread, parked)]
+    held_line = next((line for line in _boundary_text(room).splitlines()
+                      if line.startswith("held next: ")), "")
+    if held_line.endswith(" · 0 movable rows"):
+        # The loom's own boundary render already counted the movable rows for
+        # this thread: none. Only a pending rest reason needs writing; jumping
+        # the wish fold keeps a parked hook small.
+        if not pending:
+            return ""
+        facts, free = read_kinds(home, ("rest.why",)), []
+    else:
+        facts = read_kinds(home, (*WISH_KINDS, "rest.why", "thread.closed", "thread.reopened"))
+        found = told(facts)
+        queue = queues(found, waits_on(found, main_snapshot(home)))
+        parked = {wish.id for wish, _ in unresolved(found, facts)}
+        free = [wish.id for wish in movable(queue, thread, parked)]
     if not pending and free and free[0] in held_wishes:
         pending = {"id": f"rest.why:{parsed.strand}:{parsed.gen}:{free[0]}", "why": "no reason given"}
     if pending:
@@ -1599,12 +1612,13 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
     if not free or not fuel:
         return ""
     shell, left = fuel
+    preview = _first_preview(room, state)
     _working(room, rest_held={"gen": parsed.gen, "wishes": [*held_wishes, free[0]]})
     return _json({"decision": "block", "reason":
                   f"Rest held: {free[0]} can move and {shell} has {left:g}% left. "
                   "Before stopping, decide what most needs to move across the goals you hold. "
                   "Take that step, park on its actual dependency, or record why it must wait with "
-                  '`brnrd runtime rest --why "<reason>"`.'})
+                  '`brnrd runtime rest --why "<reason>"`.' + ("\n\n" + preview if preview else "")})
 
 
 _OVER = re.compile(r" of (\S+), \+(\d+)%\)")
@@ -1626,7 +1640,7 @@ def _over(room: Path, line: str) -> str:
     return line
 
 
-def _goal_miss(room: Path, parsed: Boundary) -> str:
+def _goal_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> str:
     """The home thread's body, through the one cue seam. A worker is not held.
 
     The thread is the body's own (``BRNRD_THREAD``), so a worker's stop never reads
@@ -1638,7 +1652,9 @@ def _goal_miss(room: Path, parsed: Boundary) -> str:
         home = home_of_room(room)
     except ValueError:
         return ""
-    if (os.environ.get("BRNRD_THREAD") or "") != home.main_thread():
+    if thread is None:
+        thread = os.environ.get("BRNRD_THREAD")
+    if thread != home.main_thread():
         return ""
     from .cues import goal_cues
     return goal_cues(home, f"{parsed.strand}:{parsed.gen}")
@@ -1647,9 +1663,8 @@ def _goal_miss(room: Path, parsed: Boundary) -> str:
 def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
     thread = os.environ.get("BRNRD_THREAD") or "<thread>"
     rows = []
-    for letter in parsed.letters:
-        if letter.id in done:
-            continue
+    from .stop_preview import owed_letters
+    for letter in owed_letters(parsed, done):
         rows.append(f"- {letter.id}: brnrd runtime send --re {letter.id} --to thread:{thread} --note \"<what you did>\""
                     if letter.reply == "-" else
                     f"- {letter.id}: brnrd runtime send --re {letter.id} --to {letter.reply} \"<answer>\"")
@@ -1657,6 +1672,13 @@ def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
 
 
 STOP = "Rest held on {n}. Clear each, then stop. Full list repeated at each stop until cleared."
+
+
+def _first_preview(room: Path, state: dict) -> str:
+    if state.get("stops") != 1:
+        return ""
+    from .stop_preview import first_stop
+    return _soft(room, first_stop, room, state, default="Stop preview unavailable")
 
 
 def _stop_block(room: Path, text: str, plan: str) -> str:
@@ -1712,6 +1734,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     if not sections and not known:
         return ""
     sections = [*sections, known] if known else sections
+    preview = _first_preview(room, state)
     news = _stop_news(room, text, parsed) if parsed.ids else ""
     boundary = _boundary_reading(room, "stop")
     if parsed.ids:
@@ -1720,7 +1743,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     head = STOP.format(n=f"{len(sections)} thing{'s' * (len(sections) > 1)}")
     people = _soft(room, _people, room, parsed, "stop", default="")
     return _json({"decision": "block", "reason": "\n\n".join(
-        [head, *sections, *([news] if news else []), *([people] if people else [])])})
+        [head, *([preview] if preview else []), *sections, *([news] if news else []), *([people] if people else [])])})
 
 
 END = """Work left on this thread (plan {plan}), with no disposition recorded. Choose one:
@@ -1776,12 +1799,20 @@ The burden is on holding: name what would die, or go. A conversation with a pers
 Asked once, then again after another {rearm}k of context."""
 
 
-def _mark_miss(room: Path, state: dict) -> str:
-    """At a resting stop past the mark, once: reincarnate or hold, each with its why."""
+def _due_mark(state: dict) -> int:
     from . import reincarnate
     context = int(state.get("context") or 0)
     mark_at = state.get("mark_at")
     if context < reincarnate.MARK or (mark_at is not None and context < int(mark_at) + reincarnate.REARM):
+        return 0
+    return context
+
+
+def _mark_miss(room: Path, state: dict) -> str:
+    """At a resting stop past the mark, once: reincarnate or hold, each with its why."""
+    from . import reincarnate
+    context = _due_mark(state)
+    if not context:
         return ""
     _set_state(room, mark_at=context)
     said = _soft(room, _census, room, default="") or ""
@@ -1821,13 +1852,17 @@ def _settled_render(room: Path, text: str) -> tuple[str, list[tuple[str, str]]]:
             return _boundary_text(room), []
         time.sleep(0.2)
     text = _boundary_text(room)
+    return text, _pending_lefts(room, text)
+
+
+def _pending_lefts(room: Path, text: str) -> list[tuple[str, str]]:
     line = next((x for x in text.splitlines() if x.startswith("left? ")), "")
     pending = set()
     for path in (room / "port" / "out").glob("asked-*.md"):
         for listed in re.findall(r"^wishes: (.*)$", path.read_text(), re.M):
             pending.update(listed.split())
-    return text, [(ident, why) for ident, why in re.findall(r"(w-[0-9a-z]+) \(([^)]*)\)", line)
-                  if ident not in pending]
+    return [(ident, why) for ident, why in re.findall(r"(w-[0-9a-z]+) \(([^)]*)\)", line)
+            if ident not in pending]
 
 
 def _asked(room: Path, parsed: Boundary, owed: list[str]) -> None:

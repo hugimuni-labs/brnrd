@@ -21,6 +21,7 @@ def bot(tmp_path, monkeypatch):
     class Bot:
         updates = []
         sent = []
+        commands = []
         offsets = []
         failure = None
         downloads = 0
@@ -53,6 +54,11 @@ def bot(tmp_path, monkeypatch):
                 self.reply(dict(ok=True, result=dict(id=1, is_bot=True, username='ada_bot')))
             elif method == 'getFile':
                 self.reply(dict(ok=True, result=dict(file_path='photo.jpg')))
+            elif method == 'setMyCommands':
+                # A command menu is not a message: Telegram answers True and
+                # assigns no message_id, so it must not shift bot.sent numbering.
+                bot.commands.append(data)
+                self.reply(dict(ok=True, result=True))
             elif method in bot.refuse:
                 self.reply(dict(ok=False, error_code=400, description='PHOTO_INVALID_DIMENSIONS'), 400)
             else:

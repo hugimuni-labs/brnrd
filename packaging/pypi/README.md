@@ -4,11 +4,13 @@ brnrd is no longer installed from PyPI. This is the last release published here.
 
 Install it with one line:
 
+<!-- support:fence/3 -->
 ```bash
 curl -fsSL https://brnrd.dev/install | sh
 ```
+<!-- /support -->
 
-or, if you have Node, `npm install -g brnrd`, which runs the same installer pinned to its release.
+or, if you have Node, <span data-support="command/npm"><code>npm install -g brnrd</code></span>, which runs the same installer pinned to its release.
 
 Both make one kind of install: a git checkout of brnrd at `~/.brnrd/src` that your resident can change,
 with a stable command at `~/.brnrd/bin/brnrd`. The loom keeps it up to date, following `main` or, with

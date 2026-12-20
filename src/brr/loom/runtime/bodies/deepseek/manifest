@@ -1,0 +1,13 @@
+# bodies/deepseek/manifest — DeepSeek runs Claude Code against its Anthropic-compatible API, so it takes Claude's hooks, wall and transcript spend; the gauge reads balance and credits.
+run headless
+start context
+pre.deny
+pre.rewrite updated-input
+pre.context
+post.context
+stop.block
+usage windows credits
+wall one-call
+spend transcript
+cache unsupported
+contract shell-guard

@@ -7,14 +7,28 @@ from pathlib import Path
 import re
 
 
-def resolve(home, shell: str, group: str = "bodies") -> Path:
+#: The directory holding the bundled ``bodies/`` (and other groups' folders).
+BUNDLED = Path(__file__).parent
+
+
+def _locate(home, shell: str, group: str = "bodies") -> tuple[Path, bool]:
+    """The folder for ``shell`` and whether it is the home's own override."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", shell):
         raise ValueError(f"invalid {group} name {shell!r}")
     local = home.root / "loom" / group / shell
     override = local.is_dir() if group == "bodies" else (local / "carries").is_file()
-    path = local if override else Path(__file__).parent / group / shell
+    path = local if override else BUNDLED / group / shell
     if not path.is_dir() or (group == "bodies" and not (path / "run").is_file()):
         raise ValueError(f"no {group} folder for {shell!r}")
+    return path, override
+
+
+def resolve(home, shell: str, group: str = "bodies") -> Path:
+    path, override = _locate(home, shell, group)
+    if group == "bodies":
+        from .manifest import check_body
+
+        check_body(path, bundled=not override)
     return path.resolve()
 
 
@@ -114,14 +128,60 @@ def tank_refusal(home, shell: str, tank: str) -> str:
     return ""
 
 
-def lease_cores(facts) -> dict[str, list[str]]:
-    """The cores on record per shell, from the ledger's leases."""
+def unproven_cores(facts) -> set[tuple[str, str]]:
+    """``(shell, core)`` pairs whose every lease failed before the body did any work.
+
+    A lease whose attempt ended as ``failed`` without reading its boundary or
+    writing a first word names a core the account refused (``codex/core`` on a
+    ChatGPT account, for one). It stays on record as a lease, but no menu may
+    offer it again as a choice that runs: a core with any lease still open or
+    any lease that worked is proven."""
     from .ledger import kind_facts
+    ended = {}
+    for fact in kind_facts(facts, "attempt.ended"):
+        data = fact.data
+        key = (data.get("strand"), data.get("gen"))
+        evidence = data.get("evidence") if isinstance(data.get("evidence"), dict) else {}
+        ended[key] = bool(data.get("cause") == "failed"
+                          and not evidence.get("reads") and not evidence.get("first_word_s"))
+    seen: dict[tuple[str, str], bool] = {}
+    for fact in kind_facts(facts, "lease"):
+        data = fact.data
+        shell, core = data.get("shell"), data.get("core")
+        if not shell or not core:
+            continue
+        failed = ended.get((data.get("strand"), data.get("gen")), False)
+        seen[(shell, core)] = seen.get((shell, core), False) or not failed
+    return {pair for pair, proven in seen.items() if not proven}
+
+
+def lease_cores(facts, *, proven_only: bool = True) -> dict[str, list[str]]:
+    """The cores on record per shell, from the ledger's leases.
+
+    With ``proven_only`` a core every lease of which failed before any work is
+    left out: the menu lists only what has run or may still run."""
+    from .ledger import kind_facts
+    bad = {pair for pair in unproven_cores(facts)} if proven_only else set()
     cores: dict[str, set] = {}
     for fact in kind_facts(facts, "lease"):
-        if fact.data.get("shell") and fact.data.get("core"):
-            cores.setdefault(fact.data["shell"], set()).add(fact.data["core"])
+        shell, core = fact.data.get("shell"), fact.data.get("core")
+        if shell and core and (shell, core) not in bad:
+            cores.setdefault(shell, set()).add(core)
     return {shell: sorted(values) for shell, values in cores.items()}
+
+
+DISCOVERABLE_SHELLS = frozenset({"claude", "codex", "grok", "vibe"})
+
+
+def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
+    """Known IDs from the registry, leases and best-effort local discovery."""
+    from brr.runner_cores import all_cores, probe_shell_models
+    known = set(recorded)
+    known.update(entry["model"] for entry in all_cores().values()
+                 if entry["shell"] == shell and entry.get("model"))
+    if shell in DISCOVERABLE_SHELLS:
+        known.update(probe_shell_models(shell, allow_help=allow_help))
+    return {core for core in known if (shell, core) not in refused and not core_refusal(shell, core)}
 
 
 def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None) -> list[dict]:
@@ -141,7 +201,9 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
     from .config import load_config
     from .providers import PROVIDERS, configured_providers
     entries: dict[str, dict] = {}
-    for shell, values in (cores or {}).items():
+    recorded = cores or {}
+    bad = unproven_cores(facts or ())
+    for shell, values in recorded.items():
         for core in values:
             choice = body_label(shell, core)
             entries[choice] = {"choice": choice, "words": choice, "shell": shell, "core": core}
@@ -161,8 +223,12 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
         except ValueError:
             continue
         entries[shell] = {"choice": shell, "words": shell, "shell": shell, "core": ""}
+    for shell in set(body_order(home)) & DISCOVERABLE_SHELLS:
+        for core in selectable_cores(shell, recorded.get(shell, ()), bad):
+            choice = body_label(shell, core)
+            entries.setdefault(choice, {"choice": choice, "words": choice, "shell": shell, "core": core})
     for choice in [choice for choice, entry in entries.items()
-                   if core_refusal(entry["shell"], entry["core"])]:
+                   if (entry["shell"], entry["core"]) in bad or core_refusal(entry["shell"], entry["core"])]:
         del entries[choice]
     config = load_config(home.root)
     for entry in list(entries.values()):

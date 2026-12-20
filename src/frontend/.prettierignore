@@ -9,3 +9,6 @@ bun.lockb
 /static/
 src/lib/marks.gen.ts
 src/lib/views.gen.ts
+
+# Generated and checked by scripts/support_pages.py
+src/lib/supportCatalog.json

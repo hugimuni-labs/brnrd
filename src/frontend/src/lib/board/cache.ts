@@ -4,6 +4,9 @@
 // fetches only the parts whose hash moved. A 401 forgets it all: the next person on this browser gets no board of his.
 // `board.cached` in localStorage says, synchronously, that a board is held: the layout skips its curtain and the page
 // draws nothing in place of the landing while the cache is read.
+// The cache is bounded: it shares the browser's storage with the send outbox and drafts, and a cache with no
+// ceiling grew with every part until the phone refused to store a letter. Over the byte cap, the oldest records go
+// first; a write the browser refuses for quota evicts the oldest records and tries once more.
 import { BASE, type Beads } from './parts.ts';
 import type { Index, ThreadPart, Topic, Wish } from './types.ts';
 
@@ -11,6 +14,18 @@ const NAME = 'brnrd-board';
 const FLAG = 'board.cached';
 // When the held index was stored: a board painted from the cache with no network says how old it is (ios-app split).
 const AT = 'board.cachedAt';
+// Byte cap for the held parts. Measured on this home's loopback board at 2026-12-18 02:12Z: index 214,068 B, 428
+// thread parts 18,739,227 B, topics 11,366 B, unthreaded 283,015 B, beads 3,564,730 B, 3 views (view/yours, work,
+// made) 332,738 B — 23,142,036 B (22.07 MiB) cached in all, with only those three view keys written. The cap leaves
+// today's board room to grow; the oldest records are dropped first once it is reached.
+export const CACHE_MAX_BYTES = 32 * 1024 * 1024;
+// At least this much is freed when a quota refusal forces a write to make room for itself.
+export const EVICT_MIN_BYTES = 1024 * 1024;
+const STAMP = 'x-brnrd-at';
+const SIZE = 'x-brnrd-bytes';
+// Stamps order the records oldest first; the small counter keeps writes in one millisecond in their written order.
+let tick = 0;
+const nextStamp = () => Date.now() * 1000 + (tick++ % 1000);
 
 export type Held = {
 	index: Index;
@@ -20,6 +35,24 @@ export type Held = {
 	beads: Beads | null;
 	at: string | null;
 };
+
+export type CacheRecord = { key: string; bytes: number; at: number };
+
+const oldestFirst = (records: CacheRecord[]) =>
+	[...records].sort((a, b) => a.at - b.at || a.key.localeCompare(b.key));
+
+// Oldest first: the keys to drop so the records left fit inside `cap` bytes. An undated record is the oldest.
+export function evictions(records: CacheRecord[], cap: number): string[] {
+	const oldest = oldestFirst(records);
+	let total = oldest.reduce((n, r) => n + r.bytes, 0);
+	const drop: string[] = [];
+	for (const r of oldest) {
+		if (total <= cap) break;
+		drop.push(r.key);
+		total -= r.bytes;
+	}
+	return drop;
+}
 
 const store = async () => {
 	try {
@@ -32,22 +65,117 @@ const store = async () => {
 export const cached = () =>
 	typeof localStorage !== 'undefined' && localStorage.getItem(FLAG) === '1';
 
+// What the cache holds, with each record's size and write time. A record written before the headers existed is
+// measured from its body once, and with `stampLegacy` rewritten with its age (0, the oldest) and size, so later
+// scans read headers only.
+async function records(c: Cache, stampLegacy = false): Promise<CacheRecord[]> {
+	const out: CacheRecord[] = [];
+	for (const req of await c.keys()) {
+		const res = await c.match(req);
+		if (!res) continue;
+		const stamp = Number(res.headers.get(STAMP));
+		const at = Number.isFinite(stamp) && stamp > 0 ? stamp : 0;
+		let bytes = Number(res.headers.get(SIZE));
+		if (!Number.isFinite(bytes) || bytes <= 0) {
+			const text = await res.clone().text();
+			bytes = new TextEncoder().encode(text).length;
+			if (stampLegacy) {
+				try {
+					await c.put(
+						req,
+						new Response(text, {
+							headers: {
+								'content-type': res.headers.get('content-type') || 'application/json',
+								[STAMP]: String(at),
+								[SIZE]: String(bytes)
+							}
+						})
+					);
+				} catch {
+					/* a full cache stays as it is */
+				}
+			}
+		}
+		out.push({ key: req.url, bytes, at });
+	}
+	return out;
+}
+
+async function drop(c: Cache, keys: Set<string>): Promise<void> {
+	if (!keys.size) return;
+	for (const req of await c.keys()) if (keys.has(req.url)) await c.delete(req);
+}
+
+async function trim(c: Cache): Promise<void> {
+	const dropped = evictions(await records(c, true), CACHE_MAX_BYTES);
+	await drop(c, new Set(dropped));
+}
+
+// Once per sync, after the index it names is written: trimming after every part would rescan the whole cache each
+// time, and every record from before the headers existed would be read body-first on every part.
+async function trimOnce(): Promise<void> {
+	const c = await store();
+	if (c) await trim(c);
+}
+
+// Free at least `needBytes` from the oldest records; a quota refusal retries its write after this.
+async function evict(c: Cache, needBytes: number, stampLegacy = false): Promise<number> {
+	if (needBytes <= 0) return 0;
+	const oldest = oldestFirst(await records(c, stampLegacy));
+	let freed = 0;
+	const keys = new Set<string>();
+	for (const r of oldest) {
+		if (freed >= needBytes) break;
+		keys.add(r.key);
+		freed += r.bytes;
+	}
+	await drop(c, keys);
+	return freed;
+}
+
+// Make room for a write the browser refused: drop the oldest cached records (at least a megabyte) for the outbox.
+export async function evictOldest(needBytes = EVICT_MIN_BYTES): Promise<number> {
+	const c = await store();
+	return c ? evict(c, needBytes, true) : 0;
+}
+
 // A path is a whole part when it has no query: a window (`?before=`) or a delta (`?since=`) is not.
 async function remember(path: string, json: unknown): Promise<void> {
 	if (!path.startsWith(BASE + '/') || path.includes('?')) return;
 	const c = await store();
 	if (!c) return;
+	const text = JSON.stringify(json);
+	const bytes = new TextEncoder().encode(text).length;
+	const body = () =>
+		new Response(text, {
+			headers: {
+				'content-type': 'application/json',
+				[STAMP]: String(nextStamp()),
+				[SIZE]: String(bytes)
+			}
+		});
 	try {
-		await c.put(
-			path,
-			new Response(JSON.stringify(json), { headers: { 'content-type': 'application/json' } })
-		);
-		if (path === `${BASE}/index`) {
+		await c.put(path, body());
+	} catch {
+		// A quota refusal or a full store: evict the oldest records, then retry the write once.
+		try {
+			await evict(c, Math.max(bytes, EVICT_MIN_BYTES), true);
+		} catch {
+			/* nothing could be freed */
+		}
+		try {
+			await c.put(path, body());
+		} catch {
+			return; /* a full or refused cache is no cache */
+		}
+	}
+	if (path === `${BASE}/index`) {
+		try {
 			localStorage.setItem(FLAG, '1');
 			localStorage.setItem(AT, new Date().toISOString());
+		} catch {
+			/* a refused flag is no cache to paint from */
 		}
-	} catch {
-		/* a full or refused cache is no cache */
 	}
 }
 
@@ -67,6 +195,11 @@ export async function rememberIndex(index: Index): Promise<void> {
 	puts = [];
 	await Promise.all(parts);
 	await remember(`${BASE}/index`, index);
+	try {
+		await trimOnce();
+	} catch {
+		/* untrimmed, the cache still holds what it holds */
+	}
 }
 
 // The board's last loom line (`loom 14:49Z · 17 letters · as ada`), for the account page (desk-flow §4): brnrd.dev's
@@ -98,7 +231,8 @@ const read = async (c: Cache, path: string): Promise<unknown> => {
 	return r ? r.json().catch(() => null) : null;
 };
 
-// What the last page held, whole: the index and every thread part it names, or nothing when any is missing.
+// What the last page held: the index and every thread part it names that is still cached. A part the byte cap
+// evicted is left out; Store.prime leaves it unheld and the first sync fetches it.
 export async function restore(): Promise<Held | null> {
 	const c = await store();
 	if (!c) return null;
@@ -106,9 +240,10 @@ export async function restore(): Promise<Held | null> {
 	if (!index || typeof index !== 'object' || !index.parts) return null;
 	const names = Object.keys(index.parts).filter((n) => n.startsWith('thread/'));
 	const parts = await Promise.all(names.map((n) => read(c, `${BASE}/${n}`)));
-	if (parts.some((p) => !p)) return null;
 	const threads = new Map<string, ThreadPart>();
-	names.forEach((n, i) => threads.set(n.slice(7), parts[i] as ThreadPart));
+	names.forEach((n, i) => {
+		if (parts[i]) threads.set(n.slice(7), parts[i] as ThreadPart);
+	});
 	const [topics, unthreaded, beads] = await Promise.all([
 		index.parts.topics ? read(c, `${BASE}/topics`) : null,
 		index.parts.unthreaded ? read(c, `${BASE}/unthreaded`) : null,

@@ -545,6 +545,31 @@ test('parts: only a moved hash is fetched again; a letter in two parts is held o
 	deepEqual(moved(index({ 'thread/inbox': 'h1' }), store.held).drop, ['thread/web']);
 });
 
+test('parts: a partial restored board still fetches parts its byte-equal index names', async () => {
+	const idx = index({ 'thread/a': 'ha', 'thread/b': 'hb' });
+	const served: Record<string, unknown> = {
+		'/v1/loom/thread/a': part('a', [L('la', '1', { threads: ['a'] })]),
+		'/v1/loom/thread/b': part('b', [L('lb', '2', { threads: ['b'] })])
+	};
+	const asked: string[] = [];
+	const store = new Store(async (p) => {
+		asked.push(p);
+		return p === '/v1/loom/index' ? idx : served[p];
+	});
+	store.prime({
+		index: idx,
+		threads: new Map([['a', part('a', [L('la', '1', { threads: ['a'] })])]]),
+		topics: null,
+		unthreaded: null,
+		beads: null,
+		at: '2026-12-18T00:00:00Z'
+	});
+	ok(await store.sync());
+	deepEqual(asked, ['/v1/loom/index', '/v1/loom/thread/b']);
+	equal(store.model()!.byId.has('lb'), true);
+	equal(await store.sync(), false);
+});
+
 test('parts: a short index row joins its part; unthreaded wishes load from theirs', async () => {
 	const loose = W('w-loose', {
 		line: 'loose',

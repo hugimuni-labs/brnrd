@@ -1,0 +1,13 @@
+# bodies/claude/manifest — Claude Code: the reference harness; its wall, prompt-cache lifetime and transcript spend are the template's source.
+run headless
+start context
+pre.deny
+pre.rewrite updated-input
+pre.context
+post.context
+stop.block
+usage windows credits
+wall one-call
+spend transcript
+cache 3600
+contract shell-guard

@@ -153,7 +153,10 @@ def steps(loom, n=3):
     wait_until(lambda: len(loom.assembled) >= seen + n, 10, loom.dump)
 
 
-def test_document_matches_the_contract(board):
+def test_document_matches_the_contract(board, monkeypatch):
+    from brr import runner_cores
+    monkeypatch.setattr(runner_cores, "probe_shell_models", lambda shell, **kwargs: (
+        ("gpt-6.2-sol", "gpt-6.3-astra") if shell == "codex" else ()))
     fuel(board.root, 82)
     reporting_body(board.root)
     ask = inject_letter(board.root, to="thread:web", body="Ship the board, please.")
@@ -179,8 +182,13 @@ def test_document_matches_the_contract(board):
         "https://board.test", "PUT", "/v1/daemons/loom", "tok", False)
     doc = call["doc"]
     assert doc["v"] == 1 and doc["at"].endswith("Z")
-    assert doc["bodies"] == {"default": "fake/haiku",
-                             "choices": ["fake/haiku", "agy", "claude", "codex", "copilot", "grok", "opencode", "vibe"]}
+    bodies = doc["bodies"]
+    assert bodies["default"] == bodies["choices"][0] == "fake/haiku"
+    assert bodies["commands"] == ["/wake", "/molt", "/reincarnate"]
+    assert set(bodies["choices"]) >= {
+        "agy", "claude", "claude/opus", "codex", "codex/gpt-6.2-sol", "codex/gpt-6.3-astra",
+        "copilot", "grok", "opencode", "vibe",
+    }
     row = doc["fuel"][0]
     # One reading has no burn yet. The clock is the file's own `at`, not a pinned instant.
     assert row["pace"] == "session pace: one reading, burn not known yet"

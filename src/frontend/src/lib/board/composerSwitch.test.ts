@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import { deepEqual, equal } from 'node:assert/strict';
-import { composerPlaceholder, deskSwitch, engineWord, switchLabel } from './composerSwitch.ts';
+import {
+	awakeWords,
+	composerPlaceholder,
+	deskSwitch,
+	engineWord,
+	switchChoices,
+	switchLabel
+} from './composerSwitch.ts';
 
 test('the engine is the short word of the seat body, or the shell alone', () => {
 	equal(engineWord('claude/opus'), 'opus');
@@ -57,4 +64,57 @@ test('the placeholder names the thread only while the switch is pressed', () => 
 	equal(composerPlaceholder(off), 'write to brnrd…');
 	equal(composerPlaceholder(on), 'write to charlie…');
 	equal(composerPlaceholder(null), 'write to brnrd…');
+});
+
+test('the pill reads who is awake on the open thread, on which tank and how much is left', () => {
+	const fuel = [
+		{
+			shell: 'claude',
+			state: 'ok',
+			gauges: [
+				{ window: 'session', left_pct: 96 },
+				{ window: 'week', left_pct: 2 }
+			]
+		},
+		{ shell: 'key', tank: 'key', state: 'ok', spent_usd: 1.2, cap_usd: 10 },
+		{ shell: 'codex', state: 'dry', gauges: [{ window: 'week', left_pct: 0 }] }
+	];
+	equal(awakeWords({ seat: 'claude/opus', fuel }).words, 'opus · session 96% left · week 2% left');
+	equal(
+		awakeWords({ seat: 'claude/opus', strands: [{ body: 'claude/opus', state: 'working' }], fuel })
+			.live,
+		true
+	);
+	// the live strand wins over the seat pin
+	deepEqual(
+		awakeWords({ seat: 'codex', strands: [{ body: 'claude/opus@key', state: 'working' }], fuel }),
+		{
+			body: 'claude/opus@key',
+			live: true,
+			words: 'opus · on the key · 1.20 of 10 USD'
+		}
+	);
+});
+
+test('the switch lists only choices it can prove runnable and marks the rest', () => {
+	const fuel = [
+		{ shell: 'claude', state: 'ok', gauges: [{ window: 'session', left_pct: 96 }] },
+		{ shell: 'key', tank: 'key', state: 'ok', spent_usd: 1.2, cap_usd: 10 },
+		{ shell: 'codex', state: 'dry', error: 'quota unavailable', gauges: [] }
+	];
+	const choices = switchChoices(
+		['claude/opus', 'claude/opus@key', 'codex', 'codex/core', 'nobody/x'],
+		fuel
+	);
+	deepEqual(
+		choices.map((c) => [c.choice, c.runnable, c.why ?? '']),
+		[
+			['claude/opus', true, ''],
+			['claude/opus@key', true, ''],
+			['codex', false, 'quota unavailable'],
+			['codex/core', false, 'quota unavailable'],
+			['nobody/x', false, 'unproven']
+		]
+	);
+	equal(choices[1].fuel, '1.20 of 10 USD');
 });

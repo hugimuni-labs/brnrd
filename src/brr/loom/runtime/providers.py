@@ -33,17 +33,43 @@ class Provider:
     url: str = ""  # empty: Anthropic's own endpoint
     usage_url: str = ""
     budget_usd: float = 0
+    runs_on: str = ""
+    fuel_reading: str = ""
     label: str = ""  # the service a menu names after "Claude Code on"
 
 
-PROVIDERS = {p.name: p for p in (
-    Provider("opencode-go", "deepseek-v4.1-flash", "https://opencode.ai/inference/go/anthropic",
-             "https://opencode.ai/inference/go/v1/usage", label="OpenCode Go"),
-    Provider("deepseek", "deepseek-flash", "https://api.deepseek.com/anthropic",
-             "https://api.deepseek.com/user/balance", label="DeepSeek"),
-    Provider("openrouter", "z-ai/glm-5.3:free", "https://openrouter.ai/api",
-             "https://openrouter.ai/api/v1/key", label="OpenRouter"),
-)}
+PROVIDERS = {
+    p.name: p
+    for p in (
+        Provider(
+            "opencode-go",
+            "deepseek-v4.1-flash",
+            "https://opencode.ai/inference/go/anthropic",
+            "https://opencode.ai/inference/go/v1/usage",
+            runs_on="[OpenCode Go](https://opencode.ai/docs/go/)",
+            fuel_reading="5-hour, week and month, from Go's usage endpoint",
+            label="OpenCode Go",
+        ),
+        Provider(
+            "deepseek",
+            "deepseek-flash",
+            "https://api.deepseek.com/anthropic",
+            "https://api.deepseek.com/user/balance",
+            runs_on="DeepSeek's Anthropic-compatible API",
+            fuel_reading="balance against `budget_usd`; `unmetered` without one",
+            label="DeepSeek",
+        ),
+        Provider(
+            "openrouter",
+            "z-ai/glm-5.3:free",
+            "https://openrouter.ai/api",
+            "https://openrouter.ai/api/v1/key",
+            runs_on="[OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration)",
+            fuel_reading="the key's limit, or this month's use against `budget_usd`",
+            label="OpenRouter",
+        ),
+    )
+}
 
 FIELDS = {"key", "model", "url", "usage_url", "budget_usd"}
 
@@ -67,13 +93,16 @@ def harness(shell: str) -> str:
 def settings(home, name: str) -> dict[str, str]:
     """``<name>.*`` from ``loom/providers.toml``; an unknown field is refused."""
     from .config import ConfigError, read_values
+
     path = home.root / "loom" / "providers.toml"
     found = {}
     for key, value in read_values(path).items():
         owner, _, field = key.rpartition(".")
         if owner not in PROVIDERS or field not in FIELDS:
-            raise ConfigError(f"{path}: unknown key {key!r} (providers: {', '.join(PROVIDERS)}; "
-                              f"fields: {', '.join(sorted(FIELDS))})")
+            raise ConfigError(
+                f"{path}: unknown key {key!r} (providers: {', '.join(PROVIDERS)}; "
+                f"fields: {', '.join(sorted(FIELDS))})"
+            )
         if owner == name:
             found[field] = str(value).strip()
     return found
@@ -81,6 +110,7 @@ def settings(home, name: str) -> dict[str, str]:
 
 def configured(home, name: str) -> bool:
     from .config import ConfigError
+
     try:
         return bool(settings(home, name).get("key"))
     except (ConfigError, OSError):
@@ -135,14 +165,21 @@ def installed(home, shell: str) -> bool:
     return found and (shell not in PROVIDERS or configured(home, shell))
 
 
-def body_env(provider: Provider, conf: dict[str, str], core: str) -> tuple[str, dict[str, str]]:
+def body_env(
+    provider: Provider, conf: dict[str, str], core: str
+) -> tuple[str, dict[str, str]]:
     """``(model, environment changes)``; an empty value means remove the variable."""
     from .config import resolve_secret
+
     key = resolve_secret(conf["key"])
     model = core or conf.get("model") or provider.model
     url = conf.get("url") or provider.url
     # A subscription token must never reach another endpoint, nor win over a key.
-    env = {"CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_BASE_URL": url}
+    env = {
+        "CLAUDE_CODE_OAUTH_TOKEN": "",
+        "ANTHROPIC_AUTH_TOKEN": "",
+        "ANTHROPIC_BASE_URL": url,
+    }
     if not url:
         env["ANTHROPIC_API_KEY"] = key
         return model, env
@@ -158,13 +195,16 @@ def body_env(provider: Provider, conf: dict[str, str], core: str) -> tuple[str, 
 def launch(name: str) -> None:
     """``bodies/<name>/run <room> <core>``: set the environment, then the claude body."""
     from .home import home_of_room
+
     room, core = Path(sys.argv[1]), sys.argv[2]
     home = home_of_room(room.parent if room.name == "self" else room)
     provider = PROVIDERS[name]
     model, changes = body_env(provider, settings(home, name), core)
     for key, value in changes.items():
         # ANTHROPIC_API_KEY beside a token must be present and empty, not absent.
-        if value or (key == "ANTHROPIC_API_KEY" and changes.get("ANTHROPIC_AUTH_TOKEN")):
+        if value or (
+            key == "ANTHROPIC_API_KEY" and changes.get("ANTHROPIC_AUTH_TOKEN")
+        ):
             os.environ[key] = value
         else:
             os.environ.pop(key, None)
@@ -179,6 +219,7 @@ def _rooms_file(home, name: str) -> Path:
 def _note_room(home, name: str, room: Path) -> None:
     """Keep the transcript folder of each body, to count its spend later."""
     from .spend import claude_projects
+
     cwd = room if room.name == "self" else room / "self"
     folder = claude_projects() / re.sub(r"[^A-Za-z0-9]", "-", str(cwd.resolve()))
     path = _rooms_file(home, name)
@@ -189,7 +230,9 @@ def _note_room(home, name: str, room: Path) -> None:
 
 def price(model: str, usage: dict) -> float:
     """Dollars for one request's ``usage``; an unknown model is priced as Opus."""
-    name = next((family for family in PRICES if model.startswith(family)), "claude-opus")
+    name = next(
+        (family for family in PRICES if model.startswith(family)), "claude-opus"
+    )
     fresh = usage.get("input_tokens") or 0
     read = usage.get("cache_read_input_tokens") or 0
     write = usage.get("cache_creation_input_tokens") or 0
@@ -197,8 +240,13 @@ def price(model: str, usage: dict) -> float:
     rate = PRICES[name]
     if name == "claude-haiku" and fresh + read + write > 100_000:
         rate = HAIKU_LONG
-    return (fresh * rate[0] + (write - hour) * rate[1] + hour * rate[2]
-            + read * rate[3] + (usage.get("output_tokens") or 0) * rate[4]) / 1e6
+    return (
+        fresh * rate[0]
+        + (write - hour) * rate[1]
+        + hour * rate[2]
+        + read * rate[3]
+        + (usage.get("output_tokens") or 0) * rate[4]
+    ) / 1e6
 
 
 def spent_usd(home, name: str, since: float, *, windows=None) -> float:
@@ -239,18 +287,28 @@ def spent_usd(home, name: str, since: float, *, windows=None) -> float:
                 try:
                     row = json.loads(line)
                     message = row["message"]
-                    at = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+                    at = datetime.fromisoformat(
+                        row["timestamp"].replace("Z", "+00:00")
+                    ).timestamp()
                     if counts(at) and row.get("type") == "assistant":
                         # A streamed request repeats; the last line has its totals.
-                        requests[message["id"]] = price(str(message.get("model")), message["usage"])
+                        requests[message["id"]] = price(
+                            str(message.get("model")), message["usage"]
+                        )
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
     return sum(requests.values())
 
 
 def _fetch(url: str, key: str) -> dict:
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}",
-                                                   "User-Agent": "brnrd", "Accept": "application/json"})
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "User-Agent": "brnrd",
+            "Accept": "application/json",
+        },
+    )
     with urllib.request.urlopen(request, timeout=10) as response:
         return json.load(response)
 
@@ -266,7 +324,9 @@ def _left(used: float, budget: float) -> float:
     return max(0.0, min(100.0, 100.0 * (1 - used / budget)))
 
 
-def readings(home, name: str, now: float | None = None) -> list[tuple[str, float, float | None]]:
+def readings(
+    home, name: str, now: float | None = None
+) -> list[tuple[str, float, float | None]]:
     """``(window, left percent, reset epoch)``; no rows means the provider states no limit."""
     rows, _ = _fuel_reading(home, name, now)
     return rows
@@ -274,6 +334,7 @@ def readings(home, name: str, now: float | None = None) -> list[tuple[str, float
 
 def _fuel_reading(home, name, now=None):
     from .config import resolve_secret
+
     provider, conf = PROVIDERS[name], settings(home, name)
     budget = float(conf.get("budget_usd") or provider.budget_usd)
     found = _fetch(conf.get("usage_url") or provider.usage_url, resolve_secret(conf["key"]))
@@ -302,6 +363,7 @@ def usage(name: str) -> None:
     """``bodies/<name>/usage``: the gauge, or ``unmetered`` where there is none to read."""
     from .home import Home
     from .usage import print_windows
+
     home = Home(Path(os.environ["BRNRD_GAUGE_HOME"]))
     try:
         rows, credits = _fuel_reading(home, name)
