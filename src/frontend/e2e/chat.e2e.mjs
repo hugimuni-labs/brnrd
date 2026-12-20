@@ -139,6 +139,17 @@ test('send with no thread picked: the letter goes to brnrd and the chat opens wi
 	await back(B);
 });
 
+test('an open thread leaves the composer addressed to brnrd until explicitly selected', async () => {
+	await B.page.evaluate(() => window.__board.go('bravo'));
+	await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
+	const box = B.page.getByPlaceholder('write to brnrd…');
+	await box.fill('To brnrd with Bravo open');
+	await B.page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
+	await chat(B).getByText('To brnrd with Bravo open', { exact: true }).waitFor();
+	equal(B.loom.sent.at(-1).thread, undefined);
+	await back(B);
+});
+
 test('the thread control sends the letter into that thread and the chat stays shut', async () => {
 	await B.page.evaluate(() => window.__board.go('bravo'));
 	await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
