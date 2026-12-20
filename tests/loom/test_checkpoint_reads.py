@@ -54,7 +54,10 @@ def test_seek_checkpoint_matches_row_zero_and_tail_resume(tmp_path):
     write_rows(home, initial_rows())
     publisher = Checkpointer(home)
     publisher.step(force=True)
-    assert (home.facts_dir() / 'views.jsonl').exists()
+    from brr.loom.runtime.checkpoint import checkpoint_file, load_checkpoint_set
+    assert checkpoint_file(home).exists()
+    assert not (home.facts_dir() / 'views.jsonl').exists()  # side store, not the fact log
+    assert len(load_checkpoint_set(home)) == 5
     oracle = full_views(home)
     loaded = load_views(home)
     same_wishes(loaded['wishes'].to_wishes(), oracle)
@@ -167,7 +170,7 @@ def test_views_jsonl_non_checkpoint_row_is_folded_and_late_row_falls_back(tmp_pa
     publisher.step(force=True)
     found = find_checkpoint(home, (VIEW_WISHES,))
     own = [e for e in found['data']['frontier'] if e[0] == 'aaaa/views.jsonl']
-    assert len(own) == 1 and own[0][1] == end_second and own[0][2] == 256
+    assert len(own) == 1 and own[0][1] == end_second and own[0][2] == min(256, end_second)
     # A late non-checkpoint row in views.jsonl (older than the checkpoint's
     # high-water clock) raises Fallback instead of being dropped.
     late = Fact(kind='wish.read', by='strand:s-work', id='wish.read:late-in-views',
@@ -186,15 +189,14 @@ def test_views_jsonl_without_frontier_entry_is_read_not_skipped(tmp_path):
     home = Home(tmp_path, install='aaaa')
     write_rows(home, initial_rows())
     Checkpointer(home).step(force=True)
+    from brr.loom.runtime import checkpoint as cp
+    header, payload = cp._parse_checkpoint_set(cp.checkpoint_file(home).read_bytes())
+    header['shared']['frontier'] = [e for e in header['shared']['frontier']
+                                    if e[0] != 'aaaa/views.jsonl']
+    cp.checkpoint_file(home).write_bytes(
+        cp.CKPT_MAGIC + json.dumps(header, sort_keys=True, separators=(',', ':')).encode()
+        + b'\n' + bytes(payload))
     views = home.facts_dir() / 'views.jsonl'
-    stripped = []
-    for line in views.read_text().splitlines():
-        row = json.loads(line)
-        if row.get('kind') == 'view.checkpoint':
-            row['data']['frontier'] = [e for e in row['data']['frontier']
-                                       if e[0] != 'aaaa/views.jsonl']
-        stripped.append(json.dumps(row, sort_keys=True, separators=(',', ':')))
-    views.write_text('\n'.join(stripped) + '\n')
     found = find_checkpoint(home, (VIEW_WISHES,))
     assert all(e[0] != 'aaaa/views.jsonl' for e in found['data']['frontier'])
     fresh = Fact(kind='wish.read', by='strand:s-work', id='wish.read:unseen-views',
@@ -319,7 +321,8 @@ def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
     other = Home(tmp_path / 'fresh', install='aaaa')
     write_rows(other, base)
     Checkpointer(other).step(force=True)
-    (other.facts_dir() / 'views.jsonl').unlink()
+    from brr.loom.runtime.checkpoint import checkpoint_file, load_checkpoint_set
+    checkpoint_file(other).unlink()  # start "other" from row zero, not a resume
     tail = [
         row(30, 'lease', ident='lease:work:2',
             data={'thread': 'work', 'strand': 's-work', 'gen': 2, 'router_gen': 1}),
@@ -339,30 +342,28 @@ def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
     for h in (home, other):
         writer = Checkpointer(h, known_ids=ids if h is home else None)
         writer.step(force=True)
-    views_a = {}
-    for line in (home.facts_dir() / 'views.jsonl').read_text().splitlines():
-        row_json = json.loads(line)
-        if row_json.get('kind') == 'view.checkpoint':
-            views_a.setdefault(row_json['data'].get('view'), []).append(row_json['data'])
-    views_b = {}
-    for line in (other.facts_dir() / 'views.jsonl').read_text().splitlines():
-        row_json = json.loads(line)
-        if row_json.get('kind') == 'view.checkpoint':
-            views_b.setdefault(row_json['data'].get('view'), []).append(row_json['data'])
+    views_a = {r['data']['view']: r['data'] for r in load_checkpoint_set(home)}
+    views_b = {r['data']['view']: r['data'] for r in load_checkpoint_set(other)}
     from brr.loom.runtime.checkpoint import _unpack
     blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib',
              'router_zlib'}
 
     def rows_of(data):
         text = data['wishes_rows']
-        text = text if isinstance(text, (bytes, bytearray, memoryview)) else str(text).encode()
+        binary = isinstance(text, (bytes, bytearray, memoryview))
+        text = text if binary else str(text).encode()
         sizes = _unpack(data['wishes_index'])['sizes']
         out, off = {}, 0
         for size in sizes:
-            chars = 4 * ((int(size) + 2) // 3)
-            import base64, zlib
-            raw = zlib.decompress(base64.b64decode(text[off:off + chars]))
-            off += chars
+            if binary:
+                chunk = bytes(text[off:off + int(size)])
+                off += int(size)
+            else:
+                chars = 4 * ((int(size) + 2) // 3)
+                chunk = base64.b64decode(text[off:off + chars])
+                off += chars
+            import zlib
+            raw = zlib.decompress(chunk)
             for line in raw.splitlines():
                 if line:
                     record = json.loads(line)
@@ -370,7 +371,7 @@ def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
         return out
 
     for view in ('thread-reads', 'wishes', 'projections', 'startup', 'router'):
-        last_a, last_b = views_a[view][-1], views_b[view][-1]
+        last_a, last_b = views_a[view], views_b[view]
         for key in set(last_a) | set(last_b):
             if key in ('digests', 'next_check', 'frontier', 'wishes_rows'):
                 continue
@@ -407,6 +408,13 @@ def test_resume_frontier_never_covers_rows_unfolded_by_a_racing_append(tmp_path,
     write_rows(home, _projection_rows())
     Checkpointer(home).step(force=True)
     seed = home.facts_dir() / 'seed.jsonl'
+    # A tail row newer than the checkpoint puts real bytes past the frontier so
+    # the resume scan reaches the parse hook below (the side store keeps the
+    # checkpoint itself out of views.jsonl).
+    pre = Fact(kind='note', by='loom:aaaa', id='note:pre-tail', hlc=(49, 0, 'aaaa'),
+               at='2026-01-01T00:00:49+00:00', data={'why': 'tail read trigger'})
+    with seed.open('a') as handle:
+        handle.write(json.dumps(pre.row(), sort_keys=True, separators=(',', ':')) + '\n')
     seed_bytes_before = seed.stat().st_size
     existing = Fact(kind='letter', by='person:p-person', id='s-p/inject1', hlc=(50, 0, 'aaaa'),
                     at='2026-01-01T00:00:50+00:00',
@@ -457,16 +465,10 @@ def test_resume_frontier_never_covers_rows_unfolded_by_a_racing_append(tmp_path,
     other = Home(tmp_path / 'fresh', install='aaaa')
     dest = other.root / 'ledger' / 'facts'
     shutil.copytree(home.root / 'ledger' / 'facts', dest)
-    (dest / 'aaaa' / 'views.jsonl').unlink()
     Checkpointer(other).step(force=True)
-    views_a, views_b = {}, {}
-    for target, path in ((views_a, home.facts_dir() / 'views.jsonl'),
-                         (views_b, other.facts_dir() / 'views.jsonl')):
-        for line in path.read_text().splitlines():
-            obj = json.loads(line)
-            if obj.get('kind') == 'view.checkpoint' and obj['data'].get('version') == 3:
-                target[obj['data']['view']] = obj['data']
-    from brr.loom.runtime.checkpoint import _unpack
+    from brr.loom.runtime.checkpoint import _unpack, load_checkpoint_set
+    views_a = {r['data']['view']: r['data'] for r in load_checkpoint_set(home)}
+    views_b = {r['data']['view']: r['data'] for r in load_checkpoint_set(other)}
     blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib',
              'router_zlib'}
     for view in ('thread-reads', 'wishes', 'projections', 'startup', 'router'):
@@ -538,7 +540,8 @@ def test_checkpointed_wishes_prefers_checkpoint_and_falls_back(tmp_path, monkeyp
     same_wishes(verbs_wishes.checkpointed_wishes(home), oracle)
     assert calls == []  # served from checkpoint plus tail, no full ledger read
     # With the checkpoint gone the CLI falls back to the narrow kinds read, not read_facts.
-    (home.facts_dir() / 'views.jsonl').unlink()
+    from brr.loom.runtime.checkpoint import checkpoint_file
+    checkpoint_file(home).unlink()
     same_wishes(verbs_wishes.checkpointed_wishes(home), oracle)
     assert calls == []
 
@@ -1089,7 +1092,8 @@ def test_checkpointed_asks_serves_from_checkpoint_and_falls_back(tmp_path, monke
     monkeypatch.setattr(asks_mod, 'fold', no_fold)
     served = verbs_asks.checkpointed_asks(home, main, None, True)
     assert served == full
-    (home.facts_dir() / 'views.jsonl').unlink()
+    from brr.loom.runtime.checkpoint import checkpoint_file
+    checkpoint_file(home).unlink()
     assert verbs_asks.checkpointed_asks(home, main, None, True) is None
 
 
@@ -1101,18 +1105,19 @@ def test_checker_detects_projection_mismatch_and_repairs(tmp_path):
     home = Home(tmp_path, install='aaaa')
     write_rows(home, _projection_rows())
     Checkpointer(home).step(force=True)
-    views = home.facts_dir() / 'views.jsonl'
-    out = []
-    for line in views.read_text().splitlines():
-        row = json.loads(line)
-        if row.get('data', {}).get('view') == 'projections':
-            state = json.loads(zlib.decompress(base64.b64decode(row['data']['projections_zlib'])))
+    from brr.loom.runtime.checkpoint import (_pack, _unpack, load_checkpoint_set,
+                                             write_checkpoint_facts)
+    from brr.daemon2.facts import Fact
+    rebuilt = []
+    for row in load_checkpoint_set(home):
+        data = row['data']
+        if data.get('view') == 'projections':
+            state = _unpack(data['projections_zlib'])
             state['holders'] = {}
-            row['data']['projections_zlib'] = base64.b64encode(
-                zlib.compress(json.dumps(state, separators=(',', ':')).encode(), 1)).decode()
-            line = json.dumps(row, sort_keys=True, separators=(',', ':'))
-        out.append(line)
-    views.write_text('\n'.join(out) + '\n')
+            data['projections_zlib'] = _pack(state)
+        rebuilt.append(Fact(kind=row['kind'], by=row['by'], id=row['id'], at=row['at'],
+                            data=data, hlc=tuple(row['hlc']) if row.get('hlc') else None))
+    write_checkpoint_facts(home, rebuilt)
     result = check(home)
     assert result['mismatched_projections'] == ['holders']
     assert result['mismatched_threads'] == [] and result['mismatched_wishes'] == []
@@ -1175,8 +1180,11 @@ def test_non_mapping_tail_row_is_skipped_and_checkpoint_stays_usable(tmp_path, p
     assert found is not None and found['data']['view'] == VIEW_WISHES
     loaded = load_views(home)
     same_wishes(loaded['wishes'].to_wishes(), oracle)
-    # With no readable checkpoint row left, the corrupt line reads as missing.
+    # With the side checkpoint gone and only the corrupt line in views.jsonl,
+    # no readable checkpoint row is left.
+    from brr.loom.runtime.checkpoint import checkpoint_file
     views.write_text(payload + '\n')
+    checkpoint_file(home).unlink()
     assert find_checkpoint(home, (VIEW_WISHES,)) is None
 
 

@@ -252,19 +252,18 @@ def test_load_shared_uses_one_checkpoint_tail_scan_and_refuses_mismatch(tmp_path
     assert len(calls) == 1, "load_shared must read one checkpoint set and one tail scan"
     assert fields(shared.router) == oracle_fields(rows)
     assert shared.frontier is not None and shared.max_order is not None
-    # A newer checkpoint row of one view carrying a different frontier is refused.
-    lines = (home.facts_dir() / "views.jsonl").read_text().splitlines()
-    tampered = []
-    for line in lines:
-        obj = json.loads(line)
-        if obj.get("kind") == "view.checkpoint" and obj["data"].get("view") == "projections":
+    # A checkpoint row of one view carrying a different frontier is refused.
+    path = cp.checkpoint_file(home)
+    header, payload = cp._parse_checkpoint_set(path.read_bytes())
+    for obj in header["rows"]:
+        if obj["data"].get("view") == "projections":
             obj["id"] = "tamper:projections"
-            frontier = [list(e) for e in obj["data"]["frontier"]]
+            frontier = [list(e) for e in header["shared"]["frontier"]]
             if frontier:
                 frontier[0][1] = int(frontier[0][1]) + 1
             obj["data"]["frontier"] = frontier
-        tampered.append(json.dumps(obj, sort_keys=True, separators=(",", ":")))
-    (home.facts_dir() / "views.jsonl").write_text("\n".join(tampered) + "\n")
+    path.write_bytes(cp.CKPT_MAGIC + json.dumps(
+        header, sort_keys=True, separators=(",", ":")).encode() + b"\n" + bytes(payload))
     with pytest.raises(Fallback):
         load_shared(home)
 

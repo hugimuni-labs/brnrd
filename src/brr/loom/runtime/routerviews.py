@@ -39,7 +39,7 @@ from brr.daemon2.facts import Fact, union
 from .ledger import renamed, strand_of
 from .project import Fold, _destination, is_notice, lease_accepted
 
-VERSION = 2
+VERSION = 3
 
 #: Wish kinds are carried by the compact wishes view, not repeated here.
 WISH_KINDS = frozenset((
@@ -49,8 +49,10 @@ WISH_KINDS = frozenset((
 ))
 #: Kinds folded into derived fields only: their raw rows are not stored.
 DERIVED_ONLY = frozenset(("shown", "loom.started", "loom.degraded", "loom.recovered")) | WISH_KINDS
-#: Heavy rows no router, tick or body-table read touches. A reader asking for
-#: one gets :class:`FullRead` so an unexpected read is named, never silent.
+#: Rows kept beside ``raw`` without a fold of their own: outside the router
+#: digest and count, but still served by ``SharedFacts.rows_of_kind`` and
+#: iteration exactly as the full ledger serves them (the health kinds are
+#: rebuilt from the startup view instead, so they are not stored twice).
 DROPPED = frozenset((
     "letter.presence", "room.reaped", "room.seeded", "wake.sizes", "draft",
     "guard.granted", "branch.published", "place.touched",
@@ -60,13 +62,11 @@ DROPPED = frozenset((
 #: Kinds the state keeps as raw rows (everything else is derived or dropped).
 KEPT = None  # resolved dynamically: not DERIVED_ONLY, not DROPPED, not view.checkpoint
 
-#: Kinds a compact tick reads as rows though they are derived or dropped from raw.
-#: They are stored beside ``raw`` so ``SharedFacts.rows_of_kind`` and iteration
-#: serve them with the full ledger's rows (stripped where a bulk field is unread).
-EXTRA_KINDS = frozenset((
-    "shown", "note", "letter.presence", "place.touched", "draft", "room.seeded",
-    "wish", "wish.result", "wish.verdict", "loom.started",
-))
+#: Every derived or dropped kind except the synthetic health rows: a compact
+#: reader asking for any ledger kind is served its rows rather than losing
+#: them to :class:`FullRead` (room.reaped made a disk streak break every
+#: boundary render; the class was the real defect).
+EXTRA_KINDS = frozenset((DERIVED_ONLY | DROPPED) - {"loom.degraded", "loom.recovered"})
 
 #: Kinds whose first answer/failure evidence the usage line reads (see
 #: ``ledger.ANSWER_EVIDENCE_SHELLS`` and ``LedgerView._index_body_outcome``).
@@ -587,7 +587,9 @@ class RouterState:
                 name = fact_filename(fact)
             except ValueError:
                 name = None
-            folder = home.facts_dir()
+            # Every install's folder: a peer's letter can be handled locally,
+            # and its body must hydrate from the peer's fact file too.
+            folder = home.root / "ledger" / "facts"
             first = []
             if name:
                 first = sorted(folder.glob("*/" + name))

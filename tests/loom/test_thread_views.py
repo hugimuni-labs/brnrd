@@ -115,11 +115,14 @@ def test_writer_publishes_compact_state_and_only_tail_is_applied(tmp_path):
     publisher.step(force=True)
     view = LedgerReader().refresh(home)
     state = read(view)
-    assert state.restored == 2
+    # The side-store set is not in the fact stream: in-stream restore sees none.
+    assert state.restored == 0
     assert_oracle(view)
-    checkpoints = view.by_kind['view.checkpoint']
+    from brr.loom.runtime.checkpoint import load_checkpoint_set
+    checkpoints = load_checkpoint_set(home)
     assert len(checkpoints) == 5
-    by_view = {c.data['view']: c.data for c in checkpoints}
+    assert view.by_kind['view.checkpoint'] == []
+    by_view = {c['data']['view']: c['data'] for c in checkpoints}
     assert set(by_view) == {'thread-reads', 'wishes', 'projections', 'startup', 'router'}
     assert isinstance(by_view['thread-reads']['frontier'], list)
     assert set(by_view['thread-reads']['views']['thread-reads']['threads']) == {'work', 'other'}
@@ -194,11 +197,13 @@ def test_checkpoint_frontier_covers_every_stream_and_stores_states_only(tmp_path
         (home.facts_dir() / f'{n}.jsonl').touch()
     publisher = Checkpointer(home)
     publisher.step(force=True)
-    lines = [json.loads(line) for line in (home.facts_dir() / 'views.jsonl').read_text().splitlines()]
+    from brr.loom.runtime.checkpoint import load_checkpoint_set
+    assert not (home.facts_dir() / 'views.jsonl').exists()  # side store, not the fact log
+    lines = load_checkpoint_set(home)
     assert len(lines) == 5
     for checkpoint in lines:
         data = checkpoint['data']
-        assert len(data['frontier']) in (3001, 3002)  # 3000 empty + seed (+ views.jsonl when present)
+        assert len(data['frontier']) == 3002  # 3000 empty files + seed + empty views.jsonl entry
         assert {'counts', 'digests', 'max_order', 'missing'} <= set(data)
     threads = [c['data'] for c in lines if c['data']['view'] == 'thread-reads'][0]
     assert set(threads['views']['thread-reads']['threads']) == {f'work-{n}' for n in range(5)}

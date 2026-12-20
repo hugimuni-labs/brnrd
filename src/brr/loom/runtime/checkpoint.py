@@ -47,8 +47,10 @@ import hashlib
 import heapq
 import io
 import json
+import marshal
 import os
 import re
+import threading
 import zlib
 from collections import deque
 from collections.abc import Mapping
@@ -445,13 +447,28 @@ def _parse_checkpoint_line(line: bytes):
 
 
 def find_checkpoint(home, wanted=(VIEW_WISHES,)):
-    """Newest valid checkpoint fact of a wanted view, or None.
+    """Newest valid checkpoint of a wanted view, or None.
 
     ``wanted`` holds the v3 view names (``wishes``, ``thread-reads``); the
     legacy combined fact (``view == 'views'``, version 2) satisfies either.
+    The side set (``ledger/checkpoints/<install>/set.bin``) is authoritative;
+    the views.jsonl scan is the pre-side-store path for old homes.
     """
-    path = home.facts_dir() / "views.jsonl"
     wanted = set(wanted)
+    rows = load_checkpoint_set(home)
+    if rows:
+        for row in rows:
+            if row.get("kind") != "view.checkpoint":
+                continue
+            if row.get("by") != f"loom:{home.install_id()}":
+                continue
+            data = row.get("data")
+            if not isinstance(data, dict):
+                continue
+            if (data.get("view") in wanted and data.get("version") == COMPACT_VERSION
+                    and isinstance(data.get("frontier"), list)):
+                return {"id": str(row.get("id")), "data": data, "legacy": False}
+    path = home.facts_dir() / "views.jsonl"
     try:
         lines = _reverse_lines(path)
         for line in lines:
@@ -1106,15 +1123,21 @@ def resume_replay(home, *, known_ids=None, stop=None):
         if wdigests.get("wishes") is not None:
             wstate.digest = _Digest(wdigests.get("wishes"))
         wstate.order = {str(k): int(v) for k, v in (globals_.get("order") or {}).items()}
-        text = rows_text if isinstance(rows_text, (bytes, bytearray, memoryview)) else str(rows_text).encode()
+        binary = isinstance(rows_text, (bytes, bytearray, memoryview))
+        text = rows_text if binary else str(rows_text).encode()
         sizes = index["sizes"]
-        char_off = 0
+        off = 0
         for size in sizes:
             if stop is not None and stop.is_set():
                 raise ReplayStopped()
-            chars = 4 * ((int(size) + 2) // 3)
-            raw = zlib.decompress(base64.b64decode(text[char_off:char_off + chars]))
-            char_off += chars
+            if binary:
+                chunk = bytes(text[off:off + int(size)])
+                off += int(size)
+            else:
+                chars = 4 * ((int(size) + 2) // 3)
+                chunk = base64.b64decode(text[off:off + chars])
+                off += chars
+            raw = zlib.decompress(chunk)
             for line in raw.splitlines():
                 if not line:
                     continue
@@ -1209,13 +1232,165 @@ def resume_replay(home, *, known_ids=None, stop=None):
 
 
 # ------------------------------------------------------------ checkpoint facts
-def _pack(obj) -> str:
-    raw = json.dumps(obj, separators=(",", ":")).encode()
-    return base64.b64encode(zlib.compress(raw, 1)).decode()
+# Checkpoints live beside the fact log, not in it: one file per install,
+# replaced atomically on each publish (ledger/checkpoints/<install>/set.bin).
+# The append-only views.jsonl of earlier revisions appended a full set per
+# publish and nothing pruned it. Here the file is always exactly one set: the
+# previous set disappears in the same os.replace, the fact log receives no
+# checkpoint rows, and full readers, shuttle and renewals never scan it.
+CKPT_MAGIC = b"BRNRD-CKPT-1\n"
+_CKPT_CACHE: dict = {}
+_CKPT_LOCK = threading.Lock()
 
 
-def _unpack(text: str):
-    return json.loads(zlib.decompress(base64.b64decode(text)))
+def checkpoint_file(home) -> Path:
+    return home.root / "ledger" / "checkpoints" / home.install_id() / "set.bin"
+
+
+def checkpoint_exists(home) -> bool:
+    return checkpoint_file(home).is_file() or (home.facts_dir() / "views.jsonl").is_file()
+
+
+def _pack(obj) -> bytes:
+    # marshal is compact and exact for the JSON-shaped state these views
+    # serialize; zlib 6 balances bytes per publish against lane hold time.
+    return zlib.compress(marshal.dumps(obj), 6)
+
+
+def _unpack(packed):
+    if isinstance(packed, (bytes, bytearray, memoryview)):
+        raw = zlib.decompress(packed)
+        try:
+            return marshal.loads(raw)
+        except (ValueError, EOFError, TypeError):
+            return json.loads(raw)
+    # Legacy rows stored base64(zlib(json)) text.
+    return json.loads(zlib.decompress(base64.b64decode(packed)))
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_checkpoint_facts(home, facts) -> int:
+    """Publish one complete checkpoint set to the side store; its byte size.
+
+    Blob fields move out of the JSON header as raw compressed bytes (no
+    base64), and the frontier/high-water/missing triple shared by every view
+    is written once. Returns the bytes written, so callers and tests can bound
+    a publish; the replaced file leaves exactly one set on disk.
+    """
+    rows, blobs, payload, shared = [], [], [], {}
+    for fact in facts:
+        row = fact.row()
+        original = row.get("data")
+        if not isinstance(original, dict):
+            raise ValueError("checkpoint fact data must be a mapping")
+        data = dict(original)  # Fact.row shares the data dict: never mutate it
+        row["data"] = data
+        for key in ("frontier", "max_order", "missing"):
+            if key in data:
+                value = data.pop(key)
+                shared.setdefault(key, value)
+        view = data.get("view")
+        for field in _BLOB_FIELDS:
+            value = data.get(field)
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                raw = bytes(value)
+                data[field] = ""
+                blobs.append([view, field, len(raw)])
+                payload.append(raw)
+        rows.append(row)
+    header = {"rows": rows, "blobs": blobs, "shared": shared}
+    head = json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
+    body = CKPT_MAGIC + head + b"\n" + b"".join(payload)
+    target = checkpoint_file(home)
+    _atomic_write_bytes(target, body)
+    with _CKPT_LOCK:
+        _CKPT_CACHE.pop(str(target), None)
+    return len(body)
+
+
+def _parse_checkpoint_set(data: bytes):
+    """(header, payload memoryview) of a side-store file, or None."""
+    if not data.startswith(CKPT_MAGIC):
+        return None
+    start = len(CKPT_MAGIC)
+    cut = data.find(b"\n", start)
+    if cut < 0:
+        return None
+    try:
+        header = json.loads(data[start:cut])
+    except ValueError:
+        return None
+    if (not isinstance(header, dict) or not isinstance(header.get("rows"), list)
+            or not isinstance(header.get("blobs"), list)
+            or not isinstance(header.get("shared"), dict)):
+        return None
+    return header, memoryview(data)[cut + 1:]
+
+
+def load_checkpoint_set(home):
+    """The side set's view rows as fresh dicts (None when absent or unreadable).
+
+    The parsed header and the payload bytes are cached by the file's stat
+    stamp; each call builds fresh small row/data dicts whose blob fields are
+    memoryview slices of the payload, so a caller that pops or mutates a field
+    cannot disturb another reader.
+    """
+    target = checkpoint_file(home)
+    key = str(target)
+    try:
+        with open(target, "rb") as handle:
+            st = os.fstat(handle.fileno())
+            stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            with _CKPT_LOCK:
+                cached = _CKPT_CACHE.get(key)
+            if cached is not None and cached[0] == stamp:
+                header, payload = cached[1], cached[2]
+            else:
+                parsed = _parse_checkpoint_set(handle.read())
+                if parsed is None:
+                    return None
+                header, payload = parsed
+                with _CKPT_LOCK:
+                    _CKPT_CACHE[key] = (stamp, header, payload)
+    except OSError:
+        return None
+    shared = header["shared"]
+    entries = []
+    for row in header["rows"]:
+        if not isinstance(row, dict) or not isinstance(row.get("data"), dict):
+            return None
+        data = dict(row["data"])
+        for name, value in shared.items():
+            data.setdefault(name, value)
+        entries.append((dict(row), data))
+    by_view = {str(data.get("view")): (row, data) for row, data in entries}
+    offset = 0
+    for item in header["blobs"]:
+        if not isinstance(item, list) or len(item) != 3:
+            return None
+        view, field, length = item
+        target_entry = by_view.get(str(view))
+        if target_entry is None or not isinstance(length, int) or length < 0:
+            return None
+        if offset + length > len(payload):
+            return None
+        target_entry[1][field] = payload[offset:offset + length]
+        offset += length
+    return [dict(row, data=data) for row, data in entries]
 
 
 def _ask_stub(wid: str, row: dict):
@@ -1307,9 +1482,10 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
             lines.append(json.dumps(record, separators=(",", ":")).encode())
         compressed = zlib.compress(b"\n".join(lines), 6)
         sizes.append(len(compressed))
-        # Each chunk is base64-encoded on its own (padded to a 4-char group), so
-        # a reader can slice one chunk's text without decoding the whole store.
-        segments.append(base64.b64encode(compressed))
+        # Each chunk is compressed on its own, so a reader can slice one
+        # chunk's bytes without decoding the whole store (legacy rows hold
+        # the same chunks base64-encoded as text).
+        segments.append(compressed)
         chunks.append([threads, [wid for _thread, wid in part]])
     asks = []
     for wid, (row, _undo) in rows.items():
@@ -1351,7 +1527,7 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
         "counts": {"wishes": wstate.count},
         "digests": {"wishes": wstate.digest.hexdigest()},
         "wishes_index": _pack(index),
-        "wishes_rows": b"".join(segments).decode(),
+        "wishes_rows": b"".join(segments),
         "wishes_state": _pack(globals_),
         "wishes_small": _pack(small),
     })
@@ -1515,14 +1691,17 @@ class CompactWishes(Mapping):
         self._sizes = index["sizes"]
         self._asks = index["asks"]
         rows_text = self.data.pop("wishes_rows")
-        self._row_text = (rows_text if isinstance(rows_text, (bytes, bytearray, memoryview))
-                          else rows_text.encode())
-        # Base64 character offsets: each chunk is encoded on its own, padded to 4.
+        self._row_binary = isinstance(rows_text, (bytes, bytearray, memoryview))
+        self._row_text = (rows_text if self._row_binary else rows_text.encode())
+        # Chunk offsets: compressed byte lengths in the side store, or legacy
+        # base64 character offsets (each chunk padded to a 4-char group).
         self._char_offsets = []
+        self._byte_offsets = []
         total = 0
         for size in self._sizes:
             self._char_offsets.append(total)
-            total += 4 * ((int(size) + 2) // 3)
+            self._byte_offsets.append(total)
+            total += int(size) if self._row_binary else 4 * ((int(size) + 2) // 3)
         self._id_chunk = {}
         self._thread_chunks = {}
         flat = []
@@ -1540,9 +1719,13 @@ class CompactWishes(Mapping):
         self._index = index
 
     def _decode_chunk(self, ci):
-        start = self._char_offsets[ci]
-        chars = 4 * ((int(self._sizes[ci]) + 2) // 3)
-        raw = zlib.decompress(base64.b64decode(self._row_text[start:start + chars]))
+        if self._row_binary:
+            start = self._byte_offsets[ci]
+            raw = zlib.decompress(self._row_text[start:start + int(self._sizes[ci])])
+        else:
+            start = self._char_offsets[ci]
+            chars = 4 * ((int(self._sizes[ci]) + 2) // 3)
+            raw = zlib.decompress(base64.b64decode(self._row_text[start:start + chars]))
         out = {}
         for line in raw.splitlines():
             if not line:
@@ -1716,12 +1899,14 @@ class CompactWishes(Mapping):
     def __iter__(self):
         self._load_index()
         self._ensure_tail()
-        for wid in self._id_chunk:
+        # Creation order, as the oracle folds them (stored chunks are indexed
+        # by thread then id; the order map carries creation order).
+        for wid in sorted(self._id_chunk, key=lambda w: self._order.get(w, self._order_base + 10 ** 12)):
             yield wid
         if self.tail:
-            for wid in self._tail_wishes:
-                if wid not in self._id_chunk:
-                    yield wid
+            fresh = [wid for wid in self._tail_wishes if wid not in self._id_chunk]
+            for wid in sorted(fresh, key=lambda w: self._order.get(w, self._order_base + 10 ** 12)):
+                yield wid
 
     def __contains__(self, wid):
         self._load_index()
@@ -1767,13 +1952,24 @@ class CompactWishes(Mapping):
         self._ensure_tail()
         if thread is None:
             total = sum(self._accepted_counts.values())
-        else:
-            total = int(self._accepted_counts.get(thread, 0))
+            if self.tail:
+                for wid, wish in self._tail_wishes.items():
+                    now = bool(wish.verdict and wish.verdict.get("as") == "accepted")
+                    if (wid in self._accepted_ids) != now:
+                        total += 1 if now else -1
+            return total
+        total = int(self._accepted_counts.get(thread, 0))
         if self.tail:
             for wid, wish in self._tail_wishes.items():
-                was = wid in self._accepted_ids
-                now = bool(wish.verdict and wish.verdict.get("as") == "accepted")
-                if was != now and (thread is None or wish.thread == thread):
+                # The stored count filed an accepted wish under its checkpoint
+                # thread; subtract that even when the wish stayed accepted and
+                # only moved to another thread.
+                stored = self._stored_row(wid) if wid in self._id_chunk else None
+                was = (wid in self._accepted_ids and stored is not None
+                       and str(stored[0].get("thread") or "") == thread)
+                now = (bool(wish.verdict and wish.verdict.get("as") == "accepted")
+                       and wish.thread == thread)
+                if was != now:
                     total += 1 if now else -1
         return total
 
@@ -1782,6 +1978,7 @@ class CompactWishes(Mapping):
         self._load_index()
         self._ensure_tail()
         from .wishviews import wish_from_row
+        rows = []
         if thread is not None:
             chunk_ids = self._thread_chunks.get(thread, [])
         else:
@@ -1790,15 +1987,16 @@ class CompactWishes(Mapping):
             decoded = self._decode_chunk(ci)
             for wid, (row, _undo) in decoded.items():
                 if wid in self._tail_wishes:
-                    wish = self._tail_wishes[wid]
-                else:
-                    wish = wish_from_row(row)
+                    continue  # served below with its current thread and state
+                wish = wish_from_row(row)
                 if thread is None or wish.thread == thread:
-                    yield wish
+                    rows.append(wish)
         if self.tail:
-            for wid, wish in self._tail_wishes.items():
-                if wid not in self._id_chunk and (thread is None or wish.thread == thread):
-                    yield wish
+            for _wid, wish in self._tail_wishes.items():
+                if thread is None or wish.thread == thread:
+                    rows.append(wish)
+        rows.sort(key=lambda w: self.order_of(w.id))
+        return iter(rows)
 
     def iter_chunk_rows(self):
         """Each stored row exactly once (internal/measurement helper)."""

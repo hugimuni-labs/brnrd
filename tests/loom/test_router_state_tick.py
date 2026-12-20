@@ -674,21 +674,20 @@ def test_wishes_cli_uses_narrow_fallback_without_read_facts(tmp_path, monkeypatc
     def boom(*a, **k):
         raise AssertionError("read_facts called on the wishes CLI fallback")
 
+    from brr.loom.runtime import checkpoint as cp
     for state in ("absent", "invalid"):
-        views = home.facts_dir() / "views.jsonl"
         if state == "invalid":
             Checkpointer(home).step(force=True)
-            lines = views.read_text().splitlines()
-            tampered = []
-            for line in lines:
-                obj = json.loads(line)
-                if obj.get("kind") == "view.checkpoint" and obj["data"].get("view") == "wishes":
+            path = cp.checkpoint_file(home)
+            header, payload = cp._parse_checkpoint_set(path.read_bytes())
+            for obj in header["rows"]:
+                if obj["data"].get("view") == "wishes":
                     obj["data"]["frontier"] = [
-                        [e[0], int(e[1]) + 1, *e[2:]] for e in obj["data"]["frontier"]]
-                tampered.append(json.dumps(obj, sort_keys=True, separators=(",", ":")))
-            views.write_text("\n".join(tampered) + "\n")
+                        [e[0], int(e[1]) + 1, *e[2:]] for e in header["shared"]["frontier"]]
+            path.write_bytes(cp.CKPT_MAGIC + json.dumps(
+                header, sort_keys=True, separators=(",", ":")).encode() + b"\n" + bytes(payload))
         else:
-            views.unlink(missing_ok=True)
+            cp.checkpoint_file(home).unlink(missing_ok=True)
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(verbs_wishes, "read_facts", boom)
             mp.setattr(ledger_mod, "read_facts", boom)
@@ -1334,3 +1333,17 @@ def test_tick_returns_behind_a_same_process_append_parked_on_on_contended(tmp_pa
         pool.shutdown(wait=True)
     for fd in locks:
         os.close(fd)
+
+
+def test_machine_name_reversion_records_a_new_fact(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    home = _home(tmp_path, "names")
+    _patches(monkeypatch, [])
+    router = Router(home)
+    facts = []
+    for name in ("Alpha", "Beta", "Alpha"):
+        router.config = replace(router.config, name=name)
+        facts = router.begin_tick(facts)
+    assert [f.data["name"] for f in read_facts(home)
+            if f.kind == "machines.name"][-1] == "Alpha"

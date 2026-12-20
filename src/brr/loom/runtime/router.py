@@ -528,7 +528,7 @@ class Router:
         if not names or names[-1].data.get("name") != name:
             facts = self._keep_nowait(facts, "machines.name", {
                 "install": self.home.install_id(), "name": name,
-            }, f"machines.name:{self.home.install_id()}:{name}")
+            }, f"machines.name:{self.home.install_id()}:{len(names)}:{name}")
         if self.gate is not None:
             facts = self._gate_tick(facts)
             if self.lease_lane is None:

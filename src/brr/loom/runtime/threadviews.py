@@ -336,6 +336,9 @@ class Checkpointer:
         self.next_check = None
         self.auditing = None
         self.schedule_dirty = False
+        # True when state changed since the last publish (or came from a
+        # row-zero replay); a force with nothing new publishes nothing.
+        self.unpublished = False
 
     def _install(self, rep):
         self.threads = rep.threads
@@ -394,6 +397,7 @@ class Checkpointer:
                 self.startup.ingest(batch)
             if self.router is not None:
                 self.router.ingest(batch)
+            self.unpublished = True
         self.frontier = frontier
         return True
 
@@ -415,6 +419,9 @@ class Checkpointer:
         self.threads.dirty.clear()
         self.last = self.threads.count
         self.wishes_last = self.wishes.count
+        # A set resumed with no tail already covers the ledger; one that folded
+        # tail facts is behind them until the next publish writes the new frontier.
+        self.unpublished = bool((rep.stats or {}).get("tail_facts"))
         return True
 
     def _saved_next_check(self):
@@ -426,11 +433,11 @@ class Checkpointer:
         return float(value) if isinstance(value, (int, float)) else None
 
     def step(self, *, force=False):
-        from .checkpoint import build_checkpoint_facts
-        from .ledger import _append_batch
+        from .checkpoint import build_checkpoint_facts, write_checkpoint_facts
         if not self.ready:
             if not self.resume():
                 self._install(self._replay(self.home, stop=self.stop))
+                self.unpublished = True
         else:
             from .wishviews import Fallback as WishFallback
             try:
@@ -439,6 +446,7 @@ class Checkpointer:
                 advanced = False
             if not advanced:
                 self._install(self._replay(self.home, stop=self.stop))
+                self.unpublished = True
         if self.next_check is None:
             saved = self._saved_next_check()
             self.next_check = saved if saved is not None else time.time() + 86400
@@ -451,9 +459,10 @@ class Checkpointer:
         w_due = (has_state and wishes.count > self.wishes_last
                  and ((force and self.wishes_last == 0)
                       or wishes.count - self.wishes_last >= WISHES_BATCH))
-        # An explicit force publishes a checkpoint whenever there is state to
-        # carry, including a resumed checkpoint whose tail was already folded.
-        forced = force and has_state
+        # Force publishes state a fresh replay or new tail left unpublished; a
+        # force over an already-covered, unchanged state writes nothing (the
+        # same set replaced by identical bytes cost a full set per call).
+        forced = force and has_state and self.unpublished
         if not (t_due or w_due or forced or self.schedule_dirty):
             return
         facts = build_checkpoint_facts(
@@ -461,51 +470,15 @@ class Checkpointer:
             max_order_value=self.max_order, missing=self.missing,
             next_check=self.next_check, pstate=projections, sstate=self.startup,
             rstate=router)
-        written = _append_batch(self.home, facts)
-        self._note_written(written)
+        write_checkpoint_facts(self.home, facts)
+        stored = facts[0].data.get("frontier") if facts else None
+        if isinstance(stored, list):
+            self.frontier = [list(entry) for entry in stored]
+        self.unpublished = False
         self.last = threads.count
         self.wishes_last = wishes.count
         threads.dirty.clear()
         self.schedule_dirty = False
-
-    def _note_written(self, written):
-        """Fold the just-published checkpoint rows into the frontier and clocks."""
-        from .checkpoint import BLOCK, TAIL, _entry, _order_tuple
-        for fact in written or ():
-            if not isinstance(fact, Fact):
-                continue
-            self.ids.add(fact.id)
-            key = _order_tuple(fact)
-            if self.max_order is None or key > tuple(self.max_order):
-                self.max_order = [int(key[0]), int(key[1]), str(key[2]), str(key[3])]
-        from .ledger import facts_lock, read_generation
-        path = self.home.facts_dir() / 'views.jsonl'
-        generation = ''
-        try:
-            with facts_lock(path.parent, shared=True):
-                generation = read_generation(path)
-                with path.open('rb') as handle:
-                    handle.seek(0, 2)
-                    end = handle.tell()
-                    if end:
-                        handle.seek(end - 1)
-                        if handle.read(1) != b'\n':
-                            return
-                    tail_len = min(TAIL, end)
-                    handle.seek(end - tail_len)
-                    tail = handle.read(tail_len)
-                    handle.seek(0)
-                    head = handle.read(min(BLOCK, end))
-                    if len(tail) != tail_len or len(head) != min(BLOCK, end):
-                        return
-        except OSError:
-            return
-        rel = f'{self.home.install_id()}/views.jsonl'
-        entry = _entry(rel, end, tail, head, generation)
-        frontier = [row for row in (self.frontier or []) if row[0] != rel]
-        frontier.append(entry)
-        frontier.sort(key=lambda row: row[0])
-        self.frontier = frontier
 
     def audit(self):
         from .loom import _log
@@ -735,10 +708,12 @@ def check(home, *, repair=True, commit=None):
             missing=fresh.missing,
             next_check=time.time() + 86400,
             pstate=fresh.projections, sstate=fresh.startup, rstate=fresh.router)
-        from .ledger import append
-        emit = commit or (lambda row: append(home, row))
-        for fact in clean:
-            emit(fact)
+        if commit is None:
+            from .checkpoint import write_checkpoint_facts
+            write_checkpoint_facts(home, clean)
+        else:
+            for fact in clean:
+                commit(fact)
     return {"views": ["thread-reads", "wishes", "projections", "router"],
             "threads": len(fresh.threads.states),
             "mismatched_threads": errors, "mismatched_wishes": wishes_errors,

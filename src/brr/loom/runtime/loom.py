@@ -460,7 +460,7 @@ def _cut_letters(home, strand, gen, rows, folder):
     return out
 
 
-def _record_sizes(home, room, strand, gen, thread, wake):
+def _record_sizes(home, room, strand, gen, thread, wake, facts=None):
     """``wake.sizes``, the wake gauge's fact for this boot; a failure costs the fact, never the wake."""
     try:
         sizes = json.loads((room / "port" / "sizes.json").read_text())
@@ -474,7 +474,11 @@ def _record_sizes(home, room, strand, gen, thread, wake):
                 "total": total, "parts": parts}
         if sizes.get("folded"):
             data["folded"] = list(sizes["folded"])
-        _record(home, "wake.sizes", data, f"wake.sizes:{strand}:{gen}")
+        stored = _record(home, "wake.sizes", data, f"wake.sizes:{strand}:{gen}")
+        # The compact state carries wake.sizes rows now; fold this local write
+        # so the tail advance does not meet it later as a late fact.
+        if facts is not None and hasattr(facts, "append"):
+            facts.append(stored)
     except Exception as exc:  # noqa: BLE001
         _log(home, f"start {strand}: wake sizes not recorded ({exc})")
 
@@ -915,7 +919,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     core, occasion = _wake_opening(core, occasion, gone, carry, cost,
                                   owed=owed or amended, hand=jack == "hand",
                                   live_letter=live_letter)
-    _record_sizes(home, room, strand, gen, thread, core + occasion)
+    _record_sizes(home, room, strand, gen, thread, core + occasion, facts=facts)
     write_wake(room, core, built, occasion)
     from .threads import thread_table
     from .runs import in_flight_lines
@@ -3747,11 +3751,11 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         router.keep()
 
     _unstick(home)
-    from .checkpoint import Fallback as CheckpointFallback, LockContended
+    from .checkpoint import Fallback as CheckpointFallback, LockContended, checkpoint_exists
     shared = None
     deferred = False
     mod = sys.modules.get("brr.loom.runtime.routerviews")
-    if (home.facts_dir() / "views.jsonl").is_file():
+    if checkpoint_exists(home):
         from . import routerviews as mod
         prior = getattr(router, "shared", None)
         usable = isinstance(prior, mod.SharedFacts) and not prior.fell_back

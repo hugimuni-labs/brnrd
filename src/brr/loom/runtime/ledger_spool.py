@@ -61,7 +61,10 @@ def draining(home):
     fd = _lane(home)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # A shared probe: only a Writer's exclusive lane lock says live.
+            # An exclusive probe reported a rival probe as a live Writer and
+            # refused a Writer starting beside it.
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             return True
         fcntl.flock(fd, fcntl.LOCK_UN)
@@ -216,29 +219,32 @@ class Writer:
         """
         self.lane = _lane(self.home)
         try:
-            fcntl.flock(self.lane, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BaseException:
-            os.close(self.lane)
-            self.lane = None
-            raise
-        self.fd = _owner(self.home)
-        if not wait:
-            try:
+            # A shared draining() probe holds the lane for an instant; retry
+            # briefly so a probe can never refuse a start. A real Writer holds
+            # the exclusive lane for good and still raises after the grace.
+            deadline = time.monotonic() + 0.25
+            while True:
+                try:
+                    fcntl.flock(self.lane, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.005)
+            self.fd = _owner(self.home)
+            if not wait:
                 fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BaseException:
-                os.close(self.fd)
-                self.fd = None
-                os.close(self.lane)
-                self.lane = None
-                raise
-        self.thread = threading.Thread(target=self.run, name="ledger-writer", daemon=True)
-        try:
+            self.thread = threading.Thread(target=self.run, name="ledger-writer", daemon=True)
             self.thread.start()
         except BaseException:
-            os.close(self.fd)
-            self.fd = None
-            os.close(self.lane)
-            self.lane = None
+            # One cleanup path for every step after the lane opens: a failed
+            # start must leave neither the owner lock nor the lane held.
+            self.thread = None
+            for attr in ("fd", "lane"):
+                fd = getattr(self, attr)
+                if fd is not None:
+                    os.close(fd)
+                    setattr(self, attr, None)
             raise
         return self
 

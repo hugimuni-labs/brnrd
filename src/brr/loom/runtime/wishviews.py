@@ -230,7 +230,7 @@ class WishState:
             raise Fallback(f"verdict names unseen old letter {ref}")
 
     def _known_letter(self, cid: str) -> bool:
-        if self.capture and cid in self._seen:
+        if cid in self._seen:
             return True
         if cid in self.recent or cid in self.cand_meta or cid in self.letter_links:
             return True
@@ -539,11 +539,10 @@ class WishState:
     def _finish_capture_locked(self):
         """Retire the capture-only indexes exactly once (to_data/snapshot share it).
 
-        ``_seen`` (letter metadata by id) is kept: a long-lived writer state
-        still ingests new facts after its first checkpoint, and a wish fact
-        naming an older letter must resolve it rather than fall back. The
-        checkpoint globals do not serialize it; a restored reader raises
-        Fallback for unseen old letters as before.
+        ``_seen`` (letter metadata by id) is kept and serialized in the
+        checkpoint globals: a long-lived writer state still ingests new facts
+        after its first checkpoint, and a wish fact or verdict naming an older
+        letter must resolve it rather than fall back to a row-zero replay.
         """
         if self.capture:
             for wish in self.found.values():
@@ -573,6 +572,7 @@ class WishState:
             'letter_links': {cid: list(links) for cid, links in self.letter_links.items()},
             'speak': {cid: list(meta) for cid, meta in self.speak.items()},
             'recent': {cid: list(meta) for cid, meta in self.recent.items()},
+            'seen': {cid: list(meta) for cid, meta in self._seen.items()},
             'review': sorted(self.review),
             'verdict_refs': sorted(self.verdict_refs),
             'valid_refs': sorted(self.valid_refs),
@@ -692,6 +692,8 @@ class WishState:
                     self.link_to_letters.setdefault(link, []).append(cid)
             self.speak = {str(k): list(v) for k, v in data['speak'].items()}
             self.recent = {str(k): list(v) for k, v in data['recent'].items()}
+            # Older globals lack it: those still fall back on unseen old letters.
+            self._seen = {str(k): list(v) for k, v in (data.get('seen') or {}).items()}
             self.review = {str(x) for x in data['review']}
             self.verdict_refs = {str(x) for x in data['verdict_refs']}
             self.valid_refs = {str(x) for x in data['valid_refs']}
