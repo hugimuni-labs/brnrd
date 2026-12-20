@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { threadRows, rowsTitle } from '../needs.ts';
 	import Mark from '../../Mark.svelte';
+	import WorkWishes from './WorkWishes.svelte';
 	import { allCalls, callsForThread } from '../calls.ts';
 	import { threadWishes } from '../ledger.ts';
 	import { residentClose } from '../item.ts';
@@ -174,6 +175,10 @@
 			<button type="button" class="clear" onclick={onGoalDetails}>Goal details</button>
 		</div>
 	{/if}
+	<WorkWishes wishes={picked ? wishes.filter((w) => w.goal === picked) : wishes} {threads} />
+	{#if (inbox && !picked) || active.length || quiet.length || settled.length}
+		<h2 class="work-caption">Being worked on</h2>
+	{/if}
 	{#if inbox && !picked}{@render row(inbox)}{/if}
 	{#each active as t (t.id)}{@render row(t)}{/each}
 	{#if quiet.length}
@@ -216,6 +221,12 @@
 		outline: 2px solid #1f5fd1;
 		outline-offset: -2px;
 		background: #f4f7fd;
+	}
+	.work-caption {
+		margin: 6px 8px;
+		color: #595959;
+		font-size: 11px;
+		font-weight: 400;
 	}
 	.goal-filter {
 		display: flex;

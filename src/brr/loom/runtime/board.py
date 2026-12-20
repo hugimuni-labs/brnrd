@@ -1133,7 +1133,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         if not w.open or w.state == "delivered":
             continue
         left[w.thread] = left.get(w.thread, 0) + 1
-    from .waits import parker, unresolved
+    from .waits import _bucket, parker, unresolved
     now = time.time()
     # An outgoing report assigns follow-up to its recipient/resident; it is not unowned work.
     strand_threads = {t['strands'][-1]['id']: t['id'] for t in snap.get('threads', []) if t.get('strands')}
@@ -1146,9 +1146,13 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     reply_from = _reply_holder(facts)
     row_parks = {}
     row_asks = waits_on(raw, main_snapshot(home))
+    wish_rows_by_id = {row["wish"]: row for row in told if row.get("yours")}
     for wish, read in unresolved(raw, facts):
         if read.get("by") == "person" or wish.deferred(now):
             continue
+        if row := wish_rows_by_id.get(wish.id):
+            on = (read.get("wait") or {}).get("on")
+            row["park"] = "person" if on and _bucket(on, raw, row_asks) == "on you" else "stuck"
         thread = parker(home, facts, wish, read)
         row_parks.setdefault(thread, []).append((wish, read))
         at = _iso(read["at"])
