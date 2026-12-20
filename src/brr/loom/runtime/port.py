@@ -1161,8 +1161,22 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 facts, by="strand:" + sender, thread=sender_threads(facts).get(sender),
                 main=home.main_thread(), body=body, links=links, ask_for=ask_for,
                 choices=choices)
+        except RaiseError as exc:
+            from .dispositions import disposed, is_person
+            from .welcome import onboarding_tree
+            if (not asked and ask_for is None and not choices and triage is None
+                    and found.keys() <= onboarding_tree(found)
+                    and re in letters and [ident for ident, letter in letters.items() if is_person(letter)] == [re]
+                    and re not in disposed(facts, Path(room))):
+                from shlex import join
+                retry = join(["brnrd", "runtime", "send", "--room", str(room), "--re", re,
+                              "--to", to, "--chatter", "--", body])
+                raise PortError(
+                    "send: if the first letter requests no work, mark it as chatter to send this reply:\n"
+                    + retry) from exc
+            raise PortError(str(exc)) from exc
         except ValueError as exc:
-            raise PortError(str(exc) if isinstance(exc, RaiseError) else f"send: {exc}") from exc
+            raise PortError(f"send: {exc}") from exc
         if ask is None and choices:
             raise PortError("send: --choice names the replies of the ask this letter files, and it files none "
                             "(it raises an ask already open, or asks nothing): restate that ask's choices with "
@@ -1437,7 +1451,7 @@ def _carried(home, facts, stamped, re, target, sender, without=None) -> tuple[li
 def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
                       cites: str | None = None, carry: str | None = None,
                       friction: dict | None = None, body: str | None = None,
-                      reason: str | None = None) -> str:
+                      reason: str | None = None, stay: bool = False) -> str:
     """Record a molt using the existing reincarnate wire and ledger kind.
 
     ``body`` names the successor's ``shell/core`` and ``reason`` says why: the
@@ -1445,6 +1459,8 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
     """
     if not why:
         raise PortError("molt: --why is empty")
+    if stay and body is None:
+        raise PortError("molt: --stay requires --body")
     if body is not None:
         from .adapters import body_label, core_refusal, menu_line, parse_choice, tank_refusal
         try:
@@ -1534,6 +1550,8 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
         # `body` in a port file is its text; the choice travels as `next_body`.
         fields["next_body"] = body
         fields["body_reason"] = reason
+        if stay:
+            fields["stay"] = "true"
     if friction is not None:
         from .friction import room_gen, facts_for
         from .ledger import append
@@ -1781,6 +1799,7 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                   **({"context": int(fm["context"])} if fm.get("context", "").isdigit() else {}),
                   **({"carry": fm["carry"]} if "carry" in fm else {}),
                   **({"body": fm["next_body"], "body_reason": fm.get("body_reason", "")} if fm.get("next_body") else {}),
+                  **({"continuation": fm["next_body"]} if fm.get("next_body") and fm.get("stay") == "true" else {}),
                   **({"friction": {"id": fm["friction"], "line": fm.get("friction_line", ""),
                                    "sink": fm.get("friction_sink", "")}} if fm.get("friction") else {})},
         )

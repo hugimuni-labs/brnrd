@@ -123,6 +123,14 @@ door reads one file and never the config. With sensors on, a passage with no
 sentence sends the person one loom notice on their direct channel. One notice
 covers each 15-minute window, so a burst is one note.
 
+With both `doors = "on"` and `audit = "on"`, the loom also sets the marks
+switch (`BRNRD_MARKS=1` at each body launch): the Claude body runs behind the
+shell wall where the OS sandbox is available, doors refuse an unmarked passage,
+and a harness MCP tool call named `mcp__…` takes a one-shot mark from
+`brnrd runtime mark` on every body. See the
+[MCP servers guide](src/content/docs/guides/mcp.md) for the MCP rule and the
+per-body behaviour.
+
 While the sensors are on, the wake's loom briefing carries one line naming
 `BRNRD_SAY`; with them off it adds nothing, so a body is never counted for a
 sentence it was never asked for.

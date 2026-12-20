@@ -16,7 +16,7 @@ CHANNEL = 'channel:mine/155783668'
 STRAND = 's-ae66-xo04cv'
 
 
-def replay(tmp_path):
+def replay(tmp_path, **failure_fields):
     root = tmp_path / 'home'
     write_thread(root, 'inbox', 'Inbox\n\n## Plan\n- [x] Answer the person · re: ' + ASK, '', wait='0')
     home = Home(root)
@@ -30,6 +30,7 @@ def replay(tmp_path):
         thread='inbox', strand=STRAND, gen=7, ids=[ASK], cause='failed', code=3,
         evidence={'tail': 'wake over budget; Plan 7345 B'},
         dispositions=[dict(id=ASK, outcome='done', reason='failure message owed to author',
+                           **failure_fields,
                            successor=dict(id='loom/failed-message-d8454633cf',
                                           to=CHANNEL, body='Send again, or leave it.',
                                           re=ASK, about=ASK, **{'from': 'loom'}))]))
@@ -121,3 +122,17 @@ def test_each_citing_thread_counts_distinct_asks_even_when_settled(tmp_path, cap
     assert rows['inbox']['unanswered'] == rows['child']['unanswered'] == '1'
     receipt(record)  # A receipt without a letter cannot answer anything.
     assert view(home, capsys)[1]['unanswered'] == '1'
+
+
+def test_only_marked_failure_notice_reopens_on_new_lease(tmp_path):
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.owners import mail_by_thread
+    from brr.loom.runtime.project import fold
+
+    for fields, expected in [({}, set()), ({'reopen_on_lease': True}, {ASK})]:
+        home, record = replay(tmp_path / str(bool(fields)), **fields)
+        record('lease', 'lease:inbox:8', dict(thread='inbox', strand=STRAND, gen=8, install='ae66'))
+        facts = read_facts(home)
+        mail = mail_by_thread(facts, main_snapshot(home))
+        assert {letter.id for letter in mail.get('inbox', [])} == expected
+        assert (ASK not in fold(facts).handled) == bool(expected)
