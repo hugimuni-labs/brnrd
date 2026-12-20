@@ -52,12 +52,12 @@ def test_merge_reminders_survive_replay_with_their_own_proof(view, tmp_path):
     partial = park("partial")
     unchecked = park("unchecked")
     wrong_sha = park("fuel")
+    legacy = park("fuel")
     add("wish.need", {"wish": "partial", "n": 1, "state": "open", "words": "Also check mobile"})
     deliver("fuel")
     deliver("partial")
     deliver("unchecked", verified=False)
     newer = park("fuel")
-    legacy = park("fuel")
 
     resolved = _leaf(pr, None, {"wait": {"on": pr}}, [], {},
                      {pr: {"state": "merged", "merge_commit": "7996575c" + "0" * 32}},
