@@ -81,6 +81,7 @@ for letter in owed:
     first_wakes = [f for f in facts if f.kind == "letter" and f.id == welcome.first_wake_id()]
     assert len(first_wakes) == 1
     assert "brnrd runtime send --help" in first_wakes[0].data["body"]
+    assert "use --chatter even if the reply contains a question" in first_wakes[0].data["body"]
     assert "core/onboarding.md" in first_wakes[0].data["body"]
     page = page_letters(home)
     welcomes = [f for f in page if f.id.startswith("loom/welcome-")]

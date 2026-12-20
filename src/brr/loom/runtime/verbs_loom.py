@@ -190,7 +190,8 @@ def _send(argv: list[str]) -> int:
                         help="after --wish ... --answered: the waiting rows this delivery leaves")
     parser.add_argument("--without", metavar="N,N",
                         help="a forwarded letter's child wish leaves these parent rows out, recorded")
-    parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")
+    parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish; use for a first reply, "
+                             "including a conversational question, when the letter requests no work")
     parser.add_argument("--not-answer", dest="not_answer", action="append", default=[], metavar="ASK",
                         help="an open ask the --re letter's thread carried that this person letter does not answer; 'all' skips asks needing an explicit verdict")
     parser.add_argument("--correction", metavar="PATH", help="the --re letter changes this page, scar or README")
