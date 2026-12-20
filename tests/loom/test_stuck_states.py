@@ -172,8 +172,10 @@ def test_restart_recovers_a_body_that_outlived_its_loom(root, monkeypatch):
                 pass
 
 
-@stuck("a router lease granted before its fact was recorded leaves catch-up false forever")
 def test_router_recovers_acquisition_without_predecessor_fact(root):
+    # Recovery case: a router lease granted before its fact was recorded no
+    # longer leaves catch-up false forever. A fresh Router takes the next
+    # generation, records its own router row, and grants on that visible row.
     thread(root)
     authority = LocalLeaseAuthority(root / "ledger" / "leases")
     lease = authority.acquire("router", "dead", 30)
