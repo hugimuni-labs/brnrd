@@ -158,7 +158,7 @@ test('the first screen holds the switch and the threads that still have work', a
 		'[data-sheet="charlie"] [data-item="w-grammar0000000:ask"].highlight'
 	);
 	await item.locator('svg[data-kind="ask"][data-state="open"]').waitFor();
-	equal(await item.locator('.actions').count(), 0, 'Yours keeps the ask actions');
+	equal(await item.locator('.actions').count(), 1, 'the phone sheet covers Yours');
 	equal(await item.locator('[data-handoff-parent]').count(), 1, 'the ask retains its handoff link');
 	equal(await item.locator('xpath=..').locator('[data-wish="w-grammar0000000"]').count(), 1);
 	const sheet = B.page.locator('[data-sheet="charlie"]');

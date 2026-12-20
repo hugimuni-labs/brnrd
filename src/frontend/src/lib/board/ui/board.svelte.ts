@@ -125,7 +125,7 @@ export class Board {
 	);
 	yoursThread = $state<string | null>(null);
 	actionsInYours(call: Call, thread: string): boolean {
-		return this.yoursThread === thread && this.#yoursCalls.has(callKey(call));
+		return !this.phone && this.yoursThread === thread && this.#yoursCalls.has(callKey(call));
 	}
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();

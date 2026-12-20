@@ -215,7 +215,7 @@ for (const browserType of [chromium, webkit]) {
 			await B.close();
 		}
 	});
-	test(`${browserType.name()}: Yours owns the actions for its delivery, and Work retains them`, async () => {
+	test(`${browserType.name()}: at 390px the open sheet can correct the exact delivery`, async () => {
 		const B = await open({
 			parts: bravoPr(),
 			browserType,
@@ -240,11 +240,6 @@ for (const browserType of [chromium, webkit]) {
 			await delivery.waitFor({ timeout: 5000 });
 			assert.equal(await delivery.locator('[data-result]').getAttribute('data-result'), 'change');
 			assert.match(await delivery.textContent(), /Step 40/);
-			assert.equal(await delivery.locator('[data-act]').count(), 0);
-			await panel.locator('.home').tap();
-			await panel.waitFor({ state: 'detached' });
-			await B.page.locator('[data-phone-place="work"]').tap();
-			await B.page.locator('#overview [data-thread="bravo"]').tap();
 			await delivery.getByRole('button', { name: 'correct', exact: true }).tap({ timeout: 5000 });
 			await B.page.waitForFunction(() => document.activeElement?.id === 'say');
 			assert.equal(await B.page.locator('#say').inputValue(), '', 'correct pastes nothing');
@@ -270,3 +265,20 @@ for (const browserType of [chromium, webkit]) {
 		}
 	});
 }
+
+test('desktop Yours retains actions while its delivery is plain history', async () => {
+	const B = await open({ parts: bravoPr(), viewport: { width: 1591, height: 825 }, opened: null });
+	try {
+		const card = B.page.locator(`#overview [data-yours-wish="${BRAVO}"]`);
+		await card.locator('[data-strip]').click();
+		const delivery = B.page.locator('[data-column="bravo"] [data-item="d-2"]');
+		await delivery.waitFor();
+		assert.ok(await card.getByRole('button', { name: 'Correct', exact: true }).isVisible());
+		assert.equal(await delivery.locator('[data-act]').count(), 0);
+		await B.page.locator('[data-phone-place="work"]').click();
+		assert.ok(await delivery.getByRole('button', { name: 'correct', exact: true }).isVisible());
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});
