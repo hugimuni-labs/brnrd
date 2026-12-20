@@ -306,7 +306,7 @@ def _stop_news(room: Path, text: str, parsed: Boundary, dropped: str | None = No
     already shown come back as their ids on one ``owed:`` line.
     """
     # Letters a dropped post carried come first, whole, whatever path this stop took.
-    dropped = _undelivered(room, "") if dropped is None else dropped
+    dropped = _undelivered(room, "", final=True) if dropped is None else dropped
     state = _state(room)
     if "said" not in state:
         return dropped + "".join(line for line in text.splitlines(keepends=True)
@@ -569,7 +569,8 @@ def _poll(room: Path, stdin_text: str = '') -> str:
     recorded = _harness_stop(stdin_text) and _rest_recorded(
         room, parse_boundary(_boundary_text(room)))
     # A post the engine dropped carried letters the body never read: a stop shows them, once.
-    dropped = _undelivered(room, stdin_text)
+    # The turn is over: an entry the scroll still leaves undecided is resolved as dropped here.
+    dropped = _undelivered(room, stdin_text, final=True)
     # A parked hook must not keep the ledger view in memory while it sleeps.
     from .ledger import release_reader
     release_reader(home_of_room(room))
@@ -1069,11 +1070,13 @@ def _confirm_run_block(room: Path, event: str, stdin_text: str) -> None:
     _set_state(room, run_block=None)
 
 
-def _confirm_pending_runs(room: Path, stdin_text: str) -> None:
+def _confirm_pending_runs(room: Path, stdin_text: str, final: bool = False) -> None:
     """Confirm or drop run results a post showed, by the same scroll check as letters.
 
     Confirmed runs are marked delivered; dropped ones lose the pending claim so
-    the next report shows them again; an undecided entry stays pending.
+    the next report shows them again; an undecided entry stays pending until the
+    turn ends (``final``, the stop hook), where it is resolved as dropped so the
+    run result is reported once more.
     """
     pending = _state(room).get("pending") or []
     if isinstance(pending, dict):
@@ -1109,6 +1112,8 @@ def _confirm_pending_runs(room: Path, stdin_text: str) -> None:
             verdict = _arrived(scrolls[path], tool) if scrolls[path] else True
         else:
             verdict = True
+        if verdict is None and final:
+            verdict = False
         if verdict is None:
             kept.append(entry)
             continue
@@ -1321,18 +1326,19 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
     return None
 
 
-def _undelivered(room: Path, stdin_text: str) -> str:
+def _undelivered(room: Path, stdin_text: str, final: bool = False) -> str:
     """The letters a post showed that the scroll says never reached the body, once.
 
     The read and the replace are one lock scope so a concurrent post's pending row
-    cannot be erased by a stale snapshot."""
+    cannot be erased by a stale snapshot. ``final`` is the turn-end stop hook: an
+    entry the scroll still leaves undecided is resolved there as dropped."""
     with _state_lock(room) as locked:
         if not locked:
             return ""
-        return _undelivered_locked(room, stdin_text)
+        return _undelivered_locked(room, stdin_text, final)
 
 
-def _undelivered_locked(room: Path, stdin_text: str) -> str:
+def _undelivered_locked(room: Path, stdin_text: str, final: bool = False) -> str:
     pending = _state(room).get("pending") or []
     if isinstance(pending, dict):
         pending = [pending]
@@ -1355,6 +1361,8 @@ def _undelivered_locked(room: Path, stdin_text: str) -> str:
             except (OSError, TypeError, ValueError):
                 scrolls[path] = []
         verdict = _arrived(scrolls[path], tool) if scrolls[path] and _reads_rows() else True
+        if verdict is None and final:
+            verdict = False
         if verdict is None:
             kept.append(entry)
         elif verdict is False:
@@ -1877,7 +1885,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         with _state_lock(room) as locked:
             if locked:
                 _soft(room, _confirm_run_block, room, event, stdin_text)
-                _soft(room, _confirm_pending_runs, room, stdin_text)
+                _soft(room, _confirm_pending_runs, room, stdin_text, event == "stop")
     shell = os.environ.get("BRNRD_BODY_SHELL")
     if event in {"pre", "post"} and shell in {"grok", "vibe"}:
         # Grok calls the jack directly; Vibe's adapter also translates, so

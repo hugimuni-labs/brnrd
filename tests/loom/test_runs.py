@@ -1360,6 +1360,52 @@ def test_an_accepted_stop_block_reports_a_run_once(shell, record, ledger, tmp_pa
         _kill(pid)
 
 
+def test_a_codex_run_result_left_undecided_is_reported_once_at_the_stop(ledger, tmp_path, monkeypatch):
+    """A post whose Codex scroll stays undecided is not re-reported at the next post;
+    the turn-end stop resolves it as dropped and reports the run result once."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "codex")
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "90.2")
+    transcript = tmp_path / "rollout.jsonl"
+    transcript.write_text("")
+    out = command(home, seat, "run", "--name", "undecided", "--", sys.executable, "-c", "print('ok')")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    _wait_result(home, rid)
+    meta = runs.read_meta(home, rid)
+    try:
+        post = jack.execute("post", seat, json.dumps({
+            "tool_name": "Bash", "tool_use_id": "call_1", "transcript_path": str(transcript)}))
+        assert f"run {rid} ended: exit 0" in json.loads(post)["hookSpecificOutput"]["additionalContext"]
+        # Codex rows: call_1's result followed by an assistant message, no jack-marked
+        # developer row after the result: the pending entry stays undecided.
+        _hook_rows(transcript,
+            {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call_1", "output": "x"}},
+            {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": "Noted."}]}})
+        second = jack.execute("post", seat, json.dumps({
+            "tool_name": "Bash", "tool_use_id": "call_2", "transcript_path": str(transcript)}))
+        assert f"run {rid} ended" not in (second or "")
+        assert not runs.delivered(home, meta)
+        # The turn-end stop resolves the undecided entry as dropped: the result is
+        # reported once in the stop block, and confirmed delivered once the body has it.
+        blocks = 0
+        for n in range(5):
+            out = jack.execute("stop", seat, json.dumps({
+                "transcript_path": str(transcript), "stop_hook_active": n > 0}))
+            if not out:
+                break
+            reason = json.loads(out)["reason"]
+            if f"run {rid} ended: exit 0" in reason:
+                blocks += 1
+            _codex_row(transcript, reason)
+        assert blocks == 1, f"{blocks} stop blocks for one run left undecided"
+        assert runs.delivered(home, meta)
+    finally:
+        _kill(pid)
+
+
 @pytest.mark.parametrize("shell", ["claude", "codex"])
 def test_a_run_a_post_showed_does_not_wake_a_second_body(shell, ledger, tmp_path, monkeypatch):
     """The body read the result at a post, worked on and ended: the thread is owed nothing."""
