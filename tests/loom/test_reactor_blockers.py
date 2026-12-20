@@ -220,6 +220,12 @@ def test_wish_tail_citing_an_old_letter_resumes_the_checkpoint(tmp_path):
                    'line': 'about the old letter', 'thread': 'work'}),
         _row(701, 'wish.verdict', by='person:p-late', ident='verdict:old-ref',
              data={'wish': 'w-old-ref', 'as': 'answered', 'ref': 'p-old/one'}),
+        # A forward reference: the wish sorts before the letter it cites.
+        _row(702, 'wish', by='person:p-late', ident='w-fwd',
+             data={'wish': 'w-fwd', 'says': [{'letter': 'p-fwd/one'}], 'from': 'person',
+                   'line': 'about a later letter', 'thread': 'work'}),
+        _row(703, 'letter', by='person:p-fwd', ident='p-fwd/one',
+             data={'id': 'p-fwd/one', 'from': 'p-fwd', 'to': 'thread:work', 'body': 'later letter'}),
     ]
     _write(home, tail, filename='tail.jsonl')
     view = load_wishes(home)

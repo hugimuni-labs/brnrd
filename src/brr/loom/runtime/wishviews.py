@@ -226,8 +226,8 @@ class WishState:
             self.verdict_refs.add(ref)
         if self._known_letter(ref):
             self.valid_refs.add(ref)
-        elif not self.capture:
-            raise Fallback(f"verdict names unseen old letter {ref}")
+        # An unseen ref is a letter still ahead in the tail (or absent from the
+        # ledger altogether, as capture folds it): the later letter fact adds it.
 
     def _known_letter(self, cid: str) -> bool:
         if cid in self._seen:
@@ -289,9 +289,10 @@ class WishState:
         meta = self.recent.get(cid)
         if meta is None:
             meta = self._seen.get(cid)
-        if meta is None:
-            raise Fallback(f"wish references unseen old letter {cid}")
-        self.speak[cid] = list(meta)
+        # Checkpoint globals carry every prefix letter's metadata. A letter
+        # still unseen here is later in the tail (a forward reference capture
+        # also folds blank) and its own fact fills speak in when it arrives.
+        self.speak[cid] = list(meta) if meta is not None else [False, "", False, ""]
 
     def _candidate_meta(self, cid: str):
         cached = self.cand_meta.get(cid)
