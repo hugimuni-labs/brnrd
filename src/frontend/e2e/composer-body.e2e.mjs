@@ -29,6 +29,19 @@ test('the body menu opens at its trigger, rounds fuel, and dismisses without clo
 		const { page } = board;
 		const pill = page.getByRole('button', { name: 'Change the body on bravo' });
 		const menu = page.getByRole('menu', { name: 'Switch the body on bravo' });
+		const row = page.locator('[data-column="bravo"] .thread-status');
+		const dash = await row.locator('.pulse').boundingBox();
+		const name = await pill.boundingBox();
+		const status = await row.locator('.say').boundingBox();
+		assert.ok(dash.x < name.x && name.x + name.width <= status.x);
+		assert.equal(
+			await row.locator('.say').evaluate((element) => {
+				const range = document.createRange();
+				range.selectNodeContents(element);
+				return range.getClientRects().length;
+			}),
+			1
+		);
 		await pill.click();
 		assert.match(await menu.innerText(), /week 48% left/);
 		await expectMenuItemsReachable(menu);

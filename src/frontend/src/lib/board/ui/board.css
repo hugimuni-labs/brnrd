@@ -410,9 +410,16 @@
 .brd .thread-status {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
+}
+.brd .thread-status > .pulse {
+	margin: 0;
+	flex: none;
 }
 @media (min-width: 800px) {
+	.brd .thread-status > .pulse {
+		order: -2;
+	}
 	.brd .thread-status .body-switch {
 		order: -1;
 		flex: none;
@@ -420,8 +427,15 @@
 }
 @media (max-width: 799px) {
 	.brd .thread-status {
-		flex-direction: column;
-		align-items: flex-start;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+	}
+	.brd .thread-status:not(:has(> .pulse)) > .state,
+	.brd .thread-status > .body-switch {
+		grid-column: 1 / -1;
+	}
+	.brd .thread-status > .body-switch {
+		justify-self: start;
 	}
 	.brd .thread-status .body-trigger {
 		min-height: 36px;
@@ -2446,9 +2460,6 @@ html.phone-board body {
 }
 .brd .column h2 .unsettle {
 	float: none;
-}
-.brd .heading .state .pulse {
-	margin: 0 6px 0 0;
 }
 .brd .heading .state[data-say='due'] .say {
 	color: #9a6a00;

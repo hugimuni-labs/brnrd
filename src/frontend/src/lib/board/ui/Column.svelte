@@ -231,6 +231,10 @@
 				>{/if}
 		</h2>
 		<div class="thread-status">
+			{#if strand?.state === 'working' || strand?.state === 'holding'}<span
+					class="pulse"
+					class:hold={strand.state === 'holding'}
+				></span>{/if}
 			<div
 				class="state"
 				data-say={line.kind || undefined}
@@ -240,10 +244,6 @@
 						? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
 						: undefined}
 			>
-				{#if strand?.state === 'working' || strand?.state === 'holding'}<span
-						class="pulse"
-						class:hold={strand.state === 'holding'}
-					></span>{/if}
 				<span class="say"
 					>{strand?.body && line.text.startsWith(strand.body + ' ')
 						? line.text.slice(strand.body.length + 1)
