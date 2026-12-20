@@ -91,6 +91,15 @@ FRESH_MOLT = "Fresh molt: start from main."
 LEGACY_FRESH_MOLT = "Fresh reincarnation: start from main."
 
 
+def _fact_row(body: bytes):
+    """The JSON object on one ledger line, or None if it is not an object."""
+    try:
+        row = json.loads(body)
+    except (ValueError, TypeError):
+        return None
+    return row if isinstance(row, dict) else None
+
+
 def renamed(row: dict) -> dict:
     """The one place an old name is read: kind ``molt``, a letter's ``molt`` marker, the
     ``molted`` ending map to the existing schema. Fresh control letters use molt wording."""
@@ -130,7 +139,10 @@ def _parse_lines(raw: bytes, select=None) -> list[Fact]:
             continue
         if select is not None and not select(body):
             continue
-        facts.append(Fact.from_row(renamed(json.loads(body))))
+        row = _fact_row(body)
+        if row is None:
+            continue
+        facts.append(Fact.from_row(renamed(row)))
     return facts
 
 
@@ -195,9 +207,10 @@ def select_kinds(kinds):
         if match is not None:
             return match.group(1) in wanted
         try:
-            return json.loads(line).get("kind") in kinds
+            row = json.loads(line)
         except ValueError:
             return True  # let the normal decode raise on a malformed row
+        return isinstance(row, dict) and row.get("kind") in kinds
 
     return select
 
@@ -642,7 +655,10 @@ class LedgerReader:
                             if old is None or order > old[0]:
                                 renewals[key] = (order, body)
                             continue
-                        additions.append(Fact.from_row(renamed(json.loads(body))))
+                        row = _fact_row(body)
+                        if row is None:
+                            continue
+                        additions.append(Fact.from_row(renamed(row)))
                     streams[path] = (stamp, offset, str(path), tail)
                     continue
                 raw = None
@@ -670,7 +686,9 @@ class LedgerReader:
                 streams[path] = (stamp, offset + len(complete), str(path), tail)
                 additions.extend(added)
         for _key, (_order, body) in renewals.items():
-            additions.append(Fact.from_row(renamed(json.loads(body))))
+            row = _fact_row(body)
+            if row is not None:
+                additions.append(Fact.from_row(renamed(row)))
         if changed:
             if repair:
                 duplicates = []
@@ -777,7 +795,10 @@ class WriterIndex:
                 body = line[:-1] if line.endswith(b'\n') else line
                 if not body.strip():
                     continue
-                fact = Fact.from_row(renamed(json.loads(body)))
+                row = _fact_row(body)
+                if row is None:
+                    continue
+                fact = Fact.from_row(renamed(row))
                 key = _content_key(fact)
                 old = existing.get(fact.id)
                 if old is not None and old != key:
@@ -915,7 +936,7 @@ def _stored_fact(directory, fact: Fact) -> Fact:
                         row = json.loads(line)
                     except ValueError:
                         continue
-                    if row.get("id") == fact.id:
+                    if isinstance(row, dict) and row.get("id") == fact.id:
                         return Fact.from_row(renamed(row))
         except OSError:
             continue

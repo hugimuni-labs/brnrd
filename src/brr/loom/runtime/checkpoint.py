@@ -1,13 +1,14 @@
 """Seek readers, bounded replay and compact indexed checkpoints.
 
 A checkpoint fact carries the folded state of a view plus a frontier of every
-fact file it read (byte offset and the hash of the bytes just before it). A
-reader opens each file at its frontier offset, verifies the continuity bytes,
-and folds only the complete lines after them. Any fact in that tail that sorts
-at or before the checkpoint's highest clock, resolves a predecessor the
-checkpoint was missing, or any file that shrank or changed invalidates the
-checkpoint and raises :class:`Fallback`; the caller then folds from row zero
-with the ordinary reader.
+fact file it read (byte offset, the hash of the bytes just before it, and a
+hash of the file's first block as a cheap content identity). A reader opens
+each file at its frontier offset, verifies the first-block identity and the
+continuity bytes, and folds only the complete lines after them. Any fact in
+that tail that sorts at or before the checkpoint's highest clock, resolves a
+predecessor the checkpoint was missing, or any file that shrank, was replaced
+or changed invalidates the checkpoint and raises :class:`Fallback`; the caller
+then folds from row zero with the ordinary reader.
 
 Two checkpoint shapes exist:
 
@@ -55,6 +56,7 @@ VIEW_PROJECTIONS = "projections"
 VIEW_STARTUP = "startup"
 VIEW_ROUTER = "router"
 TAIL = 256
+BLOCK = 4096
 CHUNK = 32
 
 
@@ -78,8 +80,65 @@ class FileChanged(Fallback):
     """
 
 
+def _entry(rel, offset, tail, head):
+    """Frontier entry ``[rel, offset, tail_len, tail_sha, head_sha]``.
+
+    ``head`` holds the first ``min(BLOCK, offset)`` bytes of the file. Its
+    digest is a cheap content identity: it survives a copied home and catches
+    a replaced or head-rewritten file that the 256-byte continuity tail misses.
+    """
+    length = min(BLOCK, offset)
+    if len(head) < length:
+        raise Fallback(f"short prefix for {rel}")
+    return [rel, offset, len(tail), hashlib.sha256(tail).hexdigest(),
+            hashlib.sha256(head[:length]).hexdigest()]
+
+
+def _frontier_entry(entry):
+    """Parse a stored frontier entry; anything not five valid fields is Fallback."""
+    if not isinstance(entry, (list, tuple)) or len(entry) != 5:
+        raise Fallback("bad frontier entry")
+    rel, offset, tail_len, sha, identity = entry
+    if not isinstance(rel, str) or ".." in Path(rel).parts:
+        raise Fallback("unsafe frontier path")
+    if not isinstance(sha, str) or not isinstance(identity, str):
+        raise Fallback("bad frontier entry")
+    try:
+        offset, tail_len = int(offset), int(tail_len)
+    except (TypeError, ValueError) as exc:
+        raise Fallback("bad frontier entry") from exc
+    if offset < 0 or tail_len < 0 or tail_len > offset:
+        raise Fallback("bad frontier entry")
+    return rel, offset, tail_len, sha, identity
+
+
+def _verify_identity(handle, rel, offset, identity):
+    """Confirm the file's first block matches the checkpoint's recorded digest."""
+    length = min(BLOCK, offset)
+    head = b""
+    if length:
+        handle.seek(0)
+        head = handle.read(length)
+        if len(head) != length:
+            raise Fallback(f"file shrank while reading {rel}")
+    if hashlib.sha256(head).hexdigest() != identity:
+        raise Fallback(f"prefix replaced in {rel}")
+
+
+def _read_identity(handle, rel, end):
+    """Read the first ``min(BLOCK, end)`` bytes for a new frontier entry."""
+    length = min(BLOCK, end)
+    if not length:
+        return b""
+    handle.seek(0)
+    head = handle.read(length)
+    if len(head) != length:
+        raise Fallback(f"file shrank while reading {rel}")
+    return head
+
+
 def frontier_from_streams(streams, facts_root: Path):
-    """[[relpath, offset, tail_len, sha256], ...] for every stream read."""
+    """[[relpath, offset, tail_len, tail_sha, head_sha], ...] for every stream read."""
     if streams is None:
         return None
     try:
@@ -98,7 +157,18 @@ def frontier_from_streams(streams, facts_root: Path):
         tail = bytes(stream[3] or b"")
         if offset < 0 or len(tail) > offset:
             return None
-        entries.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest()])
+        length = min(BLOCK, offset)
+        head = b""
+        if length:
+            try:
+                with open(path, "rb") as handle:
+                    head = handle.read(length)
+            except OSError:
+                return None
+            if len(head) != length:
+                return None
+        entries.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest(),
+                        hashlib.sha256(head).hexdigest()])
     entries.sort(key=lambda row: row[0])
     return entries
 
@@ -207,7 +277,13 @@ def _parse_tail(raw: bytes, skip_checkpoints: bool = False):
                     at="1970-01-01T00:00:00+00:00",
                     hlc=(int(ms), int(ctr), install.decode())))
             continue
-        facts.append(Fact.from_row(renamed(json.loads(line))))
+        try:
+            row = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        facts.append(Fact.from_row(renamed(row)))
     return facts
 
 
@@ -231,7 +307,13 @@ def _tail_from_handle(handle, skip_checkpoints=True):
             parsed = _parse_checkpoint_line(raw[:-1])
             if parsed is not None and parsed[0].get("kind") == "view.checkpoint":
                 continue
-        facts.append(Fact.from_row(renamed(json.loads(raw))))
+        try:
+            row = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        facts.append(Fact.from_row(renamed(row)))
     return facts
 
 
@@ -262,9 +344,12 @@ def _parse_checkpoint_line(line: bytes):
         ranges.append((vstart, vend))
     if not ranges:
         try:
-            return json.loads(line), blobs
+            row = json.loads(line)
         except (ValueError, TypeError):
             return None
+        if not isinstance(row, dict):
+            return None
+        return row, blobs
     ranges.sort()
     pieces, prev = [], 0
     for a, b in ranges:
@@ -331,9 +416,10 @@ def _tail_scan(home, data, stop=None):
     """Read every fact after the checkpoint frontier and report that same read's frontier.
 
     Returns ``(tail_facts, frontier_entries)``. Each file is opened once: the
-    continuity bytes before its offset are verified, the bytes from the offset
-    to the end are read, and the frontier entry (the last complete-line offset
-    and the 256 bytes ending there) is taken from that same handle and read.
+    first-block identity and the continuity bytes before its offset are
+    verified, the bytes from the offset to the end are read, and the frontier
+    entry (the last complete-line offset, the 256 bytes ending there, and the
+    first block) is taken from that same handle and read.
     The frontier therefore never advances past rows folded here: a row
     appended to the file after this read, or a new file created after the
     directory listing, lies beyond the recorded offset and is found by the
@@ -350,13 +436,12 @@ def _tail_scan(home, data, stop=None):
         max_key = (int(max_clock[0]), int(max_clock[1]), str(max_clock[2]), str(max_clock[3]))
     missing = set(str(x) for x in data.get("missing") or ())
     frontier = {}
-    for entry in data["frontier"]:
-        if not isinstance(entry, list) or len(entry) != 4:
-            raise Fallback("bad frontier entry")
-        rel, offset, tail_len, sha = entry
-        if not isinstance(rel, str) or ".." in Path(rel).parts:
-            raise Fallback("unsafe frontier path")
-        frontier[rel] = (int(offset), int(tail_len), str(sha))
+    stored = data.get("frontier")
+    if not isinstance(stored, list):
+        raise Fallback("bad frontier")
+    for entry in stored:
+        rel, offset, tail_len, sha, identity = _frontier_entry(entry)
+        frontier[rel] = (offset, tail_len, sha, identity)
     root = facts_root
     seen_paths = set()
     tail_facts = []
@@ -379,7 +464,8 @@ def _tail_scan(home, data, stop=None):
         try:
             with path.open("rb") as handle:
                 if entry is not None:
-                    tail_len, sha = entry[1], entry[2]
+                    _offset, tail_len, sha, identity = entry
+                    _verify_identity(handle, rel, offset, identity)
                     if tail_len:
                         handle.seek(offset - tail_len)
                         got = handle.read(tail_len)
@@ -401,16 +487,17 @@ def _tail_scan(home, data, stop=None):
                     tail = handle.read(tail_len)
                     if len(tail) != tail_len:
                         raise Fallback(f"file shrank while reading {rel}")
+                head = _read_identity(handle, rel, end)
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
-        entries.append([rel, end, len(tail), hashlib.sha256(tail).hexdigest()])
+        entries.append(_entry(rel, end, tail, head))
         if complete:
             # No file is skipped for having no frontier entry: an unseen
             # views.jsonl may hold a non-checkpoint row a foreign writer
             # appended after the checkpoint. Checkpoint rows themselves are
             # dropped while parsing, payloads never parsed.
             tail_facts.extend(_parse_complete_tail(complete))
-    for rel, (offset, _tail_len, _sha) in frontier.items():
+    for rel, (offset, _tail_len, _sha, _identity) in frontier.items():
         if offset > 0 and rel not in seen_paths:
             raise Fallback(f"frontier file disappeared: {rel}")
     for fact in tail_facts:
@@ -436,8 +523,8 @@ def advance_scan(home, frontier_entries):
     root = home.root / "ledger" / "facts"
     frontier = {}
     for entry in frontier_entries or ():
-        rel, offset, tail_len, sha = entry
-        frontier[rel] = (int(offset), int(tail_len), str(sha))
+        rel, offset, tail_len, sha, identity = _frontier_entry(entry)
+        frontier[rel] = (offset, tail_len, sha, identity)
     names = []
     if root.is_dir():
         for directory in sorted(root.iterdir()):
@@ -458,7 +545,8 @@ def advance_scan(home, frontier_entries):
         try:
             with path.open("rb") as handle:
                 if entry is not None:
-                    tail_len, sha = entry[1], entry[2]
+                    _offset, tail_len, sha, identity = entry
+                    _verify_identity(handle, rel, offset, identity)
                     if tail_len:
                         handle.seek(offset - tail_len)
                         got = handle.read(tail_len)
@@ -469,19 +557,20 @@ def advance_scan(home, frontier_entries):
                         raise Fallback(f"no continuity hash for {rel}")
                     handle.seek(offset)
                 raw = handle.read()
+                raw_end = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
+                head = _read_identity(handle, rel, offset + len(raw_end))
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
-        raw_end = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
         if raw_end:
             facts.extend(_parse_tail(raw_end, skip_checkpoints=True))
             new_tail = (tail + raw_end)[-TAIL:]
-            entries.append([rel, offset + len(raw_end), len(new_tail),
-                            hashlib.sha256(new_tail).hexdigest()])
+            entries.append(_entry(rel, offset + len(raw_end), new_tail, head))
         elif entry is not None:
-            entries.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest()])
+            entries.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest(), entry[3]])
         else:
-            entries.append([rel, 0, 0, hashlib.sha256(b"").hexdigest()])
-    for rel, (offset, _tail_len, _sha) in frontier.items():
+            entries.append([rel, 0, 0, hashlib.sha256(b"").hexdigest(),
+                            hashlib.sha256(b"").hexdigest()])
+    for rel, (offset, _tail_len, _sha, _identity) in frontier.items():
         if offset > 0 and rel not in seen:
             raise Fallback(f"frontier file disappeared: {rel}")
     return facts, entries
@@ -509,6 +598,7 @@ class _FileStream:
         self.path = path
         self.consumed = 0       # bytes of complete lines consumed
         self.tail = b""         # last TAIL bytes of consumed complete lines
+        self.head = b""         # first BLOCK bytes read from disk
         self.buf = b""          # bytes read from disk but not yet consumed
         self.end = 0            # absolute offset read from disk so far
         self.digest = hashlib.sha256()   # over every byte read from disk
@@ -557,6 +647,8 @@ class _FileStream:
         self.digest.update(chunk)
         self.end += len(chunk)
         self.buf += chunk
+        if len(self.head) < BLOCK:
+            self.head += chunk[:BLOCK - len(self.head)]
         return True
 
     def next_fact(self):
@@ -570,7 +662,13 @@ class _FileStream:
                 body = line[:-1]
                 if not body.strip():
                     continue
-                fact = Fact.from_row(renamed(json.loads(body)))
+                try:
+                    row = json.loads(body)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                fact = Fact.from_row(renamed(row))
                 key = fact_order(fact)
                 if self.last_key is not None and key < self.last_key:
                     raise StreamFallback(f"file not sorted by canonical order: {self.rel}")
@@ -583,8 +681,7 @@ class _FileStream:
                 return None
 
     def frontier_entry(self):
-        return [self.rel, self.consumed, len(self.tail),
-                hashlib.sha256(self.tail).hexdigest()]
+        return _entry(self.rel, self.consumed, self.tail, self.head)
 
 
 class CanonicalStream:
@@ -1053,7 +1150,7 @@ def _checkpoint_frontier(home, frontier, install):
     """
     rel = f"{install}/views.jsonl"
     path = home.facts_dir() / "views.jsonl"
-    end, tail = 0, b""
+    end, tail, head = 0, b"", b""
     try:
         with path.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
@@ -1064,9 +1161,14 @@ def _checkpoint_frontier(home, frontier, install):
                 tail = handle.read(tail_len)
                 if len(tail) != tail_len:
                     end, tail = 0, b""
+                else:
+                    handle.seek(0)
+                    head = handle.read(min(BLOCK, end))
+                    if len(head) != min(BLOCK, end):
+                        end, tail, head = 0, b"", b""
     except OSError:
-        end, tail = 0, b""
-    own = [rel, end, len(tail), hashlib.sha256(tail).hexdigest()]
+        end, tail, head = 0, b"", b""
+    own = _entry(rel, end, tail, head)
     entries = [list(entry) for entry in (frontier or [])
                if not (isinstance(entry, list) and entry and entry[0] == rel)]
     entries.append(own)

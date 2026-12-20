@@ -684,7 +684,7 @@ def test_wishes_cli_uses_narrow_fallback_without_read_facts(tmp_path, monkeypatc
                 obj = json.loads(line)
                 if obj.get("kind") == "view.checkpoint" and obj["data"].get("view") == "wishes":
                     obj["data"]["frontier"] = [
-                        [e[0], int(e[1]) + 1, e[2], e[3]] for e in obj["data"]["frontier"]]
+                        [e[0], int(e[1]) + 1, *e[2:]] for e in obj["data"]["frontier"]]
                 tampered.append(json.dumps(obj, sort_keys=True, separators=(",", ":")))
             views.write_text("\n".join(tampered) + "\n")
         else:
@@ -693,3 +693,29 @@ def test_wishes_cli_uses_narrow_fallback_without_read_facts(tmp_path, monkeypatc
             mp.setattr(verbs_wishes, "read_facts", boom)
             mp.setattr(ledger_mod, "read_facts", boom)
             assert output() == oracle, state
+
+
+@pytest.mark.parametrize("payload", ["null", "[1]", '"x"', "5"])
+def test_corrupt_checkpoint_row_does_not_raise_into_tick(tmp_path, monkeypatch, payload):
+    from brr.loom.runtime import threads
+    from brr.loom.runtime.connector_presence import Presence
+    from brr.loom.runtime.waits import Watcher
+    home = _seed(tmp_path)
+    Checkpointer(home).step(force=True)
+    with (home.facts_dir() / "views.jsonl").open("a") as handle:
+        handle.write(payload + "\n")
+    for cache in (threads._MAIN, threads._ROWS, lifecycle._MAIN_TREES,
+                  lifecycle._MAIN_SNAPSHOTS, lifecycle._READMES, loom._RENDERS):
+        cache.clear()
+    _patches(monkeypatch, [])
+    router = Router(home)
+    router.watcher = Watcher()
+    router.presence = Presence(home, authorize=router.armed)
+
+    def forbidden(*a, **k):
+        raise AssertionError("full ledger scan during compact tick")
+
+    monkeypatch.setattr(LedgerReader, "_scan", forbidden)
+    monkeypatch.setattr(loom, "read_facts", forbidden)
+    monkeypatch.setattr(ledger_mod, "read_facts", forbidden)
+    loom.tick_once(home, {}, "fake", "echo", router)

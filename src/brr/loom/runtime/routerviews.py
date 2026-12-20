@@ -606,6 +606,8 @@ class RouterState:
                                     row = json.loads(line)
                                 except ValueError:
                                     continue
+                                if not isinstance(row, dict):
+                                    continue
                                 if row.get("id") != fact.id or row.get("kind") != "letter":
                                     continue
                                 full = Fact.from_row(renamed(row))

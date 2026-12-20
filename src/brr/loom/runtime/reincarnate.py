@@ -140,7 +140,7 @@ def _mine(room: Path, since: float) -> list[dict]:
             try:
                 fact = renamed(json.loads(line))
                 at = datetime.fromisoformat(fact["at"]).timestamp()
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, AttributeError):
                 continue
             if at < since:
                 break

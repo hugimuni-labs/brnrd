@@ -141,7 +141,8 @@ def test_views_jsonl_non_checkpoint_row_is_folded_and_late_row_falls_back(tmp_pa
     for view in (VIEW_WISHES, VIEW_THREADS, VIEW_PROJECTIONS):
         found = find_checkpoint(home, (view,))
         own = [e for e in found['data']['frontier'] if e[0] == 'aaaa/views.jsonl']
-        assert own == [['aaaa/views.jsonl', 0, 0, hashlib.sha256(b'').hexdigest()]], (view, own)
+        empty_sha = hashlib.sha256(b'').hexdigest()
+        assert own == [['aaaa/views.jsonl', 0, 0, empty_sha, empty_sha]], (view, own)
     assert load_views(home)['checkpoint']['tail_facts'] == 0
     fresh = Fact(kind='wish.read', by='strand:s-work', id='wish.read:views',
                  hlc=(20, 0, 'aaaa'), at='2026-01-01T00:00:20+00:00',
@@ -1158,3 +1159,62 @@ def test_ask_stub_renders_wish_line_like_the_full_wish():
         clone = stub.wish()
         assert clone is not None
         assert wish_line(clone, now=now) == wish_line(wish, now=now), (wish.id, wish_line(wish, now=now), wish_line(clone, now=now))
+
+
+@pytest.mark.parametrize('payload', ['null', '[1]', '"x"', '5'])
+def test_non_mapping_tail_row_is_skipped_and_checkpoint_stays_usable(tmp_path, payload):
+    from brr.loom.runtime.checkpoint import VIEW_WISHES, find_checkpoint
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    oracle = full_views(home)
+    views = home.facts_dir() / 'views.jsonl'
+    with views.open('a') as handle:
+        handle.write(payload + '\n')
+    found = find_checkpoint(home, (VIEW_WISHES,))
+    assert found is not None and found['data']['view'] == VIEW_WISHES
+    loaded = load_views(home)
+    same_wishes(loaded['wishes'].to_wishes(), oracle)
+    # With no readable checkpoint row left, the corrupt line reads as missing.
+    views.write_text(payload + '\n')
+    assert find_checkpoint(home, (VIEW_WISHES,)) is None
+
+
+def test_rewritten_first_block_invalidates_checkpoint(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    rows = initial_rows() + [
+        row(100 + i, 'note', by='loom:aaaa', ident=f'note:{i}', data={'body': 'x' * 200})
+        for i in range(30)]
+    write_rows(home, rows)
+    Checkpointer(home).step(force=True)
+    path = home.facts_dir() / 'seed.jsonl'
+    raw = path.read_bytes()
+    assert len(raw) > 4096 + 256
+    # Same-length rewrite in the first block, far outside the 256-byte
+    # continuity tail that ends at the frontier offset.
+    changed = raw.replace(b'"at":"2026-', b'"at":"2027-', 1)
+    assert len(changed) == len(raw) and changed != raw
+    assert changed[-256:] == raw[-256:]
+    path.write_bytes(changed)
+    with pytest.raises(Fallback, match='prefix replaced'):
+        load_views(home)
+
+
+def test_renewal_compaction_invalidates_checkpoint(tmp_path):
+    from brr.loom.runtime.renewals import compact
+    from brr.loom.runtime.ledger import read_facts
+    home = Home(tmp_path, install='aaaa')
+    rows = initial_rows() + [
+        row(300 + i, 'router.renewed', by='loom:aaaa', ident=f'renew:{i}',
+            data={'install': 'aaaa', 'gen': 1, 'until': 100 + i}) for i in range(5)]
+    write_rows(home, rows, filename='loom.jsonl')
+    Checkpointer(home).step(force=True)
+    hot = home.facts_dir() / 'loom.jsonl'
+    before = hot.stat().st_ino
+    compact(home)
+    assert hot.stat().st_ino != before
+    assert not any(f.kind == 'router.renewed' for f in read_facts(home))
+    with pytest.raises(Fallback):
+        load_views(home)
+    Checkpointer(home).step(force=True)
+    same_wishes(load_views(home)['wishes'].to_wishes(), full_views(home))

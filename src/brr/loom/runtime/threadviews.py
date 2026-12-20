@@ -470,8 +470,7 @@ class Checkpointer:
 
     def _note_written(self, written):
         """Fold the just-published checkpoint rows into the frontier and clocks."""
-        import hashlib
-        from .checkpoint import _order_tuple
+        from .checkpoint import BLOCK, TAIL, _entry, _order_tuple
         for fact in written or ():
             if not isinstance(fact, Fact):
                 continue
@@ -488,13 +487,17 @@ class Checkpointer:
                     handle.seek(end - 1)
                     if handle.read(1) != b'\n':
                         return
-                tail_len = min(256, end)
+                tail_len = min(TAIL, end)
                 handle.seek(end - tail_len)
                 tail = handle.read(tail_len)
+                handle.seek(0)
+                head = handle.read(min(BLOCK, end))
+                if len(tail) != tail_len or len(head) != min(BLOCK, end):
+                    return
         except OSError:
             return
         rel = f'{self.home.install_id()}/views.jsonl'
-        entry = [rel, end, len(tail), hashlib.sha256(tail).hexdigest()]
+        entry = _entry(rel, end, tail, head)
         frontier = [row for row in (self.frontier or []) if row[0] != rel]
         frontier.append(entry)
         frontier.sort(key=lambda row: row[0])
