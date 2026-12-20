@@ -313,6 +313,18 @@ def report_block(results: list[dict]) -> str:
     return "runs ended:\n" + rows if rows else ""
 
 
+def in_flight_block(metas: list[dict]) -> str:
+    """The undelivered runs still going, as a stop block names them: id, name, start, log."""
+    if not metas:
+        return ""
+    rows = []
+    for meta in metas:
+        label = " ".join(str(meta.get("name") or "").split()) or "command"
+        rows.append(f"run {meta.get('id')} · {label} · started {_clock(str(meta.get('started') or ''))}"
+                    f"\n  log: {meta.get('log') or ''}")
+    return "runs in flight:\n" + "\n".join(rows)
+
+
 def ready(home: Home, thread: str) -> list[tuple[dict, dict | None]]:
     """This thread's undelivered runs as ``(meta, result)``; result None while running."""
     out = []
