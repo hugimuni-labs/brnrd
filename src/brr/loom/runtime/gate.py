@@ -121,9 +121,9 @@ def heavy(command: str, patterns) -> str | None:
         return None
     for words in commands:
         for head in _heads(words):
-            # brnrd runtime job gates its own child: the launcher returns at once.
-            if head[:2] == ["brr.loom.runtime", "job"] or (
-                    head and Path(head[0]).name == "brnrd" and head[1:3] == ["runtime", "job"]):
+            # brnrd runtime run and job gate their own child: the launcher returns at once.
+            if head[:2] in (["brr.loom.runtime", "run"], ["brr.loom.runtime", "job"]) or (
+                    head and Path(head[0]).name == "brnrd" and head[1:3] in (["runtime", "run"], ["runtime", "job"])):
                 break
             for pattern in patterns:
                 if _fits(head, str(pattern).split()):
