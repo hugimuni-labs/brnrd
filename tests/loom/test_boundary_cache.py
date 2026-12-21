@@ -460,3 +460,50 @@ def test_quiet_ticks_render_once_and_do_not_glob_the_session_again(tmp_path, mon
     now[0] += getattr(spend, "HOLD", 60.0) + 1.0
     boundary()
     assert globs, "the hold backstop never restated the session"
+
+
+def test_boundary_keeps_an_atomic_usage_rewrite_with_the_same_fuel(tmp_path):
+    from types import SimpleNamespace
+
+    root = tmp_path / "home"
+    write_thread(root, "usage", "# usage\n", "quit-now", wait="0")
+    home = Home(root)
+    strand = f"s-{home.install_id()}-usage"
+    (home.room(strand) / "port/in").mkdir(parents=True)
+    usage = root / "loom/usage"
+    usage.mkdir()
+    sample = usage / "claude.json"
+    context = SimpleNamespace(thread="usage", fuel="", why="", shell="")
+    facts = ledger.LedgerView([])
+
+    def render():
+        loom._boundary(home, facts, strand, 1, context)
+        return loom._RENDERS[strand]
+
+    def update(percent, metadata, session=80):
+        fresh = usage / "claude.new"
+        fresh.write_text(json.dumps({"at": 100, "metadata": metadata, "windows": [
+            {"name": "week", "left_pct": percent, "resets_at": "2099-01-01T00:00:00Z"},
+            {"name": "session", "left_pct": session, "resets_at": "1970-01-01T00:05:00Z"},
+        ]}))
+        fresh.replace(sample)
+        return render()
+
+    first = update(52, "before")
+    assert "claude week 52%" in first[4].with_budget()
+    assert "5h claude: 80% left" in first[4].with_budget()
+    assert update(52, "new collector metadata") is first
+
+    changed_week = update(51, "new collector metadata")
+    assert changed_week is not first
+    assert "claude week 51%" in changed_week[4].with_budget()
+
+    # The expired session is omitted from lapsing fuel, but burn still shows it.
+    changed_session = update(51, "new collector metadata", session=79)
+    assert changed_session is not changed_week
+    assert "5h claude: 79% left" in changed_session[4].with_budget()
+
+    sample.unlink()
+    removed = render()
+    assert removed is not changed_session
+    assert "5h claude:" not in removed[4].with_budget()

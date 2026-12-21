@@ -117,7 +117,22 @@ def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
 def fold(facts: Iterable[Fact]) -> Fold:
     if not isinstance(facts, (list, tuple, LedgerView)) and not hasattr(facts, "fold_state"):
         facts = tuple(facts)
-    return _with_retired_reminders(facts, _explicit_fold(facts))
+    state = _explicit_fold(facts)
+    if state.merge_reminders <= state.handled:
+        return state
+    cache = getattr(facts, "cache", None)
+    if cache is None:
+        return _with_retired_reminders(facts, state)
+
+    # Only the full fold is shared. The owner projection overlays a partial
+    # Fold of its own and must never populate this entry.
+    revision = facts.revision
+    prior = cache.get("fold-with-retired-reminders")
+    if prior is not None and prior[0] == revision and prior[1] is state:
+        return prior[2]
+    result = _with_retired_reminders(facts, state)
+    cache["fold-with-retired-reminders"] = (revision, state, result)
+    return result
 
 
 def _with_retired_reminders(facts, state):

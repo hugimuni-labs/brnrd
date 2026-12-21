@@ -113,9 +113,23 @@ def read_json_value(path, project):
         valid, payload = _json(path)
         return project(payload if valid else None, stamp)
 
+    return read_value(path, observe)
+
+
+def read_value(path, observe):
+    """Observe (stamp, data), registering each projection of the path."""
     value, data = observe()
     watched = _WATCH.get()
-    # An explicit exact-stat reader takes precedence if both read the path.
-    if watched is not None and (name not in watched or isinstance(watched[name], ValueStamp)):
-        watched[name] = ValueStamp(value, lambda: observe()[0])
+    if watched is not None:
+        name = os.fsdecode(path)
+
+        def current():
+            return observe()[0]
+
+        if name not in watched:
+            watched[name] = ValueStamp(value, current)
+        elif isinstance(prior := watched[name], ValueStamp):
+            watched[name] = ValueStamp((prior.value, value),
+                                       lambda: (prior.current(), current()))
+        # An explicit exact-stat reader takes precedence in either order.
     return data
