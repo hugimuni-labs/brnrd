@@ -1003,3 +1003,29 @@ def test_quiet_compact_ticks_do_not_rescan_a_threads_person_letters(tmp_path, mo
     for _ in range(20):
         runtime._commands(None, shared, "work", ("claude", "fable"), parked=True)
     assert len(scans) == 4
+
+
+def test_face_triggers_on_compact_state_read_only_the_strands_rows(tmp_path, monkeypatch):
+    """faces._met on the shared state took every letter and shown row per boundary;
+    it takes the strand's own from cached projections, with the same triggers."""
+    from datetime import datetime, timezone
+    from brr.loom.runtime import faces
+    from brr.loom.runtime.ledger import LedgerReader
+    home, seed = _seed_home(tmp_path)
+    extra = [row(70, "body.started", data={"strand": "s-face", "gen": 1, "thread": "work"})]
+    for i in range(40):
+        extra.append(row(71 + i, "letter", ident=f"other-{i}",
+                         data={"from": f"s-other-{i % 3}", "to": "thread:else", "body": "x"}))
+        extra.append(row(120 + i, "shown", ident=f"shown-other-{i}",
+                         data={"strand": f"s-other-{i % 3}", "gen": 1, "ids": []}))
+    extra.append(row(170, "letter", ident="mine-1", data={"from": "s-face", "to": "thread:work", "body": "y"}))
+    extra.append(row(171, "shown", ident="shown-mine", data={"strand": "s-face", "gen": 1, "ids": []}))
+    with seed.open("a") as handle:
+        for fact in extra:
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    shared = load_shared(home)
+    full = LedgerView(LedgerReader().refresh(home))
+    now = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    met = faces._met(shared, "s-face")
+    assert [f.id for f in met if f.kind in ("letter", "shown")] == ["mine-1", "shown-mine"]
+    assert faces.triggers(shared, "s-face", 1, "work", now) == faces.triggers(full, "s-face", 1, "work", now)
