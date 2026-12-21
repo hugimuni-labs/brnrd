@@ -36,6 +36,8 @@ Live notifications and TestFlight need Arseni's Apple Developer account. Nothing
 - A signing certificate. `aps-environment` in the app entitlement is `development`; an App Store export changes it to `production`. A Debug run registers a sandbox device token; a Release run (TestFlight or the store) registers a production one.
 - A device or TestFlight to install it. A cable install from Xcode lasts seven days and still will not deliver notifications until the key and the topic are set on the server.
 
+Alerts are switched off in the app itself (`Alerts.on` in `Brnrd/Notifications.swift`) until HugiMuni has a basis for sending push tokens to Apple in the US, as brnrd.dev/privacy says: the app asks for no notification permission and no push token, and Settings hides quiet hours. The entitlement stays, so switching them on is a new build and nothing in the account.
+
 ## Upload a build
 
 Both ids, `fr.hugimuni.brnrd` and `fr.hugimuni.brnrd.share`, need the App Groups capability with `group.fr.hugimuni.brnrd`, and the first needs Push Notifications too (developer.apple.com, Identifiers). Then, with an Admin key from App Store Connect:
@@ -46,6 +48,8 @@ xcodebuild -exportArchive -archivePath /tmp/Brnrd.xcarchive -exportOptionsPlist 
   -exportPath /tmp/brnrd-export -allowProvisioningUpdates \
   -authenticationKeyPath <AuthKey_….p8> -authenticationKeyID <key id> -authenticationKeyIssuerID <issuer id>
 ```
+
+Every CI run also keeps its archive as the `ios-archive` artifact (`Brnrd.xcarchive.tgz`, 14 days): unpack it and run only the second command to upload exactly what CI built from that commit, with no build on this Mac.
 
 The second command signs in Apple's cloud and uploads to App Store Connect, where TestFlight and the store page pick the build up. It can create a certificate and profiles in the team's account.
 

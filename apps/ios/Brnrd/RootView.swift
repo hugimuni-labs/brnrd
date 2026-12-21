@@ -148,12 +148,14 @@ struct RootView: View {
     private var settingsSheet: some View {
         NavigationStack {
             Form {
-                Section {
-                    Toggle("Quiet hours", isOn: $model.quietOn)
-                    Stepper("From \(model.quietStart):00", value: $model.quietStart, in: 0...23)
-                    Stepper("Until \(model.quietEnd):00", value: $model.quietEnd, in: 0...23)
-                } footer: {
-                    Text("While the app is open, no banner shows during quiet hours. A locked phone still shows them.")
+                if Alerts.on {
+                    Section {
+                        Toggle("Quiet hours", isOn: $model.quietOn)
+                        Stepper("From \(model.quietStart):00", value: $model.quietStart, in: 0...23)
+                        Stepper("Until \(model.quietEnd):00", value: $model.quietEnd, in: 0...23)
+                    } footer: {
+                        Text("While the app is open, no banner shows during quiet hours. A locked phone still shows them.")
+                    }
                 }
                 if let push = model.pushNote {
                     Section { Text(push).font(.footnote) }
