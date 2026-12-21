@@ -23,7 +23,11 @@ from test_wake import commit, write_thread
     ("vibe", True), ("vibe/some-model", True),
     ("codex", True), ("codex/gpt-6-sol", True),
     ("opencode-go", True), ("opencode-go/deepseek-v4.1-flash", True),
-    ("opencode", False), ("", False),
+    ("copilot", True), ("copilot/gpt-4o", True),
+    ("deepseek", True), ("deepseek/deepseek-v4.1-pro", True),
+    ("openrouter", True), ("openrouter/anthropic/claude-opus", True),
+    ("opencode", True), ("opencode/deepseek-v4.1-pro", True),
+    ("fake", False), ("", False),
 ])
 def test_on_rail_matches_only_the_moved_body(shell, expected):
     assert on_rail(shell) is expected
@@ -67,7 +71,23 @@ def test_an_opencode_go_seat_reads_run_and_stop_and_no_old_wait_verb():
     _assert_rail_text(section(None, shell="opencode-go"))
 
 
-@pytest.mark.parametrize("shell", ["opencode", "", None])
+def test_a_copilot_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="copilot"))
+
+
+def test_a_deepseek_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="deepseek"))
+
+
+def test_an_openrouter_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="openrouter"))
+
+
+def test_an_opencode_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="opencode"))
+
+
+@pytest.mark.parametrize("shell", ["fake", "", None])
 def test_every_other_body_keeps_the_old_wait_verbs(shell):
     text = section(None, shell=shell)
     assert "brnrd runtime expect" in text
@@ -96,7 +116,8 @@ def test_a_walled_rail_body_is_told_that_run_carries_its_wrapped_command_s_mark(
 
 def test_the_rail_briefing_stays_within_the_wake_ceiling():
     old = len(section(None).encode("utf-8"))
-    for shell in ("agy", "grok", "vibe", "codex", "claude", "opencode-go"):
+    for shell in ("agy", "grok", "vibe", "codex", "claude", "opencode-go",
+                  "copilot", "deepseek", "openrouter", "opencode"):
         rail = len(section(None, shell=shell).encode("utf-8"))
         assert rail <= old + 300
 
@@ -184,6 +205,42 @@ def test_the_wake_of_an_opencode_go_seat_carries_the_rail_text(tmp_path, monkeyp
     assert "brnrd runtime expect" not in text
 
 
+def test_the_wake_of_a_copilot_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "copilot")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
+def test_the_wake_of_a_deepseek_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "deepseek")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
+def test_the_wake_of_an_openrouter_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "openrouter")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
+def test_the_wake_of_an_opencode_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "opencode")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
 def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch):
     _home, seat = _agy_ledger(tmp_path, monkeypatch, "fake")
     output = StringIO()
@@ -196,19 +253,19 @@ def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("shells, rail", [
-    (("agy", "opencode"), False),
-    (("grok", "opencode"), False),
-    (("opencode", "agy"), True),
-    (("vibe", "opencode"), False),
-    (("opencode", "vibe"), True),
-    (("codex", "opencode"), False),
-    (("opencode", "codex"), True),
+    (("agy", "fake"), False),
+    (("grok", "fake"), False),
+    (("fake", "agy"), True),
+    (("vibe", "fake"), False),
+    (("fake", "vibe"), True),
+    (("codex", "fake"), False),
+    (("fake", "codex"), True),
     (("agy", "claude"), True),
     (("claude", "agy"), True),
 ])
 def test_a_thread_that_changed_body_reads_the_old_verbs_of_its_newest_lease(
         tmp_path, monkeypatch, shells, rail):
-    """Lease order: a thread that ran on agy then opencode reads opencode's text, not agy's."""
+    """Lease order: a thread that ran on agy then a non-rail body (fake) reads the newest lease's text."""
     home, seat = _agy_ledger(tmp_path, monkeypatch, shells[0])
     append(home, _lease("work", shells[1], gen=2))
     output = StringIO()
