@@ -309,7 +309,7 @@
 				<div class="node">
 					<div class="meta">
 						<span
-							>{n.handoff
+							>{n.handoff && n.mark.kind !== 'ask'
 								? handoffLabel(n.handoff)
 								: n.mark.kind === 'ask' && n.mark.state === 'done'
 									? 'ask answered'
@@ -384,7 +384,10 @@
 							</div>
 						{/if}
 					{/if}
-					{#if n.call}<TimelineActions call={n.call} thread={t.id} />{/if}
+					{#if n.call && !b.actionsInYours(n.call, t.id)}<TimelineActions
+							call={n.call}
+							thread={t.id}
+						/>{/if}
 				</div>
 			</li>
 		{/if}

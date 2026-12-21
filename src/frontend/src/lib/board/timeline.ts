@@ -82,18 +82,24 @@ export function timeline(
 		}
 	}
 	const asks = new Map(calls.filter((c) => c.kind === 'ask').map((c) => [c.wish, c]));
+	const foldedHandoffs = new Map<string, NonNullable<TimelineNode['handoff']>>();
 	for (const w of wishes) {
 		const m = wishMark(w);
 		const at = w.stamps.find((s) => s.stamp === 'heard')?.at ?? w.at ?? '';
 		if (m.kind !== 'ask') {
-			nodes.push({
-				id: w.wish,
-				at,
-				line: w.line,
-				wish: w.wish,
-				mark: m,
-				handoff: wishHandoff(w) ?? undefined
-			});
+			const handoff = wishHandoff(w);
+			const ask = asks.get(w.wish);
+			if (handoff && ask?.line.trim() === w.line.trim()) {
+				foldedHandoffs.set(ask.wish, handoff);
+			} else
+				nodes.push({
+					id: w.wish,
+					at,
+					line: w.line,
+					wish: w.wish,
+					mark: m,
+					handoff: handoff ?? undefined
+				});
 		} else if (!asks.has(w.wish)) {
 			asks.set(w.wish, { kind: 'ask', wish: w.wish, at, line: w.line });
 		}
@@ -173,6 +179,7 @@ export function timeline(
 			line: call.line,
 			mark: { kind: 'ask', state: closed && !answerAt ? 'done' : 'open' },
 			askLetter: call.letter,
+			handoff: foldedHandoffs.get(call.wish),
 			askStatus: closed
 				? 'Closed'
 				: call.stale

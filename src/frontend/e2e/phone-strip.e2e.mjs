@@ -1,14 +1,14 @@
-// At 390 px a verdict card's result strip keeps its two labels on one line each, however long the result's own line is.
+// At 390 px the summary and the strip labels each stay on one line.
 import { test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
 import { open } from './harness.mjs';
 import { fixture, reindex } from './fixture.mjs';
 
 const LONG =
-	'I can send you a file over Telegram now: a picture shows as a photo, anything else comes as a document, ' +
-	'under the text it belongs to. The first one went at 17:09Z, the board picture; Telegram gave it a message id.';
+	'The file is ready. I can send you a file over Telegram now: a picture shows as a photo, anything else comes as a document, ' +
+	'under the text it belongs to. The first one went at 17:09Z, the board picture; Telegram gave it a message id.\nThis second line stays in the delivery.';
 
-test('the result strip in a phone verdict card does not break its labels a letter a line', async (t) => {
+test('a phone verdict card has a bounded summary and unbroken strip labels', async (t) => {
 	const parts = fixture();
 	let long = 0;
 	for (const part of Object.values(parts))
@@ -17,10 +17,14 @@ test('the result strip in a phone verdict card does not break its labels a lette
 	ok(long, 'the fixture holds a delivered result');
 	const B = await open({ parts: reindex(parts), viewport: { width: 390, height: 844 } });
 	t.after(() => B.close());
-	const strip = B.page.locator('.phone-feed .phone-result .result-strip').first();
+	const card = B.page
+		.locator('.phone-feed [data-yours-wish]')
+		.filter({ has: B.page.locator('.phone-result') })
+		.first();
+	const strip = card.locator('.result-strip');
 	await strip.waitFor();
 	const read = (sel) =>
-		strip.locator(sel).evaluate((el) => {
+		card.locator(sel).evaluate((el) => {
 			const lines = Math.round(
 				el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)
 			);
@@ -31,5 +35,11 @@ test('the result strip in a phone verdict card does not break its labels a lette
 	ok(kind.text.length > 1 && go.text.length > 1);
 	equal(kind.lines, 1, `"${kind.text}" stays on one line`);
 	equal(go.lines, 1, `"${go.text}" stays on one line`);
-	ok((await read('.rs-line')).lines > 1, 'the long line is what wraps');
+	const summary = await read('.result-summary');
+	equal(summary.lines, 1);
+	equal(summary.text, LONG.slice(0, 119).trimEnd() + '…');
+	ok(
+		!(await strip.textContent()).includes('The file is ready.'),
+		'only the summary carries result prose'
+	);
 });

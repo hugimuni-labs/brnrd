@@ -51,6 +51,11 @@
 	const asked = $derived(ask && call.letter ? byLetter.get(call.letter) : undefined);
 	const name = $derived(own?.thread || thread);
 	const artifact = $derived(strip(call, wishes));
+	const result = $derived((artifact?.detail || call.result || '').trim());
+	const firstLine = $derived(result.split(/\r?\n/, 1)[0]);
+	const summary = $derived(
+		ask ? call.result : firstLine.length > 120 ? firstLine.slice(0, 119).trimEnd() + '…' : firstLine
+	);
 	const key = $derived(callKey(call));
 </script>
 
@@ -63,7 +68,7 @@
 		{/if}
 		{#if w}
 			<button type="button" class="trail-wish" title={w.line} onclick={() => b.openThing(w.wish)}
-				>wish “{w.line}”</button
+				>{ask ? `wish “${w.line}”` : 'wish'}</button
 			>
 			<span aria-hidden="true">·</span>
 		{/if}
@@ -98,27 +103,24 @@
 		{#if name !== 'inbox'}<button
 				type="button"
 				class="thread-name"
-				onclick={() => b.choose(key, name, call.wish)}>{name}</button
+				onclick={() => b.choose(key, name, call.wish, !pane)}>{name}</button
 			>{/if}
 	</div>
 	{@render trail(w, ask ? 'ask' : 'delivery', () => {
-		if (ask && name !== 'inbox') void b.openCall(call, thread);
-		else b.choose(key, name, call.wish);
+		if (ask && name !== 'inbox') void b.openCall(call, thread, !pane);
+		else b.choose(key, name, call.wish, !pane);
 	})}
 	<p><Linked text={call.line} /></p>
 	{#if pane && call.why}<p class="support"><Linked text={call.why} /></p>{/if}
-	{#if call.result && call.result !== call.line && !artifact}<p class="support">
-			{call.result}
+	{#if summary && summary !== call.line}<p class="support" class:result-summary={!ask}>
+			{summary}
 		</p>{/if}
 	{#if !ask}<Rounds w={own} />{/if}
 	{#if artifact}
 		<div class="phone-result">
 			<ResultStrip
-				strip={artifact}
-				onOpen={() => {
-					b.sheetWish = call.wish;
-					b.go(name);
-				}}
+				strip={{ ...artifact, detail: '' }}
+				onOpen={() => b.choose(key, name, call.wish, !pane)}
 			/>
 		</div>
 	{/if}
@@ -236,29 +238,32 @@
 		text-overflow: ellipsis;
 		min-width: 0;
 	}
+	.result-summary {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.phone-result :global(.result-strip) {
-		display: flex;
-		width: 100%;
+		display: inline-flex;
+		max-width: 100%;
 		gap: 5px;
 		align-items: baseline;
-		padding: 6px;
+		padding: 0;
 		margin-bottom: 8px;
-		border: 1px solid #ccc;
+		border: 0;
+		background: transparent;
 		color: inherit;
-		font-size: 11px;
+		font: inherit;
+		text-align: left;
+		text-decoration: underline;
 	}
-	/* The card breaks long words anywhere, so the two labels must not shrink to a letter a line. */
 	.phone-result :global(.rs-kind),
 	.phone-result :global(.rs-go) {
 		flex: none;
-		white-space: nowrap;
 	}
 	.phone-result :global(.rs-line) {
 		min-width: 0;
-		text-align: left;
-	}
-	.phone-result :global(.rs-go) {
-		margin-left: auto;
+		overflow-wrap: anywhere;
 	}
 	.ask-feedback {
 		margin: 0;

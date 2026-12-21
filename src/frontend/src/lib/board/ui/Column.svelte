@@ -1,5 +1,4 @@
 <script lang="ts">
-	import CallCard from './CallCard.svelte';
 	import { bst, STATE_LABEL } from '../order.ts';
 	import { WORDS } from '../../marks.ts';
 	import RenderScope from './RenderScope.svelte';
@@ -14,8 +13,6 @@
 	import LetterTree from './LetterTree.svelte';
 	import Ledger from './Ledger.svelte';
 	import Calls from './Calls.svelte';
-	import Ref from './Ref.svelte';
-	import { strip } from '../calls.ts';
 	import { rowsTitle, threadRows } from '../needs.ts';
 
 	import { board, WINDOW } from './board.svelte.ts';
@@ -38,18 +35,6 @@
 					(b.sheet === t.id || (!b.phone && !b.wide && b.third === t.id))))
 	);
 	const colour = $derived(chatSheet ? threadColour(t.id) : hue(t.id));
-	const sheeted = $derived(chatSheet);
-	const sheetCard = $derived.by(() => {
-		if (!sheeted || (chatSheet && !b.sheetWish)) return;
-		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
-		const mine = [...b.lists.asks, ...b.lists.judge].filter(
-			(card) =>
-				card.thread === t.id ||
-				(card.thread === 'inbox' &&
-					(wishes.has(card.call.wish) || wishes.has(card.call.parent ?? '')))
-		);
-		return mine.find((card) => card.call.wish === b.sheetWish) ?? mine[0];
-	});
 	const strand = $derived((t.strands || []).slice(-1)[0]);
 	const rows = $derived(inbox ? null : threadRows(b.model?.wishes ?? [], t.id));
 	const now = $derived(
@@ -119,7 +104,7 @@
 		if (back !== undefined) {
 			b.returnTop.delete(t.id);
 			tick().then(() => (scroll.scrollTop = back));
-		} else if (!sheetCard && (!openedChat || (near && !fetchingOlder)))
+		} else if (!openedChat || (near && !fetchingOlder))
 			tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
 		openedChat = true;
 	});
@@ -160,19 +145,33 @@
 	async function previous() {
 		if (!pane || fetchingOlder || !b.store.threads.get(t.id)?.more) return;
 		const scroll = pane;
+		const anchor = scroll.querySelector<HTMLElement>(
+			'[data-item="' + CSS.escape(b.activeCallTrace?.item ?? '') + '"]'
+		);
+		const anchorTop = anchor?.getBoundingClientRect().top;
 		const height = scroll.scrollHeight;
 		const top = scroll.scrollTop;
 		fetchingOlder = true;
 		try {
 			if (!(await b.older(t.id))) return;
 			await tick();
-			scroll.scrollTop = top + scroll.scrollHeight - height;
+			if (anchor && anchorTop !== undefined && anchor.isConnected) {
+				scroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+			} else {
+				scroll.scrollTop = top + scroll.scrollHeight - height;
+			}
 		} finally {
 			fetchingOlder = false;
 		}
 	}
 	async function onscroll() {
-		if (chatSheet && pane && pane.scrollTop < 80 && pane.scrollHeight > pane.clientHeight) {
+		if (
+			chatSheet &&
+			pane &&
+			b.highlight !== b.activeCallTrace?.item &&
+			pane.scrollTop < 80 &&
+			pane.scrollHeight > pane.clientHeight
+		) {
 			await previous();
 			return;
 		}
@@ -290,41 +289,6 @@
 	</div>
 	{#if inbox}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope>{/if}
 	<div class="messages" bind:this={pane} {onscroll}>
-		{#if sheetCard}
-			{@const sheetCall = sheetCard.call}
-			{@const sheetResult = strip(sheetCall, b.model?.wishes ?? [])}
-			<div class="sheet-call">
-				<CallCard
-					call={sheetCall}
-					thread={t.id}
-					{colour}
-					goal={sheetCard.goal}
-					sending={b.sending.has(sheetCall.wish)}
-					onPick={() =>
-						b.answer(
-							sheetCall.wish,
-							sheetCall.kind === 'ask' ? 'done' : 'agree',
-							sheetCall.delivery_id
-						)}
-					onWrite={() => b.answer(sheetCall.wish, 'correct', sheetCall.delivery_id)}
-					onTag={() => b.go(t.id)}
-					pinned
-				>
-					{#snippet result()}
-						{#if sheetResult}
-							<div class="opened-result" data-result={sheetResult.kind}>
-								<b>{sheetResult.label}</b>
-								{#if sheetResult.detail}<p>{sheetResult.detail}</p>{/if}
-								{#if sheetResult.kind === 'picture' && /^https?:/.test(sheetResult.ref)}
-									<img src={sheetResult.ref} alt={sheetResult.detail || sheetResult.label} />
-								{/if}
-								<p class="ref-line"><Ref ref={sheetResult.ref} /></p>
-							</div>
-						{/if}
-					{/snippet}
-				</CallCard>
-			</div>
-		{/if}
 		{#if !inbox}
 			{#if chatSheet}
 				{#if b.store.threads.get(t.id)?.more}
