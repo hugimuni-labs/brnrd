@@ -1,6 +1,7 @@
 """Failed gauges do not impose a collector timeout on every start."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -477,6 +478,24 @@ def test_vibe_collector_reports_unmetered_without_inventing_fuel(tmp_path):
     assert usage.shell_fuels(home)["vibe"] == "no usage readout"
     assert usage.fuels(home, "vibe") == "fuel vibe no usage readout"
     assert "free" not in usage.fuels(home, "vibe")
+
+
+def test_opencode_probe_uses_brnrds_interpreter_with_a_stub_python3_on_path(tmp_path, monkeypatch):
+    """The probe's shebang must not resolve to the login PATH's system python (3.9 cannot import brr)."""
+    stub = tmp_path / "stub-bin"
+    stub.mkdir()
+    python3 = stub / "python3"
+    python3.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    python3.chmod(0o755)
+    monkeypatch.setenv("PATH", str(stub) + os.pathsep + os.environ.get("PATH", os.defpath))
+    script = Path(usage.__file__).resolve().parent / "bodies/opencode/usage"
+    path = tmp_path / "loom/usage/opencode.json"
+    usage._refresh(path, script)
+    payload = json.loads(path.read_text())
+    assert "error" not in payload
+    assert payload["state"] == "unmetered"
+    assert payload["windows"] == []
+    assert "free models" in payload["reason"]
 
 
 def test_tick_fuel_view_follows_collector_install_and_removal(tmp_path, monkeypatch):

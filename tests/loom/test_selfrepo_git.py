@@ -1,5 +1,8 @@
 """The self's git calls share one discovery boundary."""
 
+import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -25,6 +28,43 @@ def test_self_operations_ignore_all_inherited_discovery_pins(tmp_path: Path, mon
     assert not set(_PINNED_GIT) & body_env(repo).keys()
     text = _stamp_message("change\n", strand="own", label=CLEAN, widening=None)
     assert "Loom-Label: taint=0; audience=self" in text
+
+
+def test_spawned_body_script_resolves_python3_to_this_interpreter(tmp_path: Path, monkeypatch) -> None:
+    """loom._spawn's child env keeps a failing python3 first on PATH from winning the shebang."""
+    from brr.loom.runtime import loom
+
+    stub = tmp_path / "stub-bin"
+    stub.mkdir()
+    failing = stub / "python3"
+    failing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    failing.chmod(0o755)
+    monkeypatch.setenv("PATH", str(stub) + os.pathsep + os.environ.get("PATH", os.defpath))
+    body = tmp_path / "body"
+    body.mkdir()
+    (body / "jack").write_text("brnrd runtime jack\n", encoding="utf-8")
+    seen = tmp_path / "seen.json"
+    run = body / "run"
+    run.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        f"with open({str(seen)!r}, 'w', encoding='utf-8') as out:\n"
+        "    json.dump({'executable': sys.executable, 'path': os.environ.get('PATH', '')}, out)\n",
+        encoding="utf-8",
+    )
+    run.chmod(0o755)
+    room = tmp_path / "room"
+    (room / "port").mkdir(parents=True)
+    (room / "self").mkdir()
+    proc, log = loom._spawn(room, [str(run), str(room), "core"], "fake", "brnrd")
+    try:
+        assert proc.wait(timeout=30) == 0, (room / "port/body.log").read_text(encoding="utf-8")
+    finally:
+        log.close()
+    payload = json.loads(seen.read_text(encoding="utf-8"))
+    assert Path(payload["executable"]).resolve() == Path(sys.executable).resolve()
+    entries = payload["path"].split(os.pathsep)
+    assert entries.index(os.path.dirname(os.path.abspath(sys.executable))) < entries.index(str(stub))
 
 
 @pytest.mark.parametrize("stages", [(1, 2), (1, 3), (1, 2, 3)])

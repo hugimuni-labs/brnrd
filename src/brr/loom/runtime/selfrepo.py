@@ -84,6 +84,24 @@ def identity_note(self_dir: Path) -> str:
             f"then save it: brnrd keeps the history of {self_dir}, and reads it again each time it starts work.")
 
 
+def _interpreter_bin() -> str:
+    """This interpreter's own bin directory, unresolved so a venv keeps its ``bin/python3``."""
+    return os.path.dirname(os.path.abspath(sys.executable))
+
+
+def _python_on_path(env: dict[str, str]) -> dict[str, str]:
+    """Put this interpreter's bin first on PATH, in place.
+
+    Every script brnrd starts by its shebang (``#!/usr/bin/env python3``) — fuel
+    probes, body and index recipes, connector doors, and the git hooks that run
+    the self's ``core/immune`` and ``core/immune.d/*`` — then resolves ``python3``
+    to the interpreter brnrd runs on, not to a system python that cannot import
+    brr. A fresh macOS account has only ``/usr/bin/python3`` 3.9 on its login PATH.
+    """
+    env["PATH"] = _interpreter_bin() + os.pathsep + (env.get("PATH") or os.defpath)
+    return env
+
+
 def _env_without_pin() -> dict[str, str]:
     env = os.environ.copy()
     for key in _PINNED_GIT:
@@ -92,7 +110,7 @@ def _env_without_pin() -> dict[str, str]:
     # Resolved rebases keep their message without waiting on an editor.
     env["GIT_EDITOR"] = "true"
     env["GIT_SEQUENCE_EDITOR"] = "true"
-    return env
+    return _python_on_path(env)
 
 
 def git(cwd: Path, *args: str, check: bool = True, env: dict[str, str] | None = None,

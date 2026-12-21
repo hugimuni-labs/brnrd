@@ -1,6 +1,7 @@
 """A folder, including a passive fake, pairs through the one letter API."""
 import getpass
 import json
+import os
 import re
 import shutil
 import socket
@@ -1050,6 +1051,30 @@ def test_the_body_step_shows_every_harness_with_its_fuel_and_keeps_a_set_one_on_
     monkeypatch.setattr('sys.stdin', io.StringIO('2\n'))
     setup_channel._choose_body(home)
     assert default_body(home) == 'codex'
+
+
+def test_the_ai_screen_ticks_opencode_free_with_a_stub_python3_first_on_path(tmp_path, monkeypatch, capsys,
+                                                                             no_harness_on_path):
+    """The live setup-screen defect: a login PATH whose python3 exits 1 still reads OpenCode unmetered."""
+    home = home_at(tmp_path)
+    stub = tmp_path / 'stub-bin'
+    stub.mkdir()
+    python3 = stub / 'python3'
+    python3.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+    python3.chmod(0o755)
+    monkeypatch.setenv('PATH', str(stub) + os.pathsep + os.environ.get('PATH', os.defpath))
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    monkeypatch.setattr(setup_channel, '_has_binary', lambda shell: shell == 'opencode')
+    found = tmp_path / 'opencode'
+    found.write_text('#!/bin/sh\n', encoding='utf-8')
+    found.chmod(0o755)
+    monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(found))
+    choice = setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert choice
+    assert '1. opencode: unmetered (free models: no account, a daily request limit)' in out
+    assert 'probe exited 1' not in out
+    assert 'No AI here is signed in with use left yet' not in out
 
 
 def test_a_plain_start_pairs_nothing_and_the_chat_asks_for_the_code(tmp_path):
