@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The first column, at every width: the phone's places (Work, Yours, Made). On a desktop it is the left column
 	// beside the chat and the picked thread (desk-flow, layout A); on a phone it is the first screen.
+	import { tick } from 'svelte';
 	import { board } from './board.svelte.ts';
 	import PhoneWork from './PhoneWork.svelte';
 	import PhonePlaces from './PhonePlaces.svelte';
@@ -16,6 +17,20 @@
 	const b = board();
 	let place = $state<PlaceMark>('yours');
 	let picked = $state<string | null>(null);
+	async function goToYours(key: string) {
+		picked = null;
+		b.yoursThread = null;
+		place = 'yours';
+		await tick();
+		const item = document.querySelector<HTMLElement>(
+			`#overview [aria-label="Yours"] [data-key="${CSS.escape(key)}"]`
+		);
+		item?.scrollIntoView({ block: 'center' });
+		if (item) {
+			item.tabIndex = -1;
+			item.focus({ preventScroll: true });
+		}
+	}
 </script>
 
 {#snippet decision()}
@@ -30,6 +45,7 @@
 	{#if place === 'work'}<PhoneWork
 			bind:picked
 			{decision}
+			onYours={goToYours}
 			onGoalDetails={() => onCalls('goals')}
 		/>{/if}
 </section>

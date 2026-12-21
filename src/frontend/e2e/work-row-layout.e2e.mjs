@@ -8,9 +8,9 @@ for (const width of [390, 1440]) {
 	test(`Work rows keep their progress and letter trail clear of the next title at ${width} px`, async () => {
 		const parts = fixture();
 		parts['thread/alpha'].work = {
-			owner: 'person',
-			line: 'waits on you: ' + 'a'.repeat(75),
-			title: 'waits on you: ' + 'a'.repeat(200),
+			owner: 'resident',
+			line: 'working on: ' + 'a'.repeat(75),
+			title: 'working on: ' + 'a'.repeat(200),
 			plan: 'no steps recorded'
 		};
 		parts['thread/alpha'].wishes.find((w) => w.wish === 'w-alphaassumed').needs = {
@@ -29,12 +29,12 @@ for (const width of [390, 1440]) {
 			const overview = page.locator('#overview');
 			await overview.locator('[data-phone-place="work"]').click();
 			const work = overview.locator('[data-work-rows]');
-			await work.getByRole('button', { name: /quiet$/ }).click();
+			await work.locator('[data-quiet-toggle]').click();
 			await work.getByRole('button', { name: /settled$/ }).click();
 			await work.evaluate((list) => (list.scrollTop = 0));
 			const alpha = work.locator('[data-thread="alpha"]');
-			const next = alpha.locator('+ [data-thread]');
-			const state = alpha.locator('[title^="waits on you"]');
+			const next = work.locator('.work-row[data-thread="bravo"]');
+			const state = alpha.locator('[title^="working on"]');
 			const size = await state.evaluate((el) => ({
 				w: el.clientWidth,
 				sw: el.scrollWidth,

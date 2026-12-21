@@ -124,7 +124,11 @@ test('Work keeps one compact row per thread, with its newest bead at the left', 
 		.click();
 	ok(await alpha.getByText('working').isVisible());
 	ok(await alpha.locator('time[datetime]').isVisible());
-	ok(await work().getByText('to judge', { exact: true }).isVisible());
+	ok(
+		await work()
+			.getByRole('link', { name: /Your verdict/ })
+			.isVisible()
+	);
 	equal(await work().getByText('foxtrot', { exact: true }).count(), 0);
 	await shot('work');
 	const quiet = work().getByRole('button', { name: '+ 1 quiet' });

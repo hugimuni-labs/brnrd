@@ -233,7 +233,7 @@ test('at 900 wide a quiet and a settled thread open from their Work rows', async
 	await B.page.setViewportSize({ width: 900, height: 800 });
 	await B.page.locator('#overview [data-phone-place="work"]').click();
 	const rows = B.page.locator('#overview [data-work-rows]');
-	await rows.getByRole('button', { name: /quiet$/ }).click();
+	await rows.locator('[data-quiet-toggle]').click();
 	await rows.locator('[data-thread="foxtrot"]').click();
 	await B.page.locator('#board > .slot.opened [data-column="foxtrot"]').waitFor();
 	await rows.getByRole('button', { name: /settled$/ }).click();
