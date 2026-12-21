@@ -122,6 +122,13 @@ export class Board {
 			this.model?.yours
 		)
 	);
+	#yoursCalls = $derived(
+		new SvelteSet([...this.lists.judge, ...this.lists.asks].map(({ call }) => callKey(call)))
+	);
+	yoursThread = $state<string | null>(null);
+	actionsInYours(call: Call, thread: string): boolean {
+		return !this.phone && this.yoursThread === thread && this.#yoursCalls.has(callKey(call));
+	}
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
 	#askRequests = new SvelteMap<string, string>();
@@ -142,8 +149,6 @@ export class Board {
 	// On a phone, the thread a tag opened, drawn as a sheet over the first screen. The conversation and the settled
 	// stack are not sheets. Null on a desktop, and null while the first screen is what he sees.
 	sheet = $state<string | null>(null);
-	// The verdict whose strip opened the sheet, so the sheet's card is that one and not the thread's first.
-	sheetWish = $state<string | null>(null);
 	// Where the reader stood in a phone thread they left for the conversation: the thread's column reads it once on return.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once when the column mounts, never rendered
 	returnTop = new Map<string, number>();
@@ -164,10 +169,9 @@ export class Board {
 	activeCallTrace = $derived(
 		this.phone || this.callTrace?.key === this.selected ? this.callTrace : null
 	);
-	choose(key: string, thread: string | null, wish?: string) {
+	choose(key: string, thread: string | null, wish?: string, fromYours = false) {
 		this.inspected = null;
 		const fromChat = thread === null && key.startsWith('call:');
-		this.sheetWish = null;
 		this.callTrace = null;
 		const picked =
 			this.lists.judge.find(({ call }) => callKey(call) === key) ??
@@ -194,17 +198,43 @@ export class Board {
 				item: call.delivery_id ?? call.wish + (call.kind === 'ask' ? ':ask' : ':delivery')
 			};
 		}
+		this.yoursThread = fromYours ? thread : null;
 		if (fromChat && thread === 'inbox' && this.phone) return;
 		if (thread && !this.model?.threads.some((candidate) => candidate.id === thread))
 			thread = 'inbox';
 		if (key.startsWith('goal:') || thread === 'inbox') {
 			this.opened = null;
 			this.inspected = key.startsWith('goal:') ? { goal: key.slice(5) } : { wish };
-		} else if (thread) void this.go(thread);
+		} else if (thread) {
+			if (picked?.call.kind === 'verdict') {
+				this.selected = key;
+				this.selectedThread = thread;
+				void this.openDelivery(thread, this.callTrace!, picked.call.at);
+				return;
+			}
+			void this.go(thread);
+		}
 		if (this.phone && !this.inspected) return;
 		this.selected = key;
 		this.selectedThread = thread === 'inbox' ? null : thread;
 	}
+	private async openDelivery(thread: string, request: NonNullable<Board['callTrace']>, at: string) {
+		// The result record arrives with the thread part. Page back until the loaded letters
+		// reach its timestamp so it opens in context, then leave earlier pages for the reader.
+		const navigation = this.#navigation;
+		const active = () => this.#navigation === navigation && this.callTrace === request;
+		if (this.model?.partial || !this.store.threads.has(thread)) await this.load();
+		let page = this.store.threads.get(thread);
+		while (active() && at && page?.more && (page.letters[0]?.at ?? at) > at) {
+			const oldest = page.letters[0]?.id;
+			if (!(await this.older(thread))) break;
+			page = this.store.threads.get(thread);
+			if (page?.letters[0]?.id === oldest) break;
+		}
+		if (!active()) return;
+		await this.openThing(request.wish, thread, request.item, 'start');
+	}
+
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
 	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
 	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.
@@ -383,19 +413,27 @@ export class Board {
 	away = new SvelteSet<string>();
 	// Scrolled to the top: the 200 letters before the oldest held. One load per thread at a time; true when any came.
 	loading = new SvelteSet<string>();
-	async older(thread: string): Promise<boolean> {
-		if (this.loading.has(thread)) return false;
+	#historyReads = new SvelteMap<string, Promise<boolean>>();
+	older(thread: string): Promise<boolean> {
+		const pending = this.#historyReads.get(thread);
+		if (pending) return pending;
 		this.loading.add(thread);
-		try {
-			if (!(await this.store.older(thread))) return false;
-			this.model = this.store.model();
-			return true;
-		} catch (e) {
-			this.error = String(e);
-			return false;
-		} finally {
-			this.loading.delete(thread);
-		}
+		const read = this.store
+			.older(thread)
+			.then((changed) => {
+				if (changed) this.model = this.store.model();
+				return changed;
+			})
+			.catch((e) => {
+				this.error = String(e);
+				return false;
+			})
+			.finally(() => {
+				this.loading.delete(thread);
+				this.#historyReads.delete(thread);
+			});
+		this.#historyReads.set(thread, read);
+		return read;
 	}
 
 	// A tab in front of the person, on a screen in view: its badge goes to zero on every screen. Only a tab with a
@@ -519,14 +557,22 @@ export class Board {
 		}, 2400);
 	}
 	#navigation = 0;
-	openCall(call: Call, thread: string) {
+	openCall(call: Call, thread: string, fromYours = false) {
+		this.yoursThread = fromYours
+			? (this.model?.wishes.find((wish) => wish.wish === call.wish)?.thread ?? thread)
+			: null;
 		return this.openThing(
 			call.wish,
 			thread === 'inbox' ? undefined : thread,
 			call.kind === 'ask' ? call.wish + ':ask' : (call.delivery_id ?? call.wish + ':delivery')
 		);
 	}
-	async openThing(raw: string, column?: string, item?: string): Promise<boolean> {
+	async openThing(
+		raw: string,
+		column?: string,
+		item?: string,
+		align: ScrollLogicalPosition = 'center'
+	): Promise<boolean> {
 		const navigation = ++this.#navigation;
 		this.conversationWish = null;
 		this.missed = null;
@@ -632,7 +678,7 @@ export class Board {
 			if (navigation !== this.#navigation) return false;
 		}
 		this.highlight = (row as HTMLElement).dataset.item ?? id;
-		row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+		row.scrollIntoView({ block: align, inline: 'nearest', behavior: 'instant' });
 		setTimeout(() => {
 			if (navigation === this.#navigation) this.highlight = null;
 		}, 1800);

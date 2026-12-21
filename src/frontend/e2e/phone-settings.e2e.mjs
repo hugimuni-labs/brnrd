@@ -1,4 +1,4 @@
-// The iPhone app's Settings is not a view of the work: it is out of the Yours / Work / Made row, and the row's tabs
+// The iPhone app's Settings is not a view of the work: it is out of the Work / Yours / Made row, and the row's tabs
 // share its whole width (his 13:02Z screenshot, 2026-12-14). In the app the top row's account opens the app's settings,
 // which hold the account page; a browser keeps account as the /account link.
 import { webkit } from 'playwright';
@@ -71,7 +71,7 @@ test('in the app at 375px, account opens the app settings and the tab row holds 
 		});
 		deepEqual(
 			row.buttons,
-			['yours', 'work', 'made'],
+			['work', 'yours', 'made'],
 			'the row holds the three places and nothing else'
 		);
 		const [first, , last] = row.tabs;

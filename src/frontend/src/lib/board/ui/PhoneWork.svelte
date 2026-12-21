@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { threadRows, rowsTitle } from '../needs.ts';
 	import Mark from '../../Mark.svelte';
+	import WorkWishes from './WorkWishes.svelte';
 	import { allCalls, callsForThread } from '../calls.ts';
 	import { threadWishes } from '../ledger.ts';
 	import { residentClose } from '../item.ts';
@@ -95,7 +96,6 @@
 		data-key={'thread:' + t.id}
 		class:selected={b.selected === 'thread:' + t.id}
 		onclick={() => {
-			b.sheetWish = null;
 			b.choose('thread:' + t.id, t.id);
 		}}
 	>
@@ -155,14 +155,6 @@
 {/snippet}
 
 <div class="messages phone-work" aria-label="Work" data-work-rows>
-	{@render decision()}
-	{#if allRows}
-		<p class="work-rows-total" title={rowsTitle(allRows)} style:--h="#8a5a00">
-			{`rows ${allRows.met}/${allRows.total} met across threads`}{#if allRows.yours}<span
-					class="rows-yours">{` · ${allRows.yours} waits on you`}</span
-				>{/if}
-		</p>
-	{/if}
 	{#if picked}
 		<div class="goal-filter">
 			<button
@@ -174,8 +166,20 @@
 			<button type="button" class="clear" onclick={onGoalDetails}>Goal details</button>
 		</div>
 	{/if}
+	<WorkWishes wishes={picked ? wishes.filter((w) => w.goal === picked) : wishes} {threads} />
+	{#if (inbox && !picked) || active.length || quiet.length || settled.length}
+		<h2 class="work-caption">Being worked on</h2>
+	{/if}
 	{#if inbox && !picked}{@render row(inbox)}{/if}
 	{#each active as t (t.id)}{@render row(t)}{/each}
+	{@render decision()}
+	{#if allRows}
+		<p class="work-rows-total" title={rowsTitle(allRows)} style:--h="#8a5a00">
+			{`rows ${allRows.met}/${allRows.total} met across threads`}{#if allRows.yours}<span
+					class="rows-yours">{` · ${allRows.yours} waits on you`}</span
+				>{/if}
+		</p>
+	{/if}
 	{#if quiet.length}
 		<button
 			type="button"
@@ -196,7 +200,7 @@
 		>
 		{#if showSettled}{#each settled as t (t.id)}{@render row(t)}{/each}{/if}
 	{/if}
-	{#if !active.length && !quiet.length && !settled.length}<p>No threads here.</p>{/if}
+	{#if !active.length && !quiet.length && !settled.length}<p>No work here.</p>{/if}
 </div>
 
 <style>
@@ -216,6 +220,12 @@
 		outline: 2px solid #1f5fd1;
 		outline-offset: -2px;
 		background: #f4f7fd;
+	}
+	.work-caption {
+		margin: 6px 8px;
+		color: #595959;
+		font-size: 11px;
+		font-weight: 400;
 	}
 	.goal-filter {
 		display: flex;

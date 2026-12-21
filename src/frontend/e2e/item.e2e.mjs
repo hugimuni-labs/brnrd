@@ -15,8 +15,10 @@ test('a link with ?delivery= opens that delivery', async () => {
 		path: '/?delivery=' + encodeURIComponent(delivery)
 	});
 	try {
-		await D.page.getByText('threads/bravo/README.md', { exact: true }).waitFor();
-		equal(await D.page.getByText('threads/bravo/README.md', { exact: true }).isVisible(), true);
+		const judge = D.page.getByLabel('To judge', { exact: true });
+		const file = judge.getByText('threads/bravo/README.md', { exact: true });
+		await file.waitFor();
+		equal(await file.isVisible(), true);
 		deepEqual(D.errors, []);
 	} finally {
 		await D.close();

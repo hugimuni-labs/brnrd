@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The first column, at every width: the phone's places (Yours, Work, Made). On a desktop it is the left column
+	// The first column, at every width: the phone's places (Work, Yours, Made). On a desktop it is the left column
 	// beside the chat and the picked thread (desk-flow, layout A); on a phone it is the first screen.
 	import { board } from './board.svelte.ts';
 	import PhoneWork from './PhoneWork.svelte';
@@ -16,9 +16,6 @@
 	const b = board();
 	let place = $state<PlaceMark>('yours');
 	let picked = $state<string | null>(null);
-	$effect(() => {
-		if (!b.sheet) b.sheetWish = null;
-	});
 </script>
 
 {#snippet decision()}
