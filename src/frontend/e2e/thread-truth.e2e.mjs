@@ -9,7 +9,9 @@ test('thread rows name the next move and do not call wish counts a plan', async 
 	parts.index.threads = parts.index.threads.filter((t) =>
 		['inbox', 'alpha', 'delta', 'charlie'].includes(t.id)
 	);
-	parts['thread/inbox'].board = { state: 'quiet' };
+	parts['thread/inbox'].board.calls = parts['thread/inbox'].board.calls.filter(
+		(call) => call.kind === 'ask'
+	);
 	parts['thread/alpha'].steps.push({
 		text: 'test the parser',
 		wishes: ['w-alpha0000000'],
@@ -33,12 +35,14 @@ test('thread rows name the next move and do not call wish counts a plan', async 
 	const B = await open({ parts: reindex(parts) });
 	try {
 		await B.page.locator('[data-phone-place="work"]').click();
+		await B.page.getByRole('button', { name: /quiet$/ }).click();
 		const row = (id) => B.page.locator(`.work-row[data-thread="${id}"]`);
 		assert.match(await row('alpha').innerText(), /steps 1\/3/);
 		assert.match(await row('delta').innerText(), /NOBODY holds the next move/);
 		assert.match(await row('delta').innerText(), /no steps recorded/);
 		assert.doesNotMatch(await row('delta').innerText(), /\d+\/\d+|paused|on it/);
-		assert.match(await row('charlie').innerText(), /waits on ada/);
+		assert.doesNotMatch(await row('charlie').innerText(), /which parser grammar/);
+		await B.page.getByRole('link', { name: /Your answer/ }).waitFor();
 		for (const id of ['alpha', 'delta', 'charlie']) {
 			await B.page.evaluate((id) => window.__board.go(id), id);
 			const head = B.page.locator(`[data-column="${id}"] .heading`);

@@ -2,6 +2,7 @@
 // live ones, quiet and settled. The loom builds the same lists as view/work (board.py work_view, server-ui step 5);
 // work.fixture.json holds both builders to one answer.
 import { bst, sortThreads } from './order.ts';
+import { isAsk, wishState } from './item.ts';
 import type { FocusCard } from './focus.ts';
 import type { Thread, Wish } from './types.ts';
 import type { View } from '../views.gen.ts';
@@ -66,4 +67,86 @@ export function workFromView(lists: WorkLists, view: View | null | undefined): W
 	for (const section of ['live', 'quiet', 'settled'] as const)
 		out[section].sort((a, b) => at(a) - at(b) || 0);
 	return out;
+}
+
+export type WorkWishRow = {
+	w: Wish;
+	state: 'made' | 'working' | 'yours' | 'waiting' | 'open';
+};
+
+export function workGroups(threads: Thread[], calls: FocusCard[], wishes: Wish[]) {
+	const working = (t: Thread) => t.strands?.some((s) => s.state === 'working');
+	const owners = new Map<string, Thread>();
+	for (const t of threads) {
+		for (const { wish } of t.opened_for ?? []) {
+			if (!owners.has(wish) || working(t)) owners.set(wish, t);
+		}
+	}
+	const threadIndex = new Map(threads.map((t) => [t.id, t]));
+	const ownerOf = (w: Wish) =>
+		(w.thread && w.thread !== 'inbox' ? threadIndex.get(w.thread) : undefined) ??
+		owners.get(w.wish);
+	const byWish = new Map(wishes.map((w) => [w.wish, w]));
+	const byThread = new Map<string, FocusCard>();
+	const byRequest = new Set<string>();
+	for (const card of calls) {
+		const request = byWish.get(card.call.parent ?? card.call.wish) ?? byWish.get(card.call.wish);
+		byRequest.add(request?.wish ?? card.call.wish);
+		const home = (request && (ownerOf(request)?.id ?? request.thread)) || card.thread;
+		if (!byThread.has(home)) byThread.set(home, card);
+	}
+	const groups = {
+		working: [] as Thread[],
+		yours: [] as Thread[],
+		waiting: [] as Thread[],
+		quiet: [] as Thread[],
+		settled: [] as Thread[]
+	};
+	for (const t of threads) {
+		const group =
+			bst(t) === 'settled'
+				? 'settled'
+				: working(t)
+					? 'working'
+					: byThread.has(t.id)
+						? 'yours'
+						: t.blocked_on || t.board?.waits || bst(t) === 'waiting'
+							? 'waiting'
+							: 'quiet';
+		groups[group].push(t);
+	}
+	const byHome = new Map<string, WorkWishRow[]>();
+	for (const w of wishes) {
+		if (isAsk(w) || wishState(w) === 'done') continue;
+		const owner = ownerOf(w);
+		const state =
+			w.state === 'delivered'
+				? 'made'
+				: byRequest.has(w.wish) || w.park === 'person'
+					? 'yours'
+					: w.park === 'stuck'
+						? 'waiting'
+						: owner && working(owner) && (wishState(w) === 'work' || owners.has(w.wish))
+							? 'working'
+							: 'open';
+		const home = owner?.id ?? 'inbox';
+		if (!byHome.has(home)) byHome.set(home, []);
+		byHome.get(home)!.push({ w, state });
+	}
+	const order = { working: 0, yours: 1, waiting: 2, open: 3, made: 4 };
+	for (const rows of byHome.values())
+		rows.sort(
+			(a, b) => order[a.state] - order[b.state] || (b.w.at ?? '').localeCompare(a.w.at ?? '')
+		);
+	return { ...groups, byThread, byHome };
+}
+
+export function workWait(t: Thread): string {
+	const wait = t.blocked_on;
+	if (!wait) return t.board?.why || t.work?.line || 'Waiting';
+	const pr = /^pr:(?:[^#]*?)#(\d+)$/.exec(wait);
+	if (pr) return 'PR #' + pr[1];
+	if (wait.startsWith('ci:')) return 'Test run';
+	if (wait.startsWith('at:')) return 'Until ' + wait.slice(3).replace('T', ' ');
+	return t.work?.kind === 'wait' && t.work.line ? t.work.line : wait;
 }
