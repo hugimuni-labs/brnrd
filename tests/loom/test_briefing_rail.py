@@ -20,7 +20,8 @@ from test_wake import commit, write_thread
     ("agy", True), ("agy/gemini-pro", True),
     ("grok", True), ("grok/grok-4.7", True),
     ("claude", False), ("claude/opus", False), ("codex", False), ("codex/gpt-6-sol", False),
-    ("vibe", False), ("opencode", False), ("opencode-go", False), ("", False),
+    ("vibe", True), ("vibe/some-model", True),
+    ("opencode", False), ("opencode-go", False), ("", False),
 ])
 def test_on_rail_matches_only_the_moved_body(shell, expected):
     assert on_rail(shell) is expected
@@ -48,7 +49,11 @@ def test_a_grok_seat_reads_run_and_stop_and_no_old_wait_verb():
     _assert_rail_text(section(None, shell="grok"))
 
 
-@pytest.mark.parametrize("shell", ["claude", "codex", "vibe", "opencode", "opencode-go", "", None])
+def test_a_vibe_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="vibe"))
+
+
+@pytest.mark.parametrize("shell", ["claude", "codex", "opencode", "opencode-go", "", None])
 def test_every_other_body_keeps_the_old_wait_verbs(shell):
     text = section(None, shell=shell)
     assert "brnrd runtime expect" in text
@@ -60,7 +65,7 @@ def test_every_other_body_keeps_the_old_wait_verbs(shell):
 
 def test_the_rail_briefing_stays_within_the_wake_ceiling():
     old = len(section(None).encode("utf-8"))
-    for shell in ("agy", "grok"):
+    for shell in ("agy", "grok", "vibe"):
         rail = len(section(None, shell=shell).encode("utf-8"))
         assert rail <= old + 300
 
@@ -112,6 +117,15 @@ def test_the_wake_of_a_grok_seat_carries_the_rail_text(tmp_path, monkeypatch):
     assert "brnrd runtime expect" not in text
 
 
+def test_the_wake_of_a_vibe_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "vibe")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
 def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch):
     _home, seat = _agy_ledger(tmp_path, monkeypatch, "fake")
     output = StringIO()
@@ -127,6 +141,8 @@ def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch
     (("agy", "claude"), False),
     (("grok", "claude"), False),
     (("claude", "agy"), True),
+    (("vibe", "claude"), False),
+    (("claude", "vibe"), True),
 ])
 def test_a_thread_that_changed_body_reads_the_old_verbs_of_its_newest_lease(
         tmp_path, monkeypatch, shells, rail):
