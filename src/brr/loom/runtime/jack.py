@@ -2156,7 +2156,12 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     path = _transcript_path(stdin_text) or state.get("transcript") or ""
     _set_state(room, stops=int(state.get("stops") or 0) + 1, transcript=path)
     _soft(room, _turn, room, stdin_text)
-    out = _stop_block(room, text, plan) or _rest_hold(room, parsed)
+    # A stop with a run in flight ends the turn: the hold is the wait. A one-shot
+    # notice (next boot, README, mark, rest price) waits for a stop with no run
+    # going, so it never spends the first bare stop and the run's end comes back
+    # through the hold, as the rail text promises.
+    _ended, running = _soft(room, _runs_pending, room, default=(0, 0))
+    out = _stop_block(room, text, plan, notices=not running) or _rest_hold(room, parsed, running=running)
     resting = not out
     if resting:
         out = _poll(room, stdin_text)
@@ -2177,8 +2182,12 @@ def rest_reason(state: dict, gen: int) -> str:
     return f"resting because {said['why']}" if said.get("gen") == gen else ""
 
 
-def _rest_hold(room: Path, parsed: Boundary) -> str:
-    """Hold once per generation and top wish, then record the reason for resting."""
+def _rest_hold(room: Path, parsed: Boundary, *, running: bool = False) -> str:
+    """Hold once per generation and top wish, then record the reason for resting.
+
+    ``running``: a run is in flight, so the stop belongs to the run hold in
+    ``_poll``. A pending rest reason is still recorded; the rest-price notice waits.
+    """
     from brr.daemon2.facts import Fact
 
     from .adapters import burn_fuel
@@ -2224,6 +2233,9 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
                               data={"strand": parsed.strand, "gen": parsed.gen,
                                     "why": pending["why"], "wishes": free}))
         _set_state(room, rest_pending=None, rest_reason={"gen": parsed.gen, "why": pending["why"]})
+        return ""
+    if running:
+        # The run hold wins; the rest-price notice comes at the next stop with no run going.
         return ""
     if not free or not fuel:
         return ""
@@ -2297,7 +2309,7 @@ def _first_preview(room: Path, state: dict) -> str:
     return _soft(room, first_stop, room, state, default="Stop preview unavailable")
 
 
-def _stop_block(room: Path, text: str, plan: str) -> str:
+def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> str:
     """Everything the stop holds on, in one block (stop-list).
 
     Each miss is a section with its exact command: owed letters, a left in
@@ -2309,6 +2321,9 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     the same misses passes: a body that has read the list and cannot clear it
     is never trapped; the wishes asked about become ``left.asked`` facts then,
     and the wake shows them stale.
+
+    ``notices`` False: the once-per-generation notices (README, mark, next boot)
+    are not asked — a run in flight owns the stop and ``_poll`` holds it.
     """
     if _dry(room):
         # A turn without fuel fails; the hold sleeps instead.
@@ -2334,7 +2349,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     ]
     sections = [section for section in sections if section]
     state = _state(room)
-    if not sections:
+    if not sections and notices:
         sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state),
                                             _soft(room, _boot_miss, room, parsed, state, default="")] if section]
     count = int(state.get("stop_blocks") or 0)

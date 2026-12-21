@@ -19,6 +19,8 @@ STRAND = "s-ab12-aaaaaa"
 GONE = "Molted at 01:00Z. Carried across:\n"
 CARRY = "## The stake\n" + "the fix first, " * 12 + "\n## Topics\nnone yet\n## Loom\nmain is ahead\n"
 LETTER = {"id": "s-ab12-person/k1", "from": "person:arseni", "body": "how is it going", "reply_to": "telegram"}
+#: The real hold, saved before the body fixture stubs it out.
+_REAL_POLL = jack._poll
 
 
 def _row(day: int, size: int = 120) -> str:
@@ -142,6 +144,63 @@ def test_an_entry_that_pushes_the_plan_out_holds_the_stop_once_with_that_row(bod
     # A trim shows its own effect: back to whole is not worse, so it passes silently.
     _land(root, room, thread, rows)
     assert "next boot" not in _stop(room)
+
+
+def test_a_next_boot_notice_does_not_spend_the_first_stop_of_a_run_in_flight(body, tmp_path, monkeypatch):
+    """A run in flight owns the stop: a one-shot next-boot notice waits, the hold
+    returns the run's end, and the notice comes at the next stop with no run going.
+    (Ledger: the gen 2 grok proof, 2026-12-21 — the size notice blocked stop #1 before _poll.)"""
+    import os
+    import signal
+    import sys
+    import threading
+    import time
+    import types
+
+    from test_wishes import command
+
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.home import home_of_room
+    from brr.loom.runtime.ledger import append
+
+    root, room, thread, rows = body
+    monkeypatch.setattr(jack, "_poll", _REAL_POLL)
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "95")
+    append(home_of_room(room), Fact(kind="lease", by="loom:aaaa", data={
+        "thread": thread, "strand": STRAND, "gen": 1, "install": "aaaa",
+        "shell": "grok", "core": "", "repos": []}))
+    _land(root, room, thread, rows + _row(6, 2000))
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('working', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n"
+              "print('done line', flush=True)\n"
+              "sys.exit(3)\n")
+    out = command(types.SimpleNamespace(root=root), room, "run", "--name", "held", "--",
+                  sys.executable, "-c", script, str(release))
+    info = dict(line.split(": ", 1) for line in out.splitlines() if ": " in line)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    box = {}
+    try:
+        stopper = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", room, "{}")))
+        stopper.start()
+        time.sleep(0.4)
+        assert stopper.is_alive(), "the next-boot notice spent the first stop of the run in flight"
+        release.touch()
+        stopper.join(10)
+        assert not stopper.is_alive()
+        payload = json.loads(box["out"])
+        assert payload["decision"] == "block"
+        assert f"run {rid} ended: exit 3" in payload["reason"]
+        assert "done line" in payload["reason"]
+        assert "next boot of" not in payload["reason"]
+        # The notice was not spent: with no run going, the next stop shows it once.
+        assert f"next boot of {thread} if you rest now" in _stop(room)
+    finally:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, TypeError, ValueError):
+            pass
 
 
 def test_the_stop_table_and_the_unease_line_count_the_same_cut(body, monkeypatch):
