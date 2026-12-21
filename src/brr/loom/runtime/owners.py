@@ -410,15 +410,17 @@ def thread_axes(facts, main, ownership=None):
                 pending.extend((parent, edge) for edge, parent in state.origin_parents.get(node, ()) if edge < upper)
             origins[ident] = origin
     else:
-        for fact in state.accepted:
-            if fact.kind == 'attempt.ended':
-                ends[fact.data['thread']] = fact
-            elif fact.kind.startswith('body.') and fact.data.get('strand'):
-                bodies[fact.data['strand']] = fact
-            for disposition in fact.data.get('dispositions', ()):
-                ident = disposition.get('successor', {}).get('id')
-                if ident:
-                    origins.setdefault(ident, set()).update(origins.get(disposition['id'], ()))
+        # Every fold (full, compact shared) already kept the last end and
+        # body.* per key and each successor edge in accepted order; a second
+        # walk of the accepted rows cost the tick's view ~140k rows a render.
+        ends, bodies = state.ends, state.bodies
+        edges = sorted((order, successor, parent)
+                       for successor, parents in state.origin_parents.items() for order, parent in parents)
+        for _, successor, parent in edges:
+            origins.setdefault(successor, set()).update(origins.get(parent, ()))
+    # The open debts, once: the table holds every letter ever owned, and only
+    # a handful are open (13 of 20,675 on 2026-12-21).
+    open_debts = [(ident, fate) for ident, fate in table.items() if not fate.done and fate.action != 'wait']
     rows = {}
     for thread, data in main.items():
         held = state.holder.get(thread)
@@ -426,8 +428,8 @@ def thread_axes(facts, main, ownership=None):
         end = ends.get(thread)
         # Include the successor that now carries a thread's original debt,
         # through every climb/bounce, even when the new reader is elsewhere.
-        debts = {ident: fate for ident, fate in table.items() if not fate.done and fate.action != 'wait'
-                 and (fate.thread == thread or thread in origins.get(ident, ()))}
+        debts = {ident: fate for ident, fate in open_debts
+                 if fate.thread == thread or thread in origins.get(ident, ())}
         start_here = any(f.thread == thread and f.owner in {'loom', 'body', 'opener'}
                          and f.action not in {'climb', 'unroutable', 'drain'}
                          and not f.letter.data.get('notice') for f in debts.values())
