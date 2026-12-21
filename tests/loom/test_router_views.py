@@ -507,3 +507,29 @@ def test_compact_fold_matches_reducer_on_reopened_letter_continuations_and_remin
     reowed = next(f for f in loaded.raw_by_kind["letter"] if f.id == "p-ann/1")
     assert reowed.data.get("body") == "do the work"
     assert loaded.letter_body_ok(reowed)
+
+
+def test_stripped_body_hydrates_on_plain_data_get_through_port_letter_lines(tmp_path):
+    from brr.loom.runtime import port
+    rows = [
+        row(1, "router", data={"install": "aaaa", "gen": 1}),
+        row(2, "lease", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1, "router_gen": 1}),
+        row(3, "letter", by="person:p-ann", ident="p-ann/1", data={
+            "id": "p-ann/1", "to": "thread:work", "from": "p-ann", "body": "do the work"}),
+        row(4, "shown", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "ids": ["p-ann/1"]}),
+        row(5, "note", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "re": "p-ann/1", "triage": "done"}),
+    ]
+    home = Home(tmp_path, install="aaaa")
+    path = home.facts_dir() / "seed.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n"
+                            for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    letter = next(f for f in shared.rows_of_kind("letter") if f.id == "p-ann/1")
+    assert letter.id in shared.router.stripped
+    lines = port._letter_lines(letter, "-", False)
+    assert "do the work" in lines[0], lines
+    assert port._letter_body(shared, letter) == "do the work"

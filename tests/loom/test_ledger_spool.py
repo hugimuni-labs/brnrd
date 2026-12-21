@@ -1132,3 +1132,39 @@ def test_checkpoint_replay_does_not_block_client_receipts(tmp_path, monkeypatch)
         release.set()
         pool.shutdown(wait=True)
         writer.close()
+
+
+def test_queued_append_with_failed_receipt_raises_instead_of_queued(tmp_path):
+    import os
+    import threading
+    from brr.loom.runtime import ledger_spool
+    from brr.loom.runtime.ledger import LedgerConflict, try_append
+    home = Home(tmp_path, install="aaaa")
+    writer = Writer(home).start()
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            fd = ledger_spool._owner(home)
+            try:
+                try:
+                    __import__("fcntl").flock(fd, __import__("fcntl").LOCK_EX | __import__("fcntl").LOCK_NB)
+                    __import__("fcntl").flock(fd, __import__("fcntl").LOCK_UN)
+                except BlockingIOError:
+                    break
+            finally:
+                os.close(fd)
+            time.sleep(0.01)
+        receipts = ledger_spool._root(home) / "receipts"
+        receipts.mkdir(parents=True, exist_ok=True)
+        fact = Fact(kind="note", by="loom:aaaa", id="failed-request", data={"body": "x"})
+        key = ledger_spool._request_key(fact)
+        (receipts / (key + ".json")).write_text(json.dumps({"error": "admit refused"}))
+        with pytest.raises(ValueError, match="admit refused"):
+            try_append(home, fact)
+        conflict = Fact(kind="note", by="loom:aaaa", id="conflict-request", data={"body": "y"})
+        (receipts / (ledger_spool._request_key(conflict) + ".json")).write_text(
+            json.dumps({"conflict": "same id, other body"}))
+        with pytest.raises(LedgerConflict, match="other body"):
+            try_append(home, conflict)
+    finally:
+        writer.close()

@@ -107,6 +107,20 @@ def _enqueue(home, fact):
     root = _root(home)
     name = _request_key(fact) + ".json"
     request, receipt = root / "pending" / name, root / "receipts" / name
+    if receipt.exists():
+        # An identical earlier request already landed a result. Only a stored
+        # fact may answer QUEUED; an error or conflict receipt must surface as
+        # the same failure instead of silently reading as success.
+        try:
+            result = json.loads(receipt.read_text())
+        except (OSError, ValueError):
+            result = None
+        if isinstance(result, dict):
+            if "error" in result:
+                raise ValueError(result["error"])
+            if "conflict" in result:
+                from .ledger import LedgerConflict
+                raise LedgerConflict(result["conflict"])
     if request.exists() or receipt.exists():
         return
     atomic_write(request, json.dumps(fact.row()), sync_directory=True)

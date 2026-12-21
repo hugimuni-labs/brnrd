@@ -1025,6 +1025,38 @@ def retained_shared(home, *, strict=False) -> "SharedFacts | None":
     return fresh
 
 
+class _LazyBody(dict):
+    """A stripped letter's data dict that restores ``body`` from the ledger.
+
+    Readers across the runtime (wakes, the board, grants, raises, router,
+    threads) read ``fact.data.get("body")`` directly; a stripped settled
+    letter must never hand them an empty text. The first body access hydrates
+    the row through the owning RouterState, then behaves like a plain dict.
+    """
+
+    __slots__ = ("_restore",)
+
+    def __init__(self, data, restore):
+        super().__init__(data)
+        self._restore = restore
+
+    def _ensure(self):
+        restore = self._restore
+        if restore is not None:
+            self._restore = None
+            restore()
+
+    def get(self, key, default=None):
+        if key == "body" and not super().__contains__("body"):
+            self._ensure()
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        if key == "body" and not super().__contains__("body"):
+            self._ensure()
+        return super().__getitem__(key)
+
+
 class SharedFacts:
     """The router and tick readers over checkpointed views, not the full ledger.
 
@@ -1062,6 +1094,30 @@ class SharedFacts:
         self.startup = None
         self._ordered_cache: list[Fact] | None = None
         self._pos_cache: dict[str, int] | None = None
+        self._lazy_bodies = False
+        if self.home is not None:
+            self._attach_lazy_bodies()
+
+    def _attach_lazy_bodies(self) -> None:
+        """Make plain ``fact.data.get("body")`` hydrate stripped letters on use."""
+        if self._lazy_bodies:
+            return
+        self._lazy_bodies = True
+        router, home = self.router, self.home
+        letters = router.raw_by_kind.get("letter", ())
+        for index, fact in enumerate(letters):
+            if fact.id not in router.stripped or "body" in fact.data:
+                continue
+            box = [None]
+            data = _LazyBody(fact.data, lambda b=box: router.hydrate_letter(b[0], home))
+            wrapped = Fact(kind=fact.kind, by=fact.by, data=data, at=fact.at,
+                           id=fact.id, v=fact.v, hlc=fact.hlc, after=fact.after)
+            box[0] = wrapped
+            letters[index] = wrapped
+            router.raw[router.raw_pos[fact.id]] = wrapped
+            router.raw_by_id[fact.id] = wrapped
+            router.accepted_list = [wrapped if f.id == fact.id else f
+                                    for f in router.accepted_list]
 
     # ------------------------------------------------------------- list-like
     def _ordered(self) -> list[Fact]:
