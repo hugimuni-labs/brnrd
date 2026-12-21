@@ -14,6 +14,7 @@ type Verdict = {
 	delivery_id?: string;
 };
 export type Result = {
+	audience?: 'person' | `thread:${string}`;
 	delivery_id?: string;
 	ref?: string;
 	kind?: string;
