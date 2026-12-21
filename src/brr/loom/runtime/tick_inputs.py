@@ -2,6 +2,8 @@
 
 import json
 import os
+from dataclasses import dataclass
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -84,6 +86,10 @@ def read_json(path):
     # that render on the next tick, even if its open saw the old inode.
     input_stat(path)
 
+    return _json(path)
+
+
+def _json(path):
     def read():
         try:
             return True, json.loads(path.read_text())
@@ -91,3 +97,25 @@ def read_json(path):
             return False, None
 
     return once("json", path, read)
+
+@dataclass(frozen=True)
+class ValueStamp:
+    value: object
+    current: Callable[[], object]
+
+
+def read_json_value(path, project):
+    """Observe JSON by its rendered values. Project returns (stamp, render data)."""
+    name = os.fsdecode(path)
+
+    def observe():
+        stamp = once("stat", name, lambda: stat(name))
+        valid, payload = _json(path)
+        return project(payload if valid else None, stamp)
+
+    value, data = observe()
+    watched = _WATCH.get()
+    # An explicit exact-stat reader takes precedence if both read the path.
+    if watched is not None and (name not in watched or isinstance(watched[name], ValueStamp)):
+        watched[name] = ValueStamp(value, lambda: observe()[0])
+    return data

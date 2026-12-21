@@ -44,7 +44,7 @@ from .port import (
     fact_from_port, fact_from_taint, letter_attachments, letter_replies,
     parse_boundary, parse_frontmatter, render_boundary,
 )
-from .tick_inputs import read_json as _read_json, stat as _stat, tick_inputs, watch_inputs
+from .tick_inputs import ValueStamp, read_json as _read_json, stat as _stat, tick_inputs, watch_inputs
 from .project import cached_projection, projection_cache, fold, generation, is_notice, reply_channels, sender_threads
 from .owners import active_owners, letters_for, letter_owners
 from .lifecycle import keeping, main_snapshot
@@ -2938,8 +2938,12 @@ def _render_miss(prior, key, facts, checked_stat):
         return "key." + (moved[0] if moved else "shape")
     if time.monotonic() - prior[1] >= RENDER_MAX_AGE:
         return "age"
-    for path, stat in prior[2].items():
-        if checked_stat(path) != stat:
+    for path, stamp in prior[2].items():
+        if isinstance(stamp, ValueStamp):
+            changed = stamp.current() != stamp.value
+        else:
+            changed = checked_stat(path) != stamp
+        if changed:
             return "read." + _read_class(path)
     if any(body_alive(Path(room)) != alive for room, alive in prior[3].items()):
         return "alive"

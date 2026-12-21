@@ -12,7 +12,7 @@ from .lifecycle import CLOSED, read_thread, main_snapshot, main_tree, progressed
 from .owners import active_owners, letter_owners, thread_axes, unanswered_by_thread
 from .project import cached_projection, fold, sender_threads
 from .selfrepo import SelfError, _env_without_pin, git
-from .tick_inputs import input_stat, read_json
+from .tick_inputs import read_json, read_json_value
 
 
 # Main changes on a landed commit, not on every router tick. Cache only its
@@ -107,6 +107,25 @@ def _table_inputs(facts, main):
     # Every fold (full, ledger view, compact shared state) fills activity, boundary
     # (last shown per strand) and the latest body.* per strand; no second walk.
     return state, ownership, axes, owed, state.activity, state.boundary, state.bodies, unanswered
+
+
+def _jack_row(path, boundary, count, gen):
+    from .jack import rest_reason
+
+    def project(jack, stamp):
+        recent = boundary
+        if isinstance(jack, dict) and stamp is not None:
+            recent = max(recent, stamp[0] / 1e9)
+        else:
+            jack = {}
+        blocks, held_at = jack.get('stop_blocks'), jack.get('held_at')
+        holding = not count or bool(blocks)
+        rest = rest_reason(jack, gen) if holding and held_at else ''
+        working = not holding and time.time() - recent <= 180
+        # The idle age is refreshed by the normal render TTL.
+        return (blocks, held_at, rest, working), (holding, working, recent, rest)
+
+    return read_json_value(path, project)
 
 
 def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[dict]:
@@ -208,25 +227,17 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             value = axes[thread]['cause']
         elif strand and body_alive(home.room(strand)):
             path = home.room(strand) / 'port/jack-state.json'
-            valid, jack = read_json(path)
-            stamp = input_stat(path)
-            recent = boundary.get(strand, 0)
-            if valid and stamp is not None:
-                recent = max(recent, stamp[0] / 1e9)
-            else:
-                jack = {}
-            if not count or jack.get('stop_blocks'):
+            holding, working, recent, rest = _jack_row(
+                path, boundary.get(strand, 0), count, state.holder[thread][1])
+            if holding:
                 value = 'holding'
-                if jack.get('held_at'):
-                    from .jack import rest_reason
-                    rest = rest_reason(jack, state.holder[thread][1])
                 from .usage import fuel
                 if shell not in tanks:
                     tanks[shell] = fuel(home, shell) if shell else ''
                 tank = tanks[shell]
                 if tank:
                     value += ' ' + tank.removeprefix(f'fuel {shell} ')
-            elif now - recent <= 180:
+            elif working:
                 value = 'working'
             else:
                 value = 'idle ' + _age(now - max(last, recent))
