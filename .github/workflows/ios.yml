@@ -55,6 +55,15 @@ jobs:
           grep -q group.fr.hugimuni.brnrd "$RUNNER_TEMP/app.plist"
           grep -q group.fr.hugimuni.brnrd "$RUNNER_TEMP/share.plist"
           test -f "$app/PrivacyInfo.xcprivacy"
+      # The store build itself, so an upload goes out from exactly what CI built from that commit (README, Upload a
+      # build). tar keeps the executable bit and the ad-hoc signature, which an artifact's zip would not.
+      - name: Keep the archive
+        run: tar -czf "$RUNNER_TEMP/Brnrd.xcarchive.tgz" -C "$RUNNER_TEMP" Brnrd.xcarchive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-archive
+          path: ${{ runner.temp }}/Brnrd.xcarchive.tgz
+          retention-days: 14
       # A build that compiles can still be refused at install: on 2026-12-12
       # the share extension had no CFBundleDisplayName, and every iPhone,
       # simulated or real, refused the app. Install and open it once.

@@ -49,7 +49,7 @@ final class AppModel {
     func start() {
         guard agreed else { return }
         if let token, board == nil { board = BoardHost(token: token, model: self) }
-        askForNotifications()
+        if Alerts.on { askForNotifications() }
     }
 
     /// The key still opens the account. A revoked key (the account page, another device) signs the app out;
@@ -229,6 +229,7 @@ final class AppModel {
     }
 
     func registered(_ hex: String) async {
+        guard Alerts.on else { return }
         deviceHex = hex
         await registerIfKnown()
     }
