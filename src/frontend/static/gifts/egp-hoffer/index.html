@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>E.G.P. Hoffer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f9f6f0;color:#3d2537;font:1rem/1.53 system-ui,sans-serif}main{max-width:1530px;margin:auto;padding:0 clamp(16px,5vw,76px)}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid;font-size:.78rem}button{background:none;color:inherit;border:1px solid;font:inherit;min-height:44px;padding:.65rem;cursor:pointer}header button{border:0}h1,h2{font-family:Georgia,serif;font-weight:400;line-height:.96;letter-spacing:-.07em}h1{font-size:clamp(2.9rem,8vw,8.5rem);margin:.42em 0 .11em}h2{font-size:clamp(2.15rem,5vw,4.7rem);margin:.38em 0}.trade{letter-spacing:.1em;text-transform:uppercase;font-size:.72rem;font-weight:750;margin:0 0 1rem}.cta{display:inline-block;background:#422638;color:#fff;padding:.7rem 1rem;text-decoration:none;margin:.45rem 0 1rem}figure{position:relative;margin:0}img{width:100%;height:auto;display:block}figcaption{font-size:.77rem;padding-top:.4em}.guide{max-width:850px;margin:2.5rem auto}summary{cursor:pointer;min-height:48px;padding:.7em 0;font-size:1.16rem;font-weight:650}details{border-top:1px solid #9a7f88}details p{max-width:62ch}.sample{min-height:210px;background:#e6d6be;display:grid;place-items:center;overflow:hidden;border:1px solid #a68b73}.wall{width:62%;height:160px;background:linear-gradient(115deg,#f9dc9e,#b87932 85%);box-shadow:16px 13px 0 #533247;position:relative}.wall::after{content:'';position:absolute;inset:0;background:linear-gradient(115deg,transparent 25%,#fff4ce82 26%,#fff4ce22 64%,#42263844 65%)}.wall[data-light=side]{background:linear-gradient(100deg,#a4653c,#d69b58 55%,#7d472c)}.wall[data-light=side]::after{background:linear-gradient(78deg,#fff1bc66 40%,transparent 42%)}.light{display:flex;flex-wrap:wrap;gap:8px;margin:.7em 0}.light button[aria-pressed=true]{background:#422638;color:white}footer{border-top:1px solid;padding:1rem 0 3rem}a{color:inherit}:focus-visible{outline:3px solid #aa511b;outline-offset:3px}@media(min-width:850px){.hero{position:relative;display:grid;grid-template-columns:1fr 1.15fr;align-items:center;padding-top:1.4rem}.hero>div{z-index:1}.hero figure{margin-left:-40px}.hero h1{max-width:6ch}}
+
+#lang, .intro #language, header #language {
+  min-height:44px;
+  min-width:44px;
+  white-space:nowrap;
+}
+#lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+html[lang=fr] button[lang=en] bdi[lang=fr],
+html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+</style>
+<main>
+<header><span>Saint-Martin-de-Crau</span><button id="lang" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button></header>
+<section class="hero">
+<div><h1>E.G.P. Hoffer</h1><p class="trade" data-en="Painting contractor">Entreprise de peinture</p>
+<a href="#guide" class="cta" data-en="Understand my estimate">Comprendre mon devis</a>
+</div>
+<figure><img src="ochre.svg" alt="" width="760" height="640"><figcaption data-en="Illustrative study · Ochre and aubergine">Étude illustrée · Ocre et aubergine</figcaption></figure>
+</section>
+<section class="guide" id="guide">
+<h2 data-en="One room, three lines to check">Une pièce, trois points à vérifier</h2>
+<p data-en="Picture a living room with old painted walls. Take your estimate and look for each of these details.">Imaginez un salon aux murs déjà peints. Prenez votre devis et repérez chacun de ces points.</p>
+<details open><summary data-en="The surface">Le support</summary>
+<p data-en="Which walls and ceilings are covered? Check around the window, along the skirting boards and behind any radiators. Which old marks or cracks need attention?">Quels murs et plafonds sont compris ? Regardez autour de la fenêtre, le long des plinthes et derrière les radiateurs. Quelles traces ou fissures faut-il reprendre ?</p></details>
+<details><summary data-en="The preparation">La préparation</summary>
+<p data-en="Does the estimate cover protecting the floor and furniture, filling holes, sanding and any primer? Ask which steps apply to each surface and how repairs uncovered during the work would be priced.">Le devis comprend-il la protection du sol et des meubles, le rebouchage, le ponçage et une éventuelle sous-couche ? Demandez ce qui est prévu pour chaque support et comment seraient chiffrées les reprises découvertes en cours de chantier.</p></details>
+<details><summary data-en="The finish in daylight">La finition à la lumière du jour</summary>
+<p data-en="Compare the same illustrated wall in two kinds of daylight. Ask which finish is specified and whether you can view a sample in your own room.">Comparez le même mur illustré sous deux lumières. Demandez quelle finition figure au devis et si vous pouvez voir un échantillon dans votre pièce.</p>
+<div class="sample" aria-hidden="true"><div class="wall" data-light="front"></div></div>
+<div class="light"><button type="button" value="front" aria-pressed="true" data-en="Diffuse daylight">Lumière diffuse</button><button type="button" value="side" aria-pressed="false" data-en="Side light">Lumière rasante</button></div>
+<p id="effect" role="status"></p></details>
+</section>
+<footer><a href="tel:+33490472784" data-en="Call 04 90 47 27 84">Appeler le 04 90 47 27 84</a></footer>
+</main>
+<script>
+const select = selector => document.querySelector(selector);
+const nodes = [...document.querySelectorAll('[data-en]')];
+const french = nodes.map(node => node.textContent);
+const buttons = [...document.querySelectorAll('.light button')];
+const toggle = select('#lang');
+let en = new URLSearchParams(location.search).get('lang') === 'en';
+let light = 'front';
+function renderLight(){
+ select('.wall').dataset.light = light;
+ buttons.forEach(button => button.setAttribute('aria-pressed',String(button.value === light)));
+ select('#effect').textContent = light === 'front'
+  ? (en ? 'Diffuse daylight softens shadows.' : 'La lumière diffuse adoucit les ombres.')
+  : (en ? 'Side light makes shadows and relief more visible.' : 'La lumière rasante fait ressortir les ombres et le relief.');
+}
+function translate(){
+ document.documentElement.lang = en ? 'en' : 'fr';
+ toggle.lang = en ? 'fr' : 'en';
+ toggle.setAttribute('aria-label', toggle.lang === 'en' ? 'Switch to English' : 'Passer en français');
+ nodes.forEach((node,index) => node.textContent = en ? node.dataset.en : french[index]);
+ renderLight();
+}
+buttons.forEach(button => button.onclick = () => {light = button.value; renderLight();});
+toggle.onclick = () => {en = !en; translate();};
+translate();
+</script>
+</html>

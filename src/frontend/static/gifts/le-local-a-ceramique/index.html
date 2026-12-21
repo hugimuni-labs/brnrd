@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>Le local à Céramique</title><style>
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.5 system-ui,sans-serif}
+header,footer,.work{padding:1rem clamp(1.1rem,5vw,5rem)}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid currentColor}
+button,a,textarea{font:inherit;color:inherit}button,.action,nav a{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;border:1px solid currentColor;background:transparent;text-decoration:none;cursor:pointer}
+a:hover,button:hover,nav a[aria-current]{background:var(--ink);color:var(--paper)}:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+.hero{display:grid;min-height:80svh}.intro{padding:clamp(1.1rem,5vw,5rem);align-self:center}
+h1,h2{font-family:Georgia,serif;font-weight:400;line-height:.96;margin:.35em 0;letter-spacing:-.055em}
+h1{font-size:clamp(2.6rem,6.6vw,7.8rem);text-wrap:balance}h2{font-size:clamp(2rem,4vw,4.4rem)}
+figure{margin:0;position:relative;min-width:0}figure img{display:block;width:100%;height:100%;object-fit:cover}
+figcaption{position:absolute;bottom:.6rem;left:.6rem;background:var(--paper);padding:.2rem .55rem;font-size:.78rem}
+.work{padding-block:3rem;display:grid;gap:2rem}nav,.actions{display:flex;flex-wrap:wrap;gap:.45rem}
+.work div:has(> nav)>div:empty{height:0}.plate{overflow:hidden;aspect-ratio:4/3;max-height:46vh}.plate img{object-fit:cover}.plate img{object-fit:contain;background:var(--paper)}
+textarea{display:block;width:100%;min-height:10rem;padding:.7rem;background:transparent;border:1px solid currentColor;margin:.65rem 0}
+footer{border-top:1px solid currentColor;overflow-wrap:anywhere}input[type=checkbox]{width:1.15rem;height:1.15rem;vertical-align:middle}fieldset{margin:1rem 0}fieldset label{display:block;padding:.45rem}
+@media(min-width:850px){.hero{grid-template-columns:42% 58%;height:calc(100svh - 77px)}.work{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}.vessels .hero{grid-template-columns:62% 38%}.vessels .intro{order:2}.hero figure{overflow:hidden}}
+@media(max-width:849px){.hero{min-height:unset}.hero figure{height:clamp(285px,52svh,575px)}}
+.chair{--paper:#f0e2cc;--ink:#582228}.chair .action{background:var(--ink);color:var(--paper)}.monogram{display:inline-block;font:italic 1.55rem Georgia,serif;letter-spacing:-.24em;padding:.1rem .5rem .1rem .15rem;border:1px dashed currentColor}.chair .intro p{letter-spacing:.08em}.chair .hero figcaption{font-style:italic}
+.vessels{--paper:#f9f7ee;--ink:#153b80}.vessels header,.vessels .intro{font-family:Georgia,serif}.vessels h1{font-style:italic}.vessels .hero img{object-position:center 55%}
+.jacket{--paper:#f7d8df;--ink:#231920}.jacket header,.jacket .action{background:#d9fa41;color:#231920}.jacket h1,.jacket h2{font-family:Impact,'Arial Black',sans-serif;font-weight:900;text-transform:uppercase;letter-spacing:-.045em}.jacket h1{line-height:.87}.jacket figure{border:6px solid var(--ink)}.jacket .hero{padding:.5rem;gap:.5rem}
+
+@media(min-width:850px){.jacket .hero{grid-template-columns:1fr;grid-template-rows:1fr;position:relative}.jacket .hero figure{grid-area:1/1;min-height:0}.jacket .hero figure img{object-position:center 42%}.jacket .intro{grid-area:1/1;z-index:1;align-self:end;justify-self:start;margin:0 0 3rem 3rem;background:var(--paper);padding:1.75rem;max-width:35rem;transform:rotate(-2deg)}.jacket h1{font-size:clamp(4rem,7vw,7.5rem)}.jacket .hero figcaption{left:auto;right:.6rem}}
+.vessels .hero img{object-position:center top}
+ @media(max-width:849px){
+  .vessels .hero figure{grid-row:1;height:clamp(290px,49svh,550px)}
+  .vessels .intro{padding-top:.75rem}
+  .vessels .intro p{margin:.25rem 0}
+ }
+#lang, .intro #language, header #language {
+  min-height:44px;
+  min-width:44px;
+  white-space:nowrap;
+}
+#lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+html[lang=fr] button[lang=en] bdi[lang=fr],
+html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+</style></head>
+<body class="vessels"><header><span>Tina Tourneur</span><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button></header>
+<main><section class="hero"><div class="intro"><p><span data-fr="Faïence blanche &amp; engobes · Arles" data-en="White earthenware &amp; coloured slip · Arles">Faïence blanche &amp; engobes · Arles</span></p><h1>Le local à Céramique</h1><a class="action" href="#guide"><span data-fr="Feuilleter les études" data-en="Browse the studies">Feuilleter les études</span></a></div>
+<figure><img src="study.jpg" alt=""><figcaption><span data-fr="Étude illustrée · création fictive" data-en="Illustrative study · fictional design">Étude illustrée · création fictive</span></figcaption></figure></section>
+<section class="work" id="guide"><div><h2><span data-fr="Carnet de formes" data-en="A notebook of forms">Carnet de formes</span></h2><nav><a href="#bleu"><span data-fr="Le trait bleu" data-en="Blue stroke">Le trait bleu</span></a><a href="#craie"><span data-fr="Le petit col" data-en="Narrow neck">Le petit col</span></a><a href="#ombre"><span data-fr="La forme basse" data-en="Low form">La forme basse</span></a></nav><div id="bleu"></div><div id="craie"></div><div id="ombre"></div><h3 id="plate-title"></h3><p id="plate-copy"></p><figure class="plate"><img src="plate-1.jpg" alt=""><figcaption><span data-fr="Étude illustrée · création fictive" data-en="Illustrative study · fictional design">Étude illustrée · création fictive</span></figcaption></figure></div>
+<div><h2><span data-fr="Demander une pièce similaire" data-en="Ask about a similar piece">Demander une pièce similaire</span></h2>
+<p><span data-fr="Vous pouvez modifier le texte avant de l’envoyer." data-en="You can edit the text before sending it.">Vous pouvez modifier le texte avant de l’envoyer.</span></p>
+<p id="draft-reference"></p><label for="draft"><span data-fr="Votre brouillon" data-en="Your draft">Votre brouillon</span></label><textarea id="draft"></textarea>
+<div class="actions"><button type="button" id="copy"><span data-fr="Copier le message" data-en="Copy message">Copier le message</span></button><a id="mail" href="mailto:tinatourneur.ceramiste@gmail.com"><span data-fr="Ouvrir ma messagerie" data-en="Open email app">Ouvrir ma messagerie</span></a><button type="button" id="share"><span data-fr="Copier l’idée cadeau" data-en="Copy gift hint">Copier l’idée cadeau</span></button></div>
+<p role="status" id="status"></p><input id="manual" hidden readonly aria-label="Lien"></div></section></main>
+<footer><strong>Le local à Céramique</strong><address>4 rue Perriat · 13200 Arles<br><a href="tel:+33678116932">06 78 11 69 32</a><br><a href="mailto:tinatourneur.ceramiste@gmail.com">tinatourneur.ceramiste@gmail.com</a></address></footer>
+<script>
+const alt = [["Une bande de cobalt suit la courbe du premier vase.", "A cobalt band follows the curve of the first vessel."], ["Un petit col découpe sa silhouette dans la lumière.", "A narrow neck cuts a silhouette against the light."], ["Une forme basse laisse courir l’ombre sur la table.", "A low form lets the shadow run across the table."]];
+const items = [["bleu", "Le trait bleu", "Blue stroke", "Une bande de cobalt suit la courbe du premier vase.", "A cobalt band follows the curve of the first vessel."], ["craie", "Le petit col", "Narrow neck", "Un petit col découpe sa silhouette dans la lumière.", "A narrow neck cuts a silhouette against the light."], ["ombre", "La forme basse", "Low form", "Une forme basse laisse courir l’ombre sur la table.", "A low form lets the shadow run across the table."]];
+const draft = document.querySelector('#draft');
+const mail = document.querySelector('#mail');
+const status = document.querySelector('#status');
+const manual = document.querySelector('#manual');
+const lang = document.querySelector('#language');
+const plate = document.querySelector('.plate');
+const links = [...document.querySelectorAll('nav a')];
+let english = new URLSearchParams(location.search).get('lang') === 'en';
+let edited = false;
+let current;
+const localFile = location.protocol === 'file:';
+const shareLabel = document.querySelector('#share span');
+if (localFile) {
+  shareLabel.dataset.fr = 'Copier la description et le contact';
+  shareLabel.dataset.en = 'Copy description and contact';
+}
+const langText = (fr,en) => english ? en : fr;
+const reference = () => langText('Étude illustrée : ', 'Illustrative study: ') + current[english ? 2 : 1];
+const mailto = () => { mail.href = 'mailto:tinatourneur.ceramiste@gmail.com?subject=' + encodeURIComponent(langText('Une question pour votre atelier','An enquiry for your studio')) + '&body=' + encodeURIComponent(reference() + "\n\n" + draft.value); };
+function render() {
+  const position = Math.max(0, items.findIndex(([id]) => '#' + id === location.hash));
+  current = items[position];
+  document.documentElement.lang = langText('fr','en');
+  document.querySelectorAll('[data-fr]').forEach(node => node.textContent = node.dataset[langText('fr','en')]);
+  lang.lang = langText('en','fr');
+  lang.setAttribute('aria-label', lang.lang === 'en' ? 'Switch to English' : 'Passer en français');
+  manual.setAttribute('aria-label',langText('Lien à copier','Link to copy'));
+  document.querySelector('#plate-title').textContent = current[english ? 2 : 1];
+  document.querySelector('#plate-copy').textContent = current[english ? 4 : 3];
+  document.querySelector('.hero img').alt = langText(...alt[0]);
+  plate.querySelector('img').alt = langText(...alt[position]);
+  plate.querySelector('img').src = 'plate-' + (position + 1) + '.jpg';
+  if (location.hash === '#' + current[0]) document.querySelector('#guide').scrollIntoView();
+  links.forEach((link,index) => index === position ? link.setAttribute('aria-current','true') : link.removeAttribute('aria-current'));
+  const selected = [...document.querySelectorAll('input:checked')].map(input => input.nextElementSibling.textContent).join(', ');
+  document.querySelector('#draft-reference').textContent = reference();
+  if (!edited) {
+    draft.value = langText('Bonjour, avez-vous une pièce dans l’esprit de cette étude ?', 'Hello, do you have a piece in the spirit of this study?');
+  }
+  status.textContent = '';
+  manual.hidden = true;
+  mailto();
+}
+async function copy(value, fallback) {
+  try {
+    await navigator.clipboard.writeText(value);
+    status.textContent = langText('Copié.','Copied.');
+  } catch {
+    fallback.hidden = false;
+    fallback.value = value;
+    fallback.focus();
+    fallback.select();
+    status.textContent = langText('Texte sélectionné. Copiez-le avec votre appareil.','Text selected. Use your device’s copy command.');
+  }
+}
+lang.onclick = () => { english = !english; render(); };
+draft.oninput = () => { edited = true; mailto(); };
+document.querySelectorAll('input[type=checkbox]').forEach(input => input.onchange = () => {
+  if (edited) {
+    const selected = [...document.querySelectorAll('input:checked')].map(box => box.nextElementSibling.textContent).join(', ');
+    const line = langText('À conserver : ','Keep: ') + selected;
+    const previous = /^(?:À conserver\s*:|Keep:)[^\n]*/mu;
+    draft.value = previous.test(draft.value) ? draft.value.replace(previous, () => line) : draft.value + '\n' + line;
+  }
+  render();
+});
+document.querySelector('#copy').onclick = () => copy(reference() + '\n\n' + draft.value,manual);
+const share = document.querySelector('#share');
+if (share) share.onclick = () => {
+  if (localFile) {
+    const description = current[english ? 4 : 3];
+    copy(reference() + '\n' + description + '\nLe local à Céramique · tinatourneur.ceramiste@gmail.com', manual);
+    return;
+  }
+  const url = new URL(location.href);
+  url.hash = current[0];
+  if (english) url.searchParams.set('lang','en');
+  else url.searchParams.delete('lang');
+  const value = document.body.classList.contains('vessels') ? langText('Une idée cadeau inspirée de « ','A gift idea inspired by “') + current[english ? 2 : 1] + langText(' » : ','”: ') + url.href : url.href;
+  copy(value,manual);
+};
+window.addEventListener('hashchange',render);
+render();
+</script></body></html>

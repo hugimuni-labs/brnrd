@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>Climair</title><style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth}
+html[lang=fr] span[lang=en],html[lang=en] span[lang=fr]{display:none}
+body{margin:0}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer}
+button,a,input,textarea,select{outline-offset:5px}
+a{color:inherit}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px clamp(20px,5vw,80px);border-bottom:1px solid currentColor;font:14px Arial,sans-serif}
+header button,.outline{color:inherit;background:transparent;border:1px solid currentColor;min-height:44px;padding:8px 14px}
+.hero{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+h1{margin:0 0 16px}
+.lead{font-size:clamp(16px,2vw,24px);margin:0 0 18px}
+.cta{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;text-decoration:none;font:600 14px Arial,sans-serif}
+.hero figure{margin:0}
+.art{position:relative}
+.art img{display:block;width:100%;height:auto}
+figcaption{font:13px Arial,sans-serif;margin:8px 0}
+.panel{max-width:820px;margin:55px auto;padding:30px 24px;border-top:1px solid currentColor}
+h2{font:400 clamp(32px,6vw,64px)/1 Georgia,serif;margin:0 0 26px}
+fieldset{border:0;padding:0;margin:0 0 20px}
+fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;border-bottom:1px solid #8886}
+input[type=checkbox],input[type=radio]{accent-color:#41618e;width:18px;height:18px}
+textarea,input[type=text],input[type=number]{display:block;width:100%;padding:12px;margin:8px 0 16px;color:#171723;background:#fff;border:1px solid #706e72}
+textarea{min-height:145px}
+footer{margin-top:24px;display:grid;gap:8px;overflow-wrap:anywhere}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
+.status{min-height:1.3em}
+#print-text{display:none}
+@media(max-width:740px){.hero{grid-template-columns:1fr!important}
+.hero figure{min-width:0}
+header{font-size:12px}
+.hero figcaption{padding-inline:6px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}
+}
+@media print{body{color:#111!important;background:white!important}
+body>header,.hero,footer,.actions,form,.status{display:none!important}
+.panel{margin:0;border:0}
+#result label{display:none}
+#print-text{display:block;white-space:pre-wrap;font:18px/1.6 Georgia,serif}
+}
+body{background:#151aa5;color:#f2f4ff;font-family:"Helvetica Neue",Arial,sans-serif}
+.hero{min-height:75vh;grid-template-columns:.75fr 1.25fr;gap:0}
+.hero .intro{padding:clamp(20px,5vw,92px)}
+.hero figure{margin:0}
+.art img{aspect-ratio:1.12;object-fit:cover}
+h1{font-size:clamp(64px,9vw,154px);font-weight:500;line-height:.78;letter-spacing:-.095em}
+.cta{background:#e8f4ff;color:#141784}
+.panel{background:#f1f3ff;color:#151857;padding-inline:clamp(18px,4vw,64px)}
+h1{line-height:1;letter-spacing:-.046em}
+.hero{position:relative;display:grid;grid-template-columns:1fr!important;min-height:clamp(600px,75vw,840px);overflow:hidden;background:#151aa5;isolation:isolate}
+.hero figure{position:absolute;inset:0;z-index:-1}
+.hero .art,.hero .art img{width:100%;height:100%;aspect-ratio:auto;object-fit:cover;object-position:70% 54%}
+.hero .art:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#090e6bee 0%,#0b1169be 28%,transparent 68%),linear-gradient(0deg,#090e6bbb,transparent 24%)}
+.hero figcaption{position:absolute;bottom:15px;right:24px}
+.intro #language{display:block;background:#101672;color:#f2f4ff;border:0;border-bottom:1px solid #aebafa;min-height:44px;padding:0 6px;margin-bottom:32px}
+.hero .intro{align-self:center;max-width:680px}
+@media(max-width:740px){.hero{min-height:610px}
+.hero .intro{align-self:start;padding:22px}
+.hero .art:after{background:linear-gradient(180deg,#0b1169e8,transparent 65%,#0b1169bd)}
+.hero .art img{object-position:56% center}
+}
+.room{padding:14px;border:1px solid #8385b0}.room label{display:block;border:0}.room input{margin-bottom:12px;width:100%;min-width:0}.room legend{padding:0 6px}#add-room,form [type=submit]{margin:0 6px 10px 0}
+
+#lang, .intro #language, header #language {
+  min-height:44px;
+  min-width:44px;
+  white-space:nowrap;
+}
+#lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+html[lang=fr] button[lang=en] bdi[lang=fr],
+html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+</style></head>
+<body>
+<main><section class="hero"><div class="intro"><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button><h1>Climair</h1><p class="lead"><span lang="fr">Climatisation, ventilation & chauffage · Arles</span><span lang="en">Cooling, ventilation & heating · Arles</span></p><a class="cta" href="#project"><span lang="fr">Décrire la pièce</span><span lang="en">Describe the room</span></a></div>
+<figure><div class="art"><img src="study.svg" width="640" height="640" alt=""></div><figcaption><span lang="fr">Étude illustrative</span><span lang="en">Illustrative study</span></figcaption>
+</figure></section>
+<section class="panel" id="project"><h2><span lang="fr">Préparer une visite</span><span lang="en">Prepare for a visit</span></h2>
+<form><fieldset><legend><span lang="fr">Vos priorités</span><span lang="en">Your priorities</span></legend><label><input type="radio" name="detail" value="climatisation" data-fr="Climatisation" data-en="Cooling"><span lang="fr">Climatisation</span><span lang="en">Cooling</span></label><label><input type="radio" name="detail" value="ventilation" data-fr="Ventilation" data-en="Ventilation"><span lang="fr">Ventilation</span><span lang="en">Ventilation</span></label><label><input type="radio" name="detail" value="chauffage" data-fr="Chauffage ou pompe à chaleur" data-en="Heating or heat pump"><span lang="fr">Chauffage ou pompe à chaleur</span><span lang="en">Heating or heat pump</span></label></fieldset>
+<label><span lang="fr">Commune</span><span lang="en">Town</span><input type="text" id="town" maxlength="120"></label>
+<div id="rooms"></div>
+<button class="outline" type="button" id="add-room"><span lang="fr">Ajouter une pièce</span><span lang="en">Add a room</span></button>
+<template id="room-template">
+<fieldset class="room">
+<legend></legend>
+<label><span lang="fr">Nom de la pièce</span><span lang="en">Room name</span><input name="name" type="text" maxlength="100"></label>
+<label><span lang="fr">Surface approximative (m²)</span><span lang="en">Approximate area (m²)</span><input name="area" type="number" min="0" step="any" inputmode="decimal"></label>
+<label><span lang="fr">Gêne ou équipement actuel</span><span lang="en">Discomfort or existing equipment</span><input name="conditions" type="text" maxlength="280"></label>
+<button class="outline remove-room" type="button"><span lang="fr">Retirer cette pièce</span><span lang="en">Remove this room</span></button>
+</fieldset>
+</template>
+<button class="outline" type="submit"><span lang="fr">Préparer le texte</span><span lang="en">Prepare text</span></button></form>
+<div id="result" hidden><label><span lang="fr">Votre texte, modifiable</span><span lang="en">Your editable text</span><textarea id="draft"></textarea></label><div class="actions">
+<a id="mail" class="cta"><span lang="fr">Ouvrir mon application mail</span><span lang="en">Open my email app</span></a>
+<button id="copy" class="outline"><span lang="fr">Copier le texte</span><span lang="en">Copy text</span></button></div>
+<p class="status" role="status"></p></div>
+<footer><a href="tel:+33612453279"><span lang="fr">Appeler</span><span lang="en">Call</span> · 06 12 45 32 79</a><a href="mailto:climair13@yahoo.fr">climair13@yahoo.fr</a></footer>
+</section></main>
+<script>
+const recipient = "climair13@yahoo.fr";
+const subject = ["Pr\u00e9parer une visite", "Prepare for a visit"];
+const page = document.documentElement;
+const result = document.querySelector('#result');
+const draft = document.querySelector('#draft');
+const rooms = document.querySelector('#rooms');
+const template = document.querySelector('#room-template');
+const addRoomButton = document.querySelector('#add-room');
+const form = document.querySelector('form');
+const status = document.querySelector('[role=status]');
+const mail = document.querySelector('#mail');
+const options = [...document.querySelectorAll('[name=detail]')];
+const points = [...document.querySelectorAll('.point')];
+const translate = (fr, en) => page.lang === 'en' ? en : fr;
+let generated = '';
+function updateMail() {
+  mail.href = 'mailto:' + recipient + '?subject=' + encodeURIComponent(translate(...subject)) + '&body=' + encodeURIComponent(draft.value);
+}
+function prepare() {
+  const choices = options.filter(option => option.checked).map(option => option.dataset[page.lang]);
+  const town = document.querySelector('#town').value.trim();
+  const details = [...rooms.querySelectorAll('.room')].map((row, index) => {
+    const name = row.querySelector('[name=name]').value.trim();
+    const area = row.querySelector('[name=area]').value;
+    const conditions = row.querySelector('[name=conditions]').value.trim();
+    if (!name && !area && !conditions) return '';
+    return [
+      name || translate('Pièce ', 'Room ') + (index + 1),
+      area && area + ' m²',
+      conditions
+    ].filter(Boolean).join(' · ');
+  }).filter(Boolean);
+  generated = [translate('Bonjour,', 'Hello,'), translate('Je souhaite discuter de mon projet.', 'I would like to discuss my project.'), choices.join(', '), town && translate('Commune : ', 'Town: ') + town, details.join('\n'), translate('Merci,', 'Thank you,')].filter(Boolean).join('\n\n');
+  draft.value = generated;
+  updateMail();
+}
+function labelRooms() {
+  const rows = [...rooms.querySelectorAll('.room')];
+  rows.forEach((row, index) => {
+    row.querySelector('legend').textContent = translate('Pièce ', 'Room ') + (index + 1);
+    row.querySelector('.remove-room').hidden = rows.length === 1;
+  });
+}
+function addRoom(focus) {
+  const row = template.content.firstElementChild.cloneNode(true);
+  rooms.append(row);
+  row.querySelector('.remove-room').onclick = () => {
+    const next = row.nextElementSibling || row.previousElementSibling;
+    row.remove();
+    labelRooms();
+    if (!result.hidden && draft.value === generated) prepare();
+    next.querySelector('[name=name]').focus();
+  };
+  labelRooms();
+  if (focus) row.querySelector('[name=name]').focus();
+}
+addRoom(false);
+addRoomButton.onclick = () => addRoom(true);
+function language(lang) {
+  const switcher = document.querySelector('#language');
+  switcher.lang = lang === 'fr' ? 'en' : 'fr';
+  switcher.setAttribute('aria-label', lang === 'fr' ? 'Switch to English' : 'Passer en français');
+  page.lang = lang;
+  labelRooms();
+  points.forEach(point => point.setAttribute('aria-label', point.dataset[lang]));
+  if (!result.hidden && draft.value === generated) prepare();
+  updateMail();
+  status.textContent = '';
+}
+function specialty(scroll) {
+  const key = location.hash.slice(1);
+  const option = options.find(input => input.value === key);
+  points.forEach(point => point.setAttribute('aria-current', String(point.hash === location.hash)));
+  if (!option || !points.length) return;
+  option.checked = true;
+  if (scroll) {
+    document.querySelector('#project').scrollIntoView();
+    option.focus({preventScroll:true});
+  }
+}
+const url = new URL(location.href);
+language(url.searchParams.get('lang') === 'en' ? 'en' : 'fr');
+document.querySelector('#language').onclick = () => {
+  language(translate('en','fr'));
+  const next = new URL(location.href);
+  next.searchParams.set('lang', page.lang);
+  history.replaceState(null, '', next);
+};
+if (points.length) {
+  specialty(true);
+  addEventListener('hashchange', () => specialty(true));
+  for (const point of points) point.addEventListener('click', () => {
+    if (point.hash === location.hash) specialty(true);
+  });
+  form.addEventListener('change', event => {
+    if (!options.includes(event.target)) return;
+    history.replaceState(null, '', '#' + event.target.value);
+    specialty(false);
+  });
+}
+const sketch = document.querySelector('#sketch');
+if (sketch) sketch.onclick = () => {
+  const showing = sketch.getAttribute('aria-pressed') === 'true';
+  sketch.setAttribute('aria-pressed', String(!showing));
+  document.querySelector('.art').dataset.sketch = String(!showing);
+};
+form.onsubmit = event => {
+  event.preventDefault();
+  prepare();
+  result.hidden = false;
+  status.textContent = '';
+  draft.focus();
+};
+form.addEventListener('input', () => {
+  if (!result.hidden && draft.value === generated) prepare();
+});
+draft.addEventListener('input', updateMail);
+document.querySelector('#copy').onclick = async () => {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(draft.value);
+    copied = true;
+  } catch {
+    draft.focus();
+    draft.select();
+    try { copied = document.execCommand('copy'); } catch { copied = false; }
+  }
+  status.textContent = copied ? translate('Texte copié.', 'Text copied.') :
+    translate('Texte sélectionné. Copiez-le avec votre appareil.', 'Text selected. Use your device to copy it.');
+};
+const print = document.querySelector('#print');
+if (print) print.onclick = () => window.print();
+</script></body></html>
