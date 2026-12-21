@@ -477,8 +477,13 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
 
 def progress(found: dict[str, Wish], thread: str) -> dict | None:
     """A thread's plan is its person wishes: delivered or accepted over all not dropped."""
+    # A compact wish view (the checkpointed loom's) builds a Wish from its stored
+    # row on every value access, so ``values()`` decodes every wish in the home;
+    # called once per thread row of a boundary or the board, that was most of a
+    # tick after #3261. Its thread index serves one thread's rows instead.
+    pool = found.iter_rows(thread=thread) if hasattr(found, "iter_rows") else found.values()
     # ``state`` is worked out on every read: read it once per row.
-    rows = [(w, state) for w in found.values() if w.thread == thread and w.sender == "person"
+    rows = [(w, state) for w in pool if w.thread == thread and w.sender == "person"
             and (state := w.state) != "dropped"]
     if not rows:
         return None
@@ -620,10 +625,20 @@ def _letter_word(ident: str) -> str:
 def opened_results(found: dict[str, Wish], opened: Iterable[Fact], by: str) -> list[Fact]:
     """A ``pr.opened`` is a result on its thread's wish when the thread has exactly one
     open person wish: no other wish could own the work. Same id as a landed row's."""
-    out, seen = [], {(w.id, r["ref"]) for w in found.values() for r in w.results}
+    # One pass over the wishes, grouped by thread: scanning all of them per
+    # pr.opened was quadratic (1063 wishes x 691 opened, 2.6 s on a live copy,
+    # and CompactWishes rebuilds a Wish per value access).
+    seen = set()
+    open_by_thread: dict[str, list[Wish]] = {}
+    for w in found.values():
+        for r in w.results:
+            seen.add((w.id, r["ref"]))
+        if w.open and w.sender == "person":
+            open_by_thread.setdefault(w.thread, []).append(w)
+    out = []
     for fact in opened:
         thread, url = fact.data.get("thread"), fact.data.get("url")
-        rows = [w for w in found.values() if w.thread == thread and w.open and w.sender == "person"]
+        rows = open_by_thread.get(thread, ())
         # A wish born after the pull request was not what it was opened for.
         if len(rows) != 1 or not url or (rows[0].id, url) in seen or rows[0].born > fact.at:
             continue

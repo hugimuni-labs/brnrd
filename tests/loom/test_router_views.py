@@ -801,3 +801,252 @@ def test_shared_tail_id_limit_keeps_most_recent_local_facts(monkeypatch):
     assert list(shared.tail_ids) == ["note:1", "note:2"]
     shared.append(Fact(kind="note", by="loom:aaaa", id="note:0"))
     assert len(shared.rows_of_kind("note")) == 3
+
+
+def test_shared_project_caches_by_declared_kinds_across_renewal_advances(tmp_path):
+    from brr.loom.runtime.routerviews import load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    seed = home.facts_dir() / "seed.jsonl"
+    seed.write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    builds = {"kinds": 0, "named": 0, "semantic": 0}
+
+    def build_rows(rows):
+        builds["kinds"] += 1
+        return len(rows)
+
+    def build_named(facts):
+        builds["named"] += 1
+        return len(facts)
+
+    def build_sem(facts):
+        builds["semantic"] += 1
+        return facts.revision
+
+    def ask():
+        shared.project("opened-results", ("work",), build_rows,
+                       kinds=("wish", "pr.opened"))
+        shared.project("letters-by-sender", None, build_named)
+        shared.project("owners", "main", build_sem)
+
+    def append(fact):
+        with seed.open("a") as handle:
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+        assert shared.advance(home, blocking=False) is True
+
+    ask()
+    assert builds == {"kinds": 1, "named": 1, "semantic": 1}
+    # N renewal advances move revision, not the declared kind counts or
+    # semantic_revision: no cached projection may rebuild.
+    for i in range(5):
+        append(row(40 + i, "router.renewed", data={
+            "install": "aaaa", "gen": 1, "until": 1000 + i}))
+        ask()
+    assert builds == {"kinds": 1, "named": 1, "semantic": 1}, \
+        "renewal advances rebuilt a cached projection"
+    # A shown row and a receipt-like speech row do not touch wish/pr.opened or
+    # letter kinds: the kinds-scoped and named caches stay; the semantic
+    # fallback rebuilds.
+    append(row(46, "shown", by="strand:s-aaaa-1", data={
+        "strand": "s-aaaa-1", "gen": 1, "ids": ["p-ann/1"]}))
+    append(row(47, "speech", by="loom:aaaa", data={
+        "key": "k/1", "state": "sent", "channel": "channel:fake"}))
+    ask()
+    assert builds == {"kinds": 1, "named": 1, "semantic": 2}
+    # One new wish row rebuilds the wish-scoped projection and the semantic
+    # fallback, not the letter-scoped named projection.
+    append(row(60, "wish", by="person:p-ann", ident="w-new", data={
+        "wish": "w-new", "says": [], "from": "person", "line": "next", "thread": "work"}))
+    ask()
+    assert builds == {"kinds": 2, "named": 1, "semantic": 3}
+
+
+def test_local_append_does_not_make_an_earlier_tail_fact_read_as_late(tmp_path):
+    from brr.loom.runtime.routerviews import load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    seed = home.facts_dir() / "seed.jsonl"
+    seed.write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    log = home.root / "loom" / "loom.log"
+    before = len(log.read_text()) if log.exists() else 0
+    # Another process commits a fact after this tick's read; the tick then
+    # records and folds its own local fact with a later clock.
+    other = row(50, "router.renewed", data={"install": "aaaa", "gen": 1, "until": 500})
+    local = row(51, "router.renewed", data={"install": "aaaa", "gen": 1, "until": 501})
+    with seed.open("a") as handle:
+        for fact in (other, local):
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    shared.append(local)
+    assert shared.advance(home, blocking=False) is True, \
+        "a local append raised the late-fact high-water and rejected an earlier tail fact"
+    assert shared.has_id(other.id) and shared.has_id(local.id)
+    added = log.read_text()[before:] if log.exists() else ""
+    assert "advance returned False" not in added
+
+
+def test_advance_returning_false_logs_one_line_with_its_reason(tmp_path):
+    from brr.loom.runtime.routerviews import load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    seed = home.facts_dir() / "seed.jsonl"
+    seed.write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    log = home.root / "loom" / "loom.log"
+    before = len(log.read_text()) if log.exists() else 0
+    late = row(2, "lease", ident="event:late2", install="bbbb", data={
+        "thread": "work", "strand": "s-bbbb-4", "gen": 4, "router_gen": 1})
+    with seed.open("a") as handle:
+        handle.write(json.dumps(late.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    assert shared.advance(home, blocking=False) is False
+    added = log.read_text()[before:]
+    lines = [l for l in added.splitlines() if "advance returned False" in l]
+    assert len(lines) == 1, added
+    assert "late fact event:late2" in lines[0] and "kind lease" in lines[0]
+    shared.frontier = None
+    assert shared.advance(home, blocking=False) is False
+    lines = [l for l in log.read_text()[before:].splitlines() if "advance returned False" in l]
+    assert len(lines) == 2 and "no frontier" in lines[1]
+
+
+def _seed_home(path):
+    home = Home(path, install="aaaa")
+    seed = home.facts_dir() / "seed.jsonl"
+    seed.write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rich_rows()))
+    Checkpointer(home).step(force=True)
+    return home, seed
+
+
+def test_foreign_fact_older_than_local_append_on_same_key_falls_back_to_canonical(tmp_path):
+    from dataclasses import asdict
+    from brr.loom.runtime.ledger import LedgerReader
+    from brr.loom.runtime.wishes import wishes
+    # lease/thread key: local release L on thread work, then a foreign lease X
+    # with an earlier order on the same thread
+    home, seed = _seed_home(tmp_path / "lease")
+    shared = load_shared(home)
+    log = home.root / "loom" / "loom.log"
+    before = len(log.read_text()) if log.exists() else 0
+    local = row(53, "released", data={"thread": "work", "strand": "s-aaaa-4", "gen": 3})
+    foreign = row(51, "lease", data={
+        "thread": "work", "strand": "s-aaaa-10", "gen": 6, "router_gen": 2})
+    with seed.open("a") as handle:
+        for fact in (foreign, local):
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    shared.append(local)
+    assert shared.advance(home, blocking=False) is False
+    added = log.read_text()[before:]
+    assert "older than a local append on thread work" in added, added
+    fresh = load_shared(home)
+    full_rows = list(LedgerReader().refresh(home))
+    assert fields(fresh.router) == oracle_fields(full_rows)
+    # wish key: local wish.result L on w-work, then an earlier foreign X on it
+    home2, seed2 = _seed_home(tmp_path / "wish")
+    shared2 = load_shared(home2)
+    local2 = row(53, "wish.result", by="strand:s-aaaa-4", ident="wish.result:local-53",
+                 data={"wish": "w-work", "kind": "url", "ref": "https://example.invalid/1",
+                       "line": "done", "delivered": False})
+    foreign2 = row(51, "wish.result", by="strand:s-aaaa-4", ident="wish.result:foreign-51",
+                   data={"wish": "w-work", "kind": "url", "ref": "https://example.invalid/2",
+                         "line": "done", "delivered": False})
+    with seed2.open("a") as handle:
+        for fact in (foreign2, local2):
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    shared2.append(local2)
+    assert shared2.advance(home2, blocking=False) is False
+    log2 = home2.root / "loom" / "loom.log"
+    assert "older than a local append on wish w-work" in log2.read_text()
+    fresh2 = load_shared(home2)
+    full2 = list(LedgerReader().refresh(home2))
+    assert asdict(fresh2.wishes["w-work"]) == asdict(wishes(full2)["w-work"])
+    assert fields(fresh2.router) == oracle_fields(full2)
+
+
+def test_foreign_fact_older_than_local_append_on_another_key_folds_in_either_order(tmp_path):
+    from brr.loom.runtime.ledger import LedgerReader
+    home, seed = _seed_home(tmp_path)
+    shared = load_shared(home)
+    local = row(53, "released", data={"thread": "work", "strand": "s-aaaa-4", "gen": 3})
+    foreign = row(51, "lease", data={
+        "thread": "other", "strand": "s-aaaa-11", "gen": 7, "router_gen": 2})
+    with seed.open("a") as handle:
+        for fact in (foreign, local):
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    shared.append(local)
+    assert shared.advance(home, blocking=False) is True
+    assert shared.has_id(foreign.id)
+    fresh = load_shared(home)
+    full_rows = list(LedgerReader().refresh(home))
+    assert fields(shared.router) == oracle_fields(full_rows)
+    assert fields(shared.router) == fields(fresh.router)
+
+
+def test_opened_results_scans_the_wishes_once_not_once_per_opened():
+    from brr.loom.runtime.wishes import opened_results
+
+    class W:
+        def __init__(self, ident, thread):
+            self.id, self.thread, self.open, self.sender = ident, thread, True, "person"
+            self.born, self.results = "", []
+
+    class Found(dict):
+        def __init__(self, items):
+            super().__init__(items)
+            self.value_scans = 0
+
+        def values(self):
+            self.value_scans += 1
+            return super().values()
+
+    found = Found({f"w{i}": W(f"w{i}", f"thread{i}") for i in range(100)})
+    opened = [Fact(kind="pr.opened", by="loom:aaaa", id=f"pr.opened:{i}",
+                   data={"thread": f"thread{i}", "url": f"https://example.invalid/{i}",
+                         "number": i}) for i in range(100)]
+    out = opened_results(found, opened, "loom:aaaa")
+    assert len(out) == 100
+    assert found.value_scans == 1, \
+        f"wishes scanned {found.value_scans} times for {len(opened)} opened results"
+
+
+def test_quiet_compact_ticks_do_not_rescan_a_threads_person_letters(tmp_path, monkeypatch):
+    """The compact twin of test_quiet_running_ticks_do_not_walk_person_letters_or_wake_history.
+
+    After #3261 the router hands _commands the shared state, which had no
+    person-input key, so every routed thread ran _person_dms (main's tree and
+    its owed letters) on every tick. One scan per change to its direct chat,
+    by local append or by a tail advance."""
+    from brr.loom.runtime import loom as runtime
+    home, seed = _seed_home(tmp_path)
+    shared = load_shared(home)
+    scans = []
+    monkeypatch.setattr(runtime, "_person_dms", lambda *args, **kwargs: scans.append(1) or [])
+    for _ in range(100):
+        assert runtime._commands(None, shared, "work", ("claude", "fable")) == []
+    assert len(scans) == 1
+    shared.append(row(60, "letter", ident="body-output", data={"from": "s-worker", "to": "thread:work"}))
+    assert runtime._commands(None, shared, "work", ("claude", "fable")) == []
+    assert len(scans) == 1
+    shared.append(row(61, "letter", by="person:ada", ident="person-input",
+                      data={"from": "person:ada", "to": "thread:work"}))
+    assert runtime._commands(None, shared, "work", ("claude", "fable")) == []
+    assert len(scans) == 2
+    assert runtime._commands(None, shared, "work", ("claude", "fable"), parked=True) == []
+    assert len(scans) == 3
+    tail = row(62, "letter", by="person:ada", ident="person-tail",
+               data={"from": "person:ada", "to": "thread:work"})
+    with seed.open("a") as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    assert shared.advance(home, blocking=False) is True
+    assert runtime._commands(None, shared, "work", ("claude", "fable"), parked=True) == []
+    assert len(scans) == 4
+    for _ in range(20):
+        runtime._commands(None, shared, "work", ("claude", "fable"), parked=True)
+    assert len(scans) == 4

@@ -19,6 +19,13 @@ from .home import atomic_write, durable_mkdir
 BATCH_SIZE = 64
 RECEIPT_LIMIT = 2048
 RECEIPT_TTL = 3600
+#: Seconds a submit waits for a writer lane before publishing to an owner
+#: lock held without one (an older-protocol Writer drains pending/ without
+#: writer.lane; a transient try_commit probe releases the lock first).
+LANE_GRACE = 1.0
+#: Seconds to wait for a receipt from a lane-less owner after publishing the
+#: request, then fail loudly instead of spinning forever.
+NO_LANE_TIMEOUT = 60.0
 
 
 def _root(home):
@@ -176,34 +183,52 @@ def submit(home, fact):
 
     Never time out into a second writer while the owner is alive. If it dies,
     the caller may use the ordinary offline path with this same fact identity.
-    A request is published only while a live Writer lane owns the spool: a
-    transient holder of the owner lock (a non-blocking ``try_commit`` probe)
-    would never drain it, and the offline fallback would leave it orphaned.
-    The surviving request is safe to replay at the next start.
+    A request is published at once only while a live Writer lane owns the
+    spool. An owner lock held with no lane is either an older-protocol Writer,
+    which drains pending/ without the lane, or a transient holder (a
+    non-blocking ``try_commit`` probe) that releases the lock. After
+    ``LANE_GRACE`` with the owner still holding and still no lane, publish
+    anyway so a lane-less Writer can drain it; if no receipt arrives within
+    ``NO_LANE_TIMEOUT``, raise instead of spinning forever. The surviving
+    request is safe to replay at the next start.
     """
     from .ledger import LedgerConflict, _content
     key = hashlib.sha256((fact.id + "\n" + _content(fact)).encode()).hexdigest()
     root = _root(home)
     request, receipt = root / "pending" / (key + ".json"), root / "receipts" / (key + ".json")
 
-    def publish():
-        if receipt.exists() or not draining(home):
-            return
+    def publish(force=False):
+        if receipt.exists() or (not force and not draining(home)):
+            return False
         from .wake import poke_path
         atomic_write(request, json.dumps(fact.row()), sync_directory=True)
         poke_path(root / "wake")
+        return True
 
     if not receipt.exists():
         publish()
     pause = threading.Event()
+    no_lane_since = None
     while True:
         try:
             result = json.loads(receipt.read_text())
         except FileNotFoundError:
             if not active(home):
                 return commit(home, fact)
-            if not request.exists():
-                publish()
+            if draining(home):
+                no_lane_since = None
+                if not request.exists():
+                    publish()
+            else:
+                now = time.monotonic()
+                if no_lane_since is None:
+                    no_lane_since = now
+                if not request.exists() and now - no_lane_since >= LANE_GRACE:
+                    publish(force=True)
+                if now - no_lane_since >= NO_LANE_TIMEOUT:
+                    raise TimeoutError(
+                        f"ledger owner holds {root / 'writer.lock'} without a writer lane "
+                        f"and did not commit {fact.id}")
             pause.wait(0.02)
             continue
         if "error" in result:

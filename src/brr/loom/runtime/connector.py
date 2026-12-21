@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -20,6 +19,7 @@ from .ledger import append, read_facts
 from .port import clean_accepts, parse_frontmatter
 from .project import fold, sender_threads
 from .refs import link, miss_words
+from .selfrepo import _python_on_path
 from .wishes import delivery_id, wishes
 
 
@@ -44,7 +44,7 @@ def environment(home, name):
     state.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in {"GIT_DIR", "GIT_WORK_TREE"}}
     src = str(Path(__file__).resolve().parents[3])
-    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    _python_on_path(env)
     env.update(BRNRD_HOME=str(home.root.resolve()), BRNRD_STATE=str(state.resolve()),
                BRNRD_CONFIG=str(config_path(home.root).resolve()),
                PYTHONPATH=src + os.pathsep + env.get("PYTHONPATH", ""))
