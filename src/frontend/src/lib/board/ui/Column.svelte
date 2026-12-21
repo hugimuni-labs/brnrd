@@ -23,7 +23,7 @@
 	const B = $derived(t.board || {});
 	// A thread drawn as the phone's thread screen: rolled up over the first screen on a phone, the thread column on a
 	// desktop (desk-flow: the same chronological timeline at every width).
-	const chatSheet = $derived(!inbox && (b.sheet === t.id || b.third === t.id));
+	const chatSheet = $derived(b.sheet === t.id || b.third === t.id);
 	const titleDot = $derived(
 		!inbox && !b.replying && !b.answering && !b.armed && b.draftThread === t.id
 	);
@@ -77,7 +77,8 @@
 		const at = landing && !inbox ? landAt(b.place.y[t.id]) : null;
 		landing = false;
 		/* only the inbox reads in time and sticks to its newest; a thread opens at its top, the wish that waits first */
-		const bottom = inbox && (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40);
+		const bottom =
+			inbox && !chatSheet && (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40);
 		first = false;
 		if (at != null && !chatSheet) tick().then(() => pane && (pane.scrollTop = at));
 		else if (bottom) tick().then(() => pane && (pane.scrollTop = pane.scrollHeight));
@@ -109,7 +110,7 @@
 	let atTop = $state(false),
 		atEnd = $state(true);
 	$effect(() => {
-		if (!pane || !inbox) return;
+		if (!pane || !inbox || chatSheet) return;
 		const p = pane;
 		const keep = () => {
 			low = p.scrollHeight - p.clientHeight - p.scrollTop < 40;
@@ -169,7 +170,7 @@
 			return;
 		}
 		if (jumped) return void (jumped = false);
-		if (!pane || !inbox || !more || pane.scrollTop > 200) return;
+		if (!pane || !inbox || chatSheet || !more || pane.scrollTop > 200) return;
 		const h = pane.scrollHeight;
 		if (hidden) b.shown.set(t.id, (b.shown.get(t.id) ?? WINDOW) + WINDOW);
 		else if (!(await b.older(t.id))) return;
@@ -181,7 +182,7 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -- the forge url -->
 <section
 	class="column"
-	aria-label={inbox ? 'conversation' : t.id}
+	aria-label={inbox ? 'Main conversation' : t.id}
 	class:inbox
 	class:threadcol={!inbox}
 	class:red={B.red || (!inbox && (t.work?.red || t.work?.owner === 'nobody'))}
@@ -197,7 +198,7 @@
 			<button type="button" class="home" aria-label="back to the overview" onclick={() => b.home()}
 				>‹</button
 			>{#if !inbox}<Mark m={{ kind: 'thread', state: 'one' }} />{/if}<span class="name"
-				>{inbox ? 'conversation' : t.id}</span
+				>{inbox ? 'Main conversation' : t.id}</span
 			>{#if !inbox}<button
 					type="button"
 					class="about-title"
@@ -287,9 +288,10 @@
 				{/each}
 			</div>{/if}
 	</div>
-	{#if inbox}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope>{/if}
+	{#if inbox && !chatSheet}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope
+		>{/if}
 	<div class="messages" bind:this={pane} {onscroll}>
-		{#if !inbox}
+		{#if !inbox || chatSheet}
 			{#if chatSheet}
 				{#if b.store.threads.get(t.id)?.more}
 					<button type="button" class="chat-page" onclick={previous} disabled={b.loading.has(t.id)}>
@@ -309,15 +311,7 @@
 		{:else if more}<div class="empty older">
 				{b.loading.has(t.id) ? 'loading…' : '▴ older'}
 			</div>{/if}
-		{#if inbox}
-			{#if b.conversationWish}<div class="conversation-wish">
-					<button
-						type="button"
-						class="close"
-						aria-label="close the wish"
-						onclick={() => (b.conversationWish = null)}>×</button
-					><Ledger {t} letters={[]} only={b.conversationWish} />
-				</div>{/if}
+		{#if inbox && !chatSheet}
 			<div class="chat"><LetterTree {letters} col={t.id} {inbox} bind:hidden /></div>
 			{#if !atTop || !atEnd}<div class="jumps">
 					<div>
