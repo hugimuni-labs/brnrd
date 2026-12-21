@@ -2116,8 +2116,10 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     if isinstance(facts, LedgerView):
         after = facts.latest_at.get(("body.exited", strand), 0)
     else:
-        after = max((datetime.fromisoformat(f.at).timestamp() for f in facts
-                     if f.data.get("strand") == strand and f.kind == "body.exited"), default=0)
+        # By kind: the shared view indexes it. Iterating every row was 15 of the
+        # tick's 189 samples on 2026-12-21 (141k rows, per body, per tick).
+        after = max((datetime.fromisoformat(f.at).timestamp() for f in kind_facts(facts, "body.exited")
+                     if f.data.get("strand") == strand), default=0)
     # A live body asleep in its own stop hook is parked too: the jack waits
     # for fuel there rather than lose the conversation (jack.py, _poll).
     held = state.name == "running" and alive and not fenced and _held_dry(room)
