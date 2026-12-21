@@ -44,7 +44,7 @@ from .port import (
     fact_from_port, fact_from_taint, letter_attachments, letter_replies,
     parse_boundary, parse_frontmatter, render_boundary,
 )
-from .tick_inputs import stat as _stat, tick_inputs, watch_inputs
+from .tick_inputs import read_json as _read_json, stat as _stat, tick_inputs, watch_inputs
 from .project import cached_projection, projection_cache, fold, generation, is_notice, reply_channels, sender_threads
 from .owners import active_owners, letters_for, letter_owners
 from .lifecycle import keeping, main_snapshot
@@ -2116,8 +2116,10 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     if isinstance(facts, LedgerView):
         after = facts.latest_at.get(("body.exited", strand), 0)
     else:
-        after = max((datetime.fromisoformat(f.at).timestamp() for f in facts
-                     if f.data.get("strand") == strand and f.kind == "body.exited"), default=0)
+        # By kind: the shared view indexes it. Iterating every row was 15 of the
+        # tick's 189 samples on 2026-12-21 (141k rows, per body, per tick).
+        after = max((datetime.fromisoformat(f.at).timestamp() for f in kind_facts(facts, "body.exited")
+                     if f.data.get("strand") == strand), default=0)
     # A live body asleep in its own stop hook is parked too: the jack waits
     # for fuel there rather than lose the conversation (jack.py, _poll).
     held = state.name == "running" and alive and not fenced and _held_dry(room)
@@ -2287,11 +2289,12 @@ def _worker_live(home, facts, strand) -> bool:
 
 
 def _held_dry(room: Path) -> bool:
-    """The jack says its body sleeps in the stop hook for fuel."""
-    try:
-        return bool(json.loads((room / "port/jack-state.json").read_text()).get("dry"))
-    except (OSError, ValueError, AttributeError):
-        return False
+    """The jack says its body sleeps in the stop hook for fuel.
+
+    Read through the tick's shared inputs: the boundary render reads the same
+    file in the same tick, and each open waits behind the board thread."""
+    valid, jack = _read_json(room / "port" / "jack-state.json")
+    return bool(valid and isinstance(jack, dict) and jack.get("dry"))
 
 
 def _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, window=None):
@@ -3916,26 +3919,31 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         finally:
             _RENDER_STATS.reset(render_stats)
         lap("bodies")
+        # One authority read for the observe block. A yes leaves the lease at least
+        # max_skew + margin before its end, and no other holder can take it sooner,
+        # so asking again per observer only reopens the lease file (seven times a
+        # tick, each a lock-file open that waits behind the board thread).
+        armed = router.armed()
         presence = getattr(router, "presence", None)
         if presence is not None:
-            presence.update(facts, armed=router.armed())
+            presence.update(facts, armed=armed)
         _displace(home, facts)
         _release_warm(home, facts)
         # Time enters the owner table once, using only the facts already held.
-        facts = observe_due(home, facts, router.armed())
+        facts = observe_due(home, facts, armed)
         # A park's condition is checked the same way; the forge is read off the loop.
         watcher = getattr(router, "watcher", None)
-        facts = observe_waits(home, facts, router.armed(), watcher.states if watcher else None,
+        facts = observe_waits(home, facts, armed, watcher.states if watcher else None,
                               pace=_turn_pace(home, facts, router.config))
         # A run that ended is recorded, and wakes its thread with a notice when the body is gone.
         from .runs import observe as observe_runs
-        facts = observe_runs(home, facts, router.armed())
+        facts = observe_runs(home, facts, armed)
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
-        facts = observe_conditions(home, facts, router.armed())
+        facts = observe_conditions(home, facts, armed)
         # A fresh local page gets one welcome and an onboarding first wake, read from the ledger.
-        facts = observe_welcome(home, facts, router.armed())
+        facts = observe_welcome(home, facts, armed)
         # A fuel collector's error is an ask to the person, with the act that fixes it.
-        facts = observe_collectors(home, facts, router.armed())
+        facts = observe_collectors(home, facts, armed)
         # What a sense heard reaches the body that is present (stream.py); it wakes nobody.
         from .senses import observe as observe_senses
         observe_senses(home, facts)
