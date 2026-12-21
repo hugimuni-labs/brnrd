@@ -1,4 +1,4 @@
-// An inbox-owned ask opens its provenance in the inspector and leaves the chat at its current position.
+// An inbox-owned ask opens its provenance in the Main conversation block and leaves the chat at its current position.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -72,7 +72,7 @@ function looseAsk() {
 
 const card = (B) => B.page.locator(`#overview [data-yours-wish="${LOOSE}"]`);
 
-test('at 1280 a threadless Yours card has no tag, and picking it inspects the ask without scrolling the chat', async () => {
+test('at 1280 a threadless Yours card has no tag, and picking it opens the ask without scrolling the chat', async () => {
 	const B = await open({ parts: looseAsk(), viewport: { width: 1280, height: 860 } });
 	try {
 		const page = B.page;
@@ -91,7 +91,7 @@ test('at 1280 a threadless Yours card has no tag, and picking it inspects the as
 
 		await card(B).locator('p').first().click();
 		assert.match(await card(B).getAttribute('class'), /selected/);
-		const inspector = page.getByRole('region', { name: 'Main conversation timeline' });
+		const inspector = page.getByRole('region', { name: 'Main conversation' });
 		await inspector.getByText(QUESTION, { exact: true }).first().waitFor();
 		assert.ok(
 			await latest.evaluate((el) => {
@@ -127,7 +127,7 @@ test('at 1280 a threadless Yours card has no tag, and picking it inspects the as
 		assert.doesNotMatch(await card(B).getAttribute('class'), /selected/);
 		// picking the loose one again closes that thread
 		await card(B).locator('p').first().click();
-		await page.locator('#board > .slot.opened').waitFor({ state: 'detached' });
+		await page.locator('[data-column="bravo"]').waitFor({ state: 'detached' });
 		await inspector.waitFor();
 		// Esc drops the dot first, then the mark
 		await page.locator('#overview').focus();
@@ -197,7 +197,7 @@ for (const width of [1440, 390]) {
 			await card(B).locator('p').first().click();
 			const inspector =
 				home === 'inbox'
-					? B.page.getByRole('region', { name: 'Main conversation timeline' })
+					? B.page.getByRole('region', { name: 'Main conversation' })
 					: B.page.locator('[data-column="charlie"]');
 			const timeline = inspector.locator('.timeline');
 			await timeline.locator(`[data-trace-node="${LOOSE}:ask"]`).waitFor();

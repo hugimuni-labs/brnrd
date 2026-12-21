@@ -141,8 +141,8 @@ export class Board {
 	filters = new SvelteSet<BoardState>(readFilters(local('board.filters', '[]')));
 	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
 	home: () => void = () => {};
-	// `push`: a send moving the screen to where its letter went; on a phone back returns to the column it left.
-	go: (id: string, o?: { push?: boolean }) => Promise<void> = async () => {};
+	// A send can push a back entry. An item in the inbox opens the timeline instead of the chat.
+	go: (id: string, o?: { push?: boolean; item?: boolean }) => Promise<void> = async () => {};
 	// On a desktop the middle shows one thing beside the overview: what waits for him (null), one thread column (its
 	// id) or one goal and its wishes (`goal:<id>`). A jump to a letter in another thread opens that thread here first.
 	opened = $state<string | null>(null);
@@ -159,8 +159,8 @@ export class Board {
 	third = $state<string | null>(null);
 	// Under 800 px: the phone, one screen at a time. Board.svelte keeps it.
 	phone = $state(false);
-	// List picks open the owning thread, or the timeline inspector for a goal or the inbox.
-	inspected = $state<{ goal?: string; wish?: string } | null>(null);
+	// Goals and the Main conversation list entry can open the timeline inspector.
+	inspected = $state<{ goal?: string } | null>(null);
 	selected = $state<string | null>(null);
 	// The Made row opened by a tap (its verdict, cost, trail, Correct), kept while he follows a trail and comes back.
 	madeOpen = $state<string | null>(null);
@@ -171,7 +171,6 @@ export class Board {
 	);
 	choose(key: string, thread: string | null, wish?: string, fromYours = false) {
 		this.inspected = null;
-		const fromChat = thread === null && key.startsWith('call:');
 		this.callTrace = null;
 		const picked =
 			this.lists.judge.find(({ call }) => callKey(call) === key) ??
@@ -199,17 +198,26 @@ export class Board {
 			};
 		}
 		this.yoursThread = fromYours ? thread : null;
-		if (fromChat && thread === 'inbox' && this.phone) return;
-		if (thread && !this.model?.threads.some((candidate) => candidate.id === thread))
+		if (
+			thread &&
+			thread !== 'inbox' &&
+			!this.model?.threads.some((candidate) => candidate.id === thread)
+		)
 			thread = 'inbox';
-		if (key.startsWith('goal:') || thread === 'inbox') {
+		if (key.startsWith('goal:') || (thread === 'inbox' && !wish)) {
 			this.opened = null;
-			this.inspected = key.startsWith('goal:') ? { goal: key.slice(5) } : { wish };
+			this.inspected = key.startsWith('goal:') ? { goal: key.slice(5) } : {};
 		} else if (thread) {
 			if (picked?.call.kind === 'verdict') {
 				this.selected = key;
 				this.selectedThread = thread;
 				void this.openDelivery(thread, this.callTrace!, picked.call.at);
+				return;
+			}
+			if (thread === 'inbox' && wish) {
+				this.selected = key;
+				this.selectedThread = thread;
+				void this.openThing(wish, thread, this.callTrace?.item);
 				return;
 			}
 			void this.go(thread);
@@ -543,8 +551,6 @@ export class Board {
 	}
 
 	highlight = $state<string | null>(null);
-	// The wish a jump opened above the conversation; another jump, leaving the conversation or its close button clears it.
-	conversationWish = $state<string | null>(null);
 	// A ref that named nothing the board can show (a strand, a note, a letter paged out of the ledger): the board stays
 	// where it is and the ref says so for a moment.
 	missed = $state<string | null>(null);
@@ -574,7 +580,6 @@ export class Board {
 		align: ScrollLogicalPosition = 'center'
 	): Promise<boolean> {
 		const navigation = ++this.#navigation;
-		this.conversationWish = null;
 		this.missed = null;
 		const id = normalize(raw, this.model);
 		if (id.startsWith('thread:')) {
@@ -619,7 +624,7 @@ export class Board {
 			this.miss(raw);
 			return false;
 		}
-		await this.go(col);
+		await this.go(col, { item: true });
 		if (navigation !== this.#navigation) return false;
 		const thread = this.model?.threads.find((t) => t.id === col);
 		if (letter && thread && col !== 'inbox') {
@@ -648,17 +653,12 @@ export class Board {
 					? parent.wish
 					: id;
 			if (target !== id && !item) item = id + ':ask';
-			if (col === 'inbox') this.conversationWish = target;
 			this.open.add('w:' + col + '|' + target);
 		}
 		this.highlight = null;
-		if (letter && col === 'inbox') this.reach.set(col, id);
 		await tick();
 		if (navigation !== this.#navigation) return false;
-		// no conversation column on a phone or a desktop: a letter in it is shown in the brnrd chat
-		const pane =
-			document.querySelector('[data-column="' + CSS.escape(col) + '"]') ??
-			(col === 'inbox' ? document.querySelector('.conversation-sheet, .desk-chat') : null);
+		const pane = document.querySelector('[data-column="' + CSS.escape(col) + '"]');
 		const key = CSS.escape(item ?? id);
 		const row =
 			pane?.querySelector(

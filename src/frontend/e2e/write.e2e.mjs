@@ -239,24 +239,17 @@ test('a restored answer keeps its words and does not focus the box on arrival', 
 	}
 });
 
-test('a jump opens its wish above the conversation; another jump or the close clears it', async () => {
+test('a jump opens the Main conversation block and another jump moves its marker', async () => {
 	const B = await open();
 	try {
-		const column = B.page.locator('.desk-chat');
+		const block = B.page.getByRole('region', { name: 'Main conversation', exact: true });
 		await B.page.evaluate((w) => window.__board.openThing(w, 'inbox'), BRAVO);
-		await column.locator('.conversation-wish').waitFor();
-		await column.locator('.conversation-wish .close').click();
-		await column.locator('.conversation-wish').waitFor({ state: 'detached' });
+		await block.locator(`.timeline [data-wish="${BRAVO}"].highlight`).waitFor();
+		await B.page.evaluate(() => window.__board.openThing('letter:mine:100', 'inbox'));
+		await block.locator('.timeline [data-letter="letter:mine:100"].highlight').waitFor();
 
-		await B.page.evaluate((w) => window.__board.openThing(w, 'inbox'), BRAVO);
-		await column.locator('.conversation-wish').waitFor();
-		await B.page.evaluate(() => window.__board.openThing('letter:mine:100'));
-		await B.page.waitForFunction(() => window.__board.conversationWish === null);
-
-		await B.page.evaluate((w) => window.__board.openThing(w, 'inbox'), BRAVO);
-		await column.locator('.conversation-wish').waitFor();
 		await B.show('alpha', { unfold: false });
-		await B.page.waitForFunction(() => window.__board.conversationWish === null);
+		await block.waitFor({ state: 'detached' });
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();

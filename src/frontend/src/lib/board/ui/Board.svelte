@@ -38,7 +38,6 @@
 	import { INBOX } from '../sides.ts';
 	import Column from './Column.svelte';
 	import BodyMenu from './BodyMenu.svelte';
-	import Ledger from './Ledger.svelte';
 	import ConversationSheet from './ConversationSheet.svelte';
 	import Face from './Face.svelte';
 	import Topics from './Topics.svelte';
@@ -162,7 +161,6 @@
 	const inspectorGoal = $derived(b.model?.goals?.find((goal) => goal.id === b.inspected?.goal));
 	const historyWishes = $derived.by(() => {
 		const wishes = b.model?.wishes ?? [];
-		const target = b.inspected?.wish;
 		const own = wishes.filter((wish) =>
 			inspectorGoal
 				? wish.goal === inspectorGoal.id
@@ -173,10 +171,8 @@
 		return withWishAncestors(timelineWishes(own, wishes), wishes);
 	});
 	const historyCalls = $derived(
-		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter(
-			(call) =>
-				call.wish === b.inspected?.wish ||
-				historyWishes.some((wish) => wish.wish === call.wish || wish.wish === call.parent)
+		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter((call) =>
+			historyWishes.some((wish) => wish.wish === call.wish || wish.wish === call.parent)
 		)
 	);
 	const settled = $derived(sorted.filter((t) => bst(t) === 'settled'));
@@ -352,8 +348,7 @@
 	// A phone shows one column at a time and the overview is the first (board-focus design: Back returns to the last
 	// place with its scroll). A row tap there pushes one shallow entry, so the browser's back and the back button in any column's
 	// heading both return; the overview stays mounted, so its scroll is where he left it.
-	// The brnrd chat is never a column on a phone: it opens as its own screen (the conversation sheet), so the board
-	// does not scroll sideways there at all.
+	// The brnrd chat opens as its own screen. An item in the Main conversation uses the inbox timeline sheet.
 	const slots = $derived(narrow ? (b.sheet ? [b.sheet] : []) : shown ? [shown] : []);
 	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
 	// On a desktop a row opens its thread as the one column beside the overview (everything | thread | item).
@@ -401,10 +396,10 @@
 		workView = null;
 		// where a send leaves from: the column on the screen, so back returns to it
 		const phone = matchMedia(PHONE).matches;
-		if (phone && id === INBOX) return openChat();
+		if (phone && id === INBOX && !o?.item) return openChat();
 		// a desktop's chat is a column of its own: under 1200 px it comes back in the thread's place
-		if (!phone && id === INBOX) {
-			if (!b.wide) closeThread();
+		if (!phone && id === INBOX && !o?.item) {
+			if (!b.wide || b.opened === INBOX) closeThread();
 			await flushed();
 			const pane = main?.querySelector<HTMLElement>('.desk-chat .messages');
 			if (pane) pane.scrollTop = pane.scrollHeight;
@@ -517,7 +512,7 @@
 		);
 	};
 	function isThread(id: string | null | undefined): id is string {
-		return !!id && id !== INBOX && id !== SETTLED && byId.has(id);
+		return id === INBOX || (!!id && id !== SETTLED && byId.has(id));
 	}
 	// What is on the screen is where a message goes (Board.onScreen): the middle on a desktop, the centred column on a
 	// phone; nothing on /topics or behind a work view.
@@ -556,11 +551,6 @@
 		if (rest) clearTimeout(rest);
 		rest = setTimeout(() => ((rest = null), phoneColumn()), 150);
 	}
-	// Leaving the conversation closes the wish a jump opened above it: on a desktop, a thread taking the screen.
-	$effect(() => {
-		if (narrow ? showing !== INBOX : !chatShown || (!!shown && !b.selectedThread))
-			untrack(() => (b.conversationWish = null));
-	});
 	let left: string | undefined;
 	let leftSheet: boolean | undefined;
 	$effect(() => {
@@ -885,9 +875,7 @@
 							{#if inspectorGoal}<p>{inspectorGoal.stands || inspectorGoal.now}</p>{/if}
 							<ThreadTimeline
 								t={inbox}
-								letters={b.inspected?.wish || inspectorGoal
-									? []
-									: (conversationLetters ?? by.get(INBOX) ?? [])}
+								letters={inspectorGoal ? [] : (conversationLetters ?? by.get(INBOX) ?? [])}
 								provenance
 								wishes={historyWishes}
 								calls={historyCalls}
@@ -903,7 +891,7 @@
 					>
 						{#if b.sheet === id}{@render grip()}{/if}
 						{#if id === INBOX}<RenderScope name="Column"
-								><Column t={inbox} inbox letters={b.letters} /></RenderScope
+								><Column t={inbox} inbox letters={by.get(INBOX) ?? []} /></RenderScope
 							>
 						{:else if id === SETTLED}<RenderScope name="Stack"><Stack {settled} {by} /></RenderScope
 							>
@@ -921,14 +909,6 @@
 							<h2>brnrd</h2>
 							{@render seatLine()}
 						</div>
-						{#if b.conversationWish}<div class="conversation-wish">
-								<button
-									type="button"
-									class="close"
-									aria-label="close the wish"
-									onclick={() => (b.conversationWish = null)}>×</button
-								><Ledger t={inbox} letters={[]} only={b.conversationWish} />
-							</div>{/if}
 						<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
 						{#if desk && !conversationOpen}{@render composer(undefined, undefined, true)}{/if}
 					</section>
