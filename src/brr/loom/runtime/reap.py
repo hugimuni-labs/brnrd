@@ -85,9 +85,10 @@ SAMPLES_KEEP = 50
 FLOOR_BYTES = 5 * 1024 ** 3
 # What the loom and the harness put at a room's root; checkouts are read by leftovers.
 # lib/ holds links into a person's own folders; nothing here follows a link.
-#: ``.agents`` is agy's room hook folder, as ``.claude`` is Claude's: plumbing,
-#: never a loose leftover at the room's root (it would hold every agy stop).
-PLUMBING = {"self", "port", ".body", ".starting", ".claude", ".agents", ".pytest-tmp", "delegates", "lib", "tmp"}
+#: ``.agents`` is agy's room hook folder, as ``.claude`` is Claude's, and ``.vibe``
+#: is Vibe's: plumbing, never a loose leftover at the room's root (it would hold
+#: every agy or vibe stop).
+PLUMBING = {"self", "port", ".body", ".starting", ".claude", ".agents", ".vibe", ".pytest-tmp", "delegates", "lib", "tmp"}
 # Scratch dirs a body leaves at the root that nobody settles: loose, but never a reason to keep.
 DISPOSABLE = {"shots", "runs", "cache-probes", "scratch"}
 # Reasons only a body can settle; the rest are the loom's or time's.
