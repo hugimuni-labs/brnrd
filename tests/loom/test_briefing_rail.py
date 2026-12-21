@@ -1,7 +1,7 @@
 """Step 3 of body-rails (§5): one body at a time moves onto the run rail.
 
-An agy seat's wake says run and stop; every other body keeps the old wait
-verbs. The lease's shell is what the wake reads.
+An agy or grok seat's wake says run and stop; every other body keeps the old
+wait verbs. The lease's shell is what the wake reads.
 """
 
 from io import StringIO
@@ -18,15 +18,15 @@ from test_wake import commit, write_thread
 
 @pytest.mark.parametrize("shell, expected", [
     ("agy", True), ("agy/gemini-pro", True),
+    ("grok", True), ("grok/grok-4.7", True),
     ("claude", False), ("claude/opus", False), ("codex", False), ("codex/gpt-6-sol", False),
-    ("grok", False), ("vibe", False), ("opencode", False), ("opencode-go", False), ("", False),
+    ("vibe", False), ("opencode", False), ("opencode-go", False), ("", False),
 ])
 def test_on_rail_matches_only_the_moved_body(shell, expected):
     assert on_rail(shell) is expected
 
 
-def test_an_agy_seat_reads_run_and_stop_and_no_old_wait_verb():
-    text = section(None, shell="agy")
+def _assert_rail_text(text):
     assert "brnrd runtime run -- <cmd>" in text
     assert "ending your turn is the wait" in text
     assert "stop holds while runs are in flight" in text
@@ -40,7 +40,15 @@ def test_an_agy_seat_reads_run_and_stop_and_no_old_wait_verb():
     assert OLD_WAIT not in text and RAIL_WAIT in text
 
 
-@pytest.mark.parametrize("shell", ["claude", "codex", "grok", "vibe", "opencode", "opencode-go", "", None])
+def test_an_agy_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="agy"))
+
+
+def test_a_grok_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="grok"))
+
+
+@pytest.mark.parametrize("shell", ["claude", "codex", "vibe", "opencode", "opencode-go", "", None])
 def test_every_other_body_keeps_the_old_wait_verbs(shell):
     text = section(None, shell=shell)
     assert "brnrd runtime expect" in text
@@ -52,8 +60,9 @@ def test_every_other_body_keeps_the_old_wait_verbs(shell):
 
 def test_the_rail_briefing_stays_within_the_wake_ceiling():
     old = len(section(None).encode("utf-8"))
-    rail = len(section(None, shell="agy").encode("utf-8"))
-    assert rail <= old + 300
+    for shell in ("agy", "grok"):
+        rail = len(section(None, shell=shell).encode("utf-8"))
+        assert rail <= old + 300
 
 
 def _lease(thread, shell, gen=1):
@@ -94,6 +103,15 @@ def test_the_wake_of_an_agy_seat_carries_the_rail_text(tmp_path, monkeypatch):
     assert "brnrd runtime expect" not in text
 
 
+def test_the_wake_of_a_grok_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "grok")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
 def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch):
     _home, seat = _agy_ledger(tmp_path, monkeypatch, "fake")
     output = StringIO()
@@ -103,3 +121,21 @@ def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch
     assert "brnrd runtime run -- <cmd>" not in text
     facts = read_facts(_home)
     assert lease_shell(facts, "work") == "fake"
+
+
+@pytest.mark.parametrize("shells, rail", [
+    (("agy", "claude"), False),
+    (("grok", "claude"), False),
+    (("claude", "agy"), True),
+])
+def test_a_thread_that_changed_body_reads_the_old_verbs_of_its_newest_lease(
+        tmp_path, monkeypatch, shells, rail):
+    """Lease order: a thread that ran on agy then claude reads claude's text, not agy's."""
+    home, seat = _agy_ledger(tmp_path, monkeypatch, shells[0])
+    append(home, _lease("work", shells[1], gen=2))
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert ("brnrd runtime run -- <cmd>" in text) is rail
+    assert ("brnrd runtime expect" in text) is not rail
+    assert lease_shell(read_facts(home), "work") == shells[1]

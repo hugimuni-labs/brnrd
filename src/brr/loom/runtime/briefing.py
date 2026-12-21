@@ -13,9 +13,9 @@ TITLE = "loom briefing"
 
 #: Bodies whose seats are moved onto the run rail (body-rails design §1, §5
 #: step 3): their wake tells them `brnrd runtime run` and stop, not the old
-#: wait verbs. One body per PR, agy first and Claude last until the old verbs
-#: go after one release.
-RAIL_BODIES = frozenset({"agy"})
+#: wait verbs. One body per PR, agy then grok and Claude last until the old
+#: verbs go after one release.
+RAIL_BODIES = frozenset({"agy", "grok"})
 
 #: The wait bullets a seat on the old verbs reads: park with expect/sense,
 #: stay warm with attend.
