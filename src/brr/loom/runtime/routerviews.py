@@ -972,6 +972,72 @@ class RouterState:
         return self.digest.hexdigest()
 
 
+_WISH_ROW_KINDS = frozenset((
+    "wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "wish.need",
+    "wish.top", "wish.pick", "wish.goal", "wish.judged", "wish.reopened", "wish.same",
+    "ask.deferred", "ask.presentation",
+))
+
+
+def _fact_keys(fact: Fact) -> frozenset:
+    """Keys whose incremental folds can depend on two facts' arrival order.
+
+    A local append and a foreign tail fact that share none of these keys fold
+    independently in either order (different threads, strands, wishes,
+    leases and letters do not interact); sharing one may not, and ``advance``
+    keeps its fallback for that pair exactly as for a fact behind the clock.
+    """
+    data = fact.data or {}
+    kind = fact.kind
+    keys = set()
+    thread = data.get("thread")
+    if isinstance(thread, str) and thread:
+        keys.add(("thread", thread))
+    if kind == "letter":
+        to = data.get("to")
+        if isinstance(to, str) and to.startswith("thread:"):
+            keys.add(("thread", to[len("thread:"):]))
+    gen = data.get("gen")
+    strand = data.get("strand")
+    if not (isinstance(strand, str) and strand) and (
+            gen is not None or kind in ("lease", "released", "shown", "body.started",
+                                        "body.exited", "body.parked", "body.moved",
+                                        "body.pending", "reincarnate", "attempt.ended",
+                                        "port.drained", "letter.routed")):
+        # Only strand-keyed folds (those carrying a gen/lease, or body and
+        # shown rows) get a strand key; a wish row written by a strand is
+        # keyed by its wish, never by the strand it came from.
+        strand = strand_of(fact)
+    if isinstance(strand, str) and strand:
+        keys.add(("strand", strand))
+        if gen is not None:
+            keys.add(("lease", strand, str(gen)))
+    wish = data.get("wish")
+    if isinstance(wish, str) and wish:
+        keys.add(("wish", wish))
+    elif kind == "wish" and isinstance(fact.id, str):
+        keys.add(("wish", fact.id))
+    if kind in _WISH_ROW_KINDS and not keys:
+        keys.add(("wishes",))
+    if kind == "letter":
+        ident = data.get("id")
+        if isinstance(ident, str) and ident:
+            keys.add(("letter", ident))
+        keys.add(("letter", fact.id))
+        re = data.get("re")
+        if isinstance(re, str) and re:
+            keys.add(("letter", re))
+    if kind.startswith("speech") and isinstance(data.get("key"), str):
+        keys.add(("letter", data["key"]))
+    if kind == "note" and isinstance(data.get("re"), str):
+        keys.add(("letter", data["re"]))
+    if kind == "letter.routed" and isinstance(data.get("letter"), str):
+        keys.add(("letter", data["letter"]))
+    if is_notice(fact):
+        keys.add(("notice",))
+    return frozenset(keys) or frozenset((("id", fact.id),))
+
+
 _SHARED_STATES: dict[str, "SharedFacts"] = {}
 
 
@@ -1235,6 +1301,13 @@ class SharedFacts:
         self.missing: set[str] = set()
         self.tail_ids: set[str] = set()
         self.advances = 0
+        # New rows folded per kind since load (advance and local append); the
+        # cache key unit for kinds-scoped projections, the compact twin of
+        # LedgerView.by_kind's lengths.
+        self.kind_changes: dict[str, int] = {}
+        # Latest order of a local append per _fact_keys key: a tail fact
+        # older than a local append on the same key falls back as late.
+        self._local_latest: dict[tuple, tuple] = {}
         # LedgerView's revision without the router's own heartbeat: a renewal arrives
         # in the tail but the board's inputs do not move, so it does not reassemble.
         self.semantic_revision = 0
@@ -1357,9 +1430,22 @@ class SharedFacts:
         self._local.add(fact.id)
         self.router.ingest([fact])
         self._ingest_views([fact])
-        key = _order_tuple(fact)
-        if self.max_order is None or key > self.max_order:
-            self.max_order = key
+        self.kind_changes[fact.kind] = self.kind_changes.get(fact.kind, 0) + 1
+        # Do NOT raise max_order here. It is the late-fact high-water of facts
+        # folded from the ledger tail; a local append is already committed by
+        # the writer with a later clock, so raising it made every fact another
+        # process committed between this tick's read and this local record
+        # read as late on the next advance (every live tick fell back to
+        # load_shared). Instead remember the local append's order per key:
+        # advance falls back only for a foreign fact older than a local append
+        # that touches the same thread/strand/wish/lease/letter. The local id
+        # is in raw_by_id/_local and is filtered out by id when its row later
+        # arrives in the tail.
+        order = _order_tuple(fact)
+        for key in _fact_keys(fact):
+            prior = self._local_latest.get(key)
+            if prior is None or order > prior:
+                self._local_latest[key] = order
         self.tail_ids.add(fact.id)
         self.missing.discard(fact.id)
         self.revision += 1
@@ -1505,20 +1591,28 @@ class SharedFacts:
         exactly as it was; the caller keeps this view and retries later.
         """
         from .checkpoint import Fallback as CkFallback, _order_tuple, advance_scan
-        if self.frontier is None:
+
+        def fell_back(reason: str) -> bool:
+            # One log line per False, with its reason, so the loaded hours show
+            # how often a tick falls to a full load_shared instead of advancing.
+            from .loom import _log
+            _log(home, f"view-checkpoint: advance returned False: {reason}")
             return False
+
+        if self.frontier is None:
+            return fell_back("no frontier")
         try:
             facts, frontier = advance_scan(home, self.frontier, blocking=blocking)
-        except CkFallback:
-            return False
+        except CkFallback as exc:
+            return fell_back(f"scan: {exc}")
         if not facts:
             self.frontier = frontier
             self.advances += 1
             return True
         try:
             fresh = union(facts)
-        except Exception:
-            return False
+        except Exception as exc:
+            return fell_back(f"union: {type(exc).__name__}: {exc}")
         # Rows this state already folded as local appends reappear in the tail;
         # skip them (LedgerView.incoming does the same by id).
         fresh = [f for f in fresh if f.id not in self.router.raw_by_id
@@ -1536,16 +1630,24 @@ class SharedFacts:
         ordered = []
         late_unread = []
         for fact in fresh:
-            if best is not None and _order_tuple(fact) <= best:
+            order = _order_tuple(fact)
+            if best is not None and order <= best:
                 if fact.kind in unread:
                     late_unread.append(fact)
                     continue
-                return False
+                return fell_back(f"late fact {fact.id} (kind {fact.kind})")
+            if self._local_latest:
+                for key in _fact_keys(fact):
+                    later = self._local_latest.get(key)
+                    if later is not None and later > order:
+                        return fell_back(
+                            f"late fact {fact.id} (kind {fact.kind}) older than a local "
+                            f"append on {key[0]} {key[1]}")
             if fact.id in self.missing:
-                return False
+                return fell_back(f"predecessor still missing: {fact.id}")
             for pred in getattr(fact, "after", ()) or ():
                 if pred not in self.tail_ids and pred not in fresh_ids:
-                    return False
+                    return fell_back(f"causal predecessor {pred} absent for {fact.id}")
             ordered.append(fact)
         fresh = ordered
         if not fresh:
@@ -1570,8 +1672,10 @@ class SharedFacts:
                 self.wishes.ingest(wish_rows)
                 if hasattr(self.wishes, "validate"):
                     self.wishes.validate()
-            except (WishFallback, CkFallback):
-                return False
+            except (WishFallback, CkFallback) as exc:
+                return fell_back(f"wishes: {type(exc).__name__}: {exc}")
+        for fact in fresh:
+            self.kind_changes[fact.kind] = self.kind_changes.get(fact.kind, 0) + 1
         self.router.ingest(fresh)
         self._ingest_views(fresh, wishes_done=bool(wish_rows))
         for fact in fresh:
@@ -1588,22 +1692,54 @@ class SharedFacts:
         return True
 
     def project(self, name, inputs, build, kinds=None):
+        """``build(self)`` once per change to what it reads, else the last result.
+
+        Same contract as ``LedgerView.project``: with ``kinds`` the cache key
+        is the per-kind change counts of exactly those kinds, so an append of
+        any other kind (a renewal, a receipt, a shown row) keeps the result;
+        the named dependency table mirrors ``LedgerView``, and every other
+        name falls back to ``semantic_revision``, which renewals do not move.
+        Keying on ``revision`` rebuilt every kinds-scoped projection
+        (opened-results, owners, reply-channels) on every advance.
+        """
         key = (name, inputs)
         prior = self.cache.get(key)
-        if prior is not None and prior[0] == self.revision:
-            return prior[1]
         if name == "wishes":
+            revision = ("wishes", self.semantic_revision)
+            if prior is not None and prior[0] == revision:
+                return prior[1]
             result = self.told_wishes()
-        elif kinds is not None:
+            self.cache[key] = (revision, result)
+            return result
+        dependencies = {
+            "senders": ("lease",),
+            "reply-channels": ("source", "letter"),
+            "attachments": ("source", "blob", "letter"),
+            "reply-context": ("source", "letter"),
+            "letters-by-sender": ("letter",),
+        }
+        declared = tuple(kinds) if kinds is not None else dependencies.get(name)
+        if declared is not None:
+            revision = ("kinds", declared,
+                        tuple(self.kind_changes.get(kind, 0) for kind in declared))
+            if prior is not None and prior[0] == revision:
+                return prior[1]
             try:
-                rows = self.rows_of_kind(*kinds)
+                rows = self.rows_of_kind(*declared)
             except FullRead:
+                # A declared kind the compact rows cannot serve (wish kinds
+                # live in the compact wishes view): build over the whole
+                # state, still keyed by the declared kinds' changes.
                 result = build(self)
             else:
                 result = build(rows)
-        else:
-            result = build(self)
-        self.cache[key] = (self.revision, result)
+            self.cache[key] = (revision, result)
+            return result
+        revision = ("semantic", self.semantic_revision)
+        if prior is not None and prior[0] == revision:
+            return prior[1]
+        result = build(self)
+        self.cache[key] = (revision, result)
         return result
 
 
