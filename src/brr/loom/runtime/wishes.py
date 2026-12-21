@@ -620,10 +620,20 @@ def _letter_word(ident: str) -> str:
 def opened_results(found: dict[str, Wish], opened: Iterable[Fact], by: str) -> list[Fact]:
     """A ``pr.opened`` is a result on its thread's wish when the thread has exactly one
     open person wish: no other wish could own the work. Same id as a landed row's."""
-    out, seen = [], {(w.id, r["ref"]) for w in found.values() for r in w.results}
+    # One pass over the wishes, grouped by thread: scanning all of them per
+    # pr.opened was quadratic (1063 wishes x 691 opened, 2.6 s on a live copy,
+    # and CompactWishes rebuilds a Wish per value access).
+    seen = set()
+    open_by_thread: dict[str, list[Wish]] = {}
+    for w in found.values():
+        for r in w.results:
+            seen.add((w.id, r["ref"]))
+        if w.open and w.sender == "person":
+            open_by_thread.setdefault(w.thread, []).append(w)
+    out = []
     for fact in opened:
         thread, url = fact.data.get("thread"), fact.data.get("url")
-        rows = [w for w in found.values() if w.thread == thread and w.open and w.sender == "person"]
+        rows = open_by_thread.get(thread, ())
         # A wish born after the pull request was not what it was opened for.
         if len(rows) != 1 or not url or (rows[0].id, url) in seen or rows[0].born > fact.at:
             continue
