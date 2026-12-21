@@ -2459,6 +2459,16 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
         if facts.cache.get(key) == revision:
             return []
         cache_revision = (key, revision)
+    elif getattr(facts, "person_inputs", None) is not None and hasattr(facts, "cache"):
+        # The compact shared state (#3261) counts person inputs since it loaded,
+        # so a thread gets its first scan whatever the count; after an empty scan
+        # it is skipped until its direct chat or a broadcast moves, as above.
+        # Without this every routed thread scanned main and its letters each tick.
+        revision = (facts.person_inputs.get(thread, 0), facts.person_inputs.get("*", 0), parked, held)
+        key = ("command-scan", thread)
+        if facts.cache.get(key) == revision:
+            return []
+        cache_revision = (key, revision)
     elif not any(str(f.data.get("from", "")).startswith(("person:", "p-")) for f in kind_facts(facts, "letter")):
         return []
     dms = list(_person_dms(home, facts, thread))

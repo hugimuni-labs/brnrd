@@ -967,3 +967,39 @@ def test_opened_results_scans_the_wishes_once_not_once_per_opened():
     assert len(out) == 100
     assert found.value_scans == 1, \
         f"wishes scanned {found.value_scans} times for {len(opened)} opened results"
+
+
+def test_quiet_compact_ticks_do_not_rescan_a_threads_person_letters(tmp_path, monkeypatch):
+    """The compact twin of test_quiet_running_ticks_do_not_walk_person_letters_or_wake_history.
+
+    After #3261 the router hands _commands the shared state, which had no
+    person-input key, so every routed thread ran _person_dms (main's tree and
+    its owed letters) on every tick. One scan per change to its direct chat,
+    by local append or by a tail advance."""
+    from brr.loom.runtime import loom as runtime
+    home, seed = _seed_home(tmp_path)
+    shared = load_shared(home)
+    scans = []
+    monkeypatch.setattr(runtime, "_person_dms", lambda *args, **kwargs: scans.append(1) or [])
+    for _ in range(100):
+        assert runtime._commands(None, shared, "work", ("claude", "fable")) == []
+    assert len(scans) == 1
+    shared.append(row(60, "letter", ident="body-output", data={"from": "s-worker", "to": "thread:work"}))
+    assert runtime._commands(None, shared, "work", ("claude", "fable")) == []
+    assert len(scans) == 1
+    shared.append(row(61, "letter", by="person:ada", ident="person-input",
+                      data={"from": "person:ada", "to": "thread:work"}))
+    assert runtime._commands(None, shared, "work", ("claude", "fable")) == []
+    assert len(scans) == 2
+    assert runtime._commands(None, shared, "work", ("claude", "fable"), parked=True) == []
+    assert len(scans) == 3
+    tail = row(62, "letter", by="person:ada", ident="person-tail",
+               data={"from": "person:ada", "to": "thread:work"})
+    with seed.open("a") as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    assert shared.advance(home, blocking=False) is True
+    assert runtime._commands(None, shared, "work", ("claude", "fable"), parked=True) == []
+    assert len(scans) == 4
+    for _ in range(20):
+        runtime._commands(None, shared, "work", ("claude", "fable"), parked=True)
+    assert len(scans) == 4
