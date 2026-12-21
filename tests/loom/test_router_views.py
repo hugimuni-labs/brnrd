@@ -789,3 +789,15 @@ def test_published_router_batches_restore_the_same_rows():
     restored = RouterState.from_data(checkpoint._unpack(checkpoint._pack(packed)),
                                      count=source.count, digest=source.digest_text())
     assert restored.to_data() == source.to_data()
+
+
+def test_shared_tail_id_limit_keeps_most_recent_local_facts(monkeypatch):
+    from brr.loom.runtime import routerviews
+
+    monkeypatch.setattr(routerviews, "TAIL_ID_LIMIT", 2)
+    shared = routerviews.SharedFacts(routerviews.RouterState())
+    for i in range(3):
+        shared.append(Fact(kind="note", by="loom:aaaa", id=f"note:{i}"))
+    assert list(shared.tail_ids) == ["note:1", "note:2"]
+    shared.append(Fact(kind="note", by="loom:aaaa", id="note:0"))
+    assert len(shared.rows_of_kind("note")) == 3

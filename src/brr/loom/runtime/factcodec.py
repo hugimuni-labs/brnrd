@@ -10,10 +10,10 @@ def encoded(fact):
     cache = _batch.get()
     key = id(fact)
     if cache is not None and key in cache:
-        return cache[key]
+        return cache[key][1]
     value = (json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode()
     if cache is not None:
-        cache[key] = value
+        cache[key] = (fact, value)
     return value
 
 
