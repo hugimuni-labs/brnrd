@@ -1697,3 +1697,65 @@ def test_prune_removes_only_old_finished_delivered_runs_and_observe_skips_them(
     assert not (root / "r-0000000000").exists()
     notices = [f for f in read_facts(home) if f.kind == "letter" and "r-0000000000" in str(f.data.get("body"))]
     assert notices == []
+
+
+def test_a_rest_price_notice_does_not_spend_the_first_stop_of_a_run_in_flight(
+        ledger, tmp_path, monkeypatch):
+    """A run in flight owns the stop: the rest-price notice waits, the hold returns
+    the run's end, and the notice comes at the next stop with no run going.
+    (Ledger: the gen 2 grok proof, 2026-12-21 — a notice blocked stop #1 before _poll.)"""
+    from datetime import datetime, timedelta, timezone
+
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+    from test_jack import _rest_wish
+
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "95")
+    monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
+    (seat / "port" / "in" / "boundary.md").write_text(
+        render_boundary(seat.name, 1, "work", [], set(), {}))
+    append(home, Fact(kind="letter", by="person:test", id="p-test/abcde",
+                      data={"id": "p-test/abcde", "to": "thread:work", "from": "p-test",
+                            "body": "Build it"}))
+    usage = home.root / "loom" / "usage"
+    usage.mkdir(parents=True, exist_ok=True)
+    (usage.parent / "preferences.toml").write_text('spend.burn = ["codex"]\nspend.keep = "claude"\n')
+    now = datetime.now(timezone.utc)
+    (usage / "codex.json").write_text(json.dumps({
+        "at": now.timestamp(),
+        "windows": [{"name": "week", "left_pct": 35,
+                     "resets_at": (now + timedelta(days=1)).isoformat()}],
+    }))
+    _rest_wish(home, thread="work")
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('working', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n"
+              "print('done line', flush=True)\n"
+              "sys.exit(3)\n")
+    out = command(home, seat, "run", "--name", "held", "--", sys.executable, "-c", script, str(release))
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    box = {}
+    try:
+        thread = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", seat, "{}")))
+        thread.start()
+        time.sleep(0.4)
+        assert thread.is_alive(), "the rest-price notice spent the first stop of the run in flight"
+        release.touch()
+        thread.join(10)
+        assert not thread.is_alive()
+        payload = json.loads(box["out"])
+        assert payload["decision"] == "block"
+        assert f"run {rid} ended: exit 3" in payload["reason"]
+        assert "done line" in payload["reason"]
+        assert "can move and codex has 35% left" not in payload["reason"]
+        # The notice was not spent: with no run going, the next stop asks for rest --why.
+        jack.execute("pre", seat, "{}")
+        second = json.loads(jack.execute("stop", seat, "{}"))
+        assert second["decision"] == "block"
+        assert "w-free can move and codex has 35% left" in second["reason"]
+    finally:
+        _kill(pid)

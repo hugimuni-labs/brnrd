@@ -114,8 +114,8 @@ def test_a_letter_that_wakes_a_stopped_body_shows_the_skill(tmp_path, monkeypatc
         _kit(home)
         execute("start", room, "{}")
         _letter(room, "How is our cold email going?")
-        monkeypatch.setattr(jack, "_stop_block", lambda *args: "")
-        monkeypatch.setattr(jack, "_rest_hold", lambda *args: "")
+        monkeypatch.setattr(jack, "_stop_block", lambda *args, **kw: "")
+        monkeypatch.setattr(jack, "_rest_hold", lambda *args, **kw: "")
         said = execute("stop", room, "{}")
         assert "How is our cold email going?" in said and "kit growth has a skill" in said
     finally:
