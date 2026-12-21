@@ -61,7 +61,9 @@ class StartupState:
         self.merged: list[list] = []   # [repo, number, merge_commit]
         self.opened: list[list] = []   # [repo, number, head]
         self.starts: dict[str, list] = {}   # install -> [first_commit, last_commit]
-        self.updates: dict[tuple[str, str], list] = {}  # latest per install and root
+        # Every distinct check, oldest first: record_start walks each checked
+        # take's upstream range. 8 KB on the canonical ledger, flat at 10x.
+        self.updates: list[list] = []  # [install, root, ok, new, base, tip, mode, own]
         self._seen: set = set()
 
     # ------------------------------------------------------------------ inputs
@@ -143,7 +145,15 @@ class StartupState:
             row = [data.get("install"), data.get("root"), bool(data.get("ok")),
                    data.get("new"), data.get("base"), data.get("tip"),
                    data.get("mode"), data.get("own")]
-            self.updates[(repr(row[0]), repr(row[1]))] = row
+            key = ("u",) + tuple(map(repr, row))
+            if key not in self._seen:
+                self._seen.add(key)
+                self.updates.append(row)
+            elif row in self.updates:
+                # An A, B, A sequence: the last row is the latest check, so the
+                # duplicate moves to the end instead of keeping its first slot.
+                self.updates = [existing for existing in self.updates if existing != row]
+                self.updates.append(row)
             return
 
     # ------------------------------------------------------------------ reads
@@ -180,7 +190,10 @@ class StartupState:
     def latest_update(self, install: str, root: str) -> dict | None:
         """The last ``update.checked`` row for this install and root, as data."""
         with self.lock:
-            found = self.updates.get((repr(install), repr(root)))
+            found = None
+            for row in self.updates:
+                if row[0] == install and row[1] == root:
+                    found = row
             if found is None:
                 return None
             return {"install": found[0], "root": found[1], "ok": found[2], "new": found[3],
@@ -211,7 +224,7 @@ class StartupState:
                 "merged": deepcopy(self.merged),
                 "opened": deepcopy(self.opened),
                 "starts": {install: list(entry) for install, entry in self.starts.items()},
-                "updates": deepcopy(list(self.updates.values())),
+                "updates": deepcopy(self.updates),
             }
 
     @classmethod
@@ -240,9 +253,9 @@ class StartupState:
             self.merged = [list(row) for row in data["merged"]]
             self.opened = [list(row) for row in data["opened"]]
             self.starts = {str(k): [v[0], v[1]] for k, v in data["starts"].items()}
-            self.updates = {(repr(row[0]), repr(row[1])): list(row) for row in data["updates"]}
+            self.updates = [list(row) for row in data["updates"]]
             self._seen = set()
-            for tag, rows in (("m", self.merged), ("o", self.opened)):
+            for tag, rows in (("m", self.merged), ("o", self.opened), ("u", self.updates)):
                 for row in rows:
                     self._seen.add((tag,) + tuple(map(repr, row)))
         except Fallback:
