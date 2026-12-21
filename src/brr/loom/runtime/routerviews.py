@@ -37,7 +37,7 @@ import threading
 from brr.daemon2.facts import Fact, union
 
 from .ledger import renamed, strand_of
-from .project import Fold, _destination, is_notice, lease_accepted
+from .project import Fold, _destination, failed_letter_notice, is_notice, lease_accepted
 
 VERSION = 3
 
@@ -140,6 +140,11 @@ class RouterState:
         # Reducer hidden bookkeeping, ported so a tail resumes identically.
         self.dest: dict[str, str] = {}
         self.pending_replies: dict[str, str] = {}
+        self.live_threads: dict[str, str] = {}
+        self.failed_letters: dict[str, set[str]] = defaultdict(set)
+        self.failure_thread: dict[str, str] = {}
+        self.continuations: dict[str, str | None] = {}
+        self.merge_reminders: set[str] = set()
         self.disposed: set[str] = set()
         self.explicit: set[str] = set()
         self.notice_edges: dict[str, list] = {}
@@ -162,6 +167,7 @@ class RouterState:
         self.extra: list[Fact] = []
         self.extra_by_kind: dict[str, list[Fact]] = defaultdict(list)
         self.extra_by_id: dict[str, Fact] = {}
+        self.extra_pos: dict[str, int] = {}
         # First-answer / failure evidence for ANSWER_EVIDENCE_SHELLS, as LedgerView keeps it.
         self.body_outcomes: dict[tuple, tuple] = {}
         self.latest_lease: dict[tuple, Fact] = {}
@@ -250,13 +256,12 @@ class RouterState:
         if kind not in EXTRA_KINDS or fact.id in self.extra_by_id:
             return
         data = fact.data
-        if kind == "shown" and "wait" in data:
-            data = {k: v for k, v in data.items() if k != "wait"}
-        elif kind == "loom.started":
+        if kind == "loom.started":
             data = {"install": data.get("install"), "commit": data.get("commit")}
         if data is not fact.data:
             fact = Fact(kind=fact.kind, by=fact.by, data=data, at=fact.at,
                         id=fact.id, hlc=fact.hlc, after=fact.after)
+        self.extra_pos[fact.id] = len(self.extra)
         self.extra.append(fact)
         self.extra_by_kind[kind].append(fact)
         self.extra_by_id[fact.id] = fact
@@ -298,8 +303,13 @@ class RouterState:
                 self.accepted_list.append(fact)
             elif fact.id in self.raw_pos:
                 self.accepted_list.append(fact)
+            else:
+                # Accepted fact of a derived-only or dropped kind (shown, note,
+                # wish rows): kept in ``extra`` and listed in accepted order the
+                # way the full Reducer keeps every accepted row.
+                self.accepted_list.append(fact)
             # Accepted facts of derived-only or dropped kinds update the fold
-            # fields below and are then let go: their source kinds carry them.
+            # fields below and are kept beside raw rows for their own views.
             strand = data.get("strand") or fact.by.removeprefix("strand:")
             stamp = datetime.fromisoformat(fact.at).timestamp()
             original_stamp = stamp
@@ -343,6 +353,10 @@ class RouterState:
                     self.origin_order += 1
             if not is_notice(fact):
                 continue
+            if fact.id.startswith("loom/wait-"):
+                first = str(data.get("body") or "").partition("\n")[0]
+                if " resolved: pr:" in first:
+                    self.merge_reminders.add(fact.id)
             pair = (fact.data.get("id"), fact.data.get("stands"))
             if None in pair:
                 continue
@@ -387,9 +401,18 @@ class RouterState:
                 if key in self.pending_replies:
                     mark(self.pending_replies[key])
             for disposition in data.get("dispositions", ()):
+                if (kind == "letter.disposed" and disposition.get("thread")
+                        and "continuation" in disposition):
+                    self.continuations[disposition["thread"]] = disposition["continuation"]
                 if disposition.get("outcome") == "done":
-                    self.disposed.add(str(disposition["id"]))
-                    self.published.add(str(disposition["id"]))
+                    ident = str(disposition["id"])
+                    self.disposed.add(ident)
+                    self.published.add(ident)
+                    if waiting := self.failure_thread.pop(ident, None):
+                        self.failed_letters[waiting].discard(ident)
+                    if failed_letter_notice(disposition) and data.get("thread"):
+                        self.failed_letters[data["thread"]].add(ident)
+                        self.failure_thread[ident] = data["thread"]
                 successor = disposition.get("successor")
                 if successor:
                     letter = Fact(kind="letter", by=fact.by, id=successor["id"],
@@ -418,13 +441,20 @@ class RouterState:
                 return
             strand, gen = str(data["strand"]), int(data["gen"])
             thread = str(data["thread"])
+            for ident in self.failed_letters.pop(thread, ()):
+                self.failure_thread.pop(ident, None)
+                self.disposed.discard(ident)
+                if ident not in self.explicit and ident not in self.available:
+                    self.published.discard(ident)
             previous = self.holder.get(thread)
             if previous is not None and previous != (strand, gen):
                 old_strand, old_gen = previous
                 if self.live.get(old_strand) == old_gen:
                     self.live.pop(old_strand, None)
+                    self.live_threads.pop(old_strand, None)
             self.holder[thread] = (strand, gen)
             self.live[strand] = gen
+            self.live_threads[strand] = thread
             self._accept(newly + [fact])
             return
         if kind == "released":
@@ -434,6 +464,7 @@ class RouterState:
                 self.holder.pop(thread, None)
                 if self.live.get(strand) == gen:
                     self.live.pop(strand, None)
+                self.live_threads.pop(strand, None)
                 self._accept([fact])
             return
         if kind == "attention":
@@ -473,6 +504,10 @@ class RouterState:
                     self.channel_replies[re] = fact.id
             else:
                 consider(strand, gen, re)
+        elif kind == "reincarnate" and data.get("continuation"):
+            thread = self.live_threads.get(strand)
+            if thread is not None:
+                self.continuations[thread] = data["continuation"]
         elif kind == "note":
             consider(strand, gen, data.get("re"))
         elif kind == "letter.routed":
@@ -524,6 +559,8 @@ class RouterState:
             state.bodies = dict(self.bodies)
             state.ends = dict(self.ends)
             state.routes = dict(self.routes)
+            state.continuations = dict(self.continuations)
+            state.merge_reminders = set(self.merge_reminders)
             state.origin_parents = defaultdict(list, {k: list(v) for k, v in self.origin_parents.items()})
             return state
 
@@ -699,6 +736,9 @@ class RouterState:
     def to_data(self) -> dict:
         with self.lock:
             done = set(self.handled) | self.sent_keys
+            # A failed letter still owed to the next lease must keep its body:
+            # the real fold re-opens it when a new lease arrives.
+            strip_done = done - set(self.failure_thread)
 
             stripped_ids: set[str] = set()
 
@@ -724,7 +764,7 @@ class RouterState:
             def row_of(fact: Fact):
                 row = fact.row()
                 if fact.kind == "letter" and fact.id not in embedded_ids and (
-                        fact.id in done or str(fact.data.get("id")) in done):
+                        fact.id in strip_done or str(fact.data.get("id")) in strip_done):
                     data = dict(row["data"])
                     had = "body" in data or "attachments" in data
                     data.pop("body", None)
@@ -749,8 +789,6 @@ class RouterState:
                     if set(data) - {"install", "commit"}:
                         data = {"install": data.get("install"), "commit": data.get("commit")}
                         row["data"] = data
-                elif fact.kind in ("shown",) and "wait" in (row["data"] or {}):
-                    row["data"] = {k: v for k, v in row["data"].items() if k != "wait"}
                 return row
 
             embedded_pos = {f.id: i for i, f in enumerate(self.embedded)}
@@ -761,6 +799,8 @@ class RouterState:
                     accepted_order.append(index)
                 elif fact.id in embedded_pos:
                     accepted_order.append(-1 - embedded_pos[fact.id])
+                elif fact.id in self.extra_pos:
+                    accepted_order.append(-1 - len(self.embedded) - self.extra_pos[fact.id])
             routes_out = [row_of(f) for f in self.routes.values()]
             ends_out = [row_of(f) for f in self.ends.values()]
             bodies_out = [row_of(f) for f in self.bodies.values()]
@@ -783,6 +823,11 @@ class RouterState:
                                    for k, v in self.origin_parents.items()},
                 "dest": dict(self.dest),
                 "pending_replies": dict(self.pending_replies),
+                "live_threads": dict(self.live_threads),
+                "failed_letters": {str(t): sorted(ids) for t, ids in self.failed_letters.items() if ids},
+                "failure_thread": dict(self.failure_thread),
+                "continuations": dict(self.continuations),
+                "merge_reminders": sorted(self.merge_reminders),
                 "disposed": sorted(self.disposed),
                 "explicit": sorted(self.explicit),
                 "notice_pairs": [[a, b] for a, b in self.notice_pairs],
@@ -849,6 +894,19 @@ class RouterState:
                                    for k, v in data["origin_parents"].items()}
             self.dest = {str(k): str(v) for k, v in data["dest"].items()}
             self.pending_replies = {str(k): str(v) for k, v in data["pending_replies"].items()}
+            if "live_threads" in data:
+                self.live_threads = {str(k): str(v) for k, v in data["live_threads"].items()}
+            else:
+                self.live_threads = {strand: thread
+                                     for thread, (strand, gen) in self.holder.items()
+                                     if self.live.get(strand) == gen}
+            self.failed_letters = defaultdict(set, {
+                str(t): {str(i) for i in ids}
+                for t, ids in (data.get("failed_letters") or {}).items()})
+            self.failure_thread = {str(k): str(v)
+                                   for k, v in (data.get("failure_thread") or {}).items()}
+            self.continuations = {str(k): v for k, v in (data.get("continuations") or {}).items()}
+            self.merge_reminders = {str(x) for x in (data.get("merge_reminders") or [])}
             self.disposed = {str(x) for x in data["disposed"]}
             self.explicit = {str(x) for x in data["explicit"]}
             self.notice_pairs = [(str(a), str(b)) for a, b in data["notice_pairs"]]
@@ -896,9 +954,13 @@ class RouterState:
                     fact = self.raw[index]
                 else:
                     position = -1 - index
-                    if position >= len(self.embedded):
-                        raise Fallback("accepted embedded index out of range")
-                    fact = self.embedded[position]
+                    if position < len(self.embedded):
+                        fact = self.embedded[position]
+                    else:
+                        extra_index = position - len(self.embedded)
+                        if extra_index >= len(self.extra):
+                            raise Fallback("accepted embedded index out of range")
+                        fact = self.extra[extra_index]
                 self.accepted_list.append(fact)
         except Fallback:
             raise
@@ -924,7 +986,7 @@ def forget_shared(home) -> None:
     _SHARED_STATES.pop(str(home.root), None)
 
 
-def retained_shared(home) -> "SharedFacts | None":
+def retained_shared(home, *, strict=False) -> "SharedFacts | None":
     """The retained compact state advanced to the ledger tail, else a fresh load.
 
     None means no usable checkpoint: the caller must read the full ledger.
@@ -933,6 +995,8 @@ def retained_shared(home) -> "SharedFacts | None":
     view as it is (returned unchanged, to be advanced next time), and with no
     usable retained view raises :class:`~brr.loom.runtime.ledger.LockContended`
     so the caller can defer instead of doing a cold full read.
+    With ``strict=True`` a held folder lock raises :class:`LockContended` even
+    when a retained view exists, for a caller deciding on its holders.
     """
     from .checkpoint import Fallback as CkFallback
     from .ledger import LockContended
@@ -943,6 +1007,8 @@ def retained_shared(home) -> "SharedFacts | None":
             if shared.advance(home, blocking=False):
                 return shared
         except LockContended:
+            if strict:
+                raise
             return shared
     try:
         fresh = load_shared(home, blocking=False)
@@ -950,6 +1016,8 @@ def retained_shared(home) -> "SharedFacts | None":
         _SHARED_STATES.pop(key, None)
         return None
     except LockContended:
+        if strict:
+            raise
         if isinstance(shared, SharedFacts) and not shared.fell_back:
             return shared
         raise
@@ -1352,14 +1420,17 @@ class CompactReader:
             self.full = shared_reader(home)
         return self.full.refresh(home)
 
-    def refresh(self, home):
-        from .ledger import LockContended
+    def recheck(self, home):
+        """Refresh for a decision under a lock: contention propagates.
+
+        Unlike :meth:`refresh`, a folder lock held by a writer raises
+        :class:`~brr.loom.runtime.ledger.LockContended` instead of returning
+        this un-advanced view, so a decision (a body start) never reads stale
+        holders. A view that can no longer be extended still falls back.
+        """
         if self.facts.fell_back:
             return self._full(home)
-        try:
-            if self.facts.advance(home, blocking=False):
-                return self.facts
-        except LockContended:
+        if self.facts.advance(home, blocking=False):
             return self.facts
         self.facts.fallback_scans += 1
         self.facts.fell_back = True
@@ -1370,6 +1441,13 @@ class CompactReader:
         if self.router is not None:
             self.router._tick_facts = full
         return full
+
+    def refresh(self, home):
+        from .ledger import LockContended
+        try:
+            return self.recheck(home)
+        except LockContended:
+            return self.facts
 
     def now(self, home):
         return self.refresh(home)

@@ -1041,3 +1041,94 @@ def test_owner_open_failure_releases_the_lane(tmp_path, monkeypatch):
     finally:
         if writer.lane is not None:
             os.close(writer.lane)
+
+
+def _client_returns_while_checkpoint_work_is_held(pool, entered, home):
+    """A client append must receipt while one checkpoint step is held."""
+    from concurrent.futures import TimeoutError as FutureTimeout
+    assert entered.wait(10), "the held checkpoint work never began"
+    client = pool.submit(append, home, Fact(kind="note", by="loom:aaaa",
+                                            id="during-checkpoint", data={"body": "x"}))
+    try:
+        stored = client.result(timeout=2.0)
+    except FutureTimeout:
+        raise AssertionError("client receipt waited on checkpoint work on the committer lane")
+    return stored
+
+
+def test_checkpoint_publish_does_not_block_client_receipts(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    entered, release = threading.Event(), threading.Event()
+    real = cp.write_checkpoint_facts
+
+    def held(*args, **kwargs):
+        entered.set()
+        assert release.wait(15)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cp, "write_checkpoint_facts", held)
+    writer = Writer(home).start()
+    pool = ThreadPoolExecutor(2)
+    try:
+        trigger = pool.submit(append, home, Fact(
+            kind="thread.closed", by="loom:aaaa", id="thread.closed:work",
+            data={"thread": "work", "status": "settled", "why": "done"}))
+        stored = _client_returns_while_checkpoint_work_is_held(pool, entered, home)
+        assert stored.id == "during-checkpoint"
+        assert trigger.result(timeout=10).id == "thread.closed:work"
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+        writer.close()
+
+
+def test_checkpoint_replay_does_not_block_client_receipts(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.threadviews import Checkpointer
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    resumed = threading.Event()
+    real_resume = Checkpointer.resume
+
+    def marked(self):
+        try:
+            return real_resume(self)
+        finally:
+            resumed.set()
+
+    monkeypatch.setattr(Checkpointer, "resume", marked)
+    entered, release = threading.Event(), threading.Event()
+    real_replay = cp.replay
+
+    def held(*args, **kwargs):
+        entered.set()
+        assert release.wait(15)
+        return real_replay(*args, **kwargs)
+
+    monkeypatch.setattr(cp, "replay", held)
+    writer = Writer(home).start()
+    pool = ThreadPoolExecutor(2)
+    try:
+        assert resumed.wait(10), "the writer never resumed its checkpoint"
+        # A late fact appended behind the checkpoint clock invalidates the next
+        # advance, taking the row-zero replay path.
+        late = Fact(kind="attention", by="loom:aaaa", id="late:behind-clock",
+                    data={"letter": "p-ann/late"}, hlc=(0, 0, "aaaa"),
+                    at="2025-12-31T23:59:59+00:00")
+        with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+            handle.write(json.dumps(late.row(), sort_keys=True, separators=(",", ":")) + "\n")
+        trigger = pool.submit(append, home, Fact(kind="note", by="loom:aaaa",
+                                                 id="triggers-replay", data={"body": "y"}))
+        stored = _client_returns_while_checkpoint_work_is_held(pool, entered, home)
+        assert stored.id == "during-checkpoint"
+        assert trigger.result(timeout=10).id == "triggers-replay"
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+        writer.close()

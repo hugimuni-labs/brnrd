@@ -1317,7 +1317,16 @@ def _start(home: Home, strand: str, thread: str, gen: int,
                 time.sleep(0.05)
         # Still refresh under the start lock: another caller may have moved
         # the lease. The loop reader preserves unchanged fact identities.
-        current = reader.refresh(home) if reader is not None else read_facts(home)
+        # A held folder lock leaves the view un-advanced; do not decide the
+        # holder check on stale facts, leave this start for the next tick.
+        from .ledger import LockContended
+        if reader is None:
+            current = read_facts(home)
+        else:
+            try:
+                current = reader.recheck(home) if hasattr(reader, "recheck") else reader.refresh(home)
+            except LockContended:
+                return facts
         if fold(current).holder.get(thread) != (strand, gen):
             return current
         if force:
@@ -3969,15 +3978,18 @@ def _source_fingerprint():
     ]).encode()).hexdigest()
 
 
-def _holders(home: Home):
+def _holders(home: Home, *, strict=False):
     """The holder table from the compact state when its checkpoint is valid, else full.
 
-    Loop-thread callers: the compact read never waits on a folder lock. It
-    raises ``LockContended`` only when there is no retained view to serve and
-    the checkpoint cannot be read now; callers then defer their own decision.
+    Loop-thread callers: the compact read never waits on a folder lock. With
+    ``strict=False`` it serves the retained view when a writer holds the lock;
+    with ``strict=True`` a held lock raises ``LockContended`` so a decision
+    (``_idle``) never reads stale holders. It also raises ``LockContended``
+    when there is no retained view to serve and the checkpoint cannot be read
+    now; callers then defer their own decision.
     """
     from .routerviews import retained_shared
-    shared = retained_shared(home)
+    shared = retained_shared(home, strict=strict)
     if shared is not None:
         return shared.fold_state().holder
     from .ledger import shared_reader
@@ -4006,9 +4018,10 @@ def _idle(home: Home, young: float | None = None) -> bool:
     # invalidation it drops to the full reader so a move is never decided on stale holders.
     from .ledger import LockContended
     try:
-        holders = _holders(home)
+        holders = _holders(home, strict=True)
     except LockContended:
-        # The folder lock is held with no retained view to read: not idle now.
+        # The folder lock is held and the retained view cannot be advanced:
+        # holders are unknown, so not idle now.
         return False
     for strand, _gen in holders.values():
         room = home.room(strand)

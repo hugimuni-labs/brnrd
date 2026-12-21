@@ -9,11 +9,12 @@ from brr.loom.runtime.checkpoint import Fallback, load_router_state, replay, res
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import LedgerView, kind_facts, read_facts
 from brr.loom.runtime.project import fold
-from brr.loom.runtime.routerviews import FullRead, RouterState
+from brr.loom.runtime.routerviews import FullRead, RouterState, load_shared
 from brr.loom.runtime.threadviews import Checkpointer
 
 FOLD_FIELDS = ("holder", "handled", "shown", "channel_replies", "writers",
-               "activity", "boundary", "bodies", "ends", "routes", "origin_parents")
+               "activity", "boundary", "bodies", "ends", "routes", "origin_parents",
+               "continuations", "merge_reminders")
 
 
 def at(n):
@@ -127,9 +128,11 @@ def oracle_fields(rows) -> dict:
 
 
 def oracle_accepted(rows):
-    from brr.loom.runtime.routerviews import kept_kind
+    # The full Reducer's accepted list, unfiltered: filtering it through the
+    # compact view's own kept kinds hid dropped accepted rows (shown, note,
+    # wish.*) from parity.
     return [(f.id, f.kind, f.row()["data"])
-            for f in fold(LedgerView(list(rows))).accepted if kept_kind(f.kind)]
+            for f in fold(LedgerView(list(rows))).accepted]
 
 
 def test_router_state_matches_full_fold_and_accepted_prefix():
@@ -362,7 +365,8 @@ def test_serialization_trims_bulk_fields_and_serves_extra_kinds():
     molts = {f.data["gen"]: f.data for f in again.raw_by_kind["reincarnate"]}
     assert "carry" not in molts[1] and molts[2]["carry"] == "newest carry text"
     shown = again.extra_by_kind["shown"][0]
-    assert "wait" not in shown.data and shown.data["ids"] == ["p-ann/1"]
+    # reply_times reads shown.wait; the compact state keeps it with the row.
+    assert shown.data["wait"]["thread"] == "work" and shown.data["ids"] == ["p-ann/1"]
     assert again.extra_by_kind["loom.started"][0].data == {"install": "aaaa", "commit": "abc12345"}
     shared = SharedFacts(again)
     assert [f.id for f in shared.rows_of_kind("shown")] == [shown.id]
@@ -371,3 +375,135 @@ def test_serialization_trims_bulk_fields_and_serves_extra_kinds():
     # Full rows iteration order includes the extra kinds by canonical clock.
     assert [f.kind for f in shared if f.kind in ("shown", "note", "wish")] == \
         ["shown", "note", "wish"]
+
+
+def test_fold_shared_facts_reuses_incremental_state_without_replaying_reducer(monkeypatch):
+    from brr.loom.runtime import project as project_mod
+    from brr.loom.runtime.routerviews import SharedFacts
+
+    rows = rich_rows()
+    state = RouterState.from_facts(rows)
+    shared = SharedFacts(state)
+    view = LedgerView(list(rows))
+    applied = []
+    original = project_mod.Reducer.apply
+
+    def counted(self, batch):
+        batch = list(batch)
+        applied.append(len(batch))
+        return original(self, batch)
+
+    monkeypatch.setattr(project_mod.Reducer, "apply", counted)
+    fold(shared)
+    fold(view)
+    extra = row(90, "released", data={"thread": "work", "strand": "s-aaaa-4", "gen": 3})
+    shared.append(extra)
+    view.append(extra)
+    applied.clear()
+    compact = fold(shared)
+    compact_applied = sum(applied)
+    applied.clear()
+    oracle = fold(view)
+    oracle_applied = sum(applied)
+    assert compact_applied == 0, "fold(SharedFacts) replayed the Reducer instead of fold_state"
+    assert oracle_applied == 1
+    assert {name: getattr(compact, name) for name in FOLD_FIELDS} == \
+        {name: getattr(oracle, name) for name in FOLD_FIELDS}
+
+
+def test_resumed_checkpointer_folds_tail_facts_its_writer_index_already_holds(tmp_path):
+    home = Home(tmp_path, install="aaaa")
+    rows = [
+        row(1, "router", data={"install": "aaaa", "gen": 1}),
+        row(2, "lease", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1, "router_gen": 1}),
+        row(3, "lease", data={"thread": "other", "strand": "s-aaaa-2", "gen": 1, "router_gen": 1}),
+    ]
+    path = home.facts_dir() / "seed.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n"
+                            for f in rows))
+    Checkpointer(home).step(force=True)
+    # A tail fact at resume leaves the resumed set unpublished, so the forced
+    # step below publishes whatever the advance folded.
+    tail = row(4, "attention", data={"letter": "p-ann/tail"})
+    with path.open("a") as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    index = {}  # writer index keys, refreshed by _append_batch_locked on every append
+    writer = Checkpointer(home, known_ids=index)
+    assert writer.resume()
+    for fact in (
+        row(10, "released", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1}),
+        row(11, "released", data={"thread": "other", "strand": "s-aaaa-2", "gen": 1}),
+    ):
+        with path.open("a") as handle:
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+        index[fact.id] = b"digest"
+    writer.step(force=True)
+    all_rows = read_facts(home)
+    full = fold(LedgerView(all_rows))
+    loaded = load_router_state(home)
+    shared = load_shared(home)
+    assert full.holder == {}
+    assert loaded.fold_state().holder == full.holder
+    assert shared.fold_state().holder == full.holder
+    assert fields(loaded) == oracle_fields(all_rows)
+    assert fields(shared.router) == oracle_fields(all_rows)
+
+
+def test_compact_fold_matches_reducer_on_reopened_letter_continuations_and_reminders(tmp_path):
+    rows = [
+        row(1, "router", data={"install": "aaaa", "gen": 1}),
+        row(2, "lease", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1, "router_gen": 1}),
+        row(3, "letter", by="person:p-ann", ident="p-ann/1", data={
+            "id": "p-ann/1", "to": "thread:work", "from": "p-ann", "body": "do the work"}),
+        row(4, "shown", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "ids": ["p-ann/1"]}),
+        row(5, "attempt.ended", by="loom:aaaa", data={
+            "thread": "work", "dispositions": [{
+                "id": "p-ann/1", "outcome": "done",
+                "reason": "failure message owed to author", "reopen_on_lease": True}]}),
+        row(6, "reincarnate", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "continuation": "codex/gpt"}),
+        row(7, "letter", by="loom:aaaa", ident="loom/wait-abc", data={
+            "id": "loom/wait-abc", "from": "loom", "to": "thread:work", "notice": True,
+            "body": "wait on w-x resolved: pr:o/r#1. Parked as: ci:o/r@abc"}),
+        row(8, "lease", data={"thread": "work", "strand": "s-aaaa-2", "gen": 2, "router_gen": 1}),
+    ]
+    full = fold(LedgerView(list(rows)))
+    state = RouterState.from_facts(rows)
+    folded = state.fold_state()
+    assert fields(state) == oracle_fields(rows)
+    assert full.handled == folded.handled == set()
+    assert folded.continuations == full.continuations == {"work": "codex/gpt"}
+    assert folded.merge_reminders == full.merge_reminders == {"loom/wait-abc"}
+    assert [(f.id, f.kind, f.row()["data"]) for f in state.accepted_list] == \
+        [(f.id, f.kind, f.row()["data"]) for f in full.accepted]
+
+    # A letter.disposed continuation sets the same field by its thread.
+    second = [
+        row(1, "router", data={"install": "aaaa", "gen": 1}),
+        row(2, "lease", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1, "router_gen": 1}),
+        row(3, "letter.disposed", by="loom:aaaa", data={"dispositions": [{
+            "id": "p-ann/x", "outcome": "retry", "thread": "work",
+            "continuation": "claude/opus"}]}),
+    ]
+    assert fold(LedgerView(list(second))).continuations == {"work": "claude/opus"}
+    assert RouterState.from_facts(second).fold_state().continuations == {"work": "claude/opus"}
+    assert fields(RouterState.from_facts(second)) == oracle_fields(second)
+
+    # Checkpoint + load through the callers: the re-opened failed letter keeps
+    # its body and the fold fields match the full Reducer.
+    home = Home(tmp_path, install="aaaa")
+    path = home.facts_dir() / "seed.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n"
+                            for f in rows))
+    Checkpointer(home).step(force=True)
+    loaded = load_router_state(home)
+    shared = load_shared(home)
+    assert fields(loaded) == oracle_fields(rows)
+    assert fields(shared.router) == oracle_fields(rows)
+    assert loaded.fold_state().handled == set()
+    reowed = next(f for f in loaded.raw_by_kind["letter"] if f.id == "p-ann/1")
+    assert reowed.data.get("body") == "do the work"
+    assert loaded.letter_body_ok(reowed)

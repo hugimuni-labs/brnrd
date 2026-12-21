@@ -192,6 +192,86 @@ def submit(home, fact):
         return Fact.from_row(result["fact"])
 
 
+class _CheckpointWorker:
+    """Owns the Checkpointer on its own thread, never on the committer lane.
+
+    Publishing serialises and fsyncs the whole checkpoint set and a late-fact
+    invalidation replays from row zero; both ran on the only committer thread
+    before, starving ``submit()`` (and with it the router's ``keep()``) past
+    the lease TTL. The lane only signals what to do; the worker drains the same
+    work while the lane keeps committing and receipting spool requests.
+    """
+    def __init__(self, home, *, known_ids, stop):
+        from .threadviews import Checkpointer
+        self.home = home
+        self.stop = stop
+        self.checkpoints = Checkpointer(home, known_ids=known_ids, stop=stop)
+        self.wake = threading.Event()
+        self.enabled = threading.Event()
+        self.pending = False
+        self.force = False
+        self.thread = None
+
+    def start(self):
+        self.thread = threading.Thread(target=self.run, name="checkpoint-worker", daemon=True)
+        self.thread.start()
+
+    def enable(self):
+        """Allow startup checkpoint work (after the lane's first request pass)."""
+        self.enabled.set()
+        self.pending = True
+        self.force = True
+        self.wake.set()
+
+    def request(self, *, force=False):
+        self.pending = True
+        if force:
+            self.force = True
+        self.wake.set()
+
+    def _cycle(self, force):
+        from .checkpoint import ReplayStopped
+        try:
+            self.checkpoints.step(force=force)
+            self.checkpoints.audit()
+        except ReplayStopped:
+            return
+        except Exception as exc:
+            # Read accelerators must not stop committing facts if a view
+            # fails to replay. Legacy/full readers remain authoritative.
+            from .loom import _log
+            _log(self.home, f"view-checkpoint: failed: {type(exc).__name__}: {exc}")
+
+    def run(self):
+        while not self.enabled.is_set() and not self.stop.is_set():
+            self.wake.wait(0.1)
+            self.wake.clear()
+        first = True
+        while True:
+            if first and self.enabled.is_set():
+                pending, force = True, True
+            else:
+                pending, force = self.pending, self.force
+            self.pending = self.force = False
+            if pending or self.checkpoints.first_pending or (
+                    self.checkpoints.auditing is not None
+                    or (self.checkpoints.next_check is not None
+                        and time.time() >= self.checkpoints.next_check)):
+                self._cycle(force or self.checkpoints.first_pending)
+            first = False
+            if self.stop.is_set():
+                break
+            self.wake.wait(0.5)
+            self.wake.clear()
+
+    def close(self):
+        self.stop.set()
+        self.wake.set()
+        if self.thread is not None and self.thread.is_alive():
+            self.thread.join()
+        self.checkpoints.close()
+
+
 class Writer:
     """One home/install spool drainer, independently of loop progress."""
     def __init__(self, home):
@@ -203,6 +283,7 @@ class Writer:
         self.ear = None
         self.error = None
         self.last_cleanup = 0.0
+        self.checkpoint_worker = None
 
     def start(self, *, wait=False):
         """Start without warming the ledger on the caller's thread.
@@ -291,8 +372,7 @@ class Writer:
         from .ledger import _append_batch, LedgerConflict
         from .registry import admit
         root = _root(self.home)
-        checkpoints = None
-        rebuild = None
+        worker = None
         try:
             while not self.stop.is_set():
                 try:
@@ -318,68 +398,14 @@ class Writer:
             # Conflict checking and HLC clocks come from the index; its keys
             # are also the exact id oracle a resumed checkpoint set needs.
             index = _writer_index(self.home.facts_dir())
-            from .threadviews import Checkpointer
-            checkpoints = Checkpointer(self.home, known_ids=index.existing, stop=self.stop)
-            def checkpoint(*, force=False):
-                # Read accelerators must not stop committing facts if a view
-                # fails to replay. Legacy/full readers remain authoritative.
-                from .checkpoint import ReplayStopped
-                try:
-                    checkpoints.step(force=force)
-                    checkpoints.audit()
-                except ReplayStopped:
-                    return
-                except Exception as exc:
-                    from .loom import _log
-                    _log(self.home, f"view-checkpoint: failed: {type(exc).__name__}: {exc}")
-
-            def start_rebuild():
-                """Build the checkpoint state off the lane thread, writing nothing.
-
-                The lane keeps committing and receipting spool requests while
-                the row-zero replay runs; the state is installed when it ends
-                and the lane itself then advances and writes any due checkpoint.
-                """
-                box = {'thread': None, 'error': None}
-
-                def build():
-                    from .checkpoint import ReplayStopped
-                    try:
-                        if not checkpoints.resume():
-                            checkpoints._install(checkpoints._replay(self.home, stop=self.stop))
-                    except ReplayStopped:
-                        pass
-                    except BaseException as exc:
-                        box['error'] = exc
-                    finally:
-                        from .wake import poke_path
-                        poke_path(root / "wake")
-
-                box['thread'] = threading.Thread(target=build, name="checkpoint-rebuild", daemon=True)
-                box['thread'].start()
-                return box
-
-            def collect_rebuild():
-                nonlocal rebuild
-                if rebuild is None or rebuild['thread'].is_alive():
-                    return False
-                rebuild['thread'].join()
-                error = rebuild.get('error')
-                rebuild = None
-                if error is not None:
-                    from .loom import _log
-                    _log(self.home, f"view-checkpoint: failed: {type(error).__name__}: {error}")
-                return True
-
+            # Checkpoints (resume, row-zero replay, set publish and audit) run
+            # on their own worker thread: the lane only commits and receipts.
+            worker = _CheckpointWorker(self.home, known_ids=index.existing, stop=self.stop)
+            self.checkpoint_worker = worker
+            worker.start()
             self.ear = Wake(self.home.root, path=root / "wake")
             first = True
             while not self.stop.is_set():
-                if collect_rebuild():
-                    # The background state is installed: the lane's own step
-                    # advances past rows appended meanwhile and writes any due
-                    # checkpoint (single writer).
-                    if checkpoints.ready:
-                        checkpoint(force=True)
                 requests = sorted((root / "pending").glob("*.json"))[:BATCH_SIZE]
                 valid, facts = [], []
                 for request in requests:
@@ -407,26 +433,14 @@ class Writer:
                         atomic_write(root / "receipts" / request.name,
                                      json.dumps(result), sync_directory=True)
                         request.unlink(missing_ok=True)
-                if rebuild is None:
-                    if first:
-                        first = False
-                        # Startup checkpoint work runs only after any queued
-                        # appends above were committed and receipted. A verified
-                        # v3 set resumes here with no rewrite; a missing or stale
-                        # one is rebuilt in a background thread so the lane keeps
-                        # servicing writes and receipts while it replays.
-                        if not checkpoints.ready and not checkpoints.resume():
-                            rebuild = start_rebuild()
-                    if rebuild is None:
-                        if facts:
-                            checkpoint(force=any(f.kind == "thread.closed" for f in facts))
-                        elif checkpoints.first_pending:
-                            checkpoint(force=True)
-                        elif (checkpoints.auditing is not None or
-                              checkpoints.next_check is not None and time.time() >= checkpoints.next_check):
-                            checkpoint()
-                else:
+                if first:
                     first = False
+                    # Startup checkpoint work runs only after any queued
+                    # appends above were committed and receipted; the worker
+                    # thread then owns resume, replay and publishes.
+                    worker.enable()
+                if facts:
+                    worker.request(force=any(f.kind == "thread.closed" for f in facts))
                 self._cleanup(root)
                 if not requests:
                     self.ear.wait(1.0, self.stop)
@@ -437,10 +451,9 @@ class Writer:
             from .loom import _log
             _log(self.home, f"ledger-writer: stopped; direct recovery available: {type(exc).__name__}: {exc}")
         finally:
-            if rebuild is not None and rebuild['thread'].is_alive():
-                rebuild['thread'].join()
-            if checkpoints is not None:
-                checkpoints.close()
+            self.stop.set()
+            if worker is not None:
+                worker.close()
             if self.ear is not None:
                 self.ear.close()
             if self.lane is not None:

@@ -373,7 +373,10 @@ class Checkpointer:
                 return False
             if fact.kind != 'view.checkpoint' and fact.id in missing:
                 return False
-            if fact.id in self.ids:
+            if hasattr(self.ids, 'folded'):
+                if self.ids.folded(fact.id):
+                    continue
+            elif fact.id in self.ids:
                 continue
             key = _order_tuple(fact)
             if max_key is None or key > max_key:

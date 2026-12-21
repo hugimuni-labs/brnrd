@@ -1055,6 +1055,15 @@ class ResumedIds:
     def add(self, ident):
         self.tail.add(ident)
 
+    def folded(self, ident):
+        """True only for an id this checkpointer has already folded as tail.
+
+        ``base`` is the live writer index (every id on disk at resume time and
+        any appended since): it answers prefix membership for predecessor
+        checks, never whether a fact past the frontier is already folded.
+        """
+        return ident in self.tail
+
 
 def resume_replay(home, *, known_ids=None, stop=None):
     """Restore the Checkpointer states from verified v3 checkpoints plus their tail.

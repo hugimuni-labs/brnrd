@@ -1347,3 +1347,86 @@ def test_machine_name_reversion_records_a_new_fact(tmp_path, monkeypatch):
         facts = router.begin_tick(facts)
     assert [f.data["name"] for f in read_facts(home)
             if f.kind == "machines.name"][-1] == "Alpha"
+
+
+def _lock_facts_home(tmp_path, name, rows):
+    home = _home(tmp_path, name)
+    path = home.facts_dir() / "seed.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n"
+                            for f in rows))
+    return home, path
+
+
+def _append_line(path, fact):
+    with path.open("a") as handle:
+        handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+
+
+def _fact(n, kind, data, *, by="loom:aaaa", ident=None):
+    return Fact(kind=kind, by=by, id=ident or f"event:{n}", data=data,
+                at=f"2026-01-01T00:{n // 60:02d}:{n % 60:02d}+00:00", hlc=(n, 0, "aaaa"))
+
+
+def test_start_recheck_under_held_folder_lock_does_not_decide_on_stale_holders(tmp_path, monkeypatch):
+    import fcntl
+    from brr.loom.runtime.routerviews import CompactReader, load_shared
+
+    rows = [
+        _fact(1, "router", {"install": "aaaa", "gen": 1}),
+        _fact(2, "lease", {"thread": "work", "strand": "s-aaaa-1", "gen": 1, "router_gen": 1}),
+    ]
+    home, path = _lock_facts_home(tmp_path, "start-recheck", rows)
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    # The release lands on disk after the shared view's frontier; the folder
+    # lock then keeps that view from being advanced at the start recheck.
+    _append_line(path, _fact(10, "released",
+                             {"thread": "work", "strand": "s-aaaa-1", "gen": 1}))
+    locks = []
+
+    def record(home, strand, thread, gen, bodies, current, **kwargs):
+        locks.append(True)
+        return current
+
+    monkeypatch.setattr(loom, "_advance_body", record)
+    handle = open(home.facts_dir() / ".lock", "a+")
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    try:
+        reader = CompactReader(shared, router=None)
+        facts = []
+        result = loom._start(home, "s-aaaa-1", "work", 1, {}, facts, reader=reader)
+        assert result is facts
+        assert locks == [], "start decided on stale holders while the folder lock was held"
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def test_idle_does_not_decide_on_stale_holders_under_held_folder_lock(tmp_path, monkeypatch):
+    import fcntl
+    import time
+    from brr.loom.runtime import tooltrace
+    from brr.loom.runtime.routerviews import load_shared, remember_shared
+
+    rows = [
+        _fact(1, "router", {"install": "aaaa", "gen": 1}),
+        _fact(2, "lease", {"thread": "work", "strand": "s-aaaa-old", "gen": 1, "router_gen": 1}),
+        _fact(3, "released", {"thread": "work", "strand": "s-aaaa-old", "gen": 1}),
+    ]
+    home, path = _lock_facts_home(tmp_path, "idle-stale", rows)
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    remember_shared(home, shared)
+    # A new live holder lands after the retained view's frontier.
+    _append_line(path, _fact(10, "lease",
+                             {"thread": "work", "strand": "s-aaaa-live", "gen": 1, "router_gen": 1}))
+    monkeypatch.setattr(loom, "body_alive", lambda room: True)
+    monkeypatch.setattr(tooltrace, "live", lambda room: {"open": [{"at": time.time()}]})
+    handle = open(home.facts_dir() / ".lock", "a+")
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    try:
+        assert loom._idle(home) is False, "idle was decided on stale holders under a held lock"
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()

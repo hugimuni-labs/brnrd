@@ -72,7 +72,8 @@ def _seed(tmp_path):
 
     mk("router", "loom:aaaa", {"install": "aaaa", "gen": 1}, "router:1")
     mk("lease", "loom:aaaa", {"thread": "work", "strand": "s-aaaa-prev", "gen": 1,
-                              "install": "aaaa", "shell": "fake", "core": "echo", "repos": []},
+                              "install": "aaaa", "router_gen": 1,
+                              "shell": "fake", "core": "echo", "repos": []},
        "lease:work:1")
     mk("body.started", "loom:aaaa", {"strand": "s-aaaa-prev", "gen": 1, "pid": 1,
                                      "shell": "fake", "core": "echo", "readme": "", "lstart": "x"},
