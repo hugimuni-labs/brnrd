@@ -851,9 +851,16 @@ def _decide(home, root, source, facts, action, why="", *, automatic=False):
         print(f"Taking offered {data.get('ref', 'main')} {data['new']} into {source._git('rev-parse', '--abbrev-ref', 'HEAD')}")
         before = source._git("rev-parse", "HEAD")
         mode, own, ok = "merge", 0, False
+        # Bind every module the post-apply path touches to the code this
+        # process already speaks before the checkout moves: a lazy import
+        # after apply() would load the new tree's ledger_spool beside the old
+        # ledger.py in memory, and a take at 07:47Z deadlocked on exactly that
+        # (old ledger → new submit waiting for a writer lane the running
+        # old-protocol Writer never had).
+        from . import ledger_spool  # noqa: F401
+        from .launcher import dependencies, reinstall
         try:
             before, mode, own = source.apply(Offer(data["old"], data["new"]), fast_forward=automatic)
-            from .launcher import dependencies, reinstall
             changed = dependencies(root, before, source._git("rev-parse", "HEAD"))
             try:
                 if changed:

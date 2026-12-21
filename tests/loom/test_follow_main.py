@@ -1372,3 +1372,95 @@ def test_a_pending_all_check_gate_does_not_spend_ci_quota_on_every_idle_look(wor
     assert asked.count(None) == 1
     assert _git(world.source, "rev-parse", "HEAD") == world.old
     assert not world.execs
+
+
+def test_take_finishes_behind_an_old_protocol_writer_with_no_lane(world):
+    """A take's own records must not hang behind a lane-less writer.
+
+    An older-protocol Writer holds writer.lock and drains pending/ on its own
+    loop without holding writer.lane. submit() publishes the request after a
+    bounded grace (LANE_GRACE) so that Writer can drain it, instead of
+    spinning forever on active ∧ ¬draining, and the take finishes.
+    """
+    import fcntl
+    import threading
+    import time
+    from brr.loom.runtime import ledger, ledger_spool
+    from brr.loom.runtime.home import atomic_write
+
+    home = Home(world.root)
+    root = ledger_spool._root(home)
+    (root / "pending").mkdir(parents=True, exist_ok=True)
+    (root / "receipts").mkdir(parents=True, exist_ok=True)
+    owner = ledger_spool._owner(home)
+    fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    stop = threading.Event()
+
+    def old_writer():
+        # Old protocol: holds the owner lock only, drains pending/ itself.
+        while not stop.is_set():
+            for request in sorted((root / "pending").glob("*.json")):
+                try:
+                    row = json.loads(request.read_text())
+                    stored = ledger._append_direct(home, Fact.from_row(row))
+                    atomic_write(root / "receipts" / request.name,
+                                 json.dumps({"fact": stored.row()}), sync_directory=True)
+                    request.unlink(missing_ok=True)
+                except FileNotFoundError:
+                    continue
+            stop.wait(0.02)
+
+    drainer = threading.Thread(target=old_writer, name="old-writer", daemon=True)
+    drainer.start()
+    taker = None
+    try:
+        _offer(world)
+        done = []
+        started = time.monotonic()
+        taker = threading.Thread(target=lambda: done.append(_take(world)), name="take")
+        taker.start()
+        taker.join(15)
+        elapsed = time.monotonic() - started
+        finished = not taker.is_alive()
+    finally:
+        stop.set()
+        drainer.join(5)
+        fcntl.flock(owner, fcntl.LOCK_UN)
+        os.close(owner)
+        if taker is not None and taker.is_alive():
+            taker.join(10)
+    assert finished, "the take hung on an owner with no writer lane"
+    assert done == [0], f"take failed: {done}"
+    assert elapsed < 12, f"take took {elapsed:.1f}s behind a lane-less writer"
+    checked = update.latest(read_facts(home), home, world.source, "update.checked")
+    assert checked is not None and checked.data["ok"] is True
+
+
+def test_take_binds_spool_and_launcher_before_moving_the_checkout(world, monkeypatch, capsys):
+    """Modules the post-apply record path uses are imported before apply(),
+    so a take records with the code this process already speaks instead of
+    loading the new tree's ledger_spool beside the old ledger.py in memory."""
+    import sys
+    import brr.loom.runtime as runtime
+    from brr.loom.runtime import launcher, ledger_spool  # noqa: F401
+
+    seen = {}
+    applied = update.DevSource.apply
+
+    def spy(self, offer, **kwargs):
+        seen["ledger_spool"] = sys.modules.get("brr.loom.runtime.ledger_spool")
+        seen["launcher"] = sys.modules.get("brr.loom.runtime.launcher")
+        return applied(self, offer, **kwargs)
+
+    monkeypatch.setattr(update.DevSource, "apply", spy)
+    _offer(world)
+    # Forget both modules after the offer so only _decide's own imports can
+    # bind them before apply() moves the checkout.
+    for name, attr in (("brr.loom.runtime.ledger_spool", "ledger_spool"),
+                       ("brr.loom.runtime.launcher", "launcher")):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+        monkeypatch.delattr(runtime, attr, raising=False)
+    assert _take(world) == 0
+    capsys.readouterr()
+    assert seen.get("ledger_spool") is not None, "ledger_spool was imported only after apply()"
+    assert seen.get("launcher") is not None, "launcher was imported only after apply()"
