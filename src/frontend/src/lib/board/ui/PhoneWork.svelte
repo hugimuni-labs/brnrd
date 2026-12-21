@@ -24,6 +24,13 @@
 		onYours: (key: string) => void;
 		decision: import('svelte').Snippet;
 	} = $props();
+	const activeGroups = [
+		['working', 'Working now'],
+		['yours', 'Waiting on you'],
+		['waiting', 'Waiting, not on you'],
+		['unstarted', 'Not started']
+	] as const;
+	type ActiveGroup = (typeof activeGroups)[number][0];
 	const b = board();
 	let showQuiet = $state(false);
 	let showSettled = $state(false);
@@ -70,11 +77,10 @@
 	// With view/work held, the loom's order and sections (server-ui step 5); without, the web's own.
 	const lists = $derived(workFromView(workLists(threads, judging), b.model?.work));
 	const stateWord = (t: Thread) => lists.word(t);
-	const groups = $derived(
-		workGroups([...lists.live, ...lists.quiet, ...lists.settled], calls, wishes)
-	);
+	const groups = $derived(workGroups(lists, calls, wishes));
 	const shown = (rows: Thread[]) => rows.filter((t) => visible.includes(t));
 	const quiet = $derived(shown(groups.quiet));
+	const quietWishes = $derived(quiet.reduce((total, t) => total + wishRows(t.id).length, 0));
 	const settled = $derived(shown(groups.settled));
 	const wishRows = (id: string) =>
 		(groups.byHome.get(id) ?? []).filter(({ w }) => !picked || w.goal === picked);
@@ -90,8 +96,9 @@
 	</span>
 {/snippet}
 
-{#snippet row(t: Thread, group?: 'working' | 'yours' | 'waiting')}
+{#snippet row(t: Thread, group?: ActiveGroup)}
 	{@const card = groups.byThread.get(t.id)}
+	{@const wait = group === 'waiting' ? workWait(t, byWish) : undefined}
 	{@const marks = beads(t)}
 	{@const work = t.id === 'inbox' || t.work?.owner === 'person' ? undefined : t.work}
 	{@const rows = threadRows(wishes, t.id)}
@@ -121,17 +128,28 @@
 		>
 			<span class="row-head">
 				<b>{t.id === 'inbox' ? 'Main conversation' : t.id}</b>
-				{#if group === 'waiting'}<span class="wait-word" title={workWait(t)}>{workWait(t)}</span
+				{#if group === 'waiting'}<span class="wait-word" title={wait}>{wait}</span
 					>{@render beadTrail(marks)}{:else if at}<time datetime={at}>{hm(at)}</time>{/if}
 			</span>
-			{#if !group || group === 'working'}
+			{#if !group || group === 'working' || group === 'unstarted'}
 				<span class="row-state" title={work?.title}>
 					<span
-						style:color={work?.red || work?.owner === 'nobody' ? '#e34b43' : undefined}
+						style:color={work?.red ||
+						work?.owner === 'nobody' ||
+						(group === 'unstarted' && t.board?.stall)
+							? '#a5221b'
+							: undefined}
 						style:font-weight={work?.owner === 'nobody' ? 'bold' : undefined}
 						>{t.id === 'inbox'
 							? 'Your letters and my replies'
-							: work?.line || (group === 'working' ? 'working' : stateWord(t))}</span
+							: work?.line ||
+								(group === 'working'
+									? 'working'
+									: group === 'unstarted'
+										? t.board?.stall
+											? 'Nobody has it'
+											: 'Not started'
+										: stateWord(t))}</span
 					>{#if work?.plan}
 						<small data-work-plan>{work.plan}</small>{/if}
 				</span>
@@ -214,8 +232,7 @@
 			<WorkWishes rows={wishRows('inbox')} preview />
 		</div>
 	{/if}
-	{#each [{ id: 'working', label: 'Working now' }, { id: 'yours', label: 'Waiting on you' }, { id: 'waiting', label: 'Waiting, not on you' }] as { id, label } (id)}
-		{@const group = id === 'working' ? 'working' : id === 'yours' ? 'yours' : 'waiting'}
+	{#each activeGroups as [group, label] (group)}
 		{@const rows = shown(groups[group])}
 		{#if rows.length}
 			<section data-work-state={group} aria-label={label}>
@@ -243,8 +260,13 @@
 		<button
 			type="button"
 			class="quiet-toggle"
+			data-quiet-toggle
 			aria-expanded={showQuiet}
-			onclick={() => (showQuiet = !showQuiet)}>{showQuiet ? '−' : '+'} {quiet.length} quiet</button
+			onclick={() => (showQuiet = !showQuiet)}
+			>{showQuiet ? '−' : '+'}
+			{quiet.length} quiet{quietWishes
+				? ` · ${quietWishes} open ${quietWishes === 1 ? 'wish' : 'wishes'}`
+				: ''}</button
 		>
 		{#if showQuiet}{#each quiet as t (t.id)}{@render row(t)}{/each}{/if}
 	{/if}
@@ -286,6 +308,9 @@
 	}
 	[data-work-state='waiting'] {
 		--state: #8a6a12;
+	}
+	[data-work-state='unstarted'] {
+		--state: #555f6b;
 	}
 	.work-block {
 		border: 1px solid #ddd;

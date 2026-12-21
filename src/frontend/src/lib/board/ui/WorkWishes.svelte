@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Mark from '../../Mark.svelte';
+	import { shownRows } from '../needs.ts';
 	import type { WorkWishRow } from '../work.ts';
 
 	let { rows, preview = false }: { rows: WorkWishRow[]; preview?: boolean } = $props();
@@ -12,15 +13,32 @@
 	} as const;
 </script>
 
+{#snippet wishLine(w: WorkWishRow['w'], state: WorkWishRow['state'])}
+	<span class="wish-mark"><Mark m={states[state].mark} title={states[state].label} /></span>
+	<span class="words" title={w.line}>{w.line}</span>
+	{#if state === 'made'}<small>made</small>{/if}
+	{#if w.needs?.total}<small>{w.needs.met}/{w.needs.total}</small>{/if}
+{/snippet}
+
 {#snippet wish({ w, state }: WorkWishRow)}
-	<div class="wish-row" data-wish={w.wish} data-wish-state={state}>
-		<span class="wish-mark" title={states[state].label}
-			><Mark m={states[state].mark} title={states[state].label} /></span
-		>
-		<span class="words" title={w.line}>{w.line}</span>
-		{#if state === 'made'}<small>made</small>{/if}
-		{#if w.needs?.total}<small>{w.needs.met}/{w.needs.total}</small>{/if}
-	</div>
+	{#if w.needs?.rows.length}
+		<details data-wish={w.wish} data-wish-state={state}>
+			<summary class="wish-row">{@render wishLine(w, state)}</summary>
+			<ol>
+				{#each shownRows(w.needs.rows) as need (need.n)}
+					<li>
+						{need.words}
+						{#if need.state === 'met'}<small>met</small>
+						{:else if need.state === 'proposed'}<small>waits on you</small>{/if}
+					</li>
+				{/each}
+			</ol>
+		</details>
+	{:else}
+		<div class="wish-row" data-wish={w.wish} data-wish-state={state}>
+			{@render wishLine(w, state)}
+		</div>
+	{/if}
 {/snippet}
 
 {#if rows.length}
@@ -44,6 +62,21 @@
 		display: flex;
 		align-items: center;
 		gap: 5px;
+		font-size: 12px;
+	}
+	summary.wish-row {
+		padding: 0;
+		color: inherit;
+	}
+	summary.wish-row::-webkit-details-marker {
+		display: none;
+	}
+	summary.wish-row small:last-child {
+		text-decoration: underline;
+	}
+	ol {
+		margin: 4px 0 6px;
+		padding-left: 32px;
 		font-size: 12px;
 	}
 	.wish-mark {

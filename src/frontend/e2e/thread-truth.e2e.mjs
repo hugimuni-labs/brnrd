@@ -35,7 +35,6 @@ test('thread rows name the next move and do not call wish counts a plan', async 
 	const B = await open({ parts: reindex(parts) });
 	try {
 		await B.page.locator('[data-phone-place="work"]').click();
-		await B.page.getByRole('button', { name: /quiet$/ }).click();
 		const row = (id) => B.page.locator(`.work-row[data-thread="${id}"]`);
 		assert.match(await row('alpha').innerText(), /steps 1\/3/);
 		assert.match(await row('delta').innerText(), /NOBODY holds the next move/);

@@ -29,7 +29,7 @@ for (const width of [390, 1440]) {
 			const overview = page.locator('#overview');
 			await overview.locator('[data-phone-place="work"]').click();
 			const work = overview.locator('[data-work-rows]');
-			await work.getByRole('button', { name: /quiet$/ }).click();
+			await work.locator('[data-quiet-toggle]').click();
 			await work.getByRole('button', { name: /settled$/ }).click();
 			await work.evaluate((list) => (list.scrollTop = 0));
 			const alpha = work.locator('[data-thread="alpha"]');

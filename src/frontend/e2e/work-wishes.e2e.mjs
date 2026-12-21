@@ -10,7 +10,18 @@ function workFixture() {
 	const inbox = parts['thread/inbox'];
 	const echo = parts['thread/echo'];
 	parts.unthreaded = [];
-	echo.blocked_on = 'pr:hugimuni-labs/brnrd#3261';
+	parts['thread/charlie'].board = { state: 'quiet' };
+	parts.index.threads.find((t) => t.id === 'charlie').board = { state: 'quiet' };
+	echo.blocked_on = 'wish:' + alpha.wishes[0].wish;
+	alpha.wishes.find((w) => w.wish === 'w-alphaassumed').needs = {
+		total: 2,
+		met: 1,
+		proposed: 1,
+		rows: [
+			{ n: 1, words: 'Keep the letter trail visible', state: 'met' },
+			{ n: 2, words: 'Review the grouped Work view', state: 'proposed' }
+		]
+	};
 	const ask = inbox.board.calls.find(({ kind }) => kind === 'ask');
 	ask.parent = alpha.wishes[0].wish;
 	for (const [i, line] of [
@@ -54,8 +65,17 @@ for (const width of [390, 1440]) {
 		deepEqual(await work.locator('section > h2').allTextContents(), [
 			'Working now',
 			'Waiting on you',
-			'Waiting, not on you'
+			'Waiting, not on you',
+			'Not started'
 		]);
+		equal(await work.locator('[data-wish]:visible').count(), 8);
+		equal(
+			await work
+				.getByRole('region', { name: 'Not started' })
+				.locator('[data-thread="delta"]')
+				.count(),
+			1
+		);
 		for (const group of [running, yours, waiting])
 			equal(await group.locator('.work-row').count(), 1);
 		equal(await inbox.locator('[data-wish^="w-main-"]:visible').count(), 3);
@@ -66,14 +86,23 @@ for (const width of [390, 1440]) {
 		equal(await running.getByText('which parser grammar?').count(), 0);
 		equal(await running.getByRole('link', { name: /Your answer/ }).count(), 1);
 		await waiting.locator('summary').click();
-		equal(await waiting.getByText('PR #3261', { exact: true }).isVisible(), false);
+		equal(await waiting.getByText('alpha happens', { exact: true }).isVisible(), false);
 		await waiting.locator('summary').click();
-		equal(await waiting.getByText('PR #3261', { exact: true }).isVisible(), true);
+		equal(await waiting.getByText('alpha happens', { exact: true }).isVisible(), true);
+		const requirement = running.locator('[data-wish="w-alphaassumed"] > summary');
+		await requirement.click();
+		equal(await running.getByText('Keep the letter trail visible').isVisible(), true);
+		equal(await running.getByText('Review the grouped Work view').isVisible(), true);
+		equal(await running.getByText('waits on you', { exact: true }).count(), 1);
 		const shots = process.env.BRNRD_BOARD_SHOTS;
-		if (shots) await page.screenshot({ path: join(shots, `work-by-state-${width}.png`) });
+		if (shots) {
+			await page.setViewportSize({ width, height: 1000 });
+			await page.screenshot({ path: join(shots, `work-by-state-${width}.png`) });
+		}
 
 		await inbox.getByText('+2 more', { exact: true }).click();
-		await work.getByRole('button', { name: /quiet$/ }).click();
+		equal(await work.locator('[data-quiet-toggle]').innerText(), '+ 2 quiet · 1 open wish');
+		await work.locator('[data-quiet-toggle]').click();
 		const ids = await work
 			.locator('[data-wish]:visible')
 			.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-wish')));

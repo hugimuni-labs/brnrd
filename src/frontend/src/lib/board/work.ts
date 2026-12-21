@@ -74,7 +74,9 @@ export type WorkWishRow = {
 	state: 'made' | 'working' | 'yours' | 'waiting' | 'open';
 };
 
-export function workGroups(threads: Thread[], calls: FocusCard[], wishes: Wish[]) {
+export function workGroups(lists: WorkLists, calls: FocusCard[], wishes: Wish[]) {
+	const threads = [...lists.live, ...lists.quiet, ...lists.settled];
+	const live = new Set(lists.live.map((t) => t.id));
 	const working = (t: Thread) => t.strands?.some((s) => s.state === 'working');
 	const owners = new Map<string, Thread>();
 	for (const t of threads) {
@@ -99,6 +101,7 @@ export function workGroups(threads: Thread[], calls: FocusCard[], wishes: Wish[]
 		working: [] as Thread[],
 		yours: [] as Thread[],
 		waiting: [] as Thread[],
+		unstarted: [] as Thread[],
 		quiet: [] as Thread[],
 		settled: [] as Thread[]
 	};
@@ -112,7 +115,9 @@ export function workGroups(threads: Thread[], calls: FocusCard[], wishes: Wish[]
 						? 'yours'
 						: t.blocked_on || t.board?.waits || bst(t) === 'waiting'
 							? 'waiting'
-							: 'quiet';
+							: live.has(t.id)
+								? 'unstarted'
+								: 'quiet';
 		groups[group].push(t);
 	}
 	const byHome = new Map<string, WorkWishRow[]>();
@@ -129,7 +134,7 @@ export function workGroups(threads: Thread[], calls: FocusCard[], wishes: Wish[]
 						: owner && working(owner) && (wishState(w) === 'work' || owners.has(w.wish))
 							? 'working'
 							: 'open';
-		const home = owner?.id ?? 'inbox';
+		const home = owner && bst(owner) !== 'settled' ? owner.id : 'inbox';
 		if (!byHome.has(home)) byHome.set(home, []);
 		byHome.get(home)!.push({ w, state });
 	}
@@ -141,12 +146,38 @@ export function workGroups(threads: Thread[], calls: FocusCard[], wishes: Wish[]
 	return { ...groups, byThread, byHome };
 }
 
-export function workWait(t: Thread): string {
-	const wait = t.blocked_on;
-	if (!wait) return t.board?.why || t.work?.line || 'Waiting';
+// A wait is an expression from the loom. Only recognized references supply display text.
+function waitLabel(wait: string, wishes: ReadonlyMap<string, Wish>): string | undefined {
+	const compound = /^(?:any|all|then)\((.*)\)$/.exec(wait);
+	if (compound) {
+		let depth = 0;
+		let start = 0;
+		const parts = compound[1];
+		for (let i = 0; i < parts.length; i++) {
+			if (parts[i] === '(') depth++;
+			if (parts[i] === ')') depth--;
+			if (parts[i] === ',' && depth === 0) {
+				const label = waitLabel(parts.slice(start, i).trim(), wishes);
+				if (label) return label;
+				start = i + 1;
+			}
+		}
+		return waitLabel(parts.slice(start).trim(), wishes);
+	}
 	const pr = /^pr:(?:[^#]*?)#(\d+)$/.exec(wait);
 	if (pr) return 'PR #' + pr[1];
-	if (wait.startsWith('ci:')) return 'Test run';
-	if (wait.startsWith('at:')) return 'Until ' + wait.slice(3).replace('T', ' ');
-	return t.work?.kind === 'wait' && t.work.line ? t.work.line : wait;
+	const at = /^at:(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(wait);
+	if (at) return 'Until ' + at[1] + ' ' + at[2] + ' UTC';
+	if (wait.startsWith('ci:')) return 'a test run';
+	if (wait.startsWith('letter:')) return 'a reply';
+	if (wait.startsWith('sense:') || wait.startsWith('file:') || wait.startsWith('cond:'))
+		return 'a check';
+	if (wait.startsWith('wish:')) {
+		const words = wishes.get(wait.slice(5))?.line.trim().replace(/\s+/g, ' ');
+		if (words) return words.length > 64 ? words.slice(0, 63).trimEnd() + '…' : words;
+	}
+}
+
+export function workWait(t: Thread, wishes: ReadonlyMap<string, Wish>): string {
+	return waitLabel(t.blocked_on || t.board?.why || '', wishes) ?? 'a dependency';
 }
