@@ -583,6 +583,17 @@ def _wait_for(path, timeout=15.0):
     return path.exists()
 
 
+def _wait_gone(path, timeout=15.0):
+    """The writer receipts a request, then unlinks it: the receipt appears
+    a moment before the request is gone, so a check right after the
+    receipt races the unlink."""
+    import time
+    deadline = time.monotonic() + timeout
+    while path.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return not path.exists()
+
+
 def test_verified_checkpoint_services_queued_start_append_without_replay(tmp_path, monkeypatch):
     from brr.loom.runtime import checkpoint as cp
     home = Home(tmp_path, install="aaaa")
@@ -600,7 +611,7 @@ def test_verified_checkpoint_services_queued_start_append_without_replay(tmp_pat
     writer = Writer(home).start()
     try:
         assert _wait_for(receipt), "writer did not receipt the queued start append"
-        assert not pending.exists()
+        assert _wait_gone(pending)
         # Conflict checking still runs on the resumed writer.
         stored = append(home, request_fact)
         assert stored.id == request_fact.id
@@ -824,7 +835,7 @@ def test_shutdown_stops_rebuild_promptly_and_successor_takes_over(tmp_path, monk
     successor = Writer(home).start()
     try:
         assert _wait_for(receipt), "successor did not service the queued request"
-        assert not pending.exists()
+        assert _wait_gone(pending)
         deadline = time.time() + 15
         while time.time() < deadline:
             if _checkpoint_views(home) == EXPECTED_VIEWS:
