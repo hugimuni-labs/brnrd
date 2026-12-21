@@ -1,6 +1,8 @@
 """One pure answer to who owes each accepted letter, from ledger and main."""
 from __future__ import annotations
 
+from itertools import chain
+
 from dataclasses import dataclass
 from collections import defaultdict
 from copy import deepcopy
@@ -48,6 +50,8 @@ def letter_owners(facts, main: dict[str, dict]) -> dict[str, Ownership]:
         if not hasattr(facts, "ownership"):
             facts.ownership = OwnerProjection()
         return facts.ownership.read(facts, main)
+    if hasattr(facts, "read_letter_owners"):
+        return facts.read_letter_owners(main)
     if hasattr(facts, "project"):
         return facts.project("owners", repr(main), lambda state: _letter_owners(state, main))
     cache = _projection_cache.get()
@@ -116,19 +120,27 @@ class OwnerProjection:
         self.links = defaultdict(set)
         self.sources = defaultdict(set)
         self.indexed = set()
+        self.reminder_handled = set()
 
-    def read(self, facts, main):
-        state = fold(facts)
+    def read(self, facts, main, *, raw=None, state=None, handled_changes=None):
+        if state is None:
+            state = fold(facts)
+        initial = self.accepted == 0 and not self.result
         added = state.accepted[self.accepted:]
-        raw = facts[self.offset:]
+        sequential = raw is None
+        if sequential:
+            raw = facts[self.offset:]
         if not raw and self.main == main and self.accepted == len(state.accepted):
             return self.result
         self.inputs.extend(state.accepted)
         self.inputs.sent.update(f.data.get('key') for f in raw
                                 if f.kind == 'speech' and f.data.get('state') == 'sent')
-        dirty = set()
+        reminders = state.merge_reminders & state.handled
+        dirty = reminders ^ self.reminder_handled
         relevant = any(f.kind != 'router.renewed' for f in raw)
-        if relevant:
+        if handled_changes is not None:
+            dirty.update(handled_changes)
+        elif relevant:
             dirty.update(self.active)
         for fact in added:
             if fact.kind == 'letter':
@@ -141,12 +153,17 @@ class OwnerProjection:
                     self.links[ref].add(fact.id)
                     self.links[fact.id].add(ref)
                 dirty.add(fact.id)
-        for fact in raw + added:
+        for fact in chain(raw, added):
+            if initial and fact.kind != "letter.routed":
+                continue
             d = fact.data
             dirty.update(self.sources.get(fact.id, ()))
             if fact.kind in {'lease', 'released', 'attempt.ended', 'port.drained', 'body.started'}:
                 dirty.update(self.threads.get(d.get('thread'), ()))
                 dirty.update(self.senders.get(d.get('strand'), ()))
+                dirty.update(self.threads.get(self.inputs.writers.get(d.get('strand')), ()))
+            if fact.kind == "letter" and d.get("id"):
+                dirty.add(d["id"])
             for key in ('re', 'letter', 'key'):
                 if d.get(key):
                     dirty.add(d[key])
@@ -162,20 +179,26 @@ class OwnerProjection:
             dirty.update(str(item['id']) for item in d.get('dispositions', ()))
             if fact.kind == 'shown':
                 dirty.update(d.get('ids') or ())
-        if self.main != main:
-            # Main edits can change any descendant's open ancestor or sender
-            # settlement rule. Follow the small thread graph, not the ledger.
+        changed = set()
+        if not initial and self.main != main:
+            # Follow reverse opener edges from edited threads. A main edit in
+            # one branch should not walk every descendant's ancestry.
             changed = {t for t in self.main.keys() | main.keys() if self.main.get(t) != main.get(t)}
-            for thread in self.threads:
-                for tree in (self.main, main):
-                    target, seen = thread, set()
-                    while target in tree and target not in seen:
-                        seen.add(target)
-                        if target in changed:
-                            dirty.update(self.threads[thread])
-                            break
-                        opener = str(tree[target].get('opened-by', ''))
-                        target = opener.removeprefix('thread:') if opener.startswith('thread:') else None
+            for tree in (self.main, main):
+                children = defaultdict(list)
+                for thread, info in tree.items():
+                    opener = str(info.get("opened-by", ""))
+                    if opener.startswith("thread:"):
+                        children[opener.removeprefix("thread:")].append(thread)
+                pending = list(changed)
+                seen = set(changed)
+                while pending:
+                    thread = pending.pop()
+                    dirty.update(self.threads.get(thread, ()))
+                    for child in children.get(thread, ()):
+                        if child not in seen:
+                            seen.add(child)
+                            pending.append(child)
             for sender, thread in self.inputs.writers.items():
                 if thread in changed:
                     dirty.update(self.senders[sender])
@@ -186,14 +209,23 @@ class OwnerProjection:
                     dirty.add(ident)
                     pending.append(ident)
         selected = {ident for ident in dirty if ident in self.inputs.letters}
-        self.result.update(_letter_owners(facts, main, self.inputs, selected))
+        self.result.update(_letter_owners(facts, main, self.inputs, selected, state=state))
         for ident in selected:
             if self.result[ident].done:
                 self.active.discard(ident)
             else:
                 self.active.add(ident)
-        self.offset, self.accepted = len(facts), len(state.accepted)
-        self.main = deepcopy(main)
+        if sequential:
+            self.offset = len(facts)
+        self.accepted = len(state.accepted)
+        self.reminder_handled = reminders
+        if initial:
+            self.main = deepcopy(main)
+        for thread in changed:
+            if thread in main:
+                self.main[thread] = deepcopy(main[thread])
+            else:
+                self.main.pop(thread, None)
         return self.result
 
 
@@ -208,11 +240,12 @@ def _current_thread(state, letter: Fact) -> str | None:
     return _destination(letter.data)
 
 
-def _letter_owners(facts, main, inputs=None, selected=None):
+def _letter_owners(facts, main, inputs=None, selected=None, *, state=None):
     from .project import failed_letter_notice
 
     facts = ordered_facts(facts)
-    state = fold(facts)
+    if state is None:
+        state = fold(facts)
     if inputs is None:
         inputs = OwnerInputs()
         inputs.extend(state.accepted)
@@ -223,10 +256,6 @@ def _letter_owners(facts, main, inputs=None, selected=None):
     dispositions, ends = inputs.dispositions, inputs.ends
     drained, attention, due = inputs.drained, inputs.attention, inputs.due
     replies = state.channel_replies
-    refused = {}
-    for ident, reply in replies.items():
-        if reply in dispositions:
-            refused[ident] = dispositions[reply].get('reason', 'send refused')
     result = {}
 
     def reply_address(letter, own):
@@ -250,6 +279,9 @@ def _letter_owners(facts, main, inputs=None, selected=None):
         reply = reply_address(letter, thread)
         disposition = dispositions.get(ident, {})
         reason = disposition.get('reason', '')
+        refused_reply = dispositions.get(replies.get(ident))
+        refusal_reason = (refused_reply.get('reason', 'send refused')
+                          if refused_reply is not None else None)
         sender = writers.get(letter.by.removeprefix('strand:'))
         child = main.get(sender, {})
         def keep(owner, why, target=thread, action=''):
@@ -269,7 +301,7 @@ def _letter_owners(facts, main, inputs=None, selected=None):
             keep("clock", f"due {d['at']}", action="wait")
         elif is_channel(d.get('to')):
             keep('channel', 'accepted send awaiting receipt', action='send')
-        elif ident in replies and ident not in refused and replies[ident] not in sent:
+        elif ident in replies and refused_reply is None and replies[ident] not in sent:
             keep('channel', 'reply accepted; awaiting send receipt', action='receipt')
         elif ident in attention:
             keep('operator', attention[ident], action='note')
@@ -303,19 +335,19 @@ def _letter_owners(facts, main, inputs=None, selected=None):
         else:
             if (thread in state.holder and state.holder[thread] not in ends
                   and state.holder[thread] in inputs.bodies):
-                keep('body', refused.get(ident) or 'assigned to current body')
+                keep('body', refusal_reason or 'assigned to current body')
             else:
                 climbed = d.get('from') == 'loom' and ident.startswith(('loom/bounce-', 'loom/climbed-'))
                 keep('opener' if climbed else 'loom',
-                     refused.get(ident) or reason or ('waiting for opener' if climbed else 'waiting for start'),
+                     refusal_reason or reason or ('waiting for opener' if climbed else 'waiting for start'),
                      action='start')
     return result
 
 
 def active_owners(facts, main):
     table = letter_owners(facts, main)
-    if isinstance(facts, LedgerView):
-        projection = facts.ownership
+    projection = getattr(facts, "ownership", None)
+    if projection is not None:
         return [table[ident] for ident in sorted(projection.active, key=projection.inputs.positions.__getitem__)]
     return [fate for fate in table.values() if not fate.done]
 

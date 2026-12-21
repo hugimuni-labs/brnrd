@@ -187,6 +187,14 @@ class Gauge:
         line += f"; read {spent * 1000:.1f}ms"
         if len(after) > 4:
             line += f"; tick_wall_max {after[4] * 1000:.1f}ms"
+        fallbacks = []
+        prefix = "checkpoint_fallback."
+        for name, (count, _) in sorted(after[3].items()):
+            if name.startswith(prefix):
+                delta = count - before[3].get(name, (0, 0.0))[0]
+                if delta > 0:
+                    fallbacks.append(f"{name.removeprefix(prefix)}={delta}")
+        line += "; checkpoint_fallback " + (" ".join(fallbacks) or "0")
         self.log(line)
         if steps := self._steps(before[3], after[3]):
             self.log(f"gauge: steps {steps}")
@@ -199,7 +207,8 @@ class Gauge:
             if name in WORK:
                 continue
             n0, c0 = before.get(name, (0, 0.0))
-            if (ms := max(0.0, c1 - c0) * 1000) >= 1:
+            ms = max(0.0, c1 - c0) * 1000
+            if ms >= 1 or (name == "duplicate_read" and n1 > n0):
                 spent.append((ms, name, n1 - n0))
         return " ".join(f"{name} {n}/{ms:.0f}ms" for ms, name, n in sorted(spent, reverse=True))
 

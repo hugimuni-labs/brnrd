@@ -1,5 +1,6 @@
 """Checkpoint and incremental hot views must equal independent replay."""
 import random
+from dataclasses import replace
 
 from brr.daemon2.facts import Fact, union
 from brr.loom.runtime.home import Home
@@ -76,7 +77,7 @@ def test_checkpoint_invalidated_by_resolved_cause_and_duplicate_winner(tmp_path)
     home = Home(tmp_path, install='aaaa')
     first = event(10, 'lease', thread='work', strand='s-work', gen=1)
     later = event(20, 'body.moved', thread='work', to_shell='codex', to_core='')
-    later = Fact(**{**later.__dict__, 'after': ('missing',)})
+    later = replace(later, after=('missing',))
     view = LedgerView(union([first, later]))
     checkpoint = read(view).checkpoint(home)
     cause = Fact(kind='letter', by='loom:aaaa', id='missing', hlc=(30, 0, 'peer'),
@@ -84,7 +85,7 @@ def test_checkpoint_invalidated_by_resolved_cause_and_duplicate_winner(tmp_path)
     repaired = LedgerView(union([first, later, checkpoint, cause]))
     assert read(repaired).restored == 0
     assert_oracle(repaired)
-    winner = Fact(**{**first.__dict__, 'hlc': (5, 0, 'peer')})
+    winner = replace(first, hlc=(5, 0, 'peer'))
     repaired = LedgerView(union([first, later, checkpoint, winner]))
     assert read(repaired).restored == 0
     assert_oracle(repaired)

@@ -59,6 +59,7 @@ from pathlib import Path
 
 from brr.daemon2.facts import Fact, union
 
+from .tally import counted
 from .ledger import LockContended, fact_order, facts_lock, read_generation, renamed
 from .threadviews import KINDS as THREAD_KINDS
 
@@ -616,6 +617,114 @@ def read_tail(home, data):
     return _tail_scan(home, data)[0]
 
 
+class _ScannedFrontier(list):
+    """Continuous offsets plus process-local metadata verified under the ledger lock."""
+
+    def __init__(self):
+        super().__init__()
+        self.stamps = {}
+        self.batches = {}
+        self.checked_rows = []
+        self.positions = {}
+
+
+def _scan_stamp(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _advance_file(path, rel, entry, facts):
+    offset = entry[0] if entry else 0
+    tail = b""
+    generation = read_generation(path)
+    if entry is not None and generation != entry[4]:
+        raise Fallback(f"generation changed in {rel}")
+    with path.open("rb") as handle:
+        if entry is not None:
+            _offset, tail_len, sha, identity, _gen = entry
+            _verify_identity(handle, rel, offset, identity)
+            if tail_len:
+                handle.seek(offset - tail_len)
+                tail = handle.read(tail_len)
+                if len(tail) != tail_len or hashlib.sha256(tail).hexdigest() != sha:
+                    raise Fallback(f"prefix changed in {rel}")
+            elif offset:
+                raise Fallback(f"no continuity hash for {rel}")
+            handle.seek(offset)
+        raw = handle.read()
+        complete = raw[:raw.rfind(b"\n") + 1]
+        end = offset + len(complete)
+        head = _read_identity(handle, rel, end)
+    if complete:
+        facts.extend(_parse_tail(complete, skip_checkpoints=True))
+    return _entry(rel, end, (tail + complete)[-TAIL:], head, generation)
+
+
+def _bulk_advance(home, folders, frontier, *, blocking):
+    """Advance only files with changed metadata in a stable directory listing."""
+    from .dirstamps import bulk_stamps
+
+    previous = getattr(frontier, "batches", {})
+    if not previous or previous.keys() != {folder.name for folder in folders}:
+        return None
+    if frontier != frontier.checked_rows:
+        return None
+    facts, batches, updates = [], {}, {}
+    for folder in folders:
+        try:
+            with facts_lock(folder, shared=True, blocking=blocking):
+                before = previous[folder.name]
+                after = bulk_stamps(folder, before)
+                if after is None or len(before) != len(after):
+                    return None
+                batches[folder.name] = after
+                if after is not before:
+                    changed = set()
+                    for old, new in zip(before, after):
+                        if old is new:
+                            continue
+                        prior, current = old[1], new[1]
+                        if prior.keys() != current.keys():
+                            return None
+                        changed.update(name for name, stamp in current.items()
+                                       if stamp != prior[name])
+
+                    def stamp_of(name):
+                        return next((page[name] for _, page, _, _ in after if name in page), None)
+
+                    names = {name[1:-4] if name.startswith(".") and name.endswith(".gen") else name
+                             for name in changed}
+                    for name in sorted(name for name in names if name.endswith(".jsonl")):
+                        rel = f"{folder.name}/{name}"
+                        prior = frontier.stamps.get(rel)
+                        stamp = (stamp_of(name), stamp_of(f".{name}.gen"))
+                        if prior is None or stamp[0] is None:
+                            return None
+                        if stamp != prior[1]:
+                            updated = _advance_file(folder / name, rel, prior[0], facts)
+                            updates[rel] = (updated, stamp)
+                _note_read_ok([folder / ".lock"])
+        except LockContended as exc:
+            _note_deferred(home, exc.folder)
+            raise
+        except OSError:
+            return None
+    if not updates and all(batches[name] is previous[name] for name in batches):
+        return facts, frontier
+    result = _ScannedFrontier()
+    result.extend(frontier)
+    result.positions = frontier.positions
+    result.checked_rows = frontier.checked_rows.copy()
+    result.stamps = frontier.stamps.copy()
+    result.batches = batches
+    for rel, (row, stamp) in updates.items():
+        index = result.positions[rel]
+        result[index] = row
+        result.checked_rows[index] = list(row)
+        result.stamps[rel] = (tuple(row[1:]), stamp)
+    return facts, result
+
+
+@counted("checkpoint_scan")
 def advance_scan(home, frontier_entries, *, blocking=True):
     """Read complete-line additions after a frontier, verifying continuity.
 
@@ -625,68 +734,68 @@ def advance_scan(home, frontier_entries, *, blocking=True):
     :class:`~brr.loom.runtime.ledger.LockContended` instead of waiting (the
     frontier is left untouched), and the deferral is counted for that folder.
     """
+    from .dirstamps import bulk_stamps
+
     root = home.root / "ledger" / "facts"
+    folders = sorted(folder for folder in root.iterdir() if folder.is_dir()) if root.is_dir() else []
+    bulk = _bulk_advance(home, folders, frontier_entries, blocking=blocking)
+    if bulk is not None:
+        return bulk
     frontier = {}
-    for entry in frontier_entries or ():
-        rel, offset, tail_len, sha, identity, generation = _frontier_entry(entry)
-        frontier[rel] = (offset, tail_len, sha, identity, generation)
-    names = []
-    if root.is_dir():
-        for directory in sorted(root.iterdir()):
-            if not directory.is_dir():
-                continue
-            for item in sorted(directory.iterdir()):
-                if item.is_file() and item.name.endswith(".jsonl"):
-                    names.append(item)
+    prior_stamps = getattr(frontier_entries, "stamps", {})
+    for row in frontier_entries or ():
+        prior = (prior_stamps.get(row[0]) if isinstance(row, (list, tuple))
+                 and row and isinstance(row[0], str) else None)
+        if prior is not None and prior[0] == tuple(row[1:]):
+            frontier[row[0]] = prior[0]
+        else:
+            rel, *entry = _frontier_entry(row)
+            frontier[rel] = tuple(entry)
     facts = []
-    entries = []
+    entries = _ScannedFrontier()
+    previous_batches = getattr(frontier_entries, "batches", {})
     seen = set()
-    for path in names:
-        rel = path.relative_to(root).as_posix()
-        seen.add(rel)
-        entry = frontier.get(rel)
-        offset = entry[0] if entry else 0
-        tail = b""
+    for folder in folders:
         try:
-            with facts_lock(path.parent, shared=True, blocking=blocking):
-                generation = read_generation(path)
-                if entry is not None and generation != entry[4]:
-                    raise Fallback(f"generation changed in {rel}")
-                with path.open("rb") as handle:
-                    if entry is not None:
-                        _offset, tail_len, sha, identity, _gen = entry
-                        _verify_identity(handle, rel, offset, identity)
-                        if tail_len:
-                            handle.seek(offset - tail_len)
-                            got = handle.read(tail_len)
-                            if len(got) != tail_len or hashlib.sha256(got).hexdigest() != sha:
-                                raise Fallback(f"prefix changed in {rel}")
-                            tail = got
-                        elif offset:
-                            raise Fallback(f"no continuity hash for {rel}")
-                        handle.seek(offset)
-                    raw = handle.read()
-                    raw_end = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
-                    head = _read_identity(handle, rel, offset + len(raw_end))
+            with facts_lock(folder, shared=True, blocking=blocking):
+                batches = bulk_stamps(folder, previous_batches.get(folder.name, ()))
+                if batches is None:
+                    with os.scandir(folder) as listing:
+                        files = {item.name: item for item in listing}
+                    metadata = ((name, _scan_stamp(item.stat()),
+                                 _scan_stamp(files[f".{name}.gen"].stat())
+                                 if f".{name}.gen" in files else None)
+                                for name, item in sorted(files.items())
+                                if name.endswith(".jsonl") and item.is_file())
+                else:
+                    entries.batches[folder.name] = batches
+                    stamps = {name: stamp for _, page, _, _ in batches for name, stamp in page.items()}
+                    metadata = ((name, stamps[name], stamps.get(f".{name}.gen"))
+                                for name in sorted(stamps) if name.endswith(".jsonl"))
+                for name, file_stamp, generation_stamp in metadata:
+                    rel = f"{folder.name}/{name}"
+                    seen.add(rel)
+                    entry = frontier.get(rel)
+                    stamp = (file_stamp, generation_stamp)
+                    prior = prior_stamps.get(rel)
+                    if prior is not None and prior == (entry, stamp):
+                        entries.append([rel, *entry])
+                        entries.stamps[rel] = prior
+                    else:
+                        updated = _advance_file(folder / name, rel, entry, facts)
+                        entries.append(updated)
+                        entries.stamps[rel] = (tuple(updated[1:]), stamp)
+                _note_read_ok([folder / ".lock"])
         except LockContended as exc:
             _note_deferred(home, exc.folder)
             raise
         except OSError as exc:
-            raise Fallback(f"cannot read {rel}: {exc}") from exc
-        _note_read_ok([path])
-        if raw_end:
-            facts.extend(_parse_tail(raw_end, skip_checkpoints=True))
-            new_tail = (tail + raw_end)[-TAIL:]
-            entries.append(_entry(rel, offset + len(raw_end), new_tail, head, generation))
-        elif entry is not None:
-            entries.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest(),
-                            entry[3], generation])
-        else:
-            empty = hashlib.sha256(b"").hexdigest()
-            entries.append([rel, 0, 0, empty, empty, generation])
+            raise Fallback(f"cannot read {folder.name}: {exc}") from exc
     for rel, (offset, _tail_len, _sha, _identity, _gen) in frontier.items():
         if offset > 0 and rel not in seen:
             raise Fallback(f"frontier file disappeared: {rel}")
+    entries.checked_rows = [list(row) for row in entries]
+    entries.positions = {row[0]: index for index, row in enumerate(entries)}
     return facts, entries
 
 
@@ -715,7 +824,8 @@ class _FileStream:
         self.consumed = 0       # bytes of complete lines consumed
         self.tail = b""         # last TAIL bytes of consumed complete lines
         self.head = b""         # first BLOCK bytes read from disk
-        self.buf = b""          # bytes read from disk but not yet consumed
+        self.buf = b""
+        self.cursor = 0
         self.end = 0            # absolute offset read from disk so far
         self.digest = hashlib.sha256()   # over every byte read from disk
         self.last_sig = None    # (dev, ino, size, mtime_ns, ctime_ns) at last fill's stat
@@ -755,7 +865,10 @@ class _FileStream:
                         if check.digest() != self.digest.digest():
                             raise FileChanged(f"file rewritten during replay: {self.rel}")
                     handle.seek(self.end)
-                    chunk = handle.read(self.CHUNK)
+                    # Large shards amortize the reopen and flock without
+                    # allocating a large buffer for every small stream.
+                    sizing = min(32 * self.CHUNK, stat.st_size // 64)
+                    chunk = handle.read(max(self.CHUNK, sizing))
                     # Record the stat taken before the read: any later change of
                     # metadata triggers prefix verification on the next fill.
                     self.last_sig = sig
@@ -766,17 +879,18 @@ class _FileStream:
             return False
         self.digest.update(chunk)
         self.end += len(chunk)
-        self.buf += chunk
+        self.buf = self.buf[self.cursor:] + chunk
+        self.cursor = 0
         if len(self.head) < BLOCK:
             self.head += chunk[:BLOCK - len(self.head)]
         return True
 
     def next_fact(self):
         while True:
-            cut = self.buf.find(b"\n")
+            cut = self.buf.find(b"\n", self.cursor)
             if cut >= 0:
-                line = self.buf[:cut + 1]
-                self.buf = self.buf[cut + 1:]
+                line = self.buf[self.cursor:cut + 1]
+                self.cursor = cut + 1
                 self.consumed += len(line)
                 self.tail = (self.tail + line)[-TAIL:]
                 body = line[:-1]
@@ -819,7 +933,7 @@ class CanonicalStream:
         self.root = Path(facts_root) if facts_root is not None else home.root / "ledger" / "facts"
         self.frontier = []
         self.renewals = {}
-        self.emitted_ids = set()
+        self.renewal_ids = set()
         self.canonical_ids = set()
         self.missing_refs = set()
         self.waiting = set()
@@ -871,9 +985,9 @@ class CanonicalStream:
                 heapq.heappush(heap, (fact_order(fact), idx, fact))
         while heap:
             key, idx, fact = heapq.heappop(heap)
-            if fact.id not in self.emitted_ids:
-                self.emitted_ids.add(fact.id)
+            if fact.id not in self.canonical_ids and fact.id not in self.renewal_ids:
                 if fact.kind == "router.renewed":
+                    self.renewal_ids.add(fact.id)
                     self.renewal_rows += 1
                     k = (fact.data.get("install"), fact.data.get("gen"))
                     old = self.renewals.get(k)
@@ -937,6 +1051,7 @@ class Replay:
 
 
 def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
+    from .factcodec import encode_batch
     from .projectviews import ProjectionState
     from .routerviews import RouterState
     from .startupviews import StartupState
@@ -952,11 +1067,12 @@ def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
 
     def flush():
         if chunk:
-            wstate.ingest(chunk)
-            tstate.ingest(chunk)
-            pstate.ingest(chunk)
-            sstate.ingest(chunk)
-            rstate.ingest(chunk)
+            with encode_batch():
+                wstate.ingest(chunk)
+                tstate.ingest(chunk)
+                pstate.ingest(chunk)
+                sstate.ingest(chunk)
+                rstate.ingest(chunk)
             chunk.clear()
 
     for fact in stream:
@@ -1267,6 +1383,18 @@ def _pack(obj) -> bytes:
     return zlib.compress(marshal.dumps(obj), 6)
 
 
+def _pack_router_rows(rows):
+    from itertools import islice
+
+    batch = list(islice(rows, 2048))
+    if len(batch) < 2048:
+        return batch
+    chunks = [zlib.compress(marshal.dumps(batch), 1)]
+    while batch := list(islice(rows, 2048)):
+        chunks.append(zlib.compress(marshal.dumps(batch), 1))
+    return {"chunks": chunks}
+
+
 def _unpack(packed):
     if isinstance(packed, (bytes, bytearray, memoryview)):
         raw = zlib.decompress(packed)
@@ -1278,11 +1406,11 @@ def _unpack(packed):
     return json.loads(zlib.decompress(base64.b64decode(packed)))
 
 
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
+def _atomic_write_bytes(path: Path, parts) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     with open(tmp, "wb") as handle:
-        handle.write(data)
+        handle.writelines(parts)
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(tmp, path)
@@ -1324,7 +1452,7 @@ def write_checkpoint_facts(home, facts) -> int:
         rows.append(row)
     header = {"rows": rows, "blobs": blobs, "shared": shared}
     head = json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
-    body = CKPT_MAGIC + head + b"\n" + b"".join(payload)
+    parts = (CKPT_MAGIC, head, b"\n", *payload)
     target = checkpoint_file(home)
     # A crash between temp creation and replace leaves .set.bin.<pid>.tmp
     # beside the set; the next publish (sole writer, or the audit repair) clears
@@ -1336,10 +1464,10 @@ def write_checkpoint_facts(home, facts) -> int:
                 stale.unlink(missing_ok=True)
     except OSError:
         pass
-    _atomic_write_bytes(target, body)
+    _atomic_write_bytes(target, parts)
     with _CKPT_LOCK:
         _CKPT_CACHE.pop(str(target), None)
-    return len(body)
+    return sum(map(len, parts))
 
 
 def _parse_checkpoint_set(data: bytes):
@@ -1566,7 +1694,10 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
             "view": VIEW_STARTUP,
             "counts": {"startup": sstate.count},
             "digests": {"startup": sstate.digest_text()},
-            "startup_zlib": _pack(sstate.to_data()),
+            "startup_zlib": _pack(sstate.to_data(thin_recovered=(
+                rstate is not None and
+                len(rstate.extra_of_kind("loom.recovered")) >= len(sstate.recovered)
+            ))),
         }))
     if rstate is not None:
         out.append(Fact(kind="view.checkpoint", by=f"loom:{install}", data={
@@ -1574,7 +1705,7 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
             "view": VIEW_ROUTER,
             "counts": {"router": rstate.count},
             "digests": {"router": rstate.digest_text()},
-            "router_zlib": _pack(rstate.to_data()),
+            "router_zlib": _pack(rstate.to_data(row_packer=_pack_router_rows)),
         }))
     return out
 

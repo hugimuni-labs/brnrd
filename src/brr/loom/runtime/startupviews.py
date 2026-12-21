@@ -13,12 +13,14 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
-import json
 import threading
 
 from brr.daemon2.facts import Fact
 
+from .factcodec import encoded
+
 VERSION = 1
+THIN_VERSION = 2
 RELEVANT = frozenset((
     "loom.degraded", "loom.recovered", "pr.merged", "pr.opened", "loom.started",
     "update.checked",
@@ -27,10 +29,6 @@ RELEVANT = frozenset((
 
 class Fallback(Exception):
     """This tail cannot be resumed exactly; read the full ledger."""
-
-
-def encoded(fact: Fact) -> bytes:
-    return (json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 class _Digest:
@@ -56,12 +54,15 @@ class StartupState:
         # (install, step).
         self.open: list[list] = []
         self.closed: set[str] = set()
+        self.thin_recovered = False
         self.recovered: dict[tuple[str, str], tuple[str, int, float]] = {}
         self.latest: dict[tuple[str, str], list] = {}
         # record_start: deduped rows in canonical order.
         self.merged: list[list] = []   # [repo, number, merge_commit]
         self.opened: list[list] = []   # [repo, number, head]
         self.starts: dict[str, list] = {}   # install -> [first_commit, last_commit]
+        # Every distinct check, oldest first: record_start walks each checked
+        # take's upstream range. 8 KB on the canonical ledger, flat at 10x.
         self.updates: list[list] = []  # [install, root, ok, new, base, tip, mode, own]
         self._seen: set = set()
 
@@ -199,14 +200,24 @@ class StartupState:
                     "base": found[4], "tip": found[5], "mode": found[6], "own": found[7]}
 
     # ------------------------------------------------------------- persistence
-    def to_data(self) -> dict:
+    def to_data(self, *, thin_recovered=False) -> dict:
         with self.lock:
+            thin = self.thin_recovered or thin_recovered
+            if thin:
+                # The router already stores the full history. Startup's episode
+                # query only reads the recovery for the latest ID in each step.
+                recovered = {(install, latest[0]): self.recovered[(install, latest[0])]
+                             for (install, _), latest in self.latest.items()
+                             if (install, latest[0]) in self.recovered}
+            else:
+                recovered = self.recovered
+            omitted = len(recovered) < len(self.recovered)
             return {
-                "version": VERSION,
+                "version": THIN_VERSION if self.thin_recovered or omitted else VERSION,
                 "open": [list(row) for row in self.open],
                 "closed": sorted(self.closed),
                 "recovered": [[inst, ident, *row]
-                              for (inst, ident), row in self.recovered.items()],
+                              for (inst, ident), row in recovered.items()],
                 "latest": [[inst, step, ident, since, episode, dips]
                            for (inst, step), (ident, since, episode, dips)
                            in self.latest.items()],
@@ -218,7 +229,7 @@ class StartupState:
 
     @classmethod
     def from_data(cls, data: dict, *, count: int = 0, digest: str | None = None) -> "StartupState":
-        if not isinstance(data, dict) or data.get("version") != VERSION:
+        if not isinstance(data, dict) or data.get("version") not in (VERSION, THIN_VERSION):
             raise Fallback("unknown startup checkpoint version")
         required = ("open", "closed", "recovered", "latest", "merged", "opened", "starts", "updates")
         if any(key not in data for key in required):
@@ -231,6 +242,7 @@ class StartupState:
             self.open = [list(row) for row in data["open"]]
             self.open = [row + [""] * (8 - len(row)) for row in self.open]
             self.closed = {str(x) for x in data["closed"]}
+            self.thin_recovered = data["version"] == THIN_VERSION
             self.recovered = {
                 (row[0], str(row[1])): (
                     str(row[2]), int(row[3]), float(row[4]),

@@ -11,6 +11,7 @@ import fcntl
 import heapq
 import json
 import os
+from sys import intern
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,7 +34,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Fact:
     kind: str
     by: str
@@ -65,9 +66,17 @@ class Fact:
         after = row.get("after", [])
         if not isinstance(after, list) or any(not isinstance(x, str) for x in after):
             raise ValueError("invalid causal predecessors")
-        return cls(kind=row["kind"], by=row["by"], data=row["data"],
+        kind, by = row["kind"], row["by"]
+        # Decoding a ledger repeats a small set of kinds, writers and installs
+        # across millions of rows. Share those values across retained facts.
+        clock = None
+        if hlc is not None:
+            ms, counter, install = hlc
+            clock = (ms, counter, intern(install) if type(install) is str else install)
+        return cls(kind=intern(kind) if type(kind) is str else kind,
+                   by=intern(by) if type(by) is str else by, data=row["data"],
                    at=row["at"], id=row["id"], v=row["v"],
-                   hlc=tuple(hlc) if hlc is not None else None,
+                   hlc=clock,
                    after=tuple(after))
 
 

@@ -11,15 +11,17 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, fields
 import hashlib
-import json
 import threading
 from datetime import datetime
 
 from brr.daemon2.facts import Fact
 
+from .factcodec import encoded
 from .wishes import RELAYS, Say, Wish, _person, delivery_id, read_says
 
 VERSION = 1
+TRIMMED_VERSION = 2
+SEEN_LIMIT = 16384
 RELEVANT = frozenset((
     "wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "wish.need",
     "wish.top", "wish.pick", "wish.goal", "wish.judged", "wish.reopened", "wish.same",
@@ -34,10 +36,6 @@ _HANDLED = frozenset((
 
 class Fallback(Exception):
     """This tail cannot be resumed exactly; replay the full fold."""
-
-
-def encoded(fact: Fact) -> bytes:
-    return (json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 class _Digest:
@@ -85,6 +83,10 @@ class WishState:
         # Temporary full indexes for the first pass over history.
         self.capture = True
         self._seen: dict[str, list] = {}
+        self._seen_trimmed = False
+        # Letters a wish cited on a trimmed checkpoint before they folded:
+        # resolved when the letter folds later in the same batch.
+        self._pending_refs: set[str] = set()
         self._seen_re: dict[str, str] = {}
         self._places: dict[str, int] = {}
         self.replies_to: dict[str, list[str]] = {}
@@ -111,12 +113,18 @@ class WishState:
         """Fold ``rows`` in canonical order into the state."""
         with self.lock:
             self._prepare_raw()
+            self._pending_refs.clear()
             for fact in rows:
                 if fact.kind not in RELEVANT:
                     continue
                 self.count += 1
                 self.digest.update(encoded(fact))
                 self._apply(fact)
+            if self._pending_refs:
+                # A cited letter that did not fold in this batch may be
+                # historical, outside the bounded checkpoint: replay decides.
+                self._pending_refs.clear()
+                raise Fallback("wish cites a letter outside the checkpoint")
             return self
 
     def _apply(self, fact: Fact):
@@ -238,7 +246,11 @@ class WishState:
             return True
         if cid in self.speak and self.speak[cid][0]:
             return True
-        return cid in self.valid_refs
+        if cid in self.valid_refs:
+            return True
+        if self._seen_trimmed:
+            raise Fallback("wish verdict requires a letter outside the checkpoint")
+        return False
 
     def _wish(self, fact: Fact):
         d = fact.data
@@ -289,9 +301,12 @@ class WishState:
         meta = self.recent.get(cid)
         if meta is None:
             meta = self._seen.get(cid)
-        # Checkpoint globals carry every prefix letter's metadata. A letter
-        # still unseen here is later in the tail (a forward reference capture
-        # also folds blank) and its own fact fills speak in when it arrives.
+        # A miss in a bounded checkpoint is either a historical letter or a
+        # forward reference to one later in this batch (a wish is often
+        # written a second before its letter). Hold it as pending; ingest
+        # falls back only if the letter does not fold in the same batch.
+        if meta is None and self._seen_trimmed:
+            self._pending_refs.add(cid)
         self.speak[cid] = list(meta) if meta is not None else [False, "", False, ""]
 
     def _candidate_meta(self, cid: str):
@@ -344,8 +359,12 @@ class WishState:
             self._seen_re[cid] = re_
         else:
             self._seen[cid] = list(meta)
+            if len(self._seen) > SEEN_LIMIT:
+                self._seen.pop(next(iter(self._seen)))
+                self._seen_trimmed = True
         if cid in self.speak:
             self.speak[cid] = list(meta)
+        self._pending_refs.discard(cid)
         if not self.capture:
             self.recent[cid] = list(meta)
             if len(self.recent) > 500:
@@ -540,10 +559,8 @@ class WishState:
     def _finish_capture_locked(self):
         """Retire the capture-only indexes exactly once (to_data/snapshot share it).
 
-        ``_seen`` (letter metadata by id) is kept and serialized in the
-        checkpoint globals: a long-lived writer state still ingests new facts
-        after its first checkpoint, and a wish fact or verdict naming an older
-        letter must resolve it rather than fall back to a row-zero replay.
+        Retain a bounded recent letter index. A resumed wish that cites an
+        unknown older letter replays the ledger to recover its metadata.
         """
         if self.capture:
             for wish in self.found.values():
@@ -558,9 +575,15 @@ class WishState:
             self.replies_to = {}
             self._add_to = []
 
+        if len(self._seen) > SEEN_LIMIT:
+            from itertools import islice
+            recent = list(islice(reversed(self._seen), SEEN_LIMIT))
+            self._seen = {cid: self._seen[cid] for cid in reversed(recent)}
+            self._seen_trimmed = True
+
     def _globals_locked(self) -> dict:
         return {
-            'version': VERSION,
+            'version': TRIMMED_VERSION if self._seen_trimmed else VERSION,
             'writers': dict(self.writers),
             'newest_router': self.newest_router,
             'senders': dict(self.senders),
@@ -666,7 +689,7 @@ class WishState:
     @classmethod
     def restore_globals(cls, data: dict) -> "WishState":
         """A wishless state carrying the saved globals, to ingest a tail over a subset."""
-        if not isinstance(data, dict) or data.get('version') != VERSION:
+        if not isinstance(data, dict) or data.get('version') not in (VERSION, TRIMMED_VERSION):
             raise Fallback("unknown wishes checkpoint version")
         required = ('writers', 'newest_router', 'senders', 'gens',
                     'named', 'closed', 'cands', 'cand_meta',
@@ -699,6 +722,7 @@ class WishState:
             self.recent = {str(k): list(v) for k, v in data['recent'].items()}
             # Older globals lack it: those still fall back on unseen old letters.
             self._seen = {str(k): list(v) for k, v in (data.get('seen') or {}).items()}
+            self._seen_trimmed = data['version'] == TRIMMED_VERSION
             self.review = {str(x) for x in data['review']}
             self.verdict_refs = {str(x) for x in data['verdict_refs']}
             self.valid_refs = {str(x) for x in data['valid_refs']}
@@ -710,7 +734,7 @@ class WishState:
     @classmethod
     def from_data(cls, data: dict, *, count: int = 0, digest: str | None = None,
                   offset: int = 0) -> "WishState":
-        if not isinstance(data, dict) or data.get('version') != VERSION:
+        if not isinstance(data, dict) or data.get('version') not in (VERSION, TRIMMED_VERSION):
             raise Fallback("unknown wishes checkpoint version")
         required = ('wishes', 'writers', 'newest_router', 'senders', 'gens',
                     'named', 'closed', 'cands', 'cand_meta',

@@ -756,6 +756,53 @@ def test_attach_lazy_bodies_walks_accepted_list_once_for_many_stripped_letters()
         assert router.accepted_list[index] is wrapped.get(fact.id, fact)
 
 
+def test_shared_owners_updates_from_tail_and_main_without_rebuilding():
+    from brr.loom.runtime.owners import _letter_owners, letter_owners
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+
+    shared = SharedFacts(RouterState())
+    main = {"inbox": {"status": "open"}}
+    original = letter_owners(shared, main)
+    shared.append(Fact(kind="letter", by="person:p-test", id="p-test/one",
+                       data={"id": "p-test/one", "from": "p-test", "to": "thread:inbox"}))
+    assert letter_owners(shared, main) is original
+    assert original == _letter_owners(shared, main)
+    main["inbox"]["status"] = "settled"
+    assert letter_owners(shared, main) == _letter_owners(shared, main)
+    shared.append(Fact(kind="router.renewed", by="loom:aaaa", id="renewal",
+                       data={"install": "aaaa", "gen": 1, "until": 123}))
+    assert letter_owners(shared, main) is original
+    shared.append(Fact(kind="note", by="loom:aaaa", id="note", data={"re": "p-test/one"}))
+    assert letter_owners(shared, main) == _letter_owners(shared, main)
+    assert original["p-test/one"].done
+
+
+def test_published_router_batches_restore_the_same_rows():
+    from brr.loom.runtime import checkpoint
+    from brr.loom.runtime.routerviews import RouterState
+
+    rows = [Fact(kind="note", by="loom:aaaa", id=f"note:{n}", data={"body": str(n)})
+            for n in range(5000)]
+    source = RouterState.from_facts(rows)
+    packed = source.to_data(row_packer=checkpoint._pack_router_rows)
+    assert len(packed["extra"]["chunks"]) == 3
+    restored = RouterState.from_data(checkpoint._unpack(checkpoint._pack(packed)),
+                                     count=source.count, digest=source.digest_text())
+    assert restored.to_data() == source.to_data()
+
+
+def test_shared_tail_id_limit_keeps_most_recent_local_facts(monkeypatch):
+    from brr.loom.runtime import routerviews
+
+    monkeypatch.setattr(routerviews, "TAIL_ID_LIMIT", 2)
+    shared = routerviews.SharedFacts(routerviews.RouterState())
+    for i in range(3):
+        shared.append(Fact(kind="note", by="loom:aaaa", id=f"note:{i}"))
+    assert list(shared.tail_ids) == ["note:1", "note:2"]
+    shared.append(Fact(kind="note", by="loom:aaaa", id="note:0"))
+    assert len(shared.rows_of_kind("note")) == 3
+
+
 def test_shared_project_caches_by_declared_kinds_across_renewal_advances(tmp_path):
     from brr.loom.runtime.routerviews import load_shared
     home = Home(tmp_path, install="aaaa")

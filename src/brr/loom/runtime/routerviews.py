@@ -27,7 +27,7 @@ resumed exactly raises :class:`Fallback` and the caller replays from row zero.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from datetime import datetime, timezone
 import hashlib
 import heapq
@@ -36,10 +36,12 @@ import threading
 
 from brr.daemon2.facts import Fact, union
 
+from .factcodec import encoded
 from .ledger import renamed, strand_of
 from .project import Fold, _destination, failed_letter_notice, is_notice, lease_accepted
 
 VERSION = 3
+TAIL_ID_LIMIT = 65536
 
 #: Wish kinds are carried by the compact wishes view, not repeated here.
 WISH_KINDS = frozenset((
@@ -92,10 +94,6 @@ class BodyMissing(Exception):
     """An owed letter's body was omitted at serialization; read the full ledger."""
 
 
-def encoded(fact: Fact) -> bytes:
-    return (json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode()
-
-
 class _Digest:
     """Stand-in digest after a seek restore: prefix bytes are not rehashed."""
 
@@ -115,6 +113,19 @@ def kept_kind(kind: str) -> bool:
 
 def _letter_lacks_body(fact: Fact) -> bool:
     return fact.kind == "letter" and "body" not in (fact.data or {})
+
+
+def _router_rows(data):
+    """Read both legacy row lists and bounded batches from the binary set."""
+    if isinstance(data, dict) and "chunks" in data:
+        from .checkpoint import _unpack
+        for chunk in data["chunks"]:
+            rows = _unpack(chunk)
+            if not isinstance(rows, list):
+                raise Fallback("malformed router row batch")
+            yield from rows
+    else:
+        yield from data
 
 
 class RouterState:
@@ -152,6 +163,7 @@ class RouterState:
         self.notice_count = 0
         self.available: dict[str, int] = {}
         self.pending_handled: set[str] = set()
+        self.owner_handled_changes = None
         self.handovers: set[str] = set()
         self.strand_activity: dict[str, float] = {}
         self.activity_parts: dict[str, dict] = {}
@@ -338,7 +350,7 @@ class RouterState:
             if target:
                 parts = self.activity_parts.setdefault(target, {})
                 parts[token] = max(parts.get(token, 0), stamp)
-                self.activity[target] = max(parts.values())
+                self.activity[target] = max(self.activity.get(target, parts[token]), parts[token])
             if kind == "shown":
                 self.boundary[strand] = max(self.boundary.get(strand, 0), original_stamp)
             elif kind == "attempt.ended":
@@ -370,7 +382,7 @@ class RouterState:
                 for ident in pair:
                     if ident not in self.available:
                         self.available[ident] = index
-                        self.published.add(ident)
+                        self._publish(ident)
 
     def _apply(self, fact: Fact) -> None:
         kind, by, data = fact.kind, fact.by, fact.data
@@ -407,7 +419,7 @@ class RouterState:
                 if disposition.get("outcome") == "done":
                     ident = str(disposition["id"])
                     self.disposed.add(ident)
-                    self.published.add(ident)
+                    self._publish(ident)
                     if waiting := self.failure_thread.pop(ident, None):
                         self.failed_letters[waiting].discard(ident)
                     if failed_letter_notice(disposition) and data.get("thread"):
@@ -445,6 +457,8 @@ class RouterState:
                 self.failure_thread.pop(ident, None)
                 self.disposed.discard(ident)
                 if ident not in self.explicit and ident not in self.available:
+                    if self.owner_handled_changes is not None and ident in self.published:
+                        self.owner_handled_changes.add(ident)
                     self.published.discard(ident)
             previous = self.holder.get(thread)
             if previous is not None and previous != (strand, gen):
@@ -526,11 +540,16 @@ class RouterState:
                         consider(strand, gen, ident)
         self._accept(newly)
 
+    def _publish(self, ident):
+        if self.owner_handled_changes is not None and ident not in self.published:
+            self.owner_handled_changes.add(ident)
+        self.published.add(ident)
+
     def _finish(self) -> None:
         pending = []
         for ident in self.pending_handled:
             self.available[ident] = -1
-            self.published.add(ident)
+            self._publish(ident)
             heapq.heappush(pending, (-1, ident))
         self.pending_handled.clear()
         while pending:
@@ -540,7 +559,7 @@ class RouterState:
             for edge, other in self.notice_edges.get(ident, ()):
                 if edge > available and edge < self.available.get(other, float("inf")):
                     self.available[other] = edge
-                    self.published.add(other)
+                    self._publish(other)
                     heapq.heappush(pending, (edge, other))
         self.handled = self.published
 
@@ -733,7 +752,7 @@ class RouterState:
             raise BodyMissing(f"letter {fact.id} body was omitted at checkpoint and not found in the ledger")
 
     # ------------------------------------------------------------- persistence
-    def to_data(self) -> dict:
+    def to_data(self, *, row_packer=None) -> dict:
         with self.lock:
             done = set(self.handled) | self.sent_keys
             # A failed letter still owed to the next lease must keep its body:
@@ -804,7 +823,12 @@ class RouterState:
             routes_out = [row_of(f) for f in self.routes.values()]
             ends_out = [row_of(f) for f in self.ends.values()]
             bodies_out = [row_of(f) for f in self.bodies.values()]
-            rows_out = [row_of(f) for f in self.raw]
+            def serialize_rows(facts):
+                rows = map(row_of, facts)
+                return list(rows) if row_packer is None else row_packer(rows)
+
+            rows_out = serialize_rows(self.raw)
+            extra_out = serialize_rows(self.extra)
             embedded_out = [row_of(f) for f in self.embedded]
             return {
                 "version": VERSION,
@@ -845,7 +869,7 @@ class RouterState:
                 "body_outcomes": [[inst, shell, outcome, stamp, at, reason]
                                   for (inst, shell, outcome), (stamp, at, reason)
                                   in self.body_outcomes.items()],
-                "extra": [row_of(f) for f in self.extra],
+                "extra": extra_out,
                 "rows": rows_out,
                 # Accepted order as indexes: >= 0 into rows, < 0 into embedded
                 # (a disposition's embedded successor letter). Accepted facts of
@@ -932,7 +956,7 @@ class RouterState:
             self.body_outcomes = {
                 (str(inst), str(shell), str(outcome)): (float(stamp), str(at), str(reason))
                 for inst, shell, outcome, stamp, at, reason in data["body_outcomes"]}
-            for row in data["rows"]:
+            for row in _router_rows(data["rows"]):
                 fact = fact_of(row)
                 self._store(fact)
                 if fact.kind == "lease":
@@ -940,7 +964,7 @@ class RouterState:
                         self.latest_lease[(fact.data.get("strand"), fact.data.get("gen"))] = fact
                     except TypeError:
                         pass
-            for row in data["extra"]:
+            for row in _router_rows(data["extra"]):
                 self._store_extra(fact_of(row))
             for row in data["embedded"]:
                 fact = fact_of(row)
@@ -1292,14 +1316,15 @@ class SharedFacts:
         self.projections = projections
         self.home = home
         self.cache: dict = {}
+        self.ownership = None
+        self._owner_rows = []
         self.revision = 0
-        self._local: set[str] = set()
         self.reads = {"iter": 0, "reversed": 0, "kind": 0}
         # Resume position shared by every view (one checkpoint set + one tail sca).
         self.frontier = None
         self.max_order = None
         self.missing: set[str] = set()
-        self.tail_ids: set[str] = set()
+        self.tail_ids: OrderedDict[str, None] = OrderedDict()
         self.advances = 0
         # New rows folded per kind since load (advance and local append); the
         # cache key unit for kinds-scoped projections, the compact twin of
@@ -1431,14 +1456,20 @@ class SharedFacts:
         if self.startup is not None and hasattr(self.startup, "ingest"):
             self.startup.ingest(rows)
 
+    def _remember_tail_id(self, ident):
+        self.tail_ids[ident] = None
+        if len(self.tail_ids) > TAIL_ID_LIMIT:
+            self.tail_ids.popitem(last=False)
+
     def append(self, fact: Fact) -> None:
-        if (fact.id in self._local or fact.id in self.router.raw_by_id
+        if (fact.id in self.tail_ids or fact.id in self.router.raw_by_id
                 or fact.id in self.router.extra_by_id):
             return
         from .checkpoint import _order_tuple
-        self._local.add(fact.id)
         self.router.ingest([fact])
         self._ingest_views([fact])
+        if self.ownership is not None and fact.kind != "router.renewed":
+            self._owner_rows.append(fact)
         self.kind_changes[fact.kind] = self.kind_changes.get(fact.kind, 0) + 1
         # Do NOT raise max_order here. It is the late-fact high-water of facts
         # folded from the ledger tail; a local append is already committed by
@@ -1455,7 +1486,7 @@ class SharedFacts:
             prior = self._local_latest.get(key)
             if prior is None or order > prior:
                 self._local_latest[key] = order
-        self.tail_ids.add(fact.id)
+        self._remember_tail_id(fact.id)
         self.missing.discard(fact.id)
         self.revision += 1
         if fact.kind != "router.renewed":
@@ -1474,6 +1505,8 @@ class SharedFacts:
             raise FullRead("no startup view attached to this shared state")
         from datetime import datetime, timezone as _tz
         if kind == "loom.recovered":
+            if state.thin_recovered and state.closed:
+                raise FullRead("historical recoveries require router rows")
             out = []
             for (install, closed_id), row in state.recovered.items():
                 told, grade, up = row[:3]
@@ -1600,20 +1633,25 @@ class SharedFacts:
         exactly as it was; the caller keeps this view and retries later.
         """
         from .checkpoint import Fallback as CkFallback, _order_tuple, advance_scan
+        from .tally import add, checkpoint_fallback
 
-        def fell_back(reason: str) -> bool:
+        def fell_back(reason: str, cause: str | None) -> bool:
             # One log line per False, with its reason, so the loaded hours show
-            # how often a tick falls to a full load_shared instead of advancing.
+            # how often a tick falls to a full load_shared instead of advancing;
+            # the cause also lands on the tally gauge without ids or paths.
             from .loom import _log
             _log(home, f"view-checkpoint: advance returned False: {reason}")
+            if cause is not None:
+                add(f"checkpoint_fallback.advance.{cause}", 0)
             return False
 
         if self.frontier is None:
-            return fell_back("no frontier")
+            return fell_back("no frontier", "no-frontier")
         try:
             facts, frontier = advance_scan(home, self.frontier, blocking=blocking)
         except CkFallback as exc:
-            return fell_back(f"scan: {exc}")
+            checkpoint_fallback("advance", str(exc))
+            return fell_back(f"scan: {exc}", None)
         if not facts:
             self.frontier = frontier
             self.advances += 1
@@ -1621,11 +1659,11 @@ class SharedFacts:
         try:
             fresh = union(facts)
         except Exception as exc:
-            return fell_back(f"union: {type(exc).__name__}: {exc}")
+            return fell_back(f"union: {type(exc).__name__}: {exc}", "union")
         # Rows this state already folded as local appends reappear in the tail;
         # skip them (LedgerView.incoming does the same by id).
         fresh = [f for f in fresh if f.id not in self.router.raw_by_id
-                 and f.id not in self.router.extra_by_id and f.id not in self._local]
+                 and f.id not in self.router.extra_by_id and f.id not in self.tail_ids]
         if not fresh:
             self.frontier = frontier
             self.advances += 1
@@ -1644,19 +1682,21 @@ class SharedFacts:
                 if fact.kind in unread:
                     late_unread.append(fact)
                     continue
-                return fell_back(f"late fact {fact.id} (kind {fact.kind})")
+                return fell_back(f"late fact {fact.id} (kind {fact.kind})", "late-fact")
             if self._local_latest:
                 for key in _fact_keys(fact):
                     later = self._local_latest.get(key)
                     if later is not None and later > order:
                         return fell_back(
                             f"late fact {fact.id} (kind {fact.kind}) older than a local "
-                            f"append on {key[0]} {key[1]}")
+                            f"append on {key[0]} {key[1]}", "late-local")
             if fact.id in self.missing:
-                return fell_back(f"predecessor still missing: {fact.id}")
+                return fell_back(f"predecessor still missing: {fact.id}",
+                                 "resolved-predecessor")
             for pred in getattr(fact, "after", ()) or ():
                 if pred not in self.tail_ids and pred not in fresh_ids:
-                    return fell_back(f"causal predecessor {pred} absent for {fact.id}")
+                    return fell_back(f"causal predecessor {pred} absent for {fact.id}",
+                                     "prefix-predecessor")
             ordered.append(fact)
         fresh = ordered
         if not fresh:
@@ -1671,7 +1711,7 @@ class SharedFacts:
             key = _order_tuple(fact)
             if best is None or key > best:
                 best = key
-            self.tail_ids.add(fact.id)
+            self._remember_tail_id(fact.id)
             self.missing.discard(fact.id)
         from .checkpoint import Fallback as CkFallback
         from .wishviews import Fallback as WishFallback, RELEVANT as WISH_KINDS
@@ -1682,11 +1722,13 @@ class SharedFacts:
                 if hasattr(self.wishes, "validate"):
                     self.wishes.validate()
             except (WishFallback, CkFallback) as exc:
-                return fell_back(f"wishes: {type(exc).__name__}: {exc}")
+                return fell_back(f"wishes: {type(exc).__name__}: {exc}", "wishes")
         for fact in fresh:
             self.kind_changes[fact.kind] = self.kind_changes.get(fact.kind, 0) + 1
         self.router.ingest(fresh)
         self._ingest_views(fresh, wishes_done=bool(wish_rows))
+        if self.ownership is not None:
+            self._owner_rows.extend(f for f in fresh if f.kind != "router.renewed")
         for fact in fresh:
             if fact.kind in ("loom.degraded", "loom.recovered"):
                 self._ordered_cache = None
@@ -1699,6 +1741,33 @@ class SharedFacts:
             self.semantic_revision += 1
         self.advances += 1
         return True
+
+    def read_letter_owners(self, main):
+        from .owners import OwnerProjection
+        from .project import _with_retired_reminders
+
+        router = self.router
+        with router.lock:
+            if self.ownership is None:
+                self.ownership = OwnerProjection()
+                self._owner_rows = list(self.rows_of_kind("speech"))
+                router.owner_handled_changes = set()
+            elif not self._owner_rows and self.ownership.main == main:
+                return self.ownership.result
+            state = Fold()
+            state.accepted = router.accepted_list
+            state.holder = router.holder
+            state.handled = router.handled
+            state.shown = router.shown
+            state.channel_replies = router.channel_replies
+            state.routes = router.routes
+            state.merge_reminders = router.merge_reminders
+            state = _with_retired_reminders(self, state)
+            result = self.ownership.read(self, main, raw=self._owner_rows, state=state,
+                                         handled_changes=router.owner_handled_changes)
+            self._owner_rows = []
+            router.owner_handled_changes.clear()
+            return result
 
     def project(self, name, inputs, build, kinds=None):
         """``build(self)`` once per change to what it reads, else the last result.
@@ -1922,6 +1991,7 @@ def load_shared(home, *, blocking=True) -> SharedFacts:
     shared.frontier = scanned
     shared.max_order = best
     shared.missing = {ident for ident in prefix_missing if ident not in tail_ids}
-    shared.tail_ids = tail_ids
+    for fact in tail_sorted:
+        shared._remember_tail_id(fact.id)
     shared.startup = startup
     return shared

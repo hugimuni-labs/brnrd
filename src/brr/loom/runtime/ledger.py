@@ -736,7 +736,7 @@ def release_reader(home: Home) -> None:
 class WriterIndex:
     """Process-shared ID/content and HLC cache, prepared outside the fact lock.
 
-    ``existing`` maps each row id to a 16-byte content digest rather than the
+    ``existing`` maps each row id to a content digest and a packed file position in place of the
     decoded Fact, so the writer's cold index stays a small fraction of the
     ledger in memory; a duplicate append reads its stored row back from the
     file only when one actually recurs.
@@ -745,6 +745,8 @@ class WriterIndex:
         self.stamps = {}
         self.existing = {}
         self.clocks = {}
+        self.files = []
+        self.file_numbers = {}
 
     def refresh(self, directory):
         paths = sorted(directory.glob('*.jsonl'))
@@ -769,8 +771,10 @@ class WriterIndex:
             changed.append((path, stamp, prior[1] if grows else 0))
         if repair:
             existing, clocks = {}, {}
+            files, file_numbers = [], {}
         else:
             existing, clocks = self.existing, self.clocks
+            files, file_numbers = self.files, self.file_numbers
         streams = changed
         if repair:
             # Rebuild every file from row zero using its fresh metadata.
@@ -793,7 +797,12 @@ class WriterIndex:
             except OSError:
                 continue
             complete = raw[:raw.rfind(b'\n') + 1]
-            for line in io.BytesIO(complete):
+            if path not in file_numbers:
+                file_numbers[path] = len(files)
+                files.append(path)
+            file_number = file_numbers[path]
+            stream = io.BytesIO(complete)
+            while line := stream.readline():
                 body = line[:-1] if line.endswith(b'\n') else line
                 if not body.strip():
                     continue
@@ -803,14 +812,25 @@ class WriterIndex:
                 fact = Fact.from_row(renamed(row))
                 key = _content_key(fact)
                 old = existing.get(fact.id)
-                if old is not None and old != key:
+                if old is not None and old[:16] != key:
                     raise LedgerConflict(f'conflicting fact id: {fact.id}')
-                existing[fact.id] = key
                 if fact.hlc:
                     install = fact.hlc[2]
                     clocks[install] = max(clocks.get(install, (-1, -1)), fact.hlc[:2])
+                position = offset + stream.tell() - len(line)
+                if old is not None:
+                    old_path = files[int.from_bytes(old[16:20], "little")]
+                    try:
+                        preferred = directory / fact_filename(fact)
+                    except ValueError:
+                        preferred = None
+                    if old_path == preferred or (path != preferred and old_path <= path):
+                        continue
+                existing[fact.id] = (key + file_number.to_bytes(4, "little")
+                                     + position.to_bytes(8, "little"))
             stamps[path] = (stamp, offset + len(complete))
         self.existing, self.clocks, self.stamps = existing, clocks, stamps
+        self.files, self.file_numbers = files, file_numbers
 
     def next_hlc(self, install):
         ms = int(time.time() * 1000)
@@ -1016,32 +1036,18 @@ def _append_batch(home: Home, facts: list[Fact], *, blocking: bool = True) -> li
         _writer_lock.release()
 
 
-def _stored_fact(directory, fact: Fact) -> Fact:
-    """Read back the stored row for a duplicate id (the writer index keeps digests)."""
-    candidates = []
-    try:
-        candidates.append(directory / fact_filename(fact))
-    except ValueError:
-        pass
-    needle = fact.id.encode()
-    for path in sorted(directory.glob("*.jsonl")):
-        if path not in candidates:
-            candidates.append(path)
-    for path in candidates:
-        try:
-            with path.open("rb") as handle:
-                for line in handle:
-                    if not line.endswith(b"\n") or needle not in line:
-                        continue
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(row, dict) and row.get("id") == fact.id:
-                        return Fact.from_row(renamed(row))
-        except OSError:
-            continue
-    raise LedgerConflict(f"stored fact not found for duplicate id: {fact.id}")
+@counted("duplicate_read")
+def _stored_fact(index, fact: Fact, entry: bytes) -> Fact:
+    """Read the indexed row while the writer holds the validated folder lock."""
+    path = index.files[int.from_bytes(entry[16:20], "little")]
+    offset = int.from_bytes(entry[20:], "little")
+    with path.open("rb") as handle:
+        handle.seek(offset)
+        line = handle.readline()
+        row = _fact_row(line[:-1]) if line.endswith(b"\n") else None
+    if row is None or row.get("id") != fact.id:
+        raise LedgerConflict(f"stored fact not found for duplicate id: {fact.id}")
+    return Fact.from_row(renamed(row))
 
 
 def _append_batch_locked(home, facts, *, blocking=True):
@@ -1092,8 +1098,8 @@ def _append_batch_locked(home, facts, *, blocking=True):
                             same = _content(old) == _content(fact)
                             existing_fact = old
                         else:
-                            same = old == _content_key(fact)
-                            existing_fact = _stored_fact(directory, fact) if same else None
+                            same = old[:16] == _content_key(fact)
+                            existing_fact = _stored_fact(index, fact, old) if same else None
                         results.append(existing_fact if same else LedgerConflict(
                             f"conflicting fact id: {fact.id}"))
                         if same and renewal is not None and existing_fact.id == renewal.id:

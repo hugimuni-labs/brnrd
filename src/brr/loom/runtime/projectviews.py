@@ -15,11 +15,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
-import json
 import threading
 
 from brr.daemon2.facts import Fact
 
+from .factcodec import encoded
 from .ledger import strand_of
 from .project import is_notice, lease_accepted
 from .receipts import Receipt
@@ -43,10 +43,6 @@ _DISPOSITION_KINDS = frozenset((
 
 class Fallback(Exception):
     """This tail cannot be resumed exactly; replay the full fold."""
-
-
-def encoded(fact: Fact) -> bytes:
-    return (json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 class _Digest:

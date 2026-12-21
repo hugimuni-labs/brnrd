@@ -1495,3 +1495,140 @@ def test_one_deferral_is_counted_per_folder_per_tick(tmp_path):
         lock.close()
     advance_scan(home, frontier, blocking=False)
     assert ck.deferral_counts()[str(folder)]["run"] == 0
+
+
+def test_cached_advance_revalidates_a_generation_change(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint, ledger
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    assert shared.advance(home)
+    path = next(home.facts_dir().glob("*.jsonl"))
+    calls = []
+    read_generation = checkpoint.read_generation
+
+    def track(file):
+        calls.append(file)
+        return read_generation(file)
+
+    monkeypatch.setattr(checkpoint, "read_generation", track)
+    assert shared.advance(home)
+    assert calls == []
+    with ledger.facts_lock(path.parent, shared=False):
+        ledger.bump_generation(path.parent, path)
+    assert not shared.advance(home)
+    assert calls == [path]
+
+
+def test_trimmed_wish_letter_history_replays_before_answering_an_old_reference(tmp_path, monkeypatch):
+    from brr.loom.runtime import wishviews
+    from brr.loom.runtime.checkpoint import Fallback, load_views
+    from brr.loom.runtime.verbs_wishes import checkpointed_wishes
+
+    monkeypatch.setattr(wishviews, "SEEN_LIMIT", 1)
+    home = Home(tmp_path, install="aaaa")
+    _write(home, [
+        row(1, "lease", data={"thread": "work", "strand": "s-work", "gen": 1}),
+        row(2, "letter", by="person:p-person", ident="s-p/old", data={
+            "id": "s-p/old", "to": "thread:work", "from": "p-person", "body": "old"}),
+        row(3, "letter", by="person:p-person", ident="s-p/new", data={
+            "id": "s-p/new", "to": "thread:work", "from": "p-person", "body": "new"}),
+    ])
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    assert list(publisher.wishes._seen) == ["s-p/new"]
+    _write(home, [row(30, "wish", by="strand:s-work", ident="w-new", data={
+        "wish": "w-new", "says": [{"letter": "s-p/old"}], "from": "person",
+        "line": "later wish", "thread": "work"})])
+    with pytest.raises(Fallback, match="outside the checkpoint"):
+        load_views(home)
+    same_wishes(checkpointed_wishes(home), full_views(home))
+    publisher.step(force=True)
+    same_wishes(load_views(home)["wishes"].to_wishes(), full_views(home))
+
+
+def test_trimmed_wish_history_folds_a_forward_reference_within_the_tail(tmp_path, monkeypatch):
+    # A wish fact commonly cites a letter committed a second later; on a
+    # trimmed checkpoint that letter is absent until it folds in the same
+    # tail, so the miss must wait for the batch instead of forcing a replay.
+    from brr.loom.runtime import wishviews
+    from brr.loom.runtime.checkpoint import load_views
+    from brr.loom.runtime.routerviews import load_shared
+
+    monkeypatch.setattr(wishviews, "SEEN_LIMIT", 2)
+    home = Home(tmp_path, install="aaaa")
+    _write(home, [row(1, "lease", data={"thread": "work", "strand": "s-work", "gen": 1})] + [
+        row(2 + i, "letter", by="person:p-person", ident=f"s-p/{i}", data={
+            "id": f"s-p/{i}", "to": "thread:work", "from": "p-person", "body": str(i)})
+        for i in range(3)])
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    assert publisher.wishes._seen_trimmed
+    _write(home, [
+        row(50, "wish", by="strand:s-work", ident="w-fwd", data={
+            "wish": "w-fwd", "says": [{"letter": "s-p/fwd"}], "from": "person",
+            "line": "forward wish", "thread": "work"}),
+        row(51, "letter", by="person:p-person", ident="s-p/fwd", data={
+            "id": "s-p/fwd", "to": "thread:work", "from": "p-person", "body": "fwd"}),
+    ])
+    same_wishes(load_views(home)["wishes"].to_wishes(), full_views(home))
+    assert load_shared(home).wishes is not None
+
+
+def test_bulk_scan_reads_only_appended_shard(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint, ledger
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows(), filename="seed.jsonl")
+    write_rows(home, [row(20, "note")], filename="other.jsonl")
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    assert shared.advance(home)
+    assert shared.advance(home)  # let the first folder metadata read settle
+    if not shared.frontier.batches:
+        pytest.skip("directory bulk metadata unavailable")
+
+    opened = []
+    real = checkpoint._advance_file
+
+    def track(path, *args):
+        opened.append(path.name)
+        return real(path, *args)
+
+    monkeypatch.setattr(checkpoint, "_advance_file", track)
+    with ledger.facts_lock(home.facts_dir(), shared=False):
+        _write(home, [row(30, "attention", data={"letter": "s-p/one", "why": "tail"})])
+    assert shared.advance(home)
+    assert opened == ["seed.jsonl"]
+    assert [f.data["why"] for f in shared.rows_of_kind("attention")] == ["tail"]
+
+
+def test_checkpoint_retains_latest_health_paths_with_raw_history(tmp_path):
+    from brr.loom.runtime.checkpoint import load_startup
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows() + [
+        row(20, "loom.degraded", ident="loom.degraded:aaaa:tick:old", data={
+            "install": "aaaa", "step": "tick", "since": "2026-01-01T00:00:20Z",
+            "error": "old"}),
+        row(21, "loom.recovered", ident="loom.recovered:aaaa:tick:old", data={
+            "install": "aaaa", "up": "2026-01-01T00:00:21Z", "grade": 1}),
+        row(22, "loom.degraded", ident="loom.degraded:aaaa:tick:new", data={
+            "install": "aaaa", "step": "tick", "since": "2026-01-01T00:00:22Z",
+            "error": "new"}),
+        row(23, "loom.recovered", ident="loom.recovered:aaaa:tick:new", data={
+            "install": "aaaa", "up": "2026-01-01T00:00:23Z", "grade": 2}),
+    ])
+    Checkpointer(home).step(force=True)
+    startup = load_startup(home)
+    assert list(startup.recovered) == [("aaaa", "loom.degraded:aaaa:tick:new")]
+    assert startup.episodes("aaaa")["tick"][2][1] == 2
+    shared = load_shared(home)
+    assert [f.id for f in shared.rows_of_kind("loom.recovered")] == [
+        "loom.recovered:aaaa:tick:old", "loom.recovered:aaaa:tick:new",
+    ]

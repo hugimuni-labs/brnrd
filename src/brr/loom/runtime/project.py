@@ -117,7 +117,10 @@ def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
 def fold(facts: Iterable[Fact]) -> Fold:
     if not isinstance(facts, (list, tuple, LedgerView)) and not hasattr(facts, "fold_state"):
         facts = tuple(facts)
-    state = _explicit_fold(facts)
+    return _with_retired_reminders(facts, _explicit_fold(facts))
+
+
+def _with_retired_reminders(facts, state):
     if state.merge_reminders <= state.handled:
         return state
 

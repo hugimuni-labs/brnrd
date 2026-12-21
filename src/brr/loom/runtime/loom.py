@@ -35,7 +35,7 @@ from .roomsense import room_line
 from .library import problem_line
 from .since import since_gone
 from .receipts import source_root
-from .tally import counted, laps
+from .tally import checkpoint_fallback, counted, laps
 from .update import Updater, moved_line, offer_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
 from .ledger import LedgerView, kind_facts, LedgerConflict, append, try_append, read_facts
@@ -3797,7 +3797,8 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         if shared is None and not deferred:
             try:
                 shared = mod.load_shared(home, blocking=False)
-            except CheckpointFallback:
+            except CheckpointFallback as exc:
+                checkpoint_fallback("load", str(exc))
                 shared = None
             except LockContended:
                 shared = None
