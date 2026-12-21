@@ -1403,6 +1403,116 @@ def test_a_blind_identity_probe_reads_unknown_not_dead_and_stop_asks_the_loom(
         decoy.wait(5)
 
 
+def test_a_darwin_eperm_probe_is_cannot_see_not_gone(
+        ledger, tmp_path, monkeypatch, capsys):
+    """The probe a body's sandbox hits: proc_pidinfo on a run another command started answers
+    EPERM (libproc with use_errno). The real _darwin_identity raises PermissionError, so
+    liveness is None — cannot-see, never False: the run is not called ended, no synthetic exit
+    125 is written, and run --stop leaves a stop request instead of 'already ended'."""
+    import ctypes
+    import types
+
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+
+    class _BsdInfo(ctypes.Structure):
+        _fields_ = [("pbi_start_tvsec", ctypes.c_uint64), ("pbi_start_tvusec", ctypes.c_uint64)]
+
+    class _RefusingProc:
+        def proc_pidinfo(self, pid, info_type, addr, buf, size):
+            # What libproc does inside the wall: no answer, errno EPERM.
+            ctypes.set_errno(errno.EPERM)
+            return 0
+
+    try:
+        ident = jobs.identity(decoy.pid)
+        assert ident
+        folder = home.root / "loom" / "jobs" / "r-eperm0001"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-eperm0001", "name": "walled", "command": "sleep 60", "thread": "work",
+                "strand": seat.name, "by": f"strand:{seat.name}", "install": home.install_id(),
+                "log": str(folder / "output.log"), "exit": str(folder / "exit"),
+                "started": runs._now(), "pid": decoy.pid, "identity": ident}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+        monkeypatch.setattr(jobs, "_DARWIN_PROC", (_RefusingProc(), _BsdInfo))
+        monkeypatch.setattr(jobs, "sys", types.SimpleNamespace(platform="darwin"))
+        with pytest.raises(PermissionError):
+            jobs.identity(decoy.pid)
+        assert jobs.liveness(decoy.pid, ident) is None, "cannot-see was read as gone or alive"
+        assert not jobs.alive(decoy.pid, ident), "alive() stays strict: unknown is not verified"
+        assert runs.result(home, meta) is None, "a blind probe read a live run as ended"
+        assert not (folder / "exit").exists(), "a blind probe wrote a synthetic exit 125"
+        monkeypatch.setattr(runs, "STOP_REQUEST_WAIT", 0.3)
+        assert runs.main(["--room", str(seat), "--stop", "r-eperm0001"]) == 0
+        out = capsys.readouterr().out
+        assert "already ended" not in out and "125" not in out, out
+        assert decoy.poll() is None, "a blind stop signalled the process"
+        request = seat / "port" / "out" / "stop-r-eperm0001.json"
+        assert request.is_file(), "a blind stop left no request for the loom"
+        assert json.loads(request.read_text())["rid"] == "r-eperm0001"
+    finally:
+        _kill(decoy.pid)
+        decoy.wait(5)
+
+
+def _seatbelt_wall():
+    import shutil
+    return sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
+
+
+@pytest.mark.skipif(not _seatbelt_wall(), reason="a seatbelt wall around a call exists only on macOS")
+def test_a_walled_seat_cannot_see_the_runs_process_and_stop_leaves_a_request(
+        ledger, tmp_path, monkeypatch):
+    """No fake: a child inside a seatbelt that denies process-info* probes a decoy another
+    command started and libproc answers EPERM. liveness is None; run --stop prints the stop
+    request, not 'already ended: exit 125', and no synthetic exit file is written."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+    src = str(Path(jobs.__file__).resolve().parents[3])
+    env = dict(os.environ, PYTHONPATH=src)
+    wall = ["sandbox-exec", "-p", "(version 1)(allow default)(deny process-info*)", sys.executable, "-c"]
+    try:
+        ident = jobs.identity(decoy.pid)
+        assert ident.startswith("darwin:")
+        folder = home.root / "loom" / "jobs" / "r-wall00001"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-wall00001", "name": "walled", "command": "sleep 60", "thread": "work",
+                "strand": seat.name, "by": f"strand:{seat.name}", "install": home.install_id(),
+                "log": str(folder / "output.log"), "exit": str(folder / "exit"),
+                "started": runs._now(), "pid": decoy.pid, "identity": ident}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+        probe = subprocess.run(
+            wall + ["import sys; from brr.loom.runtime import jobs; "
+                    "print(jobs.liveness(int(sys.argv[1]), sys.argv[2]))", str(decoy.pid), ident],
+            capture_output=True, text=True, env=env, timeout=60)
+        assert probe.returncode == 0, probe.stderr
+        assert probe.stdout.strip() == "None", f"walled liveness: {probe.stdout!r} {probe.stderr!r}"
+        stop = subprocess.run(
+            wall + ["from pathlib import Path; from brr.loom.runtime import runs; "
+                    "from brr.loom.runtime.home import home_of_room; import sys; "
+                    "room = Path(sys.argv[1]); runs.STOP_REQUEST_WAIT = 0.3; "
+                    "sys.exit(runs._stop(home_of_room(room), 'work', 'r-wall00001', room=room))",
+                    str(seat)],
+            capture_output=True, text=True, env=env, timeout=60)
+        assert stop.returncode == 0, stop.stderr + stop.stdout
+        assert "already ended" not in stop.stdout and "125" not in stop.stdout, stop.stdout
+        assert "stop requested for r-wall00001" in stop.stdout, stop.stdout
+        assert decoy.poll() is None, "a walled stop signalled the process"
+        assert not (folder / "exit").exists(), "a walled stop wrote a synthetic exit 125"
+        request = seat / "port" / "out" / "stop-r-wall00001.json"
+        assert request.is_file(), "a walled stop left no request for the loom"
+        assert json.loads(request.read_text())["rid"] == "r-wall00001"
+    finally:
+        _kill(decoy.pid)
+        decoy.wait(5)
+
+
 def test_the_loom_serves_a_blind_stop_request_where_processes_are_visible(
         ledger, tmp_path, monkeypatch, capsys):
     home, seat = ledger
