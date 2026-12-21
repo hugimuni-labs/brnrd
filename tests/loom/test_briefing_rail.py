@@ -19,7 +19,7 @@ from test_wake import commit, write_thread
 @pytest.mark.parametrize("shell, expected", [
     ("agy", True), ("agy/gemini-pro", True),
     ("grok", True), ("grok/grok-4.7", True),
-    ("claude", False), ("claude/opus", False),
+    ("claude", True), ("claude/opus", True),
     ("vibe", True), ("vibe/some-model", True),
     ("codex", True), ("codex/gpt-6-sol", True),
     ("opencode", False), ("opencode-go", False), ("", False),
@@ -58,7 +58,11 @@ def test_a_codex_seat_reads_run_and_stop_and_no_old_wait_verb():
     _assert_rail_text(section(None, shell="codex"))
 
 
-@pytest.mark.parametrize("shell", ["claude", "opencode", "opencode-go", "", None])
+def test_a_claude_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="claude"))
+
+
+@pytest.mark.parametrize("shell", ["opencode", "opencode-go", "", None])
 def test_every_other_body_keeps_the_old_wait_verbs(shell):
     text = section(None, shell=shell)
     assert "brnrd runtime expect" in text
@@ -70,7 +74,7 @@ def test_every_other_body_keeps_the_old_wait_verbs(shell):
 
 def test_the_rail_briefing_stays_within_the_wake_ceiling():
     old = len(section(None).encode("utf-8"))
-    for shell in ("agy", "grok", "vibe", "codex"):
+    for shell in ("agy", "grok", "vibe", "codex", "claude"):
         rail = len(section(None, shell=shell).encode("utf-8"))
         assert rail <= old + 300
 
@@ -140,6 +144,15 @@ def test_the_wake_of_a_codex_seat_carries_the_rail_text(tmp_path, monkeypatch):
     assert "brnrd runtime expect" not in text
 
 
+def test_the_wake_of_a_claude_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "claude")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
 def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch):
     _home, seat = _agy_ledger(tmp_path, monkeypatch, "fake")
     output = StringIO()
@@ -152,17 +165,19 @@ def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("shells, rail", [
-    (("agy", "claude"), False),
-    (("grok", "claude"), False),
+    (("agy", "opencode"), False),
+    (("grok", "opencode"), False),
+    (("opencode", "agy"), True),
+    (("vibe", "opencode"), False),
+    (("opencode", "vibe"), True),
+    (("codex", "opencode"), False),
+    (("opencode", "codex"), True),
+    (("agy", "claude"), True),
     (("claude", "agy"), True),
-    (("vibe", "claude"), False),
-    (("claude", "vibe"), True),
-    (("codex", "claude"), False),
-    (("claude", "codex"), True),
 ])
 def test_a_thread_that_changed_body_reads_the_old_verbs_of_its_newest_lease(
         tmp_path, monkeypatch, shells, rail):
-    """Lease order: a thread that ran on agy then claude reads claude's text, not agy's."""
+    """Lease order: a thread that ran on agy then opencode reads opencode's text, not agy's."""
     home, seat = _agy_ledger(tmp_path, monkeypatch, shells[0])
     append(home, _lease("work", shells[1], gen=2))
     output = StringIO()
