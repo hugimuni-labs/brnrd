@@ -26,9 +26,7 @@ def test_on_rail_matches_only_the_moved_body(shell, expected):
     assert on_rail(shell) is expected
 
 
-@pytest.mark.parametrize("shell", ["agy", "grok"])
-def test_a_rail_seat_reads_run_and_stop_and_no_old_wait_verb(shell):
-    text = section(None, shell=shell)
+def _assert_rail_text(text):
     assert "brnrd runtime run -- <cmd>" in text
     assert "ending your turn is the wait" in text
     assert "stop holds while runs are in flight" in text
@@ -42,6 +40,14 @@ def test_a_rail_seat_reads_run_and_stop_and_no_old_wait_verb(shell):
     assert OLD_WAIT not in text and RAIL_WAIT in text
 
 
+def test_an_agy_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="agy"))
+
+
+def test_a_grok_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="grok"))
+
+
 @pytest.mark.parametrize("shell", ["claude", "codex", "vibe", "opencode", "opencode-go", "", None])
 def test_every_other_body_keeps_the_old_wait_verbs(shell):
     text = section(None, shell=shell)
@@ -52,11 +58,11 @@ def test_every_other_body_keeps_the_old_wait_verbs(shell):
     assert text == section(None)
 
 
-@pytest.mark.parametrize("shell", ["agy", "grok"])
-def test_the_rail_briefing_stays_within_the_wake_ceiling(shell):
+def test_the_rail_briefing_stays_within_the_wake_ceiling():
     old = len(section(None).encode("utf-8"))
-    rail = len(section(None, shell=shell).encode("utf-8"))
-    assert rail <= old + 300
+    for shell in ("agy", "grok"):
+        rail = len(section(None, shell=shell).encode("utf-8"))
+        assert rail <= old + 300
 
 
 def _lease(thread, shell, gen=1):
@@ -74,7 +80,7 @@ def test_lease_shell_reads_the_threads_newest_lease_only():
     assert lease_shell([_lease("work", "agy")], "work") == "agy"
 
 
-def _seat_ledger(tmp_path, monkeypatch, shell):
+def _agy_ledger(tmp_path, monkeypatch, shell):
     monkeypatch.delenv("BRNRD_ROOM", raising=False)
     root = tmp_path / "home"
     init_self(root, person="test")
@@ -88,9 +94,17 @@ def _seat_ledger(tmp_path, monkeypatch, shell):
     return home, clone.parent
 
 
-@pytest.mark.parametrize("shell", ["agy", "grok"])
-def test_the_wake_of_a_rail_seat_carries_the_rail_text(tmp_path, monkeypatch, shell):
-    _home, seat = _seat_ledger(tmp_path, monkeypatch, shell)
+def test_the_wake_of_an_agy_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "agy")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
+def test_the_wake_of_a_grok_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "grok")
     output = StringIO()
     assert run_wake(seat, "work", stdout=output) == 0
     text = output.getvalue()
@@ -99,7 +113,7 @@ def test_the_wake_of_a_rail_seat_carries_the_rail_text(tmp_path, monkeypatch, sh
 
 
 def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch):
-    _home, seat = _seat_ledger(tmp_path, monkeypatch, "fake")
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "fake")
     output = StringIO()
     assert run_wake(seat, "work", stdout=output) == 0
     text = output.getvalue()
@@ -117,7 +131,7 @@ def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch
 def test_a_thread_that_changed_body_reads_the_old_verbs_of_its_newest_lease(
         tmp_path, monkeypatch, shells, rail):
     """Lease order: a thread that ran on agy then claude reads claude's text, not agy's."""
-    home, seat = _seat_ledger(tmp_path, monkeypatch, shells[0])
+    home, seat = _agy_ledger(tmp_path, monkeypatch, shells[0])
     append(home, _lease("work", shells[1], gen=2))
     output = StringIO()
     assert run_wake(seat, "work", stdout=output) == 0
