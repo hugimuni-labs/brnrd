@@ -178,6 +178,17 @@ function waitLabel(wait: string, wishes: ReadonlyMap<string, Wish>): string | un
 	}
 }
 
+function waitProse(line: string | undefined): string | undefined {
+	const words = line?.trim();
+	if (!words || /^(?:[\w-]+:|(?:any|all|then)\s*\(|[~/]|\.\.?\/)/i.test(words)) return;
+	return words;
+}
+
 export function workWait(t: Thread, wishes: ReadonlyMap<string, Wish>): string {
-	return waitLabel(t.blocked_on || t.board?.why || '', wishes) ?? 'a dependency';
+	return (
+		waitLabel(t.blocked_on?.trim() ?? '', wishes) ??
+		waitProse(t.work?.kind === 'wait' ? t.work.line : undefined) ??
+		waitProse(t.board?.why) ??
+		'a dependency'
+	);
 }

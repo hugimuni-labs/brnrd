@@ -80,6 +80,29 @@ test('Work translates wait references without exposing unresolved expressions', 
 	];
 	for (const [blocked_on, expected] of cases)
 		equal(workWait({ id: 'one', blocked_on }, wishes), expected, blocked_on);
+	const prose = 'Hosted gate for the updated desktop test';
+	const work = { kind: 'wait', line: prose, plan: '', owner: 'resident' };
+	const board: Thread['board'] = { why: 'The forge is coming back' };
+	equal(workWait({ id: 'one', blocked_on: 'pr:app#12', work, board }, wishes), 'PR #12');
+	equal(workWait({ id: 'one', blocked_on: 'wish:w-missing', work, board }, wishes), prose);
+	equal(
+		workWait({ id: 'one', work: { ...work, line: 'file:/private/file' }, board }, wishes),
+		board.why
+	);
+	equal(workWait({ id: 'one', work: { ...work, kind: 'active' }, board }, wishes), board.why);
+	equal(workWait({ id: 'one', board }, wishes), board.why);
+	equal(
+		workWait(
+			{
+				id: 'one',
+				work: { ...work, line: 'any(letter:any, sense:relay)' },
+				board: { why: 'then(pr:app#12, ci:app@abc)' }
+			},
+			wishes
+		),
+		'a dependency'
+	);
+	equal(workWait({ id: 'one', board: { why: '/private/file' } }, wishes), 'a dependency');
 });
 
 test('Work keeps stalled live threads and moves open wishes from settled threads to Main conversation', () => {
