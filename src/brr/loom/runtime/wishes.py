@@ -477,8 +477,13 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
 
 def progress(found: dict[str, Wish], thread: str) -> dict | None:
     """A thread's plan is its person wishes: delivered or accepted over all not dropped."""
+    # A compact wish view (the checkpointed loom's) builds a Wish from its stored
+    # row on every value access, so ``values()`` decodes every wish in the home;
+    # called once per thread row of a boundary or the board, that was most of a
+    # tick after #3261. Its thread index serves one thread's rows instead.
+    pool = found.iter_rows(thread=thread) if hasattr(found, "iter_rows") else found.values()
     # ``state`` is worked out on every read: read it once per row.
-    rows = [(w, state) for w in found.values() if w.thread == thread and w.sender == "person"
+    rows = [(w, state) for w in pool if w.thread == thread and w.sender == "person"
             and (state := w.state) != "dropped"]
     if not rows:
         return None
