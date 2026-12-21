@@ -11,12 +11,12 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, fields
 import hashlib
-import json
 import threading
 from datetime import datetime
 
 from brr.daemon2.facts import Fact
 
+from .factcodec import encoded
 from .wishes import RELAYS, Say, Wish, _person, delivery_id, read_says
 
 VERSION = 1
@@ -36,10 +36,6 @@ _HANDLED = frozenset((
 
 class Fallback(Exception):
     """This tail cannot be resumed exactly; replay the full fold."""
-
-
-def encoded(fact: Fact) -> bytes:
-    return (json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 class _Digest:

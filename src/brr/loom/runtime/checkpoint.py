@@ -1051,6 +1051,7 @@ class Replay:
 
 
 def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
+    from .factcodec import encode_batch
     from .projectviews import ProjectionState
     from .routerviews import RouterState
     from .startupviews import StartupState
@@ -1066,11 +1067,12 @@ def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
 
     def flush():
         if chunk:
-            wstate.ingest(chunk)
-            tstate.ingest(chunk)
-            pstate.ingest(chunk)
-            sstate.ingest(chunk)
-            rstate.ingest(chunk)
+            with encode_batch():
+                wstate.ingest(chunk)
+                tstate.ingest(chunk)
+                pstate.ingest(chunk)
+                sstate.ingest(chunk)
+                rstate.ingest(chunk)
             chunk.clear()
 
     for fact in stream:
@@ -1387,9 +1389,9 @@ def _pack_router_rows(rows):
     batch = list(islice(rows, 2048))
     if len(batch) < 2048:
         return batch
-    chunks = [_pack(batch)]
+    chunks = [zlib.compress(marshal.dumps(batch), 1)]
     while batch := list(islice(rows, 2048)):
-        chunks.append(_pack(batch))
+        chunks.append(zlib.compress(marshal.dumps(batch), 1))
     return {"chunks": chunks}
 
 

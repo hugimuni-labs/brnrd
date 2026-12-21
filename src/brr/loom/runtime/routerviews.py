@@ -27,7 +27,7 @@ resumed exactly raises :class:`Fallback` and the caller replays from row zero.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from datetime import datetime, timezone
 import hashlib
 import heapq
@@ -36,10 +36,12 @@ import threading
 
 from brr.daemon2.facts import Fact, union
 
+from .factcodec import encoded
 from .ledger import renamed, strand_of
 from .project import Fold, _destination, failed_letter_notice, is_notice, lease_accepted
 
 VERSION = 3
+TAIL_ID_LIMIT = 65536
 
 #: Wish kinds are carried by the compact wishes view, not repeated here.
 WISH_KINDS = frozenset((
@@ -90,10 +92,6 @@ class FullRead(Exception):
 
 class BodyMissing(Exception):
     """An owed letter's body was omitted at serialization; read the full ledger."""
-
-
-def encoded(fact: Fact) -> bytes:
-    return (json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 class _Digest:
@@ -352,7 +350,7 @@ class RouterState:
             if target:
                 parts = self.activity_parts.setdefault(target, {})
                 parts[token] = max(parts.get(token, 0), stamp)
-                self.activity[target] = max(parts.values())
+                self.activity[target] = max(self.activity.get(target, parts[token]), parts[token])
             if kind == "shown":
                 self.boundary[strand] = max(self.boundary.get(strand, 0), original_stamp)
             elif kind == "attempt.ended":
@@ -1261,7 +1259,7 @@ class SharedFacts:
         self.frontier = None
         self.max_order = None
         self.missing: set[str] = set()
-        self.tail_ids: set[str] = set()
+        self.tail_ids: OrderedDict[str, None] = OrderedDict()
         self.advances = 0
         # LedgerView's revision without the router's own heartbeat: a renewal arrives
         # in the tail but the board's inputs do not move, so it does not reassemble.
@@ -1377,6 +1375,11 @@ class SharedFacts:
         if self.startup is not None and hasattr(self.startup, "ingest"):
             self.startup.ingest(rows)
 
+    def _remember_tail_id(self, ident):
+        self.tail_ids[ident] = None
+        if len(self.tail_ids) > TAIL_ID_LIMIT:
+            self.tail_ids.popitem(last=False)
+
     def append(self, fact: Fact) -> None:
         if (fact.id in self.tail_ids or fact.id in self.router.raw_by_id
                 or fact.id in self.router.extra_by_id):
@@ -1389,7 +1392,7 @@ class SharedFacts:
         key = _order_tuple(fact)
         if self.max_order is None or key > self.max_order:
             self.max_order = key
-        self.tail_ids.add(fact.id)
+        self._remember_tail_id(fact.id)
         self.missing.discard(fact.id)
         self.revision += 1
         if fact.kind in ("letter", "source"):
@@ -1599,7 +1602,7 @@ class SharedFacts:
             key = _order_tuple(fact)
             if best is None or key > best:
                 best = key
-            self.tail_ids.add(fact.id)
+            self._remember_tail_id(fact.id)
             self.missing.discard(fact.id)
         from .checkpoint import Fallback as CkFallback
         from .wishviews import Fallback as WishFallback, RELEVANT as WISH_KINDS
@@ -1849,6 +1852,7 @@ def load_shared(home, *, blocking=True) -> SharedFacts:
     shared.frontier = scanned
     shared.max_order = best
     shared.missing = {ident for ident in prefix_missing if ident not in tail_ids}
-    shared.tail_ids = tail_ids
+    for fact in tail_sorted:
+        shared._remember_tail_id(fact.id)
     shared.startup = startup
     return shared

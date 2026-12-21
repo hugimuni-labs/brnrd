@@ -13,10 +13,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
-import json
 import threading
 
 from brr.daemon2.facts import Fact
+
+from .factcodec import encoded
 
 VERSION = 1
 THIN_VERSION = 2
@@ -28,10 +29,6 @@ RELEVANT = frozenset((
 
 class Fallback(Exception):
     """This tail cannot be resumed exactly; read the full ledger."""
-
-
-def encoded(fact: Fact) -> bytes:
-    return (json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 class _Digest:

@@ -18,6 +18,8 @@ from functools import wraps
 
 from brr.daemon2.facts import Fact
 
+from .factcodec import encoded
+
 KINDS = ('lease', 'letter', 'body.moved', 'reincarnate', 'letter.disposed')
 VERSION = 2
 WISHES_BATCH = 200
@@ -289,10 +291,6 @@ def valid_state(state):
         return False
     return all(isinstance(g, list) and len(g) == 3 and isinstance(g[0], str)
                for g in state['grants'] + ([] if state['first'] is None else [state['first']]))
-
-
-def encoded(fact):
-    return (json.dumps(fact.row(), sort_keys=True, separators=(',', ':')) + '\n').encode()
 
 
 def read(facts):
