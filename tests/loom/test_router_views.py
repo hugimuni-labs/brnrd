@@ -653,3 +653,41 @@ def test_wake_render_over_stripped_letters_it_does_not_show_restores_none(tmp_pa
     assert "p-ann/1" in shared.router.stripped
     hidden = next(f for f in shared.rows_of_kind("letter") if f.id == "p-ann/1")
     assert not dict.__contains__(hidden.data, "body")
+
+
+def test_lazy_body_waits_for_in_flight_restore_before_reading_body():
+    """Thread 2's body access waits on the lock while thread 1 is inside
+    restore; completion (_restore None) and reentrancy (_busy) are held apart,
+    so the fast path never returns on a half-restored dict. Fails on 1af640353,
+    where _restore was cleared before restore() ran and the fast path skipped
+    the lock, letting thread 2 read None."""
+    import threading
+    from brr.loom.runtime.routerviews import _LazyBody
+    lock = threading.RLock()
+    entered, release, started, done = (threading.Event() for _ in range(4))
+    holder = {}
+
+    def restore():
+        entered.set()
+        assert release.wait(5)
+        holder["data"]["body"] = "BODY"
+
+    data = _LazyBody({"id": "x"}, restore, lock)
+    holder["data"] = data
+    first = threading.Thread(target=lambda: data.get("body"), daemon=True)
+    first.start()
+    try:
+        assert entered.wait(5)
+        second = threading.Thread(target=lambda: (
+            started.set(), holder.__setitem__("value", data.get("body")), done.set()),
+            daemon=True)
+        second.start()
+        assert started.wait(5)
+        assert not done.wait(0.2), "thread 2 read body while restore was in flight"
+        release.set()
+        first.join(5)
+        second.join(5)
+        assert not second.is_alive()
+        assert holder["value"] == "BODY"
+    finally:
+        release.set()

@@ -1044,26 +1044,29 @@ class _LazyBody(dict):
     so reduce hydrates and returns a plain dict for pickle/copy.
     """
 
-    __slots__ = ("_restore", "_lock")
+    __slots__ = ("_restore", "_lock", "_busy")
 
     def __init__(self, data=(), restore=None, lock=None):
         super().__init__(data)
         self._restore = restore
         self._lock = lock
+        self._busy = False
 
     def _handoff(self):
-        restore = self._restore
-        if restore is None:
+        # Runs under the lock (or unlocked when lock is None). Completion and
+        # reentrancy are separate facts: _restore stays set until restore()
+        # has returned, and _busy marks the restoring thread's own reentrant
+        # access. So another thread waits on the lock for the restored body,
+        # while the restoring thread re-enters without recursing. A failed
+        # restore leaves _restore set, so the next access retries it.
+        if self._busy or self._restore is None:
             return
-        self._restore = None
+        self._busy = True
         try:
-            restore()
-        except BaseException:
-            # A restore that failed (e.g. BodyMissing) must not leave the
-            # object silently serving stripped data; the next access retries.
-            if self._restore is None:
-                self._restore = restore
-            raise
+            self._restore()
+            self._restore = None
+        finally:
+            self._busy = False
 
     def _ensure(self):
         if self._restore is None:
@@ -1073,6 +1076,8 @@ class _LazyBody(dict):
             self._handoff()
             return
         with lock:
+            if self._restore is None or self._busy:
+                return
             self._handoff()
 
     def _plain(self):
