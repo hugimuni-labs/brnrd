@@ -1820,6 +1820,13 @@ class CompactWishes(Mapping):
         # mapping once per thread (runtime threads, the board) would otherwise
         # re-inflate every chunk on each pass.
         self._chunk_cache: dict = {}
+        # Each stored wish is built once for the view's life. A boundary render
+        # walks the whole mapping about ten times (queues, waits, the goal rows),
+        # and a Wish built per value read was about 10,000 builds a render
+        # (2026-12-21). Readers never change a Wish; a LedgerView has always
+        # handed every reader the same objects. The tail is checked first, so
+        # a wish the tail moved is never served from here.
+        self._built: dict = {}
         self._small = None
         self._tail_checked = False
         self._tail_wishes = {}
@@ -1916,6 +1923,14 @@ class CompactWishes(Mapping):
         if ci is None:
             return None
         return self._decode_chunk(ci).get(wid)
+
+    def _stored_wish(self, wid, row):
+        """The stored row's Wish, built on its first read."""
+        wish = self._built.get(wid)
+        if wish is None:
+            from .wishviews import wish_from_row
+            wish = self._built[wid] = wish_from_row(row)
+        return wish
 
     def ingest(self, rows):
         """Extend the tail with later ledger rows; changed wishes re-finalize on
@@ -2096,8 +2111,7 @@ class CompactWishes(Mapping):
         stored = self._stored_row(wid)
         if stored is None:
             raise KeyError(wid)
-        from .wishviews import wish_from_row
-        return wish_from_row(stored[0])
+        return self._stored_wish(wid, stored[0])
 
     def get(self, wid, default=None):
         try:
@@ -2149,7 +2163,6 @@ class CompactWishes(Mapping):
         """Every wish (decoded one chunk at a time), optionally one thread's."""
         self._load_index()
         self._ensure_tail()
-        from .wishviews import wish_from_row
         rows = []
         if thread is not None:
             chunk_ids = self._thread_chunks.get(thread, [])
@@ -2160,7 +2173,7 @@ class CompactWishes(Mapping):
             for wid, (row, _undo) in decoded.items():
                 if wid in self._tail_wishes:
                     continue  # served below with its current thread and state
-                wish = wish_from_row(row)
+                wish = self._stored_wish(wid, row)
                 if thread is None or wish.thread == thread:
                     rows.append(wish)
         if self.tail:

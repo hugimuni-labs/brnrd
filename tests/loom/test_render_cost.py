@@ -83,3 +83,25 @@ def test_each_render_adds_its_reason_to_the_gauge(monkeypatch):
         return after.get(name, (0, 0.0))[0] - before.get(name, (0, 0.0))[0]
 
     assert (moved("render.first"), moved("render.kept"), moved("render.key.revision")) == (1, 1, 1)
+
+
+def test_an_ask_flavour_on_the_tick_view_goes_through_its_projection_cache():
+    """SharedFacts caches projections like a LedgerView; keyed on LedgerView
+    alone, every render walked every letter once per open ask."""
+    from datetime import datetime, timezone
+    from brr.loom.runtime.pull import MOVES, flavour
+
+    class Projecting(list):
+        def __init__(self):
+            super().__init__()
+            self.asked = []
+
+        def project(self, name, inputs, build, kinds=None):
+            self.asked.append((name, kinds))
+            return "a letter of theirs"
+
+    facts = Projecting()
+    ask = Wish(id="w-ask", sender="resident", thread="inbox", born="2026-12-21T10:00:00+00:00", line="an ask")
+    since = {"w-ask": datetime(2026, 12, 21, 11, tzinfo=timezone.utc)}
+    assert flavour(facts, ask, {}, None, raised=since) == ("moved", "a letter of theirs")
+    assert facts.asked == [("ask-move", MOVES)]

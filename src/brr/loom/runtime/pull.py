@@ -21,6 +21,15 @@ BAND = 5
 MOVES = ("letter", "wish", "pr.opened", "pr.merged")
 
 
+def _projects(facts) -> bool:
+    """A view that caches projections: a LedgerView, or the tick's SharedFacts.
+
+    Keyed on LedgerView alone, every render on the checkpointed tick walked
+    every letter once per open ask (2026-12-21).
+    """
+    return isinstance(facts, LedgerView) or hasattr(facts, "project")
+
+
 def flavour(facts, ask, found: dict, room: Path | None, closed=frozenset(), *,
             raised: dict[str, datetime] | None = None) -> tuple[str, str]:
     """``(live|moved|stale, why)``: stale when its premise is gone, moved when
@@ -39,7 +48,7 @@ def flavour(facts, ask, found: dict, room: Path | None, closed=frozenset(), *,
     if raised is None and room is not None:
         since = last_raise(facts, room, ask.id)
     since = since or datetime.fromisoformat(ask.born or ask.at)
-    if isinstance(facts, LedgerView):
+    if _projects(facts):
         from .project import cached_projection
         # Each render asked every open ask to walk every letter; the answer
         # changes only with a fact of MOVES or with what the ask is matched on.
@@ -81,7 +90,7 @@ def band_line(facts, found: dict, thread: str, main: str, room: Path | None = No
         else:
             active.append(ask)
     raised = last_raises(facts, room, {ask.id for ask in active}) if room is not None and active else {}
-    relevant = facts if isinstance(facts, LedgerView) else kind_facts(facts, *MOVES)
+    relevant = facts if _projects(facts) else kind_facts(facts, *MOVES)
     rows = [(ask, *flavour(relevant, ask, found, room, closed, raised=raised)) for ask in active]
     rows.sort(key=lambda row: order[row[1]])
     for ask, kind, why in rows[:BAND]:
