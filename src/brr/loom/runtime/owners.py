@@ -48,6 +48,8 @@ def letter_owners(facts, main: dict[str, dict]) -> dict[str, Ownership]:
         if not hasattr(facts, "ownership"):
             facts.ownership = OwnerProjection()
         return facts.ownership.read(facts, main)
+    if hasattr(facts, "project"):
+        return facts.project("owners", repr(main), lambda state: _letter_owners(state, main))
     cache = _projection_cache.get()
     if cache is None:
         return _letter_owners(facts, main)
@@ -443,6 +445,8 @@ def unanswered_letters(facts) -> dict[str, Fact]:
     answered with nothing on purpose (dispositions.py).
     """
     if isinstance(facts, LedgerView):
+        return facts.project('unanswered', None, _unanswered_letters)
+    if hasattr(facts, "project"):
         return facts.project('unanswered', None, _unanswered_letters)
     return _unanswered_letters(ordered_facts(facts))
 

@@ -569,3 +569,50 @@ def test_resident_body_outcomes(tmp_path, monkeypatch):
     before = status()
     facts = LedgerView(facts)
     assert status() == before
+
+
+def test_resident_body_outcomes_compact_reader_keeps_evidence(tmp_path, monkeypatch):
+    """The compact SharedFacts reader keeps the same first-answer/failure evidence as LedgerView."""
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime import adapters
+    from brr.loom.runtime.ledger import LedgerView
+    from brr.loom.runtime.routerviews import load_shared
+    from brr.loom.runtime.threadviews import Checkpointer
+
+    home = Home(tmp_path)
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["copilot", "agy"])
+    rows = [
+        Fact("lease", "loom:local", {"thread": "cop", "strand": "cop", "gen": 1,
+                                     "shell": "copilot", "install": home.install_id()},
+             at="2026-12-19T01:00:01+00:00", id="lease:cop:1", hlc=(1, 0, "aaaa")),
+        Fact("letter", "strand:cop", {"strand": "cop", "gen": 1, "from": "cop",
+                                      "re": "inbound", "body": "An answer.", "to": "thread:cop"},
+             at="2026-12-19T01:00:06+00:00", id="cop/reply:1", hlc=(2, 0, "aaaa")),
+        Fact("attempt.ended", "loom:aaaa", {"thread": "cop", "strand": "cop", "gen": 1,
+                                            "cause": "failed", "evidence": {"tail": "private text"}},
+             at="2026-12-19T01:00:08+00:00", id="attempt.ended:cop:1", hlc=(3, 0, "aaaa")),
+        Fact("lease", "loom:local", {"thread": "cop", "strand": "cop", "gen": 2,
+                                     "shell": "copilot", "install": home.install_id()},
+             at="2026-12-19T01:00:09+00:00", id="lease:cop:2", hlc=(4, 0, "aaaa")),
+        Fact("attempt.ended", "loom:aaaa", {"thread": "cop", "strand": "cop", "gen": 2,
+                                            "cause": "failed",
+                                            "evidence": {"auth_block": {"retry_at": 1}}},
+             at="2026-12-19T01:00:12+00:00", id="attempt.ended:cop:2", hlc=(5, 0, "aaaa")),
+        Fact("lease", "loom:local", {"thread": "agy", "strand": "agy", "gen": 1,
+                                     "shell": "agy", "install": home.install_id()},
+             at="2026-12-19T01:00:02+00:00", id="lease:agy:1", hlc=(6, 0, "aaaa")),
+        Fact("lease", "loom:another", {"thread": "remote", "strand": "remote", "gen": 1,
+                                       "shell": "agy", "install": "another-install"},
+             at="2026-12-19T01:00:04+00:00", id="lease:remote:1", hlc=(7, 0, "bbbb")),
+        Fact("letter", "strand:remote", {"strand": "remote", "gen": 1, "from": "remote",
+                                         "re": "inbound", "body": "An answer.", "to": "thread:remote"},
+             at="2026-12-19T01:00:05+00:00", id="remote/reply:1", hlc=(8, 0, "bbbb")),
+    ]
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(r.row(), sort_keys=True, separators=(",", ":")) + "\n" for r in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    full = LedgerView(rows)
+    assert shared.body_outcomes == full.body_outcomes
+    assert usage.shell_fuels(home, shared) == usage.shell_fuels(home, full)
+    assert "last answer 2026-12-19T01:00:06" in usage.shell_fuels(home, shared)["copilot"]

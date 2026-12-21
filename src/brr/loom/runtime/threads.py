@@ -95,31 +95,18 @@ def _history(repo, tip: str, paths: list[str]):
 
 def _table_inputs(facts, main):
     """Ledger/main-only inputs; physical liveness, gauges and time stay outside."""
-    from .loom import pending_bodies
-    state, writers = fold(facts), sender_threads(facts)
+    state = fold(facts)
     ownership = letter_owners(facts, main)
     unanswered = unanswered_by_thread(facts, main)
     axes = thread_axes(facts, main, ownership)
-    owed, activity, boundary = {}, {}, {}
+    owed = {}
     debts = active_owners(facts, main) if isinstance(facts, LedgerView) else ownership.values()
     for fate in debts:
         if not fate.done and fate.owner in {'body', 'loom', 'opener'}:
             owed.setdefault(fate.thread, []).append(fate.letter)
-    if isinstance(facts, LedgerView):
-        return state, ownership, axes, owed, state.activity, state.boundary, state.bodies, unanswered
-    for f in state.accepted:
-        strand = f.data.get('strand') or f.by.removeprefix('strand:')
-        thread = writers.get(strand)
-        if f.kind == 'letter':
-            try:
-                thread = thread_of(f.data.get('to'))
-            except ValueError:
-                pass
-        if thread:
-            activity[thread] = max(activity.get(thread, 0), _at(f))
-        if f.kind == 'shown':
-            boundary[strand] = max(boundary.get(strand, 0), _at(f))
-    return state, ownership, axes, owed, activity, boundary, pending_bodies(state.accepted), unanswered
+    # Every fold (full, ledger view, compact shared state) fills activity, boundary
+    # (last shown per strand) and the latest body.* per strand; no second walk.
+    return state, ownership, axes, owed, state.activity, state.boundary, state.bodies, unanswered
 
 
 def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[dict]:

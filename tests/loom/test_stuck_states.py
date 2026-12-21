@@ -172,8 +172,10 @@ def test_restart_recovers_a_body_that_outlived_its_loom(root, monkeypatch):
                 pass
 
 
-@stuck("a router lease granted before its fact was recorded leaves catch-up false forever")
 def test_router_recovers_acquisition_without_predecessor_fact(root):
+    # Recovery case: a router lease granted before its fact was recorded no
+    # longer leaves catch-up false forever. A fresh Router takes the next
+    # generation, records its own router row, and grants on that visible row.
     thread(root)
     authority = LocalLeaseAuthority(root / "ledger" / "leases")
     lease = authority.acquire("router", "dead", 30)
@@ -192,7 +194,10 @@ def test_impossible_router_window_does_not_silently_abandon_messages(root):
     config.write_text("router_ttl = 0.2\nmax_skew = 0.2\nmargin = 0.1\n")
     original = inject_letter(root, to="thread:work", body="begin")
     with running(root) as loom:
-        reach(lambda: any(f.kind == "router.renewed" for f in loom.facts()), loom)
+        # Heartbeats are replaceable state in router-renewal.json, read through
+        # snapshots(home) as the board does, not always a ledger row.
+        from brr.loom.runtime.renewals import snapshots
+        reach(lambda: any(f.kind == "router.renewed" for f in snapshots(loom.home)), loom)
         wait_until(lambda: answered(loom, original), 2, loom.dump)
 
 

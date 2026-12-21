@@ -18,15 +18,37 @@ from .wishes import WISH_KINDS, Say, waits_on, waits_word, wishes, wish_line
 from .refusals import Parser, refuse
 
 
-def _context(args):
-    from .verbs_loom import _room
-    from .lifecycle import own_thread
+def _room_path(arg: str | None) -> Path:
+    raw = arg or os.environ.get("BRNRD_ROOM")
+    if not raw:
+        raise SystemExit("no --room and BRNRD_ROOM is unset")
+    return Path(raw)
+
+
+def _context(args, *, need_thread: bool = True):
     if args.room or os.environ.get("BRNRD_ROOM"):
         if args.home:
             raise ValueError("--home is not allowed inside a strand room")
-        room = _room(args.room)
-        return home_of_room(room), "strand:" + strand_of_room(room), own_thread(room)
+        room = _room_path(args.room)
+        thread = None
+        if need_thread:
+            from .lifecycle import own_thread
+            thread = own_thread(room)
+        return home_of_room(room), "strand:" + strand_of_room(room), thread
     return Home(resolve_home(args.home)[0]), "person:operator", None
+
+
+def checkpointed_wishes(home):
+    """The wishes projection: newest checkpoint plus tail, else the narrow kinds fold."""
+    from .checkpoint import Fallback, load_wishes
+    try:
+        loaded = load_wishes(home)
+        if loaded is not None:
+            return loaded.to_wishes()
+    except Fallback:
+        pass
+    from .ledger import read_kinds
+    return wishes(read_kinds(home, (*WISH_KINDS, "wish.same")))
 
 
 def _declare(args, how: str) -> None:
@@ -181,10 +203,62 @@ def _wish_arguments(parser):
                         help="with --deliver: waiting rows this delivery does not meet, named to the person")
 
 
+class SeekFacts:
+    """A cmd_wish snapshot whose wishes projection starts from the checkpoint.
+
+    The full fact list loads only if a branch asks for facts beyond the
+    checkpointed projection; the common reads and writes never do.
+    """
+    def __init__(self, home):
+        self.home = home
+        self._loaded = None
+        self._told = None
+        self._state = None
+
+    def _checkpoint(self):
+        if self._state is None:
+            from .checkpoint import Fallback, load_wishes
+            try:
+                loaded = load_wishes(self.home)
+            except Fallback:
+                loaded = None
+            self._state = loaded
+
+    def told_wishes(self):
+        if self._told is None:
+            if self._loaded is not None:
+                return wishes(self._loaded)
+            self._checkpoint()
+            if self._state is not None:
+                self._told = self._state.to_wishes()
+            else:
+                self._loaded = read_facts(self.home)
+                self._told = wishes(self._loaded)
+        return self._told
+
+    def strand_gen(self, strand: str) -> int:
+        self._checkpoint()
+        return self._state.gens.get(strand, 0) if self._state is not None else _gen(self._facts(), strand)
+
+    def _facts(self):
+        if self._loaded is None:
+            self._loaded = read_facts(self.home)
+        return self._loaded
+
+    def __iter__(self):
+        return iter(self._facts())
+
+    def __len__(self):
+        return len(self._facts())
+
+    def __getitem__(self, index):
+        return self._facts()[index]
+
+
 def cmd_wish(args):
     try:
         home, by, thread = _context(args)
-        facts = read_facts(home)
+        facts = SeekFacts(home)
         if args.id is None and not args.needs:
             raise ValueError("wish: name the wish (wish <w-id> …); only --needs goes without one")
         if args.id is not None and args.id != "new":
@@ -831,6 +905,8 @@ def _held_left(args, facts, by, held: str, left):
 
 
 def _gen(facts, strand: str) -> int:
+    if getattr(facts, 'strand_gen', None) is not None:
+        return facts.strand_gen(strand)
     return max((int(f.data["gen"]) for f in facts if f.kind == "lease" and f.data.get("strand") == strand),
                default=0)
 
@@ -1338,11 +1414,10 @@ def _ask_arguments(parser):
 
 def cmd_wishes(args):
     try:
-        home, _by, _thread = _context(args)
+        home, _by, _thread = _context(args, need_thread=False)
         buckets = {name: [] for name in ("in hand", "asks (yours)", "put off", "delivered", "heard", "done")}
         from .lifecycle import main_snapshot
-        from .ledger import read_kinds
-        told = wishes(read_kinds(home, (*WISH_KINDS, "wish.same")))
+        told = checkpointed_wishes(home)
         now = time.time()
         heads = waits_on(told, main_snapshot(home), now=now)
         if args.queues:
@@ -1350,18 +1425,23 @@ def cmd_wishes(args):
             found = queues(told, heads)
             print(render(found) + (render_idle(found) if args.all else ""), end="")
             return 0
-        rows = sorted(told.values(), key=lambda w: (w.at, w.id), reverse=True)
+        streamed = hasattr(told, "iter_rows")
+        rows = told.iter_rows(args.thread) if streamed else sorted(
+            told.values(), key=lambda w: (w.at, w.id), reverse=True)
+        sortable = {name: [] for name in buckets}
         for w in rows:
-            if (args.thread and w.thread != args.thread) or (not args.all and not w.open):
+            if (not streamed and args.thread and w.thread != args.thread) or (not args.all and not w.open):
                 continue
             bucket = ("done" if not w.open else "asks (yours)" if w.sender == "resident" else
                       "delivered" if w.state == "delivered" else "heard" if w.state == "heard" else "in hand")
             if bucket == "asks (yours)" and w.deferred(now):
                 bucket = "put off"
-            buckets[bucket].append(wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else ""))
-        for name, lines in buckets.items():
-            if lines:
-                print(name + "\n" + "\n".join(lines))
+            line = wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else "")
+            sortable[bucket].append((w.at, w.id, line))
+        for name, items in sortable.items():
+            if items:
+                items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                print(name + "\n" + "\n".join(item[2] for item in items))
         return 0
     except (ValueError, OSError, RuntimeError) as exc:
         return refuse("wishes", exc)

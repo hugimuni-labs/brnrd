@@ -718,8 +718,8 @@ def shell_fuels(home, facts=None) -> dict[str, str]:
         elif gauge_windows(payload) is not None and collector_failed(payload):
             found[name] = error_words(payload) or QUOTA_UNAVAILABLE
     if facts is not None:
-        from .ledger import ANSWER_EVIDENCE_SHELLS, LedgerView
-        outcomes = facts.body_outcomes if isinstance(facts, LedgerView) else {}
+        from .ledger import ANSWER_EVIDENCE_SHELLS
+        outcomes = getattr(facts, "body_outcomes", None) or {}
         install = home.install_id()
         from .adapters import installed_shells
         available = set(found)

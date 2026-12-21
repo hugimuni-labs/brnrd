@@ -32,8 +32,14 @@ def test_failed_ingest_keeps_body_ticks_and_quarantines_after_three_tries(tmp_pa
     try:
         wait_until(lambda: (drop / 'refused/poison.md').exists()
                    and not mail(root, loop.facts(), 'work'), 8, loop.dump)
-        # The router lease is taken in the first tick; ingest follows each one.
-        assert ticks[:4] == [0, 1, 2, 3]
+        # The first tick takes the lease but grants only once its router row
+        # is stored and visible in facts (the live writer commits it), so
+        # ingest starts on tick 2 (or 3); after that each tick attempts once.
+        assert ticks[0] == 0
+        start = ticks.index(1)
+        assert 1 <= start <= 10, ticks
+        assert ticks[start:start + 3] == [1, 2, 3], ticks
+        assert all(n == 0 for n in ticks[:start])
         assert len(attempts) == 3
         assert (drop / 'refused/poison.failures').read_text() == '3'
         assert (drop / 'refused/poison.d/0').read_bytes() == b'attachment'

@@ -64,10 +64,12 @@ def compact(home):
     racing preparation causes a retry. The
     durable archive precedes removal; interruption can leave an extra archive,
     never missing history. Settled threads stay hot until checkpoint readers
-    can resolve their links, guards and ownership dependencies.
+    can resolve their links, guards and ownership dependencies. Before the
+    replacement is published the file gets a fresh generation token under the
+    same exclusive lock, so checkpoint frontiers taken before it are stale.
     """
     import fcntl
-    from .ledger import mark_changed
+    from .ledger import bump_generation, mark_changed
     directory = home.facts_dir()
     for path in sorted(directory.glob("*.jsonl")):
         while True:
@@ -90,7 +92,11 @@ def compact(home):
                     kept.write(line)
                     continue
                 row = json.loads(line)
-                fact = Fact.from_row(row) if row.get("kind") == "router.renewed" else None
+                # Non-object rows are no fact the ledger reads (readers skip
+                # them); keep their bytes rather than treating them as renewals.
+                fact = (Fact.from_row(row)
+                        if isinstance(row, dict) and row.get("kind") == "router.renewed"
+                        else None)
                 if fact is not None and replaceable(fact):
                     if newer(fact, latest):
                         latest = fact
@@ -127,6 +133,9 @@ def compact(home):
                     continue
                 if newer(latest, prior):
                     atomic_write(directory / NAME, json.dumps(latest.row()) + "\n", sync_directory=True)
+                # New generation inside the lock: every frontier taken before
+                # this replacement mismatches it by construction.
+                bump_generation(directory, path)
                 os.replace(replacement, path)
                 fd = os.open(directory, os.O_RDONLY)
                 try:

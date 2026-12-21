@@ -69,6 +69,10 @@ CLOCK = r"\d{4}-\d\d-\d\d \d\d:\d\dZ"
 
 
 def clock(now=None) -> str:
+    # Read the clock through time.time() so a frozen-clock test (which patches
+    # time.time) freezes this header too; gmtime(None) would read the OS clock.
+    if now is None:
+        now = time.time()
     return time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(now))
 
 
@@ -242,6 +246,17 @@ TURNS = 4
 BURST = 600
 
 
+def _letter_body(facts, fact: Fact) -> str:
+    """A letter's text, restoring a stripped checkpoint body from its ledger row."""
+    data = fact.data or {}
+    if "body" in data:
+        return str(data.get("body") or "")
+    body_of = getattr(facts, "body_of", None)
+    if body_of is not None:
+        return str(body_of(fact) or "")
+    return str(data.get("body") or "")
+
+
 def _letter_replies(facts, selected=None):
     sources = facts.by_id if isinstance(facts, LedgerView) else {f.id: f for f in kind_facts(facts, "source")}
     letters = facts.named_letters if isinstance(facts, LedgerView) else {str(f.data.get("id") or f.id): f for f in kind_facts(facts, "letter")}
@@ -272,11 +287,12 @@ def _letter_replies(facts, selected=None):
                 threads = sender_threads(facts)
             result[letter.id] = "\n".join(
                 ["not a reply; the conversation before it on this channel:"]
-                + [_turn_line(turn, letter, threads) for turn in before[-TURNS:]])
+                + [_turn_line(turn, letter, threads, _letter_body(facts, turn))
+                   for turn in before[-TURNS:]])
             continue
         target = letters.get(letter.data.get("re"))
         if target is not None:
-            first = str(target.data.get("body") or "").split("\n", 1)[0]
+            first = _letter_body(facts, target).split("\n", 1)[0]
             result[letter.id] = f"replying to your {letter.data['re']}: {first}"
         else:
             result[letter.id] = f"replying to an earlier message ({native})"
@@ -298,8 +314,9 @@ def _follows(previous: Fact, letter: Fact) -> bool:
     return seconds is not None and seconds < BURST
 
 
-def _turn_line(turn: Fact, letter: Fact, threads: dict[str, str]) -> str:
-    first = " ".join(str(turn.data.get("body") or "").split("\n", 1)[0].split())
+def _turn_line(turn: Fact, letter: Fact, threads: dict[str, str], body: str | None = None) -> str:
+    text = body if body is not None else str(turn.data.get("body") or "")
+    first = " ".join(text.split("\n", 1)[0].split())
     first = first if len(first) <= 160 else first[:159] + "…"
     sender = str(turn.data.get("from") or "")
     who = threads.get(sender, sender) if is_channel(str(turn.data.get("to") or "")) else sender

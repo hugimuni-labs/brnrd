@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 
 from .person_names import names as person_names
@@ -19,6 +18,26 @@ def _arguments(parser) -> None:
     parser.add_argument("--room")
 
 
+def checkpointed_asks(home, main, thread=None, everything=False):
+    """The asks view from the newest checkpoints plus tails, else the full ledger.
+
+    Returns None when either checkpoint (projections or wishes) is missing or
+    cannot serve this ledger, so the caller folds from row zero.
+    """
+    from .asks import asks
+    from .checkpoint import Fallback, load_asks_views
+    try:
+        loaded = load_asks_views(home)
+        if loaded is None:
+            return None
+        projections, wishes_view = loaded
+        return asks(None, main, thread, everything, install=home.install_id(),
+                    person_names=person_names(home.root / "self"),
+                    projections=projections, told=wishes_view.to_wishes())
+    except Fallback:
+        return None
+
+
 def cmd_asks(args) -> int:
     from .asks import asks
     from .ledger import read_facts
@@ -28,9 +47,13 @@ def cmd_asks(args) -> int:
         from .trust import calibrate, table
         sys.stdout.write(table(calibrate(read_facts(home), args.days), args.days))
         return 0
-    sys.stdout.write(asks(read_facts(home), main_snapshot(home), args.thread, args.all,
-                          install=home.install_id(),
-                          person_names=person_names(home.root / "self")))
+    main = main_snapshot(home)
+    served = checkpointed_asks(home, main, args.thread, args.all)
+    if served is None:
+        served = asks(read_facts(home), main, args.thread, args.all,
+                      install=home.install_id(),
+                      person_names=person_names(home.root / "self"))
+    sys.stdout.write(served)
     return 0
 
 

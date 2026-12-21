@@ -31,6 +31,22 @@ def once(kind, key, read):
     return cache[slot]
 
 
+def once_in_tick(kind, key):
+    """True the first time ``(kind, key)`` is marked in this tick's scope.
+
+    Used to count one event per tick however many attempts one pass makes.
+    Outside a tick scope (a bare call in a test) every call is its own tick.
+    """
+    cache = _INPUTS.get()
+    if cache is None:
+        return True
+    slot = (kind, key)
+    if slot in cache:
+        return False
+    cache[slot] = None
+    return True
+
+
 @contextmanager
 def watch_inputs():
     watched = {}

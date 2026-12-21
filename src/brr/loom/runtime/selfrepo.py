@@ -1460,7 +1460,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
              loom_part: Path | None = None, repos: Path | None = None,
              core: Path | None = None, stdout=None, stderr=None,
              recipe: Path | None = None, sizes: Path | None = None,
-             revision: str = "") -> int:
+             facts=None, revision: str = "") -> int:
     """Run the self recipe and add the loom briefing and thread wishes within the wake budget.
 
     With ``core``, a recipe that knows ``LOOM_CORE`` writes the core there and
@@ -1508,7 +1508,8 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         from .lifecycle import main_snapshot
         main = main_snapshot(home)
         rows = main.get(thread, {}).get("plan_rows") or ()
-        facts = read_facts(home)
+        if facts is None:
+            facts = read_facts(home)
         from .briefing import lease_shell
         shell = lease_shell(facts, thread)
         from .wishes import wishes as fold_wishes

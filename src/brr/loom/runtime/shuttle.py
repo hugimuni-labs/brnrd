@@ -24,7 +24,7 @@ from pathlib import Path
 from .gitlease import LEDGERS, GitLeaseAuthority
 from .home import Home, check_install
 from .installs import TRAILER, here
-from .ledger import mark_changed
+from .ledger import bump_generation, facts_lock, mark_changed
 from .renewals import NAME as RENEWAL_STATE
 
 SEGMENT = 1 << 20
@@ -236,7 +236,12 @@ class Shuttle:
             else:
                 tmp = folder / f".{name}.tmp"
                 tmp.write_bytes(raw)
-                os.replace(tmp, path)
+                # A replacement is never a prefix growth: bump the folder's
+                # generation under its exclusive lock so every checkpoint
+                # frontier taken before it mismatches by construction.
+                with facts_lock(folder, shared=False):
+                    bump_generation(folder, path)
+                    os.replace(tmp, path)
             mark_changed(folder.parent)
         # Compaction can remove sealed segments. Keeping a prior tree's files
         # would resurrect its archived renewals at every peer cold start.
