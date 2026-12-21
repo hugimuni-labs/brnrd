@@ -253,7 +253,15 @@ class _CheckpointWorker:
             else:
                 pending, force = self.pending, self.force
             self.pending = self.force = False
-            if pending or self.checkpoints.first_pending or (
+            auditing = (self.checkpoints.auditing is not None
+                        and self.checkpoints.auditing.poll() is None)
+            if auditing:
+                # Never publish from memory while the audit subprocess runs: it
+                # may write a repair; poll it and keep the pending work.
+                self.checkpoints.audit()
+                self.pending = self.pending or pending
+                self.force = self.force or force
+            elif pending or self.checkpoints.first_pending or self.checkpoints.schedule_dirty or (
                     self.checkpoints.auditing is not None
                     or (self.checkpoints.next_check is not None
                         and time.time() >= self.checkpoints.next_check)):

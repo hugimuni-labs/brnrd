@@ -1326,6 +1326,16 @@ def write_checkpoint_facts(home, facts) -> int:
     head = json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
     body = CKPT_MAGIC + head + b"\n" + b"".join(payload)
     target = checkpoint_file(home)
+    # A crash between temp creation and replace leaves .set.bin.<pid>.tmp
+    # beside the set; the next publish (sole writer, or the audit repair) clears
+    # any temp that is not this process's own.
+    try:
+        own = f".{target.name}.{os.getpid()}.tmp"
+        for stale in target.parent.glob(f".{target.name}.*.tmp"):
+            if stale.name != own:
+                stale.unlink(missing_ok=True)
+    except OSError:
+        pass
     _atomic_write_bytes(target, body)
     with _CKPT_LOCK:
         _CKPT_CACHE.pop(str(target), None)
@@ -1690,14 +1700,30 @@ class CompactWishes(Mapping):
             self._tail_checked = True
             try:
                 self._build_tail()
+            except Fallback:
+                raise
             except WishFallback as exc:
                 raise Fallback(str(exc)) from exc
+            except Exception as exc:
+                raise Fallback(f"malformed wishes checkpoint tail: {type(exc).__name__}: {exc}") from exc
+        # Validate the index at load time: a damaged zlib/marshal/newer-Python
+        # index blob raises Fallback here, where callers fall back to the full
+        # wishes fold, instead of escaping later as zlib.error or KeyError.
+        try:
+            self._load_index()
+        except Fallback:
+            raise
+        except Exception as exc:
+            raise Fallback(f"malformed wishes checkpoint: {type(exc).__name__}: {exc}") from exc
 
     # -- index and chunks
     def _load_index(self):
         if self._index is not None:
             return
-        index = _unpack(self.data["wishes_index"])
+        try:
+            index = _unpack(self.data["wishes_index"])
+        except Exception as exc:
+            raise Fallback(f"malformed wishes index: {type(exc).__name__}: {exc}") from exc
         self._chunks = index["chunks"]
         self._sizes = index["sizes"]
         self._asks = index["asks"]
@@ -1733,20 +1759,23 @@ class CompactWishes(Mapping):
         cached = self._chunk_cache.get(ci)
         if cached is not None:
             return cached
-        if self._row_binary:
-            start = self._byte_offsets[ci]
-            raw = zlib.decompress(self._row_text[start:start + int(self._sizes[ci])])
-        else:
-            start = self._char_offsets[ci]
-            chars = 4 * ((int(self._sizes[ci]) + 2) // 3)
-            raw = zlib.decompress(base64.b64decode(self._row_text[start:start + chars]))
-        out = {}
-        for line in raw.splitlines():
-            if not line:
-                continue
-            record = json.loads(line)
-            row = record["w"]
-            out[row["id"]] = (row, record.get("u"))
+        try:
+            if self._row_binary:
+                start = self._byte_offsets[ci]
+                raw = zlib.decompress(self._row_text[start:start + int(self._sizes[ci])])
+            else:
+                start = self._char_offsets[ci]
+                chars = 4 * ((int(self._sizes[ci]) + 2) // 3)
+                raw = zlib.decompress(base64.b64decode(self._row_text[start:start + chars]))
+            out = {}
+            for line in raw.splitlines():
+                if not line:
+                    continue
+                record = json.loads(line)
+                row = record["w"]
+                out[row["id"]] = (row, record.get("u"))
+        except Exception as exc:
+            raise Fallback(f"malformed wishes chunk: {type(exc).__name__}: {exc}") from exc
         self._chunk_cache[ci] = out
         return out
 

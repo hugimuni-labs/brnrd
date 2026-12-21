@@ -657,7 +657,12 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
 def _closures(home: Home, facts: list[Fact], threads: list[str]) -> list[Fact]:
     from .lifecycle import CLOSED, closing_commits, landed_reader, main_tree
     writers = sender_threads(facts)
-    ids = facts.by_id if isinstance(facts, LedgerView) else {fact.id for fact in facts}
+    if isinstance(facts, LedgerView):
+        ids = facts.by_id
+    elif hasattr(facts, "has_id"):
+        ids = None
+    else:
+        ids = {fact.id for fact in facts}
     read_thread = landed_reader(home)
     closed = []
     for thread in threads:
@@ -672,11 +677,12 @@ def _closures(home: Home, facts: list[Fact], threads: list[str]) -> list[Fact]:
     for thread, data in closed:
         commit, why, writer = commits[thread]
         ident = f"thread.closed:{thread}:{commit}"
-        if ident not in ids:
+        present = ident in ids if ids is not None else facts.has_id(ident)
+        if not present:
             facts.append(_record(home, "thread.closed", {
                 "thread": thread, "status": data["status"], "why": why, "commit": commit,
             }, ident))
-            if not isinstance(facts, LedgerView):
+            if isinstance(ids, set):
                 ids.add(ident)
         opener = str(data.get("opened-by", ""))
         if opener.startswith("thread:") and writers.get(writer) != opener.removeprefix("thread:"):

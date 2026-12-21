@@ -144,8 +144,14 @@ class StartupState:
             row = [data.get("install"), data.get("root"), bool(data.get("ok")),
                    data.get("new"), data.get("base"), data.get("tip"),
                    data.get("mode"), data.get("own")]
-            if ("u",) + tuple(map(repr, row)) not in self._seen:
-                self._seen.add(("u",) + tuple(map(repr, row)))
+            key = ("u",) + tuple(map(repr, row))
+            if key not in self._seen:
+                self._seen.add(key)
+                self.updates.append(row)
+            elif row in self.updates:
+                # An A, B, A sequence: the last row is the latest check, so the
+                # duplicate moves to the end instead of keeping its first slot.
+                self.updates = [existing for existing in self.updates if existing != row]
                 self.updates.append(row)
             return
 

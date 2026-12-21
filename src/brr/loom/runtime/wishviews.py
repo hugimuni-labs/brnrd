@@ -686,6 +686,10 @@ class WishState:
             self.closed = {str(k): str(v) for k, v in data['closed'].items()}
             self.cands = {str(k): [[int(e[0]), str(e[1])] for e in v] for k, v in data['cands'].items()}
             self.cand_meta = {str(k): list(v) for k, v in data['cand_meta'].items()}
+            self.replies_to = {}
+            for cid, meta in self.cand_meta.items():
+                if len(meta) > 3 and meta[3]:
+                    self.replies_to.setdefault(str(meta[3]), []).append(cid)
             self.letter_links = {str(k): [str(x) for x in v] for k, v in data['letter_links'].items()}
             self.link_to_letters = {}
             for cid, links in self.letter_links.items():
@@ -737,6 +741,10 @@ class WishState:
             self.closed = {str(k): str(v) for k, v in data.pop('closed').items()}
             self.cands = {str(k): [[int(e[0]), str(e[1])] for e in v] for k, v in data.pop('cands').items()}
             self.cand_meta = {str(k): list(v) for k, v in data.pop('cand_meta').items()}
+            self.replies_to = {}
+            for cid, meta in self.cand_meta.items():
+                if len(meta) > 3 and meta[3]:
+                    self.replies_to.setdefault(str(meta[3]), []).append(cid)
             self.letter_links = {str(k): [str(x) for x in v] for k, v in data.pop('letter_links').items()}
             self.link_to_letters = {}
             for cid, links in self.letter_links.items():

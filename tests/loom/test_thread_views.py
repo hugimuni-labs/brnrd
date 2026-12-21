@@ -168,6 +168,8 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     import json
     from brr.loom.runtime import threadviews
     home = Home(tmp_path, install='aaaa')
+    (home.root / 'loom').mkdir(parents=True, exist_ok=True)
+    (home.root / 'loom' / 'install-id').write_text('aaaa\n')
     (home.facts_dir() / 'historical.jsonl').write_text(''.join(
         json.dumps(f.row()) + '\n' for f in list(stream())[:50]))
     publisher = Checkpointer(home)
