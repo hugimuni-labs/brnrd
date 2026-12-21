@@ -1115,6 +1115,14 @@ class _LazyBody(dict):
         self._ensure()
         return dict.values(self)
 
+    def __bool__(self):
+        # A stripped letter's data always keeps its other keys (a row that
+        # would be empty is not wrapped: _attach_lazy_bodies restores it
+        # eagerly), so truthiness cannot change with hydration. Answer from
+        # the underlying dict without restoring; len() still hydrates because
+        # it observes whether the stripped keys are present.
+        return dict.__len__(self) > 0
+
     def __len__(self):
         self._ensure()
         return dict.__len__(self)
@@ -1243,6 +1251,11 @@ class SharedFacts:
         letters = router.raw_by_kind.get("letter", ())
         for index, fact in enumerate(letters):
             if fact.id not in router.stripped or "body" in fact.data:
+                continue
+            if not dict.__len__(fact.data):
+                # Truthiness cannot change with hydration; a stripped row with
+                # no other keys is restored now rather than wrapped empty.
+                router.hydrate_letter(fact, home)
                 continue
             box = [None]
             data = _LazyBody(fact.data, lambda b=box: router.hydrate_letter(b[0], home),

@@ -569,6 +569,9 @@ def test_stripped_letter_data_hydrates_for_dict_json_and_equality_on_fresh_views
         assert isinstance(letter.data, dict)
         return letter.data
 
+    data = fresh()
+    assert bool(data) is True and dict.__len__(data) > 0, "a wrapped stripped dict keeps its other keys"
+    assert not dict.__contains__(data, "body"), "truthiness is answered without restoring"
     assert dict(fresh())["body"] == "do the work"
     assert json.loads(json.dumps(fresh()))["body"] == "do the work"
     assert fresh() == full
@@ -591,3 +594,62 @@ def test_stripped_letter_data_hydrates_for_dict_json_and_equality_on_fresh_views
     }
     for label, operation in checks.items():
         assert operation(fresh()), label
+
+
+def test_wake_render_over_stripped_letters_it_does_not_show_restores_none(tmp_path):
+    """A wake render over stripped letters whose bodies it does not show leaves
+    them stripped: truthiness on fact.data answers from the keys a stripped
+    letter always keeps, without restoring. Fails on 0bbfd4e55, where
+    since_gone's `f.data or {}` hydrated every stripped letter after the cut."""
+    from unittest.mock import patch
+    from brr.loom.runtime import converge, loom
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.selfrepo import init_self
+    from test_wake import commit, write_thread
+
+    root = tmp_path / "home"
+    init_self(root, person="test")
+    write_thread(root / "self", "work", "Wake work")
+    commit(root / "self", "threads")
+    (root / "loom").mkdir(parents=True, exist_ok=True)
+    (root / "loom/install-id").write_text("aaaa\n")
+    home = Home(root)
+    rows = [
+        Fact(kind="router", by="loom:aaaa", id="router:1", data={"install": "aaaa", "gen": 1}),
+        Fact(kind="lease", by="loom:aaaa", id="lease:work:1", data={
+            "thread": "work", "strand": "s-aaaa-test", "gen": 1, "router_gen": 1}),
+        Fact(kind="shown", by="strand:s-aaaa-test", id="shown:work:1", data={
+            "strand": "s-aaaa-test", "gen": 1, "ids": ["p-ann/1"]}),
+        Fact(kind="letter", by="person:p-ann", id="p-ann/1", data={
+            "id": "p-ann/1", "to": "thread:work", "from": "p-ann", "body": "hidden first turn"}),
+        Fact(kind="note", by="strand:s-aaaa-test", id="note:1", data={
+            "strand": "s-aaaa-test", "gen": 1, "re": "p-ann/1", "triage": "done"}),
+        Fact(kind="source", by="loom:aaaa", id="source:2", data={
+            "channel": "channel:tg:2", "native": "n2"}),
+        Fact(kind="letter", by="person:p-ann", id="p-ann/2", data={
+            "id": "p-ann/2", "to": "thread:work", "from": "p-ann", "cites": "source:2",
+            "body": "visible letter"}),
+    ]
+    lines = []
+    for index, fact in enumerate(rows, 1):
+        row = fact.row()
+        row["at"] = f"2026-01-01T00:{index:02d}:00+00:00"
+        row["hlc"] = [index, 0, "aaaa"]
+        lines.append(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
+    path = home.facts_dir() / "seed.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(lines))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    assert "p-ann/1" in shared.router.stripped
+    letters = loom.letters_for(shared, main_snapshot(home), "work")
+    with patch.object(converge, "converge", return_value=[]), \
+         patch.object(loom, "_record_sizes"), patch.object(loom, "_log"):
+        room = loom._prepare(home, "s-merge-gate", "work", 1, letters,
+                             loom.sender_threads(shared), shared, "hand", repos=[])
+    wake = (room / "port" / "wake.md").read_text()
+    assert "visible letter" in wake
+    assert "hidden first turn" not in wake
+    assert "p-ann/1" in shared.router.stripped
+    hidden = next(f for f in shared.rows_of_kind("letter") if f.id == "p-ann/1")
+    assert not dict.__contains__(hidden.data, "body")
