@@ -9,7 +9,7 @@ from io import StringIO
 import pytest
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime.briefing import OLD_WAIT, RAIL_WAIT, lease_shell, on_rail, section
+from brr.loom.runtime.briefing import DOORS, OLD_WAIT, RAIL_WAIT, lease_shell, on_rail, section
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.selfrepo import init_self, room, run_wake
 from _step import home_with_install
@@ -70,6 +70,21 @@ def test_every_other_body_keeps_the_old_wait_verbs(shell):
     assert "brnrd runtime attend" in text
     assert "brnrd runtime run -- <cmd>" not in text
     assert text == section(None)
+
+
+def test_a_walled_rail_body_is_told_that_run_carries_its_wrapped_command_s_mark():
+    # Claude is the walled body: mark.loom_verbs_only refuses an unmarked `run -- <cmd>`
+    # because the wrapped command is the call's reach, so the wall note must say so.
+    assert "no mark required, except `brnrd runtime run -- <cmd>`" in DOORS
+    assert "the wrapped command is the call's reach" in DOORS
+    assert 'BRNRD_SAY="look · <what>" brnrd runtime run -- <cmd>' in DOORS
+    assert "`change · <what it does> · <for> · <back>` for a job" in DOORS
+    # The two shapes the note shows are the two marks mark.parse accepts for a run.
+    from brr.loom.runtime.mark import parse
+    look, why = parse("look · gh pr checks 1 --watch", owed=("l-1",))
+    assert look is not None and look.reach == "look", why
+    change, why = parse("change · run sleep 90 · waiting on the hold · ends in 90s", owed=("l-1",))
+    assert change is not None and change.reach == "change", why
 
 
 def test_the_rail_briefing_stays_within_the_wake_ceiling():
