@@ -402,6 +402,45 @@
 	border-bottom: 1px solid #ccc;
 	overflow: auto;
 }
+.brd .heading:has(.body-menu) {
+	position: relative;
+	z-index: 3;
+	overflow: visible;
+}
+.brd .thread-status {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+.brd .thread-status > .pulse {
+	margin: 0;
+	flex: none;
+}
+@media (min-width: 800px) {
+	.brd .thread-status > .pulse {
+		order: -2;
+	}
+	.brd .thread-status .body-switch {
+		order: -1;
+		flex: none;
+	}
+}
+@media (max-width: 799px) {
+	.brd .thread-status {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+	}
+	.brd .thread-status:not(:has(> .pulse)) > .state,
+	.brd .thread-status > .body-switch {
+		grid-column: 1 / -1;
+	}
+	.brd .thread-status > .body-switch {
+		justify-self: start;
+	}
+	.brd .thread-status .body-trigger {
+		min-height: 36px;
+	}
+}
 .brd h2 {
 	font-size: 22px;
 	letter-spacing: -1px;
@@ -571,88 +610,10 @@
 	align-self: center;
 	white-space: nowrap;
 }
-.brd #compose label.aim {
-	cursor: pointer;
-}
-.brd #compose label.aim.to-thread-on {
-	color: #60584d;
-	font-weight: normal;
-}
-.brd #compose .to-thread {
-	flex: 0 0 auto;
-	min-height: 28px;
-	padding: 2px 10px;
-	border: 1px solid var(--t);
-	border-radius: 14px;
-	background: #fff;
-	color: var(--t);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	white-space: nowrap;
-	cursor: pointer;
-}
-.brd #compose .to-thread[aria-pressed='true'] {
-	background: var(--t);
+.brd .heading .about-title[aria-pressed='true'] {
+	background: #222;
+	border-color: #222;
 	color: #fff;
-}
-.brd #compose .to-switch {
-	position: relative;
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-}
-.brd #compose .to-body {
-	flex: 0 0 auto;
-	min-height: 28px;
-	padding: 2px 9px;
-	border: 1px solid #bbb;
-	border-radius: 14px;
-	background: #fff;
-	color: #444;
-	font: inherit;
-	font-size: 11px;
-	white-space: nowrap;
-	cursor: pointer;
-}
-.brd #compose .body-menu {
-	position: absolute;
-	bottom: calc(100% + 6px);
-	left: 0;
-	z-index: 60;
-	display: flex;
-	flex-direction: column;
-	min-width: 230px;
-	max-height: 280px;
-	overflow-y: auto;
-	border: 1px solid #bbb;
-	background: #fff;
-	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-}
-.brd #compose .body-choice {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 6px 10px;
-	border: 0;
-	background: transparent;
-	color: #222;
-	font: inherit;
-	font-size: 12px;
-	text-align: left;
-	cursor: pointer;
-}
-.brd #compose .body-choice:hover:not(:disabled) {
-	background: #f3efe8;
-}
-.brd #compose .body-choice:disabled {
-	color: #999;
-	cursor: default;
-}
-.brd #compose .body-fuel {
-	color: #777;
-	font-size: 10px;
 }
 .brd #compose textarea {
 	flex: 1;
@@ -2500,9 +2461,6 @@ html.phone-board body {
 .brd .column h2 .unsettle {
 	float: none;
 }
-.brd .heading .state .pulse {
-	margin: 0 6px 0 0;
-}
 .brd .heading .state[data-say='due'] .say {
 	color: #9a6a00;
 	font-weight: 600;
@@ -3743,27 +3701,13 @@ html.phone-board body {
 	border-left-color: var(--dot, #171717);
 }
 .brd .heading .about-title {
-	flex: none;
-	width: 22px;
-	height: 22px;
-	padding: 0;
-	border: 0;
+	padding: 2px 6px;
+	border: 1px solid currentColor;
 	background: transparent;
+	color: var(--h);
+	font: inherit;
+	font-size: 11px;
 	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-}
-.brd .heading .about-title i {
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	border: 1.5px solid var(--h);
-	box-sizing: border-box;
-}
-.brd .heading .about-title[aria-pressed='true'] i,
-.brd .heading .about-title:hover i {
-	background: var(--h);
 }
 /* the stub joins the chat's line only when the thing answered stands in the chat; an ask in the list has no line */
 .brd:has(.you .about-on) #compose .about-stub {

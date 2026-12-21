@@ -243,7 +243,7 @@ test('the same thread colour follows a name from Yours into the opened thread', 
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
-test('picking a thread puts its dot on the box, which still says to brnrd, and routes an existing draft', async () => {
+test('writing to a thread explicitly routes an existing draft', async () => {
 	await tab('Work').click();
 	const plain = B.page.getByRole('button', { name: 'send', exact: true });
 	await plain.waitFor();
@@ -252,7 +252,8 @@ test('picking a thread puts its dot on the box, which still says to brnrd, and r
 	const colour = await row.locator('.row-head b').evaluate((el) => getComputedStyle(el).color);
 	await row.click();
 	const opened = B.page.locator('[data-sheet="' + LONG_THREAD + '"]');
-	// board-lens: the box never switches; the thread's dot, in its colour, says where the letter goes
+	await opened.locator('#compose:not(.about)').waitFor({ timeout: 3000 });
+	await opened.getByRole('button', { name: 'Write to this thread' }).click();
 	const dotted = opened.locator('#compose.about[data-about="' + LONG_THREAD + '"]');
 	await dotted.waitFor();
 	equal(await opened.locator('#compose label').textContent(), 'to brnrd');
@@ -273,6 +274,7 @@ test('picking a thread puts its dot on the box, which still says to brnrd, and r
 	await work()
 		.locator('[data-thread="' + LONG_THREAD + '"]')
 		.click();
+	await opened.getByRole('button', { name: 'Write to this thread' }).click();
 	await dotted.waitFor();
 	await opened.getByRole('button', { name: 'send', exact: true }).click();
 	await opened.getByText('Already typing when I picked a thread', { exact: true }).waitFor();

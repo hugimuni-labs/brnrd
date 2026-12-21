@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BodyMenu from './BodyMenu.svelte';
 	import { bst, STATE_LABEL } from '../order.ts';
 	import { WORDS } from '../../marks.ts';
 	import RenderScope from './RenderScope.svelte';
@@ -23,16 +24,8 @@
 	// A thread drawn as the phone's thread screen: rolled up over the first screen on a phone, the thread column on a
 	// desktop (desk-flow: the same chronological timeline at every width).
 	const chatSheet = $derived(!inbox && (b.sheet === t.id || b.third === t.id));
-	// the box's dot on this thread's title (board-lens): pressed, or the box stands under this thread and nothing
-	// more specific holds the dot
 	const titleDot = $derived(
-		!inbox &&
-			!b.replying &&
-			!b.answering &&
-			!b.armed &&
-			(b.draftThread === t.id ||
-				(b.draftThread === undefined &&
-					(b.sheet === t.id || (!b.phone && !b.wide && b.third === t.id))))
+		!inbox && !b.replying && !b.answering && !b.armed && b.draftThread === t.id
 	);
 	const colour = $derived(chatSheet ? threadColour(t.id) : hue(t.id));
 	const strand = $derived((t.strands || []).slice(-1)[0]);
@@ -210,9 +203,8 @@
 					class="about-title"
 					data-about-thread={t.id}
 					aria-pressed={titleDot}
-					aria-label={titleDot ? 'Drop: what you write is about ' + t.id : 'Write about ' + t.id}
-					title={titleDot ? 'what you write is about this thread' : 'write about this thread'}
-					onclick={() => (titleDot ? b.dropAbout() : b.talkAbout(t.id))}><i></i></button
+					onclick={() => (titleDot ? b.dropAbout() : b.talkAbout(t.id))}
+					>Write to this thread</button
 				>{/if}{#if B.state === 'settled'}<button
 					type="button"
 					class="unsettle"
@@ -237,40 +229,48 @@
 					aria-label="open on the forge">↗</a
 				>{/if}
 		</h2>
-		<div
-			class="state"
-			data-say={line.kind || undefined}
-			title={!inbox && t.work?.title
-				? t.work.title
-				: strand
-					? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
-					: undefined}
-		>
+		<div class="thread-status">
 			{#if strand?.state === 'working' || strand?.state === 'holding'}<span
 					class="pulse"
 					class:hold={strand.state === 'holding'}
-				></span>{/if}<span class="say">{line.text}</span>{#if !inbox && t.work?.plan}
-				· <span class="plan">{t.work.plan}</span>
-			{:else if (inbox || !t.work) && t.plan?.total}
-				{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span
-				>{/if}{#if rows}
-				{line.text || t.plan?.total ? ' · ' : ''}<span
-					class="rows"
-					class:due={rows.met < rows.total}
-					title={rowsTitle(rows)}
-					style:--met="{(100 * rows.checked) / rows.total}%"
-					style:--word="{(100 * rows.met) / rows.total}%"
-					>rows {rows.met}/{rows.total}<i class="rows-bar" aria-hidden="true"></i></span
-				>{#if rows.yours}
-					· <span class="rows-yours" title="proposed rows: each waits on your word"
-						>{rows.yours} waits on you</span
-					>{/if}{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
-				· <span
-					class="bytes"
-					class:over={t.plan.bytes > t.plan.cap * 0.9}
-					title="Plan bytes, carried at every wake; the conversation's README keeps it under {t.plan
-						.cap}">{t.plan.bytes}/{t.plan.cap} B</span
-				>{/if}
+				></span>{/if}
+			<div
+				class="state"
+				data-say={line.kind || undefined}
+				title={!inbox && t.work?.title
+					? t.work.title
+					: strand
+						? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
+						: undefined}
+			>
+				<span class="say"
+					>{strand?.body && line.text.startsWith(strand.body + ' ')
+						? line.text.slice(strand.body.length + 1)
+						: line.text}</span
+				>{#if !inbox && t.work?.plan}
+					· <span class="plan">{t.work.plan}</span>
+				{:else if (inbox || !t.work) && t.plan?.total}
+					{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span
+					>{/if}{#if rows}
+					{line.text || t.plan?.total ? ' · ' : ''}<span
+						class="rows"
+						class:due={rows.met < rows.total}
+						title={rowsTitle(rows)}
+						style:--met="{(100 * rows.checked) / rows.total}%"
+						style:--word="{(100 * rows.met) / rows.total}%"
+						>rows {rows.met}/{rows.total}<i class="rows-bar" aria-hidden="true"></i></span
+					>{#if rows.yours}
+						· <span class="rows-yours" title="proposed rows: each waits on your word"
+							>{rows.yours} waits on you</span
+						>{/if}{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
+					· <span
+						class="bytes"
+						class:over={t.plan.bytes > t.plan.cap * 0.9}
+						title="Plan bytes, carried at every wake; the conversation's README keeps it under {t
+							.plan.cap}">{t.plan.bytes}/{t.plan.cap} B</span
+					>{/if}
+			</div>
+			<BodyMenu thread={t.id} />
 		</div>
 		{#if B.why && !folded}<div class="why {B.state === 'waiting' ? 'waiting' : 'mine'}">
 				{B.why}

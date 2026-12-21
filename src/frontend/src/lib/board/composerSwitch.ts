@@ -85,7 +85,7 @@ export function choiceTank(choice: string): string {
 function gaugeWords(row: SwitchFuel): string {
 	const gauges = (row.gauges ?? []).filter((g) => typeof g.left_pct === 'number');
 	if (gauges.length)
-		return gauges.map((g) => `${g.window ?? 'fuel'} ${g.left_pct}% left`).join(' · ');
+		return gauges.map((g) => `${g.window ?? 'fuel'} ${Math.round(g.left_pct!)}% left`).join(' · ');
 	if (row.state === 'unmetered') return 'no usage readout';
 	return row.error || 'fuel unknown';
 }
