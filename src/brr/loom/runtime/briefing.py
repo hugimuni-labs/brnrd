@@ -15,7 +15,7 @@ TITLE = "loom briefing"
 #: step 3): their wake tells them `brnrd runtime run` and stop, not the old
 #: wait verbs. One body per PR, agy then grok, vibe, Codex and Claude last
 #: until the old verbs go after one release.
-RAIL_BODIES = frozenset({"agy", "grok", "vibe"})
+RAIL_BODIES = frozenset({"agy", "grok", "vibe", "codex"})
 
 #: The wait bullets a seat on the old verbs reads: park with expect/sense,
 #: stay warm with attend.
