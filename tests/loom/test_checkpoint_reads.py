@@ -703,6 +703,35 @@ def test_compact_read_decodes_only_needed_chunks(tmp_path, monkeypatch):
     same_wishes(view.to_wishes(), oracle)
 
 
+def test_compact_read_builds_each_stored_wish_once(tmp_path, monkeypatch):
+    """A boundary render walks the mapping about ten times; each walk used to
+    build every Wish again (about 10,000 builds a render on the live home)."""
+    from brr.loom.runtime import wishviews
+    from brr.loom.runtime.checkpoint import CompactWishes, load_wishes
+    home = Home(tmp_path, install='aaaa')
+    rows = [row(1, 'lease', data={'thread': 'work', 'strand': 's-work', 'gen': 1})]
+    for i in range(30):
+        rows.append(row(100 + i, 'wish', by='person:p', ident=f'w-{i:03d}', data={
+            'wish': f'w-{i:03d}', 'says': [], 'from': 'person',
+            'line': f'wish {i}', 'thread': 'work' if i % 2 else 'other'}))
+    _write(home, rows)
+    Checkpointer(home).step(force=True)
+    built = []
+    real = wishviews.wish_from_row
+    def counting(r):
+        built.append(r.get('id'))
+        return real(r)
+    monkeypatch.setattr(wishviews, 'wish_from_row', counting)
+    view = load_wishes(home)
+    assert isinstance(view, CompactWishes)
+    for _ in range(3):
+        assert len(list(view.values())) == 30
+    assert len(list(view.iter_rows('work'))) == 15
+    assert view['w-004'] is view['w-004']
+    assert len(built) == 30
+    same_wishes(view.to_wishes(), full_views(home))
+
+
 def test_compact_tail_parity_letter_lease_need_hold_and_new_wish(tmp_path, monkeypatch):
     from brr.loom.runtime import receipts
     from brr.loom.runtime.checkpoint import load_views

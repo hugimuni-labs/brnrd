@@ -226,6 +226,8 @@ def test_progress_on_compact_wishes_reads_one_thread_and_equals_the_full_fold(tm
     for thread in (*threads, 'none'):
         assert progress(view, thread) == progress(oracle, thread), thread
 
+    # A cold view: a view keeps each wish it has built, and the loop above built them all.
+    view = load_wishes(home)
     decoded = []
     real = wishviews.wish_from_row
     monkeypatch.setattr(wishviews, 'wish_from_row', lambda row: decoded.append(row) or real(row))
