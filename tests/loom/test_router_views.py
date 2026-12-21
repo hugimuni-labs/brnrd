@@ -280,14 +280,16 @@ def test_stripped_letter_body_is_restored_lazily_and_missing_body_fails_closed(t
     Checkpointer(home).step(force=True)
     shared = load_shared(home)
     letter = next(f for f in shared.rows_of_kind("letter") if f.id == "p-ann/1")
-    assert "body" not in letter.data, "a settled letter's body is omitted at checkpoint"
-    assert not shared.router.letter_body_ok(letter)
+    assert letter.id in shared.router.stripped and not dict.__contains__(letter.data, "body"), \
+        "a settled letter's body is omitted at checkpoint"
     assert shared.body_of(letter) == "do the work", "historical text is restored lazily from the ledger"
+    assert letter.id not in shared.router.stripped and letter.data["body"] == "do the work"
     assert shared.router.letter_body_ok(letter)
     # No home to read the row from: fails closed with BodyMissing, never empty text.
     state = RouterState.from_facts(rows)
     again = RouterState.from_data(state.to_data(), count=state.count, digest=state.digest_text())
     fact = next(f for f in again.raw_by_kind["letter"] if f.id == "p-ann/1")
+    assert not again.letter_body_ok(fact)
     with pytest.raises(BodyMissing):
         SharedFacts(again, home=None).body_of(fact)
     # A home whose ledger lacks the row also fails closed.
@@ -533,3 +535,59 @@ def test_stripped_body_hydrates_on_plain_data_get_through_port_letter_lines(tmp_
     lines = port._letter_lines(letter, "-", False)
     assert "do the work" in lines[0], lines
     assert port._letter_body(shared, letter) == "do the work"
+
+
+def test_stripped_letter_data_hydrates_for_dict_json_and_equality_on_fresh_views(tmp_path):
+    """A stripped letter's data is one dict to every access, not only get/[]:
+    dict(), JSON round-trip, equality and the other observable dict operations
+    all hydrate first, each on its own fresh load_shared view. Fails on
+    5b55533a8, where _LazyBody answered get/[] only."""
+    import copy
+    import pickle
+    rows = [
+        row(1, "router", data={"install": "aaaa", "gen": 1}),
+        row(2, "lease", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1, "router_gen": 1}),
+        row(3, "letter", by="person:p-ann", ident="p-ann/1", data={
+            "id": "p-ann/1", "to": "thread:work", "from": "p-ann", "body": "do the work"}),
+        row(4, "shown", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "ids": ["p-ann/1"]}),
+        row(5, "note", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "re": "p-ann/1", "triage": "done"}),
+    ]
+    full = {"id": "p-ann/1", "to": "thread:work", "from": "p-ann", "body": "do the work"}
+    home = Home(tmp_path, install="aaaa")
+    path = home.facts_dir() / "seed.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n"
+                            for f in rows))
+    Checkpointer(home).step(force=True)
+
+    def fresh():
+        shared = load_shared(home)
+        letter = next(f for f in shared.rows_of_kind("letter") if f.id == "p-ann/1")
+        assert letter.id in shared.router.stripped
+        assert isinstance(letter.data, dict)
+        return letter.data
+
+    assert dict(fresh())["body"] == "do the work"
+    assert json.loads(json.dumps(fresh()))["body"] == "do the work"
+    assert fresh() == full
+    assert full == fresh()
+    checks = {
+        "contains": lambda d: "body" in d and "body" in d.keys(),
+        "iter": lambda d: "body" in list(d) and dict(d.items())["body"] == "do the work",
+        "values": lambda d: "do the work" in list(d.values()),
+        "len": lambda d: len(d) == len(full),
+        "reversed": lambda d: set(reversed(d)) == set(full) and "body" in list(reversed(d)),
+        "copy": lambda d: d.copy() == full,
+        "copy module": lambda d: copy.copy(d)["body"] == "do the work",
+        "pickle": lambda d: pickle.loads(pickle.dumps(d))["body"] == "do the work",
+        "or": lambda d: (d | {"x": 1})["body"] == "do the work"
+                        and ({"x": 1} | d)["body"] == "do the work",
+        "repr": lambda d: "'body'" in repr(d) and "do the work" in repr(d),
+        "reduce": lambda d: d.__reduce__()[1][0]["body"] == "do the work",
+        "setdefault": lambda d: d.setdefault("body", "new") == "do the work",
+        "pop": lambda d: d.pop("body") == "do the work" and "body" not in d,
+    }
+    for label, operation in checks.items():
+        assert operation(fresh()), label

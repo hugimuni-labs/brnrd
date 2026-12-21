@@ -1025,36 +1025,172 @@ def retained_shared(home, *, strict=False) -> "SharedFacts | None":
     return fresh
 
 
+_BODY_KEYS = frozenset(("body", "attachments"))
+
+
 class _LazyBody(dict):
     """A stripped letter's data dict that restores ``body`` from the ledger.
 
     Readers across the runtime (wakes, the board, grants, raises, router,
-    threads) read ``fact.data.get("body")`` directly; a stripped settled
-    letter must never hand them an empty text. The first body access hydrates
-    the row through the owning RouterState, then behaves like a plain dict.
+    threads) read ``fact.data`` directly; a stripped settled letter must never
+    hand them a half-dict whose missing body one access path sees and another
+    does not. Every access that can observe whether ``body``/``attachments``
+    are present hydrates first through the owning RouterState under its lock
+    (reads of those keys, iteration, keys/items/values, reversed, len, copy,
+    equality, repr, reduce/pickle/copy, setdefault, pop, popitem, delitem,
+    clear, update and the ``|`` operators); reads of any other key stay plain
+    dict work because only those two keys are stripped. After hydration the
+    object is an ordinary complete data dict. The restore closure is local,
+    so reduce hydrates and returns a plain dict for pickle/copy.
     """
 
-    __slots__ = ("_restore",)
+    __slots__ = ("_restore", "_lock")
 
-    def __init__(self, data, restore):
+    def __init__(self, data=(), restore=None, lock=None):
         super().__init__(data)
         self._restore = restore
+        self._lock = lock
+
+    def _handoff(self):
+        restore = self._restore
+        if restore is None:
+            return
+        self._restore = None
+        try:
+            restore()
+        except BaseException:
+            # A restore that failed (e.g. BodyMissing) must not leave the
+            # object silently serving stripped data; the next access retries.
+            if self._restore is None:
+                self._restore = restore
+            raise
 
     def _ensure(self):
-        restore = self._restore
-        if restore is not None:
-            self._restore = None
-            restore()
+        if self._restore is None:
+            return
+        lock = self._lock
+        if lock is None:
+            self._handoff()
+            return
+        with lock:
+            self._handoff()
 
+    def _plain(self):
+        self._ensure()
+        return dict.copy(self)
+
+    # -- reads that can observe a missing body/attachments -----------------
     def get(self, key, default=None):
-        if key == "body" and not super().__contains__("body"):
+        if key in _BODY_KEYS and not dict.__contains__(self, key):
             self._ensure()
-        return super().get(key, default)
+        return dict.get(self, key, default)
 
     def __getitem__(self, key):
-        if key == "body" and not super().__contains__("body"):
+        if key in _BODY_KEYS and not dict.__contains__(self, key):
             self._ensure()
-        return super().__getitem__(key)
+        return dict.__getitem__(self, key)
+
+    def __contains__(self, key):
+        if key in _BODY_KEYS and not dict.__contains__(self, key):
+            self._ensure()
+        return dict.__contains__(self, key)
+
+    def __iter__(self):
+        self._ensure()
+        return dict.__iter__(self)
+
+    def __reversed__(self):
+        self._ensure()
+        return dict.__reversed__(self)
+
+    def keys(self):
+        self._ensure()
+        return dict.keys(self)
+
+    def items(self):
+        self._ensure()
+        return dict.items(self)
+
+    def values(self):
+        self._ensure()
+        return dict.values(self)
+
+    def __len__(self):
+        self._ensure()
+        return dict.__len__(self)
+
+    def copy(self):
+        self._ensure()
+        return dict.copy(self)
+
+    def __copy__(self):
+        return self._plain()
+
+    def __eq__(self, other):
+        self._ensure()
+        if isinstance(other, _LazyBody):
+            other._ensure()
+        return dict.__eq__(self, other)
+
+    def __ne__(self, other):
+        self._ensure()
+        if isinstance(other, _LazyBody):
+            other._ensure()
+        return dict.__ne__(self, other)
+
+    def __repr__(self):
+        self._ensure()
+        return dict.__repr__(self)
+
+    def __or__(self, other):
+        self._ensure()
+        if isinstance(other, _LazyBody):
+            other._ensure()
+        return dict.__or__(self, other)
+
+    def __ror__(self, other):
+        self._ensure()
+        if isinstance(other, _LazyBody):
+            other._ensure()
+        return dict.__ror__(self, other)
+
+    def __ior__(self, other):
+        self._ensure()
+        if isinstance(other, _LazyBody):
+            other._ensure()
+        return dict.__ior__(self, other)
+
+    # -- mutators: hydrate before touching the complete object --------------
+    def setdefault(self, key, default=None):
+        self._ensure()
+        return dict.setdefault(self, key, default)
+
+    def pop(self, *args):
+        self._ensure()
+        return dict.pop(self, *args)
+
+    def popitem(self):
+        self._ensure()
+        return dict.popitem(self)
+
+    def __delitem__(self, key):
+        self._ensure()
+        return dict.__delitem__(self, key)
+
+    def clear(self):
+        self._ensure()
+        return dict.clear(self)
+
+    def update(self, *args, **kwargs):
+        self._ensure()
+        return dict.update(self, *args, **kwargs)
+
+    # -- pickling / copying: a restored object reduces to a plain dict ------
+    def __reduce__(self):
+        return (dict, (self._plain(),))
+
+    def __reduce_ex__(self, protocol):
+        return (dict, (self._plain(),))
 
 
 class SharedFacts:
@@ -1099,7 +1235,7 @@ class SharedFacts:
             self._attach_lazy_bodies()
 
     def _attach_lazy_bodies(self) -> None:
-        """Make plain ``fact.data.get("body")`` hydrate stripped letters on use."""
+        """Make plain ``fact.data`` reads hydrate stripped letters on use."""
         if self._lazy_bodies:
             return
         self._lazy_bodies = True
@@ -1109,7 +1245,8 @@ class SharedFacts:
             if fact.id not in router.stripped or "body" in fact.data:
                 continue
             box = [None]
-            data = _LazyBody(fact.data, lambda b=box: router.hydrate_letter(b[0], home))
+            data = _LazyBody(fact.data, lambda b=box: router.hydrate_letter(b[0], home),
+                             router.lock)
             wrapped = Fact(kind=fact.kind, by=fact.by, data=data, at=fact.at,
                            id=fact.id, v=fact.v, hlc=fact.hlc, after=fact.after)
             box[0] = wrapped

@@ -143,7 +143,8 @@ def test_reply_context_after_checkpoint_reload_equals_full_ledger(tmp_path):
     _write(home, rows[3:], filename='tail.jsonl')
     shared = load_shared(home)
     handled = next(f for f in shared.rows_of_kind('letter') if f.id == 'L1')
-    assert 'body' not in handled.data  # stripped at the checkpoint
+    assert handled.id in shared.router.stripped  # stripped at the checkpoint
+    assert not dict.__contains__(handled.data, 'body')  # before any observation hydrates it
     full = list(LedgerReader().refresh(home))
     assert _letter_replies(shared) == _letter_replies(full)
     assert any('please ship the report today' in line
@@ -256,7 +257,8 @@ def test_stripped_letter_from_a_peer_install_hydrates(tmp_path):
     Checkpointer(home).step(force=True)
     shared = load_shared(home)
     row = next(f for f in shared.rows_of_kind('letter') if f.id == 'p-peer/one')
-    assert 'body' not in row.data
+    assert row.id in shared.router.stripped
+    assert not dict.__contains__(row.data, 'body')
     assert shared.body_of(row) == 'peer words'
 
 

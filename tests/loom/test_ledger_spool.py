@@ -1168,3 +1168,51 @@ def test_queued_append_with_failed_receipt_raises_instead_of_queued(tmp_path):
             try_append(home, conflict)
     finally:
         writer.close()
+
+
+def test_try_commit_with_unusable_receipt_queues_for_the_live_writer(tmp_path, monkeypatch):
+    """A receipt that is not a stored fact, error or conflict (torn JSON, a
+    list, an empty object) is not a result: try_commit leaves the request
+    pending for the live writer instead of answering a bare QUEUED with
+    nothing queued. Fails on 5b55533a8, where the second receipt.exists()
+    returned early."""
+    import os
+    import threading
+    from brr.loom.runtime import ledger_spool
+    from brr.loom.runtime.ledger import QUEUED
+    from brr.loom.runtime.ledger_spool import try_commit
+    home = Home(tmp_path / "unusable-receipts", install="aaaa")
+    release = threading.Event()
+
+    def hold_lane(self):
+        release.wait(5)
+        os.close(self.fd)
+        self.fd = None
+        if self.lane is not None:
+            os.close(self.lane)
+            self.lane = None
+
+    monkeypatch.setattr(Writer, "run", hold_lane)
+    writer = Writer(home).start()
+    try:
+        assert ledger_spool.draining(home)
+        receipts = ledger_spool._root(home) / "receipts"
+        pending = ledger_spool._root(home) / "pending"
+        receipts.mkdir(parents=True, exist_ok=True)
+        for index, raw in enumerate(("{", "[]", "{}")):
+            fact = Fact(kind="note", by="loom:aaaa", id=f"unusable-receipt-{index}",
+                        data={"body": "x"})
+            key = ledger_spool._request_key(fact)
+            (receipts / (key + ".json")).write_text(raw)
+            assert try_commit(home, fact) is QUEUED
+            assert (pending / (key + ".json")).exists(), \
+                f"receipt {raw!r} left no pending request for the live writer"
+        stored = Fact(kind="note", by="loom:aaaa", id="stored-receipt", data={"body": "y"})
+        key = ledger_spool._request_key(stored)
+        (receipts / (key + ".json")).write_text(json.dumps({"fact": stored.row()}))
+        assert try_commit(home, stored) is QUEUED
+        assert not (pending / (key + ".json")).exists(), \
+            "a stored-fact receipt is already the result and must not requeue"
+    finally:
+        release.set()
+        writer.close()
