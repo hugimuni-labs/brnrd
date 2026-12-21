@@ -22,7 +22,8 @@ from test_wake import commit, write_thread
     ("claude", True), ("claude/opus", True),
     ("vibe", True), ("vibe/some-model", True),
     ("codex", True), ("codex/gpt-6-sol", True),
-    ("opencode", False), ("opencode-go", False), ("", False),
+    ("opencode-go", True), ("opencode-go/deepseek-v4.1-flash", True),
+    ("opencode", False), ("", False),
 ])
 def test_on_rail_matches_only_the_moved_body(shell, expected):
     assert on_rail(shell) is expected
@@ -62,7 +63,11 @@ def test_a_claude_seat_reads_run_and_stop_and_no_old_wait_verb():
     _assert_rail_text(section(None, shell="claude"))
 
 
-@pytest.mark.parametrize("shell", ["opencode", "opencode-go", "", None])
+def test_an_opencode_go_seat_reads_run_and_stop_and_no_old_wait_verb():
+    _assert_rail_text(section(None, shell="opencode-go"))
+
+
+@pytest.mark.parametrize("shell", ["opencode", "", None])
 def test_every_other_body_keeps_the_old_wait_verbs(shell):
     text = section(None, shell=shell)
     assert "brnrd runtime expect" in text
@@ -91,7 +96,7 @@ def test_a_walled_rail_body_is_told_that_run_carries_its_wrapped_command_s_mark(
 
 def test_the_rail_briefing_stays_within_the_wake_ceiling():
     old = len(section(None).encode("utf-8"))
-    for shell in ("agy", "grok", "vibe", "codex", "claude"):
+    for shell in ("agy", "grok", "vibe", "codex", "claude", "opencode-go"):
         rail = len(section(None, shell=shell).encode("utf-8"))
         assert rail <= old + 300
 
@@ -163,6 +168,15 @@ def test_the_wake_of_a_codex_seat_carries_the_rail_text(tmp_path, monkeypatch):
 
 def test_the_wake_of_a_claude_seat_carries_the_rail_text(tmp_path, monkeypatch):
     _home, seat = _agy_ledger(tmp_path, monkeypatch, "claude")
+    output = StringIO()
+    assert run_wake(seat, "work", stdout=output) == 0
+    text = output.getvalue()
+    assert "brnrd runtime run -- <cmd>" in text
+    assert "brnrd runtime expect" not in text
+
+
+def test_the_wake_of_an_opencode_go_seat_carries_the_rail_text(tmp_path, monkeypatch):
+    _home, seat = _agy_ledger(tmp_path, monkeypatch, "opencode-go")
     output = StringIO()
     assert run_wake(seat, "work", stdout=output) == 0
     text = output.getvalue()
