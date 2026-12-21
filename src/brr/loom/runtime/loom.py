@@ -35,7 +35,7 @@ from .roomsense import room_line
 from .library import problem_line
 from .since import since_gone
 from .receipts import source_root
-from .tally import checkpoint_fallback, counted, laps
+from .tally import add as tally_add, checkpoint_fallback, counted, laps
 from .update import Updater, moved_line, offer_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
 from .ledger import LedgerView, kind_facts, LedgerConflict, append, try_append, read_facts
@@ -2904,9 +2904,49 @@ def _seen_alive(room, alive):
     return alive
 
 
+# The parts of a boundary's render key, named in the gauge when one moved.
+_BOUNDARY_KEY = ("strand", "gen", "revision", "thread", "fuel", "why")
+
+
+def _read_class(path):
+    """A read path as a gauge word: ``room.port/in``, ``loom.gauges``; no strand, no file name."""
+    parts = Path(path).parts
+    if "rooms" in parts:
+        rest = parts[parts.index("rooms") + 2:]
+        return "room." + "/".join(rest[:2]) if rest else "room"
+    if "loom" in parts:
+        rest = parts[parts.index("loom") + 1:]
+        return "loom." + rest[0] if rest else "loom"
+    return "other"
+
+
+def _render_miss(prior, key, facts, checked_stat):
+    """The first keep-condition a kept render fails, as a gauge word; None to keep it."""
+    if prior is None:
+        return "first"
+    if prior[5] is not facts:
+        return "facts"
+    if prior[0] != key:
+        moved = [name for name, was, now in zip(_BOUNDARY_KEY, prior[0], key) if was != now]
+        return "key." + (moved[0] if moved else "shape")
+    if time.monotonic() - prior[1] >= RENDER_MAX_AGE:
+        return "age"
+    for path, stat in prior[2].items():
+        if checked_stat(path) != stat:
+            return "read." + _read_class(path)
+    if any(body_alive(Path(room)) != alive for room, alive in prior[3].items()):
+        return "alive"
+    return None
+
+
 def _rendered(facts, key, render):
-    """``render()``, or its last text when nothing it read has changed since."""
+    """``render()``, or its last text when nothing it read has changed since.
+
+    Each call adds one ``render.<why>`` row to the gauge with its thread CPU:
+    ``render.kept`` for a reuse, else the first keep-condition that failed.
+    """
     stats = _RENDER_STATS.get()
+    started = time.thread_time()
 
     def checked_stat(path):
         if stats is None:
@@ -2916,11 +2956,17 @@ def _rendered(facts, key, render):
         return stats[path]
 
     prior = _RENDERS.get(key[0])
-    if (prior is not None and prior[5] is facts and prior[0] == key
-            and time.monotonic() - prior[1] < RENDER_MAX_AGE
-            and all(checked_stat(path) == stat for path, stat in prior[2].items())
-            and all(body_alive(Path(room)) == alive for room, alive in prior[3].items())):
+    miss = _render_miss(prior, key, facts, checked_stat)
+    if miss is None:
+        tally_add("render.kept", time.thread_time() - started)
         return prior[4]
+    try:
+        return _render_and_keep(facts, key, render, stats)
+    finally:
+        tally_add("render." + miss, time.thread_time() - started)
+
+
+def _render_and_keep(facts, key, render, stats):
     reading = _READING[0] = (threading.get_ident(), set(), {})
     try:
         with watch_inputs() as watched:

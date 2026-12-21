@@ -570,12 +570,17 @@ def _moves(wish: Wish, strand: str, since: str, alone: bool) -> list[tuple[str, 
     return moves
 
 
-def _answered(wish: Wish, found: dict[str, Wish]) -> str:
-    """When ``wish`` last said what is left: a left, a park, an ask, a delivery, a verdict."""
+def _answered(wish: Wish, asks: dict[str, str]) -> str:
+    """When ``wish`` last said what is left: a left, a park, an ask, a delivery, a verdict.
+
+    ``asks`` is the newest birth of a resident wish under each parent, built in
+    one walk by the caller.
+    """
     times = [left["at"] for left in wish.lefts]
     times += [r["at"] for r in wish.reads if r["reading"].startswith("waiting:")]
     times += [r["at"] for r in wish.results if r["delivered"]]
-    times += [w.born for w in found.values() if w.sender == "resident" and w.parent == wish.id]
+    if wish.id in asks:
+        times.append(asks[wish.id])
     if wish.verdict:
         times.append(wish.verdict["at"])
     return max(times, default="")
@@ -585,7 +590,16 @@ def owed_lefts(found: dict[str, Wish], facts: Iterable[Fact], thread: str, stran
     """``(wish, why)`` for each open person wish on ``thread`` moved since it last said
     what is left, and not yet asked of this body at a stop. Derived at every read."""
     from .ledger import kind_facts
-    rows = [w for w in found.values() if w.thread == thread and w.open and w.sender == "person"]
+    # One walk: the tick's CompactWishes builds a Wish at every value read, and
+    # walking every wish once per open row cost the inbox boundary about 180 ms
+    # a render (43 rows x 1070 wishes, 2026-12-21).
+    rows = []
+    asks: dict[str, str] = {}
+    for w in found.values():
+        if w.sender == "resident" and w.parent:
+            asks[w.parent] = max(asks.get(w.parent, ""), w.born)
+        if w.thread == thread and w.open and w.sender == "person":
+            rows.append(w)
     if not rows:
         return []
     # The lease is this body's start on every install; body.started stays on one machine.
@@ -597,7 +611,7 @@ def owed_lefts(found: dict[str, Wish], facts: Iterable[Fact], thread: str, stran
                 asked[ident] = max(asked.get(ident, ""), f.at)
     out = []
     for wish in sorted(rows, key=lambda w: w.born):
-        answered = max(_answered(wish, found), asked.get(wish.id, ""))
+        answered = max(_answered(wish, asks), asked.get(wish.id, ""))
         moves = _moves(wish, strand, since, len(rows) == 1)
         if wish.state == "delivered":
             # Handed over and waiting on a verdict: only a steer reopens what is left.
