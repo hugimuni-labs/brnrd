@@ -103,7 +103,6 @@
 					.map((r) => r.delivery_id)
 			)
 		);
-		internalDeliveries.delete(undefined);
 		const chatWishes = wishes.map((wish) => ({
 			...wish,
 			results: wish.results?.filter((r) => !r.audience || r.audience === 'person')
@@ -111,7 +110,7 @@
 		const ids = new Set(wishes.map((wish) => wish.wish));
 		const mail = new Set(letters.map((letter) => letter.id));
 		const calls = allCalls(b.model?.threads ?? [])
-			.filter((call) => !internalDeliveries.has(call.delivery_id))
+			.filter((call) => !call.delivery_id || !internalDeliveries.has(call.delivery_id))
 			.filter(
 				(call) =>
 					ids.has(call.wish) ||
