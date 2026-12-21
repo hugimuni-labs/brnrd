@@ -66,6 +66,8 @@ def _met(facts, strand: str):
         # The compact shared state (#3261): only this strand's shown rows and
         # letters can trigger (triggers skips the rest), so take them from
         # projections cached per change of their kind, not every letter.
+        # order_of is the order rows_of_kind gives these four kinds there
+        # (shown and wish.result are not raw rows), so the order is unchanged.
         from .routerviews import order_of
         senders = facts.project("letters-by-sender", None, _letters_by_sender)
         shown = facts.project("shown-by-strand", None, _shown_by_strand, kinds=("shown",))

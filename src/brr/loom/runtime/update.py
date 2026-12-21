@@ -680,9 +680,12 @@ def open_offer(facts, home, root):
 def offer_status(facts, install: str, root: Path | None = None, now=None) -> dict | None:
     """Age of this install's open offer, preserved when its target advances."""
     from .ledger import kind_facts
+    # Resolved once: every boundary render asks, and the ledger holds every
+    # offer this install ever made (288 live on 2026-12-21), one realpath each.
+    resolved = None if root is None else str(root.resolve())
     offers = [f for f in kind_facts(facts, "update.offered")
               if f.data.get("install") == install
-              and (root is None or f.data.get("root") == str(root.resolve()))]
+              and (resolved is None or f.data.get("root") == resolved)]
     if not offers:
         return None
     offered = offers[-1]

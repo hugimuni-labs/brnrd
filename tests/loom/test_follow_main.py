@@ -1478,3 +1478,23 @@ print("ADDED", repr(added))
     checked = update.latest(read_facts(Home(world.root)), Home(world.root), world.source,
                             "update.checked")
     assert checked is not None and checked.data["ok"] is True
+
+
+def test_offer_status_resolves_the_root_once_however_many_offers(tmp_path):
+    """Every boundary render asks; the ledger keeps every offer, so one realpath per offer was per render."""
+    resolved = str(tmp_path.resolve())
+    calls = []
+
+    class Root:
+        def resolve(self):
+            calls.append(1)
+            return tmp_path.resolve()
+
+    now = datetime.now(timezone.utc)
+    facts = [Fact(kind="update.offered", by="loom:i", at=(now - timedelta(hours=7)).isoformat(),
+                  data={"install": "i", "root": resolved, "offer": f"o{n}", "new": f"{n:012d}",
+                        "own": 0, "dirty": False})
+             for n in range(50)]
+    status = update.offer_status(facts, "i", Root(), now)
+    assert status["new"] == f"{49:012d}"
+    assert len(calls) == 1
