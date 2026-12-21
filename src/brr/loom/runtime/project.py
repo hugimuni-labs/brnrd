@@ -124,13 +124,22 @@ def _with_retired_reminders(facts, state):
     if state.merge_reminders <= state.handled:
         return state
 
+    cache = getattr(facts, "cache", None)
+    if cache is not None:
+        revision = facts.revision
+        prior = cache.get("fold-with-retired-reminders")
+        if prior is not None and prior[0] == revision:
+            return prior[1]
+
     from .merge_reminders import retired
 
     # A resumable fold owns its handled set. Derived coverage can disappear
     # after new evidence, so never add it to the reducer's published state.
     if covered := retired(facts):
         from dataclasses import replace
-        return replace(state, handled=state.handled | covered)
+        state = replace(state, handled=state.handled | covered)
+    if cache is not None:
+        cache["fold-with-retired-reminders"] = (revision, state)
     return state
 
 

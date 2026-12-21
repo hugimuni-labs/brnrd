@@ -79,3 +79,69 @@ def test_merge_reminders_survive_replay_with_their_own_proof(view, tmp_path):
         assert retired <= state.handled
         assert {item.key for item in signal_unread(replay, state, now)} == visible
         assert {fact.id for fact in state.accepted if fact.kind == "letter"} == visible | retired
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["ledger-view", "checkpointed"])
+def test_retired_merge_reminder_copies_the_fold_once_per_revision(tmp_path, monkeypatch, compact):
+    import dataclasses
+
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.project import Fold, _explicit_fold
+    from brr.loom.runtime.routerviews import load_shared
+    from brr.loom.runtime.threadviews import Checkpointer
+
+    wish = "fuel"
+    pr = "pr:hugimuni-labs/brnrd#3258"
+    ref = "https://github.com/hugimuni-labs/brnrd/pull/3258"
+    rows = []
+
+    def add(kind, data, *, ident=None, by="strand:worker"):
+        n = len(rows)
+        fact = Fact(kind=kind, id=ident or f"fact-{n}", by=by, data=data,
+                    at=f"2026-12-19T12:00:{n:02d}+00:00", hlc=(n + 1, 0, "test"))
+        rows.append(fact)
+        return fact
+
+    add("wish", {"wish": wish, "from": "person", "line": "Fuel bar", "thread": "inbox"})
+    park = add("wish.read", {"wish": wish, "reading": "waiting", "wait": {"on": pr}})
+    reminder = notice_id("wait", subject(SimpleNamespace(id=wish), {"at": park.at, "writer": park.by}))
+    add("letter", {"id": reminder, "to": "thread:inbox", "from": "loom",
+                   "body": f"wait on {wish} resolved: {pr} merged (7996575c). Parked as: waiting"},
+        by="loom:test", ident=reminder)
+    add("wish.result", {"wish": wish, "kind": "pr", "ref": ref, "line": "Fuel bar",
+                        "delivered": True, "verified": "hugimuni-labs/brnrd#3258 merged at 7996575c"})
+    if compact:
+        home = Home(tmp_path, install="aaaa")
+        (home.facts_dir() / "seed.jsonl").write_text(
+            "".join(json.dumps(fact.row()) + "\n" for fact in rows))
+        Checkpointer(home).step(force=True)
+        facts = load_shared(home)
+    else:
+        facts = LedgerView(rows)
+
+    replacements = []
+    replace = dataclasses.replace
+
+    def counted(obj, **changes):
+        if isinstance(obj, Fold):
+            replacements.append(obj)
+        return replace(obj, **changes)
+
+    monkeypatch.setattr(dataclasses, "replace", counted)
+
+    def verify():
+        explicit = _explicit_fold(facts)
+        assert reminder in explicit.merge_reminders
+        assert reminder not in explicit.handled
+        expected = replace(explicit, handled=explicit.handled | {reminder})
+        lookups = [fold(facts) for _ in range(12)]
+        assert all(vars(state) == vars(expected) for state in lookups)
+        assert len(replacements) == 1
+        assert all(state is lookups[0] for state in lookups)
+        assert reminder not in explicit.handled
+        replacements.clear()
+        return lookups[0]
+
+    before = verify()
+    facts.append(add("note", {"body": "another revision"}))
+    assert verify() is not before
