@@ -247,8 +247,10 @@ def _exit_code(home: Home, meta: dict) -> int | None:
 
     A dead launcher without a marker is 125 (``jobs.mark_death``), the same
     reading ``job`` waits use. Only a marker inside this home's job folder is
-    read."""
-    from .jobs import alive, mark_death
+    read. A caller whose identity probe is refused (a body's sandbox: EPERM for a
+    process another command started) reads the run as still going and writes no
+    death marker: only a caller that can see the process judges it dead."""
+    from .jobs import group_alive, liveness, mark_death
 
     path = Path(str(meta.get("exit") or ""))
     if path.name != "exit" or path.parent.parent != home.root / "loom" / "jobs":
@@ -257,8 +259,10 @@ def _exit_code(home: Home, meta: dict) -> int | None:
     if not head:
         pid = int(meta.get("pid") or 0)
         ident = meta["identity"] if isinstance(meta.get("identity"), str) else None
-        if pid and alive(pid, ident):
-            return None
+        if pid:
+            state = liveness(pid, ident) if ident is not None else group_alive(pid)
+            if state is None or state:
+                return None
         # The wrapper may have written its marker between the read and the pid check.
         head = _head(path)
         if not head:
@@ -687,8 +691,18 @@ def _wait_ended(home: Home, meta: dict, wait: float) -> dict | None:
         time.sleep(0.05)
 
 
+#: How long a caller that cannot see the run's process waits for the loom's tick to serve
+#: its stop request before it reports the request as left with the loom.
+STOP_REQUEST_WAIT = 30.0
+#: Outbox folders last scanned with no stop request, by (inode, mtime) then: the tick scans
+#: every room each time, and an unchanged empty outbox costs one stat.
+_STOP_SCANS: dict[str, tuple[int, int]] = {}
+
+
 def _same_process(pid: int, ident: str) -> bool:
-    """True only when ``pid`` reads as the recorded process start; empty never matches."""
+    """True only when ``pid`` reads as the recorded process start; empty never matches.
+
+    Raises PermissionError when the probe cannot see the process (a body's sandbox)."""
     from .jobs import identities_equal, identity
     if not ident:
         return False
@@ -696,8 +710,51 @@ def _same_process(pid: int, ident: str) -> bool:
     return bool(current) and identities_equal(ident, current)
 
 
-def _stop(home: Home, thread: str, wanted: str) -> int:
-    """End a run, signalling only the process this run started, and report what was observed."""
+def _stop_request_path(room: Path, rid: str) -> Path:
+    return room / "port" / "out" / f"stop-{rid}.json"
+
+
+def _drop_request(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def _request_stop(home: Home, meta: dict, room: Path | None) -> int:
+    """Ask the loom, which can see every process, to stop a run this caller cannot see.
+
+    A body's sandbox shows only the processes it started itself, so run --stop from a
+    walled call cannot verify the run's identity or signal its group. The request goes
+    into the caller's own room outbox (the one place its sandbox lets it write), and the
+    loom's tick serves it: identity check, SIGTERM, grace, SIGKILL."""
+    rid = str(meta["id"])
+    if room is None:
+        print(f"run {rid} was not signalled: this caller cannot see its process")
+        return 1
+    path = _stop_request_path(room, rid)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(path, json.dumps({"rid": rid, "pid": meta.get("pid"),
+                                       "identity": meta.get("identity"), "at": _now()},
+                                      sort_keys=True) + "\n")
+    except OSError:
+        print(f"run {rid} was not signalled: this caller cannot see its process and left no request")
+        return 1
+    res = _wait_ended(home, meta, STOP_REQUEST_WAIT)
+    if res is not None:
+        print(f"stopped {rid}: exit {res['code']}")
+        return 0
+    print(f"stop requested for {rid}: this caller cannot see the run's process; "
+          "the loom will signal it on its next tick")
+    return 0
+
+
+def _stop(home: Home, thread: str, wanted: str, room: Path | None = None) -> int:
+    """End a run, signalling only the process this run started, and report what was observed.
+
+    A caller that cannot see the process leaves a stop request for the loom instead and
+    waits for the exit marker the loom's signal produces."""
     rows = [meta for meta in active(home, thread) if str(meta.get("id", "")).startswith(wanted)]
     if len(rows) != 1:
         raise ValueError(f"name one run on this thread: brnrd runtime run --list")
@@ -711,7 +768,11 @@ def _stop(home: Home, thread: str, wanted: str) -> int:
     ident = str(meta.get("identity") or "")
     if not pid:
         raise ValueError(f"run {rid} has no pid to stop")
-    if not _same_process(pid, ident):
+    try:
+        same = _same_process(pid, ident)
+    except PermissionError:
+        return _request_stop(home, meta, room)
+    if not same:
         observed = result(home, meta)
         if observed is not None:
             print(f"run {rid} already ended: exit {observed['code']} at {observed['at']}")
@@ -722,6 +783,8 @@ def _stop(home: Home, thread: str, wanted: str) -> int:
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        return _request_stop(home, meta, room)
     res = _wait_ended(home, meta, STOP_GRACE)
     if res is None:
         if _same_process(pid, ident):
@@ -735,6 +798,88 @@ def _stop(home: Home, thread: str, wanted: str) -> int:
         return 1
     print(f"stopped {rid}: exit {res['code']}")
     return 0
+
+
+def _serve_stop(home: Home, strand: str, path: Path) -> int:
+    """Serve one stop request from a room's outbox; drop it once the loom could judge it."""
+    from .jobs import liveness
+    from .lifecycle import own_thread
+    try:
+        request = json.loads(path.read_text())
+    except (OSError, ValueError):
+        request = None
+    rid = str(request.get("rid") or "") if isinstance(request, dict) else ""
+    meta = read_meta(home, rid) if rid else None
+    try:
+        thread = own_thread(home.room(strand))
+    except Exception:  # noqa: BLE001 - a room with no thread owns no run
+        thread = None
+    if meta is None or thread is None or meta.get("thread") != thread:
+        # An unreadable request, a pruned run, or another thread's run: never signal it.
+        _drop_request(path)
+        return 0
+    if result(home, meta) is not None:
+        _drop_request(path)
+        return 0
+    pid = int(meta.get("pid") or 0)
+    ident = meta.get("identity") if isinstance(meta.get("identity"), str) else ""
+    state = liveness(pid, ident) if pid else False
+    if state is None:
+        return 0  # even here the identity is out of view: leave the request for a later tick
+    if not state:
+        _drop_request(path)
+        return 1  # gone or another process: nothing to signal; observe records the death
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    res = _wait_ended(home, meta, STOP_GRACE)
+    if res is None and liveness(pid, ident) is True:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        res = _wait_ended(home, meta, STOP_KILL_WAIT)
+    _drop_request(path)
+    return 1
+
+
+def service_stops(home: Home) -> int:
+    """Serve stop requests that callers who cannot see a run's process left in their rooms.
+
+    A walled body writes ``stop-<rid>.json`` into its own room's outbox; the loom runs
+    outside every sandbox, so it verifies the run's identity and signals its process
+    group here. Called by the tick. Returns how many requests were served."""
+    rooms = home.root / "rooms"
+    try:
+        names = sorted(entry.name for entry in os.scandir(rooms) if entry.is_dir())
+    except OSError:
+        return 0
+    served = 0
+    for strand in names:
+        out = rooms / strand / "port" / "out"
+        try:
+            info = out.stat()
+        except OSError:
+            continue
+        key = str(out)
+        stamp = (info.st_ino, info.st_mtime_ns)
+        if _STOP_SCANS.get(key) == stamp:
+            continue
+        try:
+            requests = sorted(out.glob("stop-*.json"))
+        except OSError:
+            continue
+        if not requests:
+            _STOP_SCANS[key] = stamp
+            continue
+        _STOP_SCANS.pop(key, None)
+        for path in requests:
+            try:
+                served += _serve_stop(home, strand, path)
+            except Exception:  # noqa: BLE001 - one request never costs the rest of the tick
+                continue
+    return served
 
 
 def main(argv: list[str]) -> int:
@@ -757,7 +902,8 @@ def main(argv: list[str]) -> int:
         if args.list:
             return _list(home, thread)
         if args.stop:
-            return _stop(home, thread, args.stop)
+            strand = by.removeprefix("strand:") if by.startswith("strand:") else ""
+            return _stop(home, thread, args.stop, room=home.room(strand) if strand else None)
         if len(args.command) < 2 or args.command[0] != "--":
             raise ValueError("use -- followed by a command and its arguments")
         command = args.command[1:]

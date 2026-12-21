@@ -1,6 +1,7 @@
 """Start a command in its own session and park on its exit marker."""
 
 import argparse
+import errno
 import os
 import shlex
 import subprocess
@@ -119,7 +120,10 @@ def _darwin_identity(pid: int) -> str:
                 ("pbi_start_tvsec", ctypes.c_uint64), ("pbi_start_tvusec", ctypes.c_uint64),
             ]
         try:
-            lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib")
+            # use_errno keeps the call's errno: ESRCH is gone, EPERM is a sandbox (or another
+            # user's process) refusing to show it.
+            lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib",
+                              use_errno=True)
             lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
                                          ctypes.c_void_p, ctypes.c_int]
             lib.proc_pidinfo.restype = ctypes.c_int
@@ -130,8 +134,11 @@ def _darwin_identity(pid: int) -> str:
     if lib is None:
         return ""
     info = info_type()
+    ctypes.set_errno(0)
     got = lib.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
     if got != ctypes.sizeof(info):
+        if ctypes.get_errno() in {errno.EPERM, errno.EACCES}:
+            raise PermissionError(errno.EPERM, "proc_pidinfo cannot see this process")
         return ""
     return f"darwin:{info.pbi_start_tvsec}:{info.pbi_start_tvusec}"
 
@@ -139,11 +146,15 @@ def _darwin_identity(pid: int) -> str:
 def identity(pid: int) -> str:
     """A start identity for ``pid`` that changes when the kernel reuses the number.
 
-    Empty when it cannot be read (the process is gone, or no answer)."""
+    Empty when the process is gone (or no answer). Raises PermissionError when the OS
+    refuses the lookup — a body's sandbox shows only the processes it started itself, and
+    another user's process answers the same: that is cannot-see, never gone."""
     if sys.platform.startswith("linux"):
         try:
             fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
             return "linux:" + fields[19].decode()
+        except PermissionError:
+            raise
         except (OSError, IndexError, ValueError):
             return ""
     if sys.platform == "darwin":
@@ -204,16 +215,25 @@ def identities_equal(a: str, b: str) -> bool:
     return sec_a == sec_b
 
 
-def alive(pid: int, ident: str | None = None) -> bool:
-    """Is the process group ``pid`` alive, and — given ``ident`` — still the same process?
+def liveness(pid: int, ident: str) -> bool | None:
+    """Is ``pid`` this recorded process: True alive, False gone, None cannot see.
 
-    With an identity (a string, even empty), a missing or different current
-    identity is never alive: an empty identity matches nothing. ``None`` keeps
-    the one-argument group check for jobs and senses."""
-    if ident is not None:
+    None when the identity lookup is refused (PermissionError): a body's sandbox
+    answers EPERM for a process another command started, and a reused pid owned
+    by someone else answers the same. Unknown is neither alive nor dead, so a
+    caller that cannot see never calls a live run ended and never writes a
+    death marker; only a caller that can read the identity records a death."""
+    try:
         current = identity(pid)
-        if not current or not identities_equal(ident, current):
-            return False
+    except PermissionError:
+        return None
+    if not current or not identities_equal(ident, current):
+        return False
+    return group_alive(pid)
+
+
+def group_alive(pid: int) -> bool:
+    """Whether the process group ``pid`` exists. A refused signal is proof it exists."""
     if sys.platform.startswith("linux"):
         # A detached process can be a zombie under a non-reaping PID 1.
         # A worker can also outlive the session leader that started it.
@@ -238,6 +258,19 @@ def alive(pid: int, ident: str | None = None) -> bool:
         return False
     except PermissionError:
         return True
+
+
+def alive(pid: int, ident: str | None = None) -> bool:
+    """Is the process group ``pid`` alive, and — given ``ident`` — still the same process?
+
+    With an identity (a string, even empty), only a verified same process is alive: an
+    empty identity matches nothing and a refused lookup (cannot see) is not alive
+    either. Callers that decide a death use :func:`liveness` instead, which keeps
+    cannot-see apart from gone. ``None`` keeps the one-argument group check for jobs
+    and senses."""
+    if ident is not None:
+        return liveness(pid, ident) is True
+    return group_alive(pid)
 
 
 def mark_death(path: Path) -> None:

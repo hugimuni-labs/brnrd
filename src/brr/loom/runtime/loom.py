@@ -3930,6 +3930,9 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         # A run that ended is recorded, and wakes its thread with a notice when the body is gone.
         from .runs import observe as observe_runs
         facts = observe_runs(home, facts, router.armed())
+        # Stop requests a walled body left in its room outbox: served here, where processes are visible.
+        from .runs import service_stops
+        service_stops(home)
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
         facts = observe_conditions(home, facts, router.armed())
         # A fresh local page gets one welcome and an onboarding first wake, read from the ledger.

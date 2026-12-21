@@ -5,6 +5,7 @@ Stop hold on a run ending, the loom's wake for a dead body, and dropped
 responses never consuming a completion.
 """
 
+import errno
 import fcntl
 import json
 import os
@@ -1347,6 +1348,131 @@ def test_an_empty_or_unreadable_identity_never_matches_or_signals(
         assert runs.main(["--room", str(seat), "--stop", "r-unread001"]) in {0, 1}
         assert "not signalled" in capsys.readouterr().out or decoy.poll() is None
         assert decoy.poll() is None, "stop signalled a process without a readable identity"
+    finally:
+        try:
+            os.killpg(decoy.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        decoy.wait(5)
+
+
+def test_a_blind_identity_probe_reads_unknown_not_dead_and_stop_asks_the_loom(
+        ledger, tmp_path, monkeypatch, capsys):
+    """A body's sandbox shows only the processes it started itself: proc_pidinfo on a live run
+    answers EPERM. That is cannot-see, not gone: no result, no death marker, no 'already ended:
+    exit 125', and run --stop leaves a request for the loom instead of signalling nothing."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+    real_identity = jobs.identity
+    try:
+        ident = real_identity(decoy.pid)
+        assert ident
+        folder = home.root / "loom" / "jobs" / "r-blind0001"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-blind0001", "name": "blind", "command": "sleep 60", "thread": "work",
+                "strand": seat.name, "by": f"strand:{seat.name}", "install": home.install_id(),
+                "log": str(folder / "output.log"), "exit": str(folder / "exit"),
+                "started": runs._now(), "pid": decoy.pid, "identity": ident}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+
+        def forbidden(pid):
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(jobs, "identity", forbidden)
+        assert jobs.liveness(decoy.pid, ident) is None, "a refused probe was read as gone or alive"
+        assert not jobs.alive(decoy.pid, ident), "alive() stays strict: unknown is not verified"
+        assert runs.result(home, meta) is None, "a blind probe read a live run as ended"
+        assert not (folder / "exit").exists(), "a blind probe wrote a death marker"
+        monkeypatch.setattr(runs, "STOP_REQUEST_WAIT", 0.3)
+        assert runs.main(["--room", str(seat), "--stop", "r-blind0001"]) == 0
+        out = capsys.readouterr().out
+        assert "already ended" not in out and "125" not in out, out
+        assert decoy.poll() is None, "a blind stop signalled the process"
+        request = seat / "port" / "out" / "stop-r-blind0001.json"
+        assert request.is_file(), "a blind stop left no request for the loom"
+        assert json.loads(request.read_text())["rid"] == "r-blind0001"
+    finally:
+        monkeypatch.setattr(jobs, "identity", real_identity)
+        try:
+            os.killpg(decoy.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        decoy.wait(5)
+
+
+def test_the_loom_serves_a_blind_stop_request_where_processes_are_visible(
+        ledger, tmp_path, monkeypatch, capsys):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('started', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n")
+    out = command(home, seat, "run", "--name", "long", "--", sys.executable, "-c", script, str(release))
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    real_identity = jobs.identity
+    try:
+        wait_until(lambda: "started" in Path(info["log"]).read_text(), 10, "run did not start")
+
+        def main_is_blind(probe_pid):
+            # The main thread plays the body's sandboxed call; the loom thread sees processes.
+            if probe_pid == pid and threading.current_thread() is threading.main_thread():
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+            return real_identity(probe_pid)
+
+        monkeypatch.setattr(jobs, "identity", main_is_blind)
+        monkeypatch.setattr(runs, "STOP_REQUEST_WAIT", 10.0)
+        served = {}
+
+        def loom():
+            request = seat / "port" / "out" / f"stop-{rid}.json"
+            wait_until(lambda: request.is_file(), 5, "the blind stop left no request")
+            served["n"] = runs.service_stops(home)
+            served["left"] = request.exists()
+
+        thread = threading.Thread(target=loom)
+        thread.start()
+        assert runs.main(["--room", str(seat), "--stop", rid]) == 0
+        thread.join(10)
+        assert capsys.readouterr().out.strip() == f"stopped {rid}: exit 143"
+        assert served == {"n": 1, "left": False}, served
+        meta = runs.read_meta(home, rid)
+        res = runs.result(home, meta)
+        assert res is not None and res["code"] == 143
+    finally:
+        monkeypatch.setattr(jobs, "identity", real_identity)
+        release.touch()
+        _kill(pid)
+
+
+def test_a_stop_request_from_another_thread_is_dropped_without_signal(
+        ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+    try:
+        ident = jobs.identity(decoy.pid)
+        folder = home.root / "loom" / "jobs" / "r-other0001"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-other0001", "name": "other", "command": "sleep 60", "thread": "other",
+                "strand": "s-aaaa-elsewhere", "by": "strand:s-aaaa-elsewhere",
+                "install": home.install_id(), "log": str(folder / "output.log"),
+                "exit": str(folder / "exit"), "started": runs._now(),
+                "pid": decoy.pid, "identity": ident}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+        out = seat / "port" / "out"
+        out.mkdir(parents=True, exist_ok=True)
+        request = out / "stop-r-other0001.json"
+        request.write_text(json.dumps({"rid": "r-other0001", "thread": "work"}) + "\n")
+        assert runs.service_stops(home) == 0
+        assert decoy.poll() is None, "a stop request for another thread's run signalled it"
+        assert not request.exists(), "the refused request was left behind"
     finally:
         try:
             os.killpg(decoy.pid, signal.SIGKILL)
