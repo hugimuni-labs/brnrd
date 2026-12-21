@@ -1436,31 +1436,45 @@ def test_take_finishes_behind_an_old_protocol_writer_with_no_lane(world):
     assert checked is not None and checked.data["ok"] is True
 
 
-def test_take_binds_spool_and_launcher_before_moving_the_checkout(world, monkeypatch, capsys):
-    """Modules the post-apply record path uses are imported before apply(),
-    so a take records with the code this process already speaks instead of
-    loading the new tree's ledger_spool beside the old ledger.py in memory."""
+
+def test_take_loads_no_new_brr_module_after_apply(world, tmp_path):
+    """The take process records with the code it already speaks: between
+    source.apply() and the take's return no brr module may be first imported.
+
+    Runs the real manual take in a fresh interpreter so nothing is masked by
+    modules pytest already loaded. A subprocess such as check_tree's own
+    script is exempt (it never loads into this process).
+    """
     import sys
-    import brr.loom.runtime as runtime
-    from brr.loom.runtime import launcher, ledger_spool  # noqa: F401
-
-    seen = {}
-    applied = update.DevSource.apply
-
-    def spy(self, offer, **kwargs):
-        seen["ledger_spool"] = sys.modules.get("brr.loom.runtime.ledger_spool")
-        seen["launcher"] = sys.modules.get("brr.loom.runtime.launcher")
-        return applied(self, offer, **kwargs)
-
-    monkeypatch.setattr(update.DevSource, "apply", spy)
     _offer(world)
-    # Forget both modules after the offer so only _decide's own imports can
-    # bind them before apply() moves the checkout.
-    for name, attr in (("brr.loom.runtime.ledger_spool", "ledger_spool"),
-                       ("brr.loom.runtime.launcher", "launcher")):
-        monkeypatch.delitem(sys.modules, name, raising=False)
-        monkeypatch.delattr(runtime, attr, raising=False)
-    assert _take(world) == 0
-    capsys.readouterr()
-    assert seen.get("ledger_spool") is not None, "ledger_spool was imported only after apply()"
-    assert seen.get("launcher") is not None, "launcher was imported only after apply()"
+    src = Path(update.__file__).resolve().parents[3]
+    code = """
+import sys
+from pathlib import Path
+from brr.loom.runtime import update
+from brr.loom.runtime.home import Home
+home = Home(Path(sys.argv[1]))
+root = Path(sys.argv[2])
+def brr():
+    return {n for n in sys.modules if n == "brr" or n.startswith("brr.")}
+seen = {}
+real = update.DevSource.apply
+def spy(self, offer, **kw):
+    seen["at_apply"] = brr()
+    return real(self, offer, **kw)
+update.DevSource.apply = spy
+why = update.decide(home, root, "take")
+added = sorted(brr() - seen["at_apply"])
+print("ADDED", repr(added))
+"""
+    proc = subprocess.run([sys.executable, "-c", code, str(world.root), str(world.source)],
+                          cwd=str(src.parent), capture_output=True, text=True, timeout=120,
+                          env={**os.environ, "PYTHONPATH": str(src)})
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    line = next((l for l in proc.stdout.splitlines() if l.startswith("ADDED ")), "")
+    assert line, proc.stdout[-2000:] + proc.stderr[-2000:]
+    added = eval(line[len("ADDED "):])
+    assert added == [], f"brr modules first imported after source.apply(): {added}"
+    checked = update.latest(read_facts(Home(world.root)), Home(world.root), world.source,
+                            "update.checked")
+    assert checked is not None and checked.data["ok"] is True

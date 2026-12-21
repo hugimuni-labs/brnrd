@@ -532,6 +532,7 @@ class Updater:
 
     def _take(self, source, tip, idle):
         from .ledger import read_facts
+        from .loom import notice
         try:
             with checkout_lock(self.root):
                 facts = read_facts(self.home)
@@ -559,7 +560,6 @@ class Updater:
                 if not idle(None):
                     return
                 _decide(self.home, self.root, source, facts, "take", automatic=True)
-                from .loom import notice
                 pulls = ", ".join(merges(self.root, before, tip)) or "no merged pull requests"
                 notice(self.home, read_facts(self.home), "update-taken", offered.id,
                        f"Automatically took loom update {before} → {tip}; carried {pulls}. "
@@ -856,8 +856,9 @@ def _decide(home, root, source, facts, action, why="", *, automatic=False):
         # after apply() would load the new tree's ledger_spool beside the old
         # ledger.py in memory, and a take at 07:47Z deadlocked on exactly that
         # (old ledger → new submit waiting for a writer lane the running
-        # old-protocol Writer never had).
-        from . import ledger_spool  # noqa: F401
+        # old-protocol Writer never had). The record path (append → offline
+        # commit → mark_changed) lazily reaches renewals and wake as well.
+        from . import ledger_spool, renewals, wake  # noqa: F401
         from .launcher import dependencies, reinstall
         try:
             before, mode, own = source.apply(Offer(data["old"], data["new"]), fast_forward=automatic)
