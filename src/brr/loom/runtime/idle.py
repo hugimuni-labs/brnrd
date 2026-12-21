@@ -507,19 +507,26 @@ def fuel_line(home, now: float | None = None) -> str:
     left out. Cached readings only: this never starts a collector.
     """
     from .usage import reading, shells
-    now = time.time() if now is None else now
     parts = []
     for name in shells(home):
-        value = reading(home, name, cached_only=True)
-        if not ahead(value, now, share=share_for(home, name)):
+        share = share_for(home, name)
+
+        def display(value, share=share):
+            at = time.time() if now is None else now
+            if not ahead(value, at, share=share):
+                return None
+            week = next(w for w in value["windows"] if isinstance(w, dict) and w.get("name") == "week")
+            days = max(_reset(week) - at, 0.0) / 86400
+            return f"{float(week['left_pct']):g}%", f"{days:.1f}d"
+
+        shown = display(reading(home, name, cached_only=True, display=display))
+        if shown is None:
             continue
-        week = next(w for w in value["windows"] if isinstance(w, dict) and w.get("name") == "week")
-        days = max(_reset(week) - now, 0.0) / 86400
-        pct = float(week["left_pct"])
+        pct, days = shown
         if not parts:
-            parts.append(f"{name} week {pct:g}% left, {days:.1f}d to reset")
+            parts.append(f"{name} week {pct} left, {days} to reset")
         else:
-            parts.append(f"{name} {pct:g}% left, {days:.1f}d")
+            parts.append(f"{name} {pct} left, {days}")
     return ("fuel readings: " + "; ".join(parts)) if parts else ""
 
 
@@ -532,8 +539,14 @@ def wants_block(home, shell, thread: str) -> bool:
     """
     from .home import HOME_THREAD
     from .usage import reading
-    if shell and ahead(reading(home, shell), share=share_for(home, shell)):
-        return True
+    if shell:
+        share = share_for(home, shell)
+
+        def display(value):
+            return ahead(value, share=share)
+
+        if display(reading(home, shell, display=display)):
+            return True
     return thread == HOME_THREAD and bool(fuel_line(home))
 
 

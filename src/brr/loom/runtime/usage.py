@@ -18,7 +18,7 @@ from .adapters import resolve
 from .home import atomic_write
 from .providers import PROVIDERS, configured
 from .selfrepo import _env_without_pin
-from .tick_inputs import input_stat, once, read_json
+from .tick_inputs import once, read_json, read_json_value, read_value
 
 CACHE_TTL = 300
 REFRESH_INTERVAL = 600
@@ -229,11 +229,12 @@ def check_stuck() -> None:
             f"{name} for {age:.0f}s" for name, age in stuck))
 
 
-def reading(home, shell: str, after: float = 0, *, fresh=False, cached_only=False):
+def reading(home, shell: str, after: float = 0, *, fresh=False, cached_only=False, display=None):
     """None while refreshing; an empty reading means the gauge is unknown,
     as does a refresh still running past ``STUCK_AFTER``.
 
     ``cached_only`` never starts a collector; stale or absent fuel is None.
+    ``display`` watches a render consumer's projection while returning the raw reading.
     """
     path = home.root / "loom/usage" / f"{shell}.json"
 
@@ -247,29 +248,38 @@ def reading(home, shell: str, after: float = 0, *, fresh=False, cached_only=Fals
     script = once("usage-collector", (home.root, shell), collector)
     if script is None:
         return {"windows": []}
-    valid, reading = read_json(path)
+
+    def current(payload, _stamp):
+        value = _current_reading(payload, after, fresh)
+        return display(value), value
+
+    if display is None:
+        valid, payload = read_json(path)
+        value = _current_reading(payload if valid else None, after, fresh)
+    else:
+        value = read_json_value(path, current)
+    if value is None and not cached_only:
+        path = once("usage-path", path, path.resolve)
+        if _stuck(path) is not None:
+            value = {"windows": []}
+        elif path not in _REFRESHING:
+            _REFRESHING.add(path)
+            _STARTED[path] = time.monotonic()
+            threading.Thread(target=_refresh, args=(path, script, after) if fresh else (path, script), daemon=True).start()
+    return value
+
+
+def _current_reading(payload, after, fresh):
+    # A reset invalidates older readings, even within the usual cache TTL.
     try:
-        # An exit requires fresh *fuel*, not another failed PTY probe. Keep
-        # unknown gauges for the same five-minute TTL so every new start does
-        # not wait out the collector timeout while the shell is unavailable.
-        # A window that has reset since the reading was taken is not known:
-        # at the reset, a 2% reading taken a minute earlier re-parked a body.
-        if valid:
-            after = max([after] + [_reset(w) for w in reading["windows"] if _reset(w) <= time.time()])
-            if 0 <= time.time() - reading["at"] < CACHE_TTL and (reading["at"] > after or not fresh and not reading["windows"]):
-                return reading
+        if payload is not None:
+            now = time.time()
+            windows = payload["windows"]
+            after = max([after] + [_reset(w) for w in windows if _reset(w) <= now])
+            if 0 <= now - payload["at"] < CACHE_TTL and (payload["at"] > after or not fresh and not windows):
+                return payload
     except (ValueError, KeyError, TypeError):
         pass
-    if cached_only:
-        return None
-    path = once("usage-path", path, path.resolve)
-    if _stuck(path) is not None:
-        # Unknown, not pending; no second refresh joins the blocked one.
-        return {"windows": []}
-    if path not in _REFRESHING:
-        _REFRESHING.add(path)
-        _STARTED[path] = time.monotonic()
-        threading.Thread(target=_refresh, args=(path, script, after) if fresh else (path, script), daemon=True).start()
     return None
 
 
@@ -369,9 +379,11 @@ def _dry_until(home, shell: str, *, on_key: bool = False, tank: str = ""):
 
 
 def fuel(home, shell: str) -> str:
-    value = reading(home, shell)
-    parts = [f"{w['name']} {w['left_pct']:g}%" for w in value["windows"]] if value else []
-    return f"fuel {shell} " + " ".join(parts) if parts else ""
+    def display(value):
+        parts = [f"{w['name']} {w['left_pct']:g}%" for w in value["windows"]] if value else []
+        return f"fuel {shell} " + " ".join(parts) if parts else ""
+
+    return display(reading(home, shell, display=display))
 
 
 _SHELL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -645,8 +657,12 @@ def _past_reset(payload, now: float) -> bool:
 
 def usage_files(home):
     folder = home.root / "loom" / "usage"
-    input_stat(folder)
-    files = once("usage-files", folder, lambda: sorted(folder.glob("*.json")))
+
+    def observe():
+        files = once("usage-files", folder, lambda: sorted(folder.glob("*.json")))
+        return tuple(files), files
+
+    files = read_value(folder, observe)
     names = {path.name for path in files}
     if "opencode-go.json" in names and configured(home, "opencode-go"):
         # opencode reads the same OpenCode Go plan through opencode-go when its key is named.
@@ -664,26 +680,41 @@ def _shell_readings(home):
             yield name, payload, windows
 
 
+def _lapsing(name, payload):
+    windows = gauge_windows(payload)
+    if windows is None:
+        return ""
+    now = time.time()
+    failed = collector_failed(payload)
+    live = [] if failed else [
+        f"{w['name']} {max(0, w['left_pct']):g}% at "
+        f"{datetime.fromtimestamp(_reset(w), timezone.utc):%Y-%m-%d %H:%MZ}"
+        for w in windows if _reset(w) > now]
+    if live:
+        return f"{name} " + ", ".join(live)
+    if failed and windows:
+        age = reading_age(payload, now)
+        when = f"read {age_words(age)} ago" if age is not None else "age unknown"
+        return f"{name} stale, {when}"
+    if known_unmetered(payload):
+        return f"{name} {NO_USAGE_READOUT}"
+    return f"{name} lapse unknown"
+
+
 def lapsing_fuel(home) -> str:
     """Report each live window separately because quotas can overlap."""
-    now = time.time()
     readings = []
-    for name, payload, windows in _shell_readings(home):
-        failed = collector_failed(payload)
-        live = [] if failed else [
-            f"{w['name']} {max(0, w['left_pct']):g}% at "
-            f"{datetime.fromtimestamp(_reset(w), timezone.utc):%Y-%m-%d %H:%MZ}"
-            for w in windows if _reset(w) > now]
-        if live:
-            readings.append(f"{name} " + ", ".join(live))
-        elif failed and windows:
-            age = reading_age(payload, now)
-            when = f"read {age_words(age)} ago" if age is not None else "age unknown"
-            readings.append(f"{name} stale, {when}")
-        elif known_unmetered(payload):
-            readings.append(f"{name} {NO_USAGE_READOUT}")
-        else:
-            readings.append(f"{name} lapse unknown")
+    for path in usage_files(home):
+        name = path.stem
+        if not _SHELL_NAME.fullmatch(name):
+            continue
+
+        def project(payload, _stamp, name=name):
+            text = _lapsing(name, payload)
+            return text, text
+
+        if text := read_json_value(path, project):
+            readings.append(text)
     return "fuel lapsing if unspent: " + (" · ".join(readings) or "no readings")
 
 
