@@ -694,9 +694,6 @@ def _wait_ended(home: Home, meta: dict, wait: float) -> dict | None:
 #: How long a caller that cannot see the run's process waits for the loom's tick to serve
 #: its stop request before it reports the request as left with the loom.
 STOP_REQUEST_WAIT = 30.0
-#: Outbox folders last scanned with no stop request, by (inode, mtime) then: the tick scans
-#: every room each time, and an unchanged empty outbox costs one stat.
-_STOP_SCANS: dict[str, tuple[int, int]] = {}
 
 
 def _same_process(pid: int, ident: str) -> bool:
@@ -800,8 +797,12 @@ def _stop(home: Home, thread: str, wanted: str, room: Path | None = None) -> int
     return 0
 
 
-def _serve_stop(home: Home, strand: str, path: Path) -> int:
-    """Serve one stop request from a room's outbox; drop it once the loom could judge it."""
+def serve_stop(home: Home, strand: str, path: Path) -> int:
+    """Serve one stop request from a room's outbox; drop it once the loom could judge it.
+
+    Called by ``loom._ingest`` as it reads every outbox, so the request is served or
+    dropped before any drain could reject it. The STOP_GRACE + STOP_KILL_WAIT blocking
+    wait on a term-ignoring run is acceptable here: a stop request is a rare act."""
     from .jobs import liveness
     from .lifecycle import own_thread
     try:
@@ -842,44 +843,6 @@ def _serve_stop(home: Home, strand: str, path: Path) -> int:
         res = _wait_ended(home, meta, STOP_KILL_WAIT)
     _drop_request(path)
     return 1
-
-
-def service_stops(home: Home) -> int:
-    """Serve stop requests that callers who cannot see a run's process left in their rooms.
-
-    A walled body writes ``stop-<rid>.json`` into its own room's outbox; the loom runs
-    outside every sandbox, so it verifies the run's identity and signals its process
-    group here. Called by the tick. Returns how many requests were served."""
-    rooms = home.root / "rooms"
-    try:
-        names = sorted(entry.name for entry in os.scandir(rooms) if entry.is_dir())
-    except OSError:
-        return 0
-    served = 0
-    for strand in names:
-        out = rooms / strand / "port" / "out"
-        try:
-            info = out.stat()
-        except OSError:
-            continue
-        key = str(out)
-        stamp = (info.st_ino, info.st_mtime_ns)
-        if _STOP_SCANS.get(key) == stamp:
-            continue
-        try:
-            requests = sorted(out.glob("stop-*.json"))
-        except OSError:
-            continue
-        if not requests:
-            _STOP_SCANS[key] = stamp
-            continue
-        _STOP_SCANS.pop(key, None)
-        for path in requests:
-            try:
-                served += _serve_stop(home, strand, path)
-            except Exception:  # noqa: BLE001 - one request never costs the rest of the tick
-                continue
-    return served
 
 
 def main(argv: list[str]) -> int:

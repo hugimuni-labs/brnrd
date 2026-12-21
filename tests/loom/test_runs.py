@@ -1426,12 +1426,13 @@ def test_the_loom_serves_a_blind_stop_request_where_processes_are_visible(
 
         monkeypatch.setattr(jobs, "identity", main_is_blind)
         monkeypatch.setattr(runs, "STOP_REQUEST_WAIT", 10.0)
+        from brr.loom.runtime import loom as runtime
         served = {}
 
         def loom():
             request = seat / "port" / "out" / f"stop-{rid}.json"
             wait_until(lambda: request.is_file(), 5, "the blind stop left no request")
-            served["n"] = runs.service_stops(home)
+            runtime._ingest(home)
             served["left"] = request.exists()
 
         thread = threading.Thread(target=loom)
@@ -1439,12 +1440,45 @@ def test_the_loom_serves_a_blind_stop_request_where_processes_are_visible(
         assert runs.main(["--room", str(seat), "--stop", rid]) == 0
         thread.join(10)
         assert capsys.readouterr().out.strip() == f"stopped {rid}: exit 143"
-        assert served == {"n": 1, "left": False}, served
+        assert served == {"left": False}, served
         meta = runs.read_meta(home, rid)
         res = runs.result(home, meta)
         assert res is not None and res["code"] == 143
     finally:
         monkeypatch.setattr(jobs, "identity", real_identity)
+        release.touch()
+        _kill(pid)
+
+
+def test_a_stop_request_present_at_drain_is_served_and_nothing_is_rejected(
+        ledger, tmp_path, monkeypatch):
+    """A request that outlives the caller's wait must not be rejected at drain: _ingest
+    serves stop-*.json where processes are visible and port/rejected stays empty."""
+    from brr.loom.runtime import loom as runtime
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('started', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n")
+    out = command(home, seat, "run", "--name", "long", "--", sys.executable, "-c", script, str(release))
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    try:
+        wait_until(lambda: "started" in Path(info["log"]).read_text(), 10, "run did not start")
+        outbox = seat / "port" / "out"
+        outbox.mkdir(parents=True, exist_ok=True)
+        request = outbox / f"stop-{rid}.json"
+        request.write_text(json.dumps({"rid": rid}) + "\n")
+        runtime._drain_strand(home, read_facts(home), seat.name)
+        meta = runs.read_meta(home, rid)
+        res = runs.result(home, meta)
+        assert res is not None and res["code"] == 143, "the stop request was not served at drain"
+        assert not request.exists()
+        rejected = seat / "port" / "rejected"
+        assert not rejected.exists() or not any(rejected.iterdir()), (
+            "the stop request was rejected instead of served")
+    finally:
         release.touch()
         _kill(pid)
 
@@ -1470,7 +1504,8 @@ def test_a_stop_request_from_another_thread_is_dropped_without_signal(
         out.mkdir(parents=True, exist_ok=True)
         request = out / "stop-r-other0001.json"
         request.write_text(json.dumps({"rid": "r-other0001", "thread": "work"}) + "\n")
-        assert runs.service_stops(home) == 0
+        from brr.loom.runtime import loom as runtime
+        runtime._ingest(home)
         assert decoy.poll() is None, "a stop request for another thread's run signalled it"
         assert not request.exists(), "the refused request was left behind"
     finally:

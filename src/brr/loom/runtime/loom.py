@@ -1458,6 +1458,7 @@ def _ingest(home: Home, facts: list[Fact] | None = None, ttl: float | None = Non
             continue
         paths = _port_files(room)
         if not any(path.suffix == ".md" or path.name.startswith("taint-") and path.suffix == ".json"
+                   or path.name.startswith("stop-") and path.suffix == ".json"
                    for path in paths):
             # A stamp read in the last second can still move inside the same tick (coarse clocks).
             if time.time_ns() - st.st_mtime_ns > 1_000_000_000:
@@ -1478,6 +1479,16 @@ def _ingest(home: Home, facts: list[Fact] | None = None, ttl: float | None = Non
                 elif path.name.startswith("taint-") and path.suffix == ".json":
                     fact = fact_from_taint(path.read_text(), strand, f"{strand}/{path.stem}")
                     facts.append(append(home, fact))
+                elif path.name.startswith("stop-") and path.suffix == ".json":
+                    # A blind caller's stop request: served here, where processes are visible.
+                    # runs.serve_stop drops the file itself once the loom could judge it, so
+                    # it is not unlinked below and a drain never rejects it.
+                    from .runs import serve_stop
+                    try:
+                        serve_stop(home, strand, path)
+                    except Exception:  # noqa: BLE001 - a stop request never rejects the outbox
+                        pass
+                    continue
                 else:
                     continue
             except Exception as exc:
@@ -3938,9 +3949,6 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         # A run that ended is recorded, and wakes its thread with a notice when the body is gone.
         from .runs import observe as observe_runs
         facts = observe_runs(home, facts, armed)
-        # Stop requests a walled body left in its room outbox: served here, where processes are visible.
-        from .runs import service_stops
-        service_stops(home)
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
         facts = observe_conditions(home, facts, armed)
         # A fresh local page gets one welcome and an onboarding first wake, read from the ledger.
