@@ -1434,3 +1434,26 @@ def test_idle_does_not_decide_on_stale_holders_under_held_folder_lock(tmp_path, 
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
+
+
+def test_a_tick_asks_the_lease_once_for_all_its_observers(tmp_path, monkeypatch):
+    """Each observer asked router.armed() itself: seven lease-file reads in one
+    block of one tick, each waiting behind the board thread on a busy loom."""
+    home = _seed(tmp_path)
+    first = _tick_run(home.root, monkeypatch, True)
+    router, bodies, locks = first[6], first[4], first[5]
+    try:
+        asked = []
+        real = router.authority.authorize
+        import traceback
+        monkeypatch.setattr(router.authority, "authorize", lambda lease: asked.append(
+            " < ".join(f.name for f in traceback.extract_stack()[-3:-1][::-1])) or real(lease))
+        _tick_run(home.root, monkeypatch, True, router=router, bodies=bodies, locks=locks)
+        own = [where for where in asked if where == "armed < _tick_once"]
+        assert 1 <= len(own) <= 2, asked  # the observe block, and the forge comments
+    finally:
+        for fd in locks:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
