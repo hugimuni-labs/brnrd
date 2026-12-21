@@ -13,9 +13,9 @@ TITLE = "loom briefing"
 
 #: Bodies whose seats are moved onto the run rail (body-rails design §1, §5
 #: step 3): their wake tells them `brnrd runtime run` and stop, not the old
-#: wait verbs. One body per PR, agy then grok, vibe, Codex and Claude last
-#: until the old verbs go after one release.
-RAIL_BODIES = frozenset({"agy", "grok", "vibe", "codex"})
+#: wait verbs. Agy, Grok, Vibe, Codex and Claude are on the rail; the old
+#: verbs go after one release.
+RAIL_BODIES = frozenset({"agy", "grok", "vibe", "codex", "claude"})
 
 #: The wait bullets a seat on the old verbs reads: park with expect/sense,
 #: stay warm with attend.
@@ -77,7 +77,9 @@ DOORS = (
     "For a look, write only `look`. For a change, name the thing and its way back. "
     "For a final act, name the thing and the letter served. Mark recorded and wall lifted for that call. "
     "Without a mark, refusal for sends to people, `publish`, and all `gh` acts, including looks. "
-    "For plain reads and the loom's own verbs, no mark required. "
+    "For plain reads and the loom's own verbs, no mark required, except `brnrd runtime run -- <cmd>`: "
+    "the wrapped command is the call's reach, so give the run the mark that command would take "
+    "(`look · <what>` for a watch or read; `change · <what it does> · <for> · <back>` for a job). "
     "The engine's own memory folder is outside the room. Use the self for memory.\n"
     "- The engine's prompt is the maker's manual for this body. Where the loom changed the machine "
     "(marked calls, the wall), the record of what worked outranks it on mechanics. Be diligent. "
