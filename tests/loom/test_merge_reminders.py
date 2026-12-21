@@ -81,15 +81,7 @@ def test_merge_reminders_survive_replay_with_their_own_proof(view, tmp_path):
         assert {fact.id for fact in state.accepted if fact.kind == "letter"} == visible | retired
 
 
-@pytest.mark.parametrize("compact", [False, True], ids=["ledger-view", "checkpointed"])
-def test_retired_merge_reminder_copies_the_fold_once_per_revision(tmp_path, monkeypatch, compact):
-    import dataclasses
-
-    from brr.loom.runtime.home import Home
-    from brr.loom.runtime.project import Fold, _explicit_fold
-    from brr.loom.runtime.routerviews import load_shared
-    from brr.loom.runtime.threadviews import Checkpointer
-
+def _retired_reminder_rows():
     wish = "fuel"
     pr = "pr:hugimuni-labs/brnrd#3258"
     ref = "https://github.com/hugimuni-labs/brnrd/pull/3258"
@@ -110,14 +102,29 @@ def test_retired_merge_reminder_copies_the_fold_once_per_revision(tmp_path, monk
         by="loom:test", ident=reminder)
     add("wish.result", {"wish": wish, "kind": "pr", "ref": ref, "line": "Fuel bar",
                         "delivered": True, "verified": "hugimuni-labs/brnrd#3258 merged at 7996575c"})
-    if compact:
-        home = Home(tmp_path, install="aaaa")
-        (home.facts_dir() / "seed.jsonl").write_text(
-            "".join(json.dumps(fact.row()) + "\n" for fact in rows))
-        Checkpointer(home).step(force=True)
-        facts = load_shared(home)
-    else:
-        facts = LedgerView(rows)
+    return rows, reminder, add
+
+
+def _checkpointed_facts(tmp_path, rows):
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.routerviews import load_shared
+    from brr.loom.runtime.threadviews import Checkpointer
+
+    home = Home(tmp_path, install="aaaa")
+    (home.facts_dir() / "seed.jsonl").write_text(
+        "".join(json.dumps(fact.row()) + "\n" for fact in rows))
+    Checkpointer(home).step(force=True)
+    return load_shared(home)
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["ledger-view", "checkpointed"])
+def test_retired_merge_reminder_copies_the_fold_once_per_revision(tmp_path, monkeypatch, compact):
+    import dataclasses
+
+    from brr.loom.runtime.project import Fold, _explicit_fold
+
+    rows, reminder, add = _retired_reminder_rows()
+    facts = _checkpointed_facts(tmp_path, rows) if compact else LedgerView(rows)
 
     replacements = []
     replace = dataclasses.replace
@@ -145,3 +152,29 @@ def test_retired_merge_reminder_copies_the_fold_once_per_revision(tmp_path, monk
     before = verify()
     facts.append(add("note", {"body": "another revision"}))
     assert verify() is not before
+
+
+def test_owner_read_cannot_cache_a_partial_fold(tmp_path):
+    from dataclasses import replace
+
+    from brr.loom.runtime.project import _explicit_fold
+
+    rows, reminder, add = _retired_reminder_rows()
+    add("letter.disposed", {"dispositions": [
+        {"id": "different-letter", "thread": "work", "continuation": "codex/gpt", "outcome": "done"},
+    ]}, by="loom:aaaa")
+    strand = "s-aaaa-worker"
+    add("lease", {"strand": strand, "thread": "work", "gen": 1}, by="loom:aaaa")
+    body = add("body.started", {"strand": strand, "thread": "work", "gen": 1}, by=f"strand:{strand}")
+    facts = _checkpointed_facts(tmp_path, rows)
+    explicit = _explicit_fold(facts)
+    assert explicit.continuations == {"work": "codex/gpt"}
+    assert explicit.bodies == {strand: body}
+    expected = replace(explicit, handled=explicit.handled | {reminder})
+
+    facts.read_letter_owners({})
+    actual = fold(facts)
+
+    assert actual.continuations == expected.continuations
+    assert actual.bodies == expected.bodies
+    assert vars(actual) == vars(expected)
