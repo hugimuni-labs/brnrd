@@ -43,7 +43,11 @@ LABEL = "\n\nLoom-Label: taint=0; audience=self\n"
 CHILD = "---\nid: c-1\nstatus: open\ntense: plan\nopened-by: thread:w-1\n---\n# child\n"
 
 
-def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path, monkeypatch):
+@pytest.mark.parametrize("compact", [False, True], ids=["ledger-view", "checkpointed"])
+def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path, monkeypatch, compact):
+    """``compact``: with a checkpoint on disk the tick runs on ``SharedFacts``, not a
+    ``LedgerView``. Keyed on the type, the cache was skipped there and every live
+    boundary re-rendered on every tick (2026-12-21, about 11 s of each minute)."""
     # The header clock is sampled on render and is independent of cache inputs.
     stamp = port.clock()
     now = [100.0]
@@ -66,6 +70,9 @@ def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path
             "strand": strand, "gen": 1, "shell": "fake", "core": "haiku",
             "pid": 0, "readme": "", "lstart": ""}))
         (home.room(strand) / "port/in").mkdir(parents=True)
+    if compact:
+        from brr.loom.runtime.threadviews import Checkpointer
+        Checkpointer(home).step(force=True)
 
     renders, real = [], loom._rendered
 
@@ -103,6 +110,9 @@ def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert tick()
         assert "opened: c-1 holding" in boundary()
+        if compact:
+            from brr.loom.runtime.routerviews import SharedFacts
+            assert isinstance(router.shared, SharedFacts), "the tick did not run on the checkpoint"
         assert not any(tick() for _ in range(3)), "an idle tick re-rendered"
 
         # A renewal is the one append no boundary reads.

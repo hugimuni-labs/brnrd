@@ -522,7 +522,14 @@ def notice(home: Home, facts: list[Fact], kind: str, subject: str, what: str, ca
     callable says which earlier ones the new one covers.
     """
     ident = notice_id(kind, subject)
-    if (ident in facts.by_id if isinstance(facts, LedgerView) else any(fact.id == ident for fact in facts)):
+    if isinstance(facts, LedgerView):
+        known = ident in facts.by_id
+    elif hasattr(facts, "has_id"):
+        # The tick's compact state: one id lookup, not a walk of every stored row.
+        known = facts.has_id(ident)
+    else:
+        known = any(fact.id == ident for fact in facts)
+    if known:
         return False
     from .labels import Label, SELF_AUDIENCE, _sender_label, join, strand_label
     label = Label(taint, SELF_AUDIENCE)
@@ -2936,6 +2943,21 @@ def _rendered(facts, key, render):
 _BOUNDARY_BUDGETS: dict[Path, tuple[int, dict[str, str]]] = {}
 
 
+def _semantic_revision(facts):
+    """A long-lived view's revision without renewals; None for a list, which has no stable identity.
+
+    Since the checkpoint (#3261) the tick runs on ``SharedFacts``, which is no
+    ``LedgerView``: keyed on the type alone, every live body's boundary
+    re-rendered on every tick (2026-12-21, about 11 s of each minute's ticks).
+    """
+    if isinstance(facts, LedgerView):
+        return facts.semantic_revision
+    views = sys.modules.get("brr.loom.runtime.routerviews")
+    if views is not None and isinstance(facts, views.SharedFacts):
+        return facts.semantic_revision
+    return None
+
+
 def _boundary(home, facts, strand, gen, context):
     room = home.room(strand)
     budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
@@ -2943,10 +2965,12 @@ def _boundary(home, facts, strand, gen, context):
     def render():
         return _render_boundary(home, facts, strand, gen, context, defer_budget=True)
 
-    if isinstance(facts, LedgerView):
-        # The view is replaced on repair and only appended to otherwise; a
-        # renewal is the one append no boundary reads.
-        key = (strand, gen, facts.semantic_revision, context.thread, context.fuel, context.why)
+    revision = _semantic_revision(facts)
+    if revision is not None:
+        # The view (a LedgerView or the tick's compact SharedFacts) is replaced
+        # on repair or fallback and only appended to otherwise; a renewal is
+        # the one append no boundary reads.
+        key = (strand, gen, revision, context.thread, context.fuel, context.why)
         boundary = _rendered(facts, key, render)
     else:
         boundary = render()
@@ -3653,7 +3677,7 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
                     # This observation can only advance a live generation. Keep
                     # starts and exits on the locked path with its lease refresh.
                     observed_facts = facts
-                    revision = facts.semantic_revision if isinstance(facts, LedgerView) else None
+                    revision = _semantic_revision(facts)
                     prior = observations.get(strand)
                     # Probe the lock above on every tick, even inside the observation window.
                     if (revision is not None and prior is not None and prior[0] is facts

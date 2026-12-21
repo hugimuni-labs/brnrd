@@ -1109,3 +1109,24 @@ def test_face_met_on_compact_state_keeps_the_old_compact_order_across_an_after_e
            if f.kind not in ("shown", "letter") or f.id in ("P", "D", "S")]
     assert [f.id for f in faces._met(shared, "s-face")] == old
     assert [i for i in old if i in ("P", "D", "S")] == ["D", "S", "P"]
+
+
+def test_shared_fold_is_one_copy_per_revision_and_a_new_row_makes_a_new_one(tmp_path):
+    """route asks fold() once per thread; on SharedFacts each call copied every map of
+    the router state (2026-12-21: 19 of 108 route samples). One copy per revision."""
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    first = shared.fold_state()
+    assert shared.fold_state() is first, "an unchanged view copied its fold again"
+    assert first.holder == fold(rows).holder
+    lease = row(3000, "lease", data={"thread": "fresh", "strand": "s-aaaa-9", "gen": 1,
+                                       "router_gen": 1})
+    shared.append(lease)
+    after = shared.fold_state()
+    assert after is not first
+    assert after.holder == fold([*rows, lease]).holder
+    assert "fresh" not in first.holder, "the kept copy changed under its reader"

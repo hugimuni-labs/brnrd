@@ -1318,6 +1318,7 @@ class SharedFacts:
         self.cache: dict = {}
         self.ownership = None
         self._owner_rows = []
+        self._fold = None
         self.revision = 0
         self.reads = {"iter": 0, "reversed": 0, "kind": 0}
         # Resume position shared by every view (one checkpoint set + one tail sca).
@@ -1582,7 +1583,16 @@ class SharedFacts:
         return sorted(rows, key=order_of)
 
     def fold_state(self):
-        return self.router.fold_state()
+        # One copy per revision. route asks once per thread (_auth_block), and
+        # each RouterState.fold_state() copies every map: 19 of 108 route
+        # samples on 2026-12-21. A LedgerView hands out its reducer's state
+        # without a copy, so callers already treat a fold as read-only.
+        cached = self._fold
+        if cached is not None and cached[0] == self.revision:
+            return cached[1]
+        state = self.router.fold_state()
+        self._fold = (self.revision, state)
+        return state
 
     def has_id(self, ident: str) -> bool:
         return self.router.has_id(ident) or ident in self.router.extra_by_id

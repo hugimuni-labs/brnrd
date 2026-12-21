@@ -61,7 +61,9 @@ def reap_bodies(tmp_path):
             continue
         pids = {f.data.get("pid") for f in facts
                 if f.kind == "body.started" and f.data.get("strand") == room.name}
-        for pid in pids - {None}:
+        # A test that holds the room's lock itself records pid 0; killpg(0)
+        # is the runner's own group, and a failed assertion then left no report.
+        for pid in (pid for pid in pids if isinstance(pid, int) and pid > 0):
             try:
                 os.killpg(pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
