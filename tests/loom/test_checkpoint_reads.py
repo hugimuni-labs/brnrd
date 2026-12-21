@@ -1661,3 +1661,34 @@ def test_checkpoint_retains_latest_health_paths_with_raw_history(tmp_path):
     assert [f.id for f in shared.rows_of_kind("loom.recovered")] == [
         "loom.recovered:aaaa:tick:old", "loom.recovered:aaaa:tick:new",
     ]
+
+
+def test_a_mixed_kind_read_sorts_once_until_one_of_its_kinds_grows(tmp_path, monkeypatch):
+    # ("face", "letter", "note") mixes stored raw rows with kept extra rows:
+    # sorted again on every boundary render, 30,822 rows and 23 ms each on
+    # the live ledger (2026-12-21).
+    from brr.loom.runtime import ledger, routerviews
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows() + [row(20, "note", data={"re": "s-p/one", "why": "done"})])
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    sorts = []
+    real = routerviews.order_of
+
+    def counted(fact):
+        sorts.append(fact.id)
+        return real(fact)
+
+    monkeypatch.setattr(routerviews, "order_of", counted)
+    first = [f.id for f in shared.rows_of_kind("lease", "note")]
+    assert first == ["event:1", "event:2", "event:6", "event:20"]
+    sorts.clear()
+    assert [f.id for f in shared.rows_of_kind("lease", "note")] == first
+    assert sorts == []
+
+    with ledger.facts_lock(home.facts_dir(), shared=False):
+        _write(home, [row(30, "note", data={"re": "s-p/one", "why": "again"})])
+    assert shared.advance(home)
+    assert [f.id for f in shared.rows_of_kind("lease", "note")] == first + ["event:30"]

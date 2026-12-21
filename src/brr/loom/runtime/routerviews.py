@@ -1316,6 +1316,7 @@ class SharedFacts:
         self.projections = projections
         self.home = home
         self.cache: dict = {}
+        self._merged: dict = {}
         self.ownership = None
         self._owner_rows = []
         self._fold = None
@@ -1577,10 +1578,18 @@ class SharedFacts:
             return self._rows_one(kinds[0])
         if all(self._raw_kind(kind) for kind in kinds):
             return self.router.rows_of_kind(*kinds)
-        rows = []
-        for kind in kinds:
-            rows.extend(self._rows_one(kind))
-        return sorted(rows, key=order_of)
+        # A mix of raw and kept extra rows is merged here. ("face", "letter",
+        # "note") sorted 30,822 rows on every boundary render, 23 ms each
+        # (2026-12-21): keep the merge until a part grows or is replaced. The
+        # entry holds its parts, so their ids cannot be reused while it stands;
+        # an empty part is a fresh [] per call and stamps as none.
+        parts = [self._rows_one(kind) for kind in kinds]
+        stamp = tuple((id(part), len(part)) if part else None for part in parts)
+        prior = self._merged.get(kinds)
+        if prior is None or prior[0] != stamp:
+            merged = sorted((fact for part in parts for fact in part), key=order_of)
+            prior = self._merged[kinds] = (stamp, parts, merged)
+        return prior[2]
 
     def fold_state(self):
         # One copy per revision. route asks once per thread (_auth_block), and
