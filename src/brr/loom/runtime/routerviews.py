@@ -1254,6 +1254,7 @@ class SharedFacts:
         self._lazy_bodies = True
         router, home = self.router, self.home
         letters = router.raw_by_kind.get("letter", ())
+        replaced: dict[str, Fact] = {}
         for index, fact in enumerate(letters):
             if fact.id not in router.stripped or "body" in fact.data:
                 continue
@@ -1271,8 +1272,12 @@ class SharedFacts:
             letters[index] = wrapped
             router.raw[router.raw_pos[fact.id]] = wrapped
             router.raw_by_id[fact.id] = wrapped
-            router.accepted_list = [wrapped if f.id == fact.id else f
-                                    for f in router.accepted_list]
+            replaced[fact.id] = wrapped
+        if replaced:
+            # Rebuild accepted_list once for every stripped letter: relisting
+            # it inside the loop walked it once per letter (O(stripped x
+            # accepted), 165 s on a live ledger copy, inside load_shared on a tick).
+            router.accepted_list = [replaced.get(f.id, f) for f in router.accepted_list]
 
     # ------------------------------------------------------------- list-like
     def _ordered(self) -> list[Fact]:

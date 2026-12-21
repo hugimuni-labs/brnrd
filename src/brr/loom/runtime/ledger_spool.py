@@ -231,6 +231,10 @@ class _CheckpointWorker:
         self.enabled = threading.Event()
         self.pending = False
         self.force = False
+        # One lock makes the pair of flags a single event: the worker reads and
+        # clears them atomically, so a request(force=True) landing beside that
+        # swap is either the work this pass takes or the next pass's work.
+        self._flags = threading.Lock()
         self.thread = None
 
     def start(self):
@@ -240,15 +244,30 @@ class _CheckpointWorker:
     def enable(self):
         """Allow startup checkpoint work (after the lane's first request pass)."""
         self.enabled.set()
-        self.pending = True
-        self.force = True
+        with self._flags:
+            self.pending = True
+            self.force = True
         self.wake.set()
 
     def request(self, *, force=False):
-        self.pending = True
-        if force:
-            self.force = True
+        with self._flags:
+            self.pending = True
+            if force:
+                self.force = True
         self.wake.set()
+
+    def _take(self):
+        """Read and clear the pending/force flags as one atomic step."""
+        with self._flags:
+            pending, force = self.pending, self.force
+            self.pending = self.force = False
+        return pending, force
+
+    def _keep(self, pending, force):
+        """Return unserved flags while an audit holds the publish."""
+        with self._flags:
+            self.pending = self.pending or pending
+            self.force = self.force or force
 
     def _cycle(self, force):
         from .checkpoint import ReplayStopped
@@ -269,19 +288,16 @@ class _CheckpointWorker:
             self.wake.clear()
         first = True
         while True:
+            pending, force = self._take()
             if first and self.enabled.is_set():
                 pending, force = True, True
-            else:
-                pending, force = self.pending, self.force
-            self.pending = self.force = False
             auditing = (self.checkpoints.auditing is not None
                         and self.checkpoints.auditing.poll() is None)
             if auditing:
                 # Never publish from memory while the audit subprocess runs: it
                 # may write a repair; poll it and keep the pending work.
                 self.checkpoints.audit()
-                self.pending = self.pending or pending
-                self.force = self.force or force
+                self._keep(pending, force)
             elif pending or self.checkpoints.first_pending or self.checkpoints.schedule_dirty or (
                     self.checkpoints.auditing is not None
                     or (self.checkpoints.next_check is not None

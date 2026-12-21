@@ -691,3 +691,66 @@ def test_lazy_body_waits_for_in_flight_restore_before_reading_body():
         assert holder["value"] == "BODY"
     finally:
         release.set()
+
+
+def test_attach_lazy_bodies_walks_accepted_list_once_for_many_stripped_letters():
+    """Wrapping N stripped letters walks accepted_list once, not once per
+    letter. Fails on 5486632c8, where _attach_lazy_bodies rebuilt
+    router.accepted_list inside the loop: four stripped letters walked the
+    accepted list four times (165 s for 19845 letters over 140037 accepted
+    rows on a copy of the live ledger)."""
+    import threading
+    from brr.loom.runtime.routerviews import SharedFacts, _LazyBody
+
+    walks = []
+
+    class CountingList(list):
+        def __iter__(self):
+            walks.append(1)
+            return list.__iter__(self)
+
+    class Router:
+        def __init__(self):
+            self.lock = threading.RLock()
+            self._accepted = CountingList()
+            self.raw = []
+            self.raw_pos = {}
+            self.raw_by_id = {}
+            self.raw_by_kind = {}
+            self.stripped = set()
+
+        @property
+        def accepted_list(self):
+            return self._accepted
+
+        @accepted_list.setter
+        def accepted_list(self, value):
+            # 5486632c8 assigned a fresh plain list inside its loop; wrapping
+            # every assigned value keeps each per-letter walk counted.
+            self._accepted = CountingList(value)
+
+    router = Router()
+    letters = [Fact(kind="letter", by="strand:s", id=f"letter:{i}",
+                    data={"id": f"letter:{i}", "to": "thread:x"},
+                    at="2026-12-21T00:00:00+00:00") for i in range(4)]
+    others = [Fact(kind="said", by="strand:s", id=f"said:{i}", data={"n": i},
+                   at="2026-12-21T00:00:00+00:00") for i in range(6)]
+    rows = [*others, *letters]
+    router.raw = list(rows)
+    router.raw_pos = {fact.id: i for i, fact in enumerate(rows)}
+    router.raw_by_id = {fact.id: fact for fact in rows}
+    router.raw_by_kind = {"letter": letters, "said": others}
+    router.stripped = {fact.id for fact in letters}
+    router.accepted_list = list(rows)
+
+    SharedFacts(router, home=object())
+
+    assert len(walks) <= 1, (
+        f"accepted_list walked {len(walks)} times for {len(letters)} stripped letters")
+    wrapped = {fact.id: router.raw_by_id[fact.id] for fact in letters}
+    for ident, fact in wrapped.items():
+        assert isinstance(fact.data, _LazyBody)
+        assert router.raw[router.raw_pos[ident]] is fact
+    assert [fact.id for fact in router.accepted_list] == [fact.id for fact in rows]
+    for index, fact in enumerate(rows):
+        assert router.accepted_list[index] is wrapped.get(fact.id, fact)
