@@ -84,6 +84,9 @@ class WishState:
         self.capture = True
         self._seen: dict[str, list] = {}
         self._seen_trimmed = False
+        # Letters a wish cited on a trimmed checkpoint before they folded:
+        # resolved when the letter folds later in the same batch.
+        self._pending_refs: set[str] = set()
         self._seen_re: dict[str, str] = {}
         self._places: dict[str, int] = {}
         self.replies_to: dict[str, list[str]] = {}
@@ -110,12 +113,18 @@ class WishState:
         """Fold ``rows`` in canonical order into the state."""
         with self.lock:
             self._prepare_raw()
+            self._pending_refs.clear()
             for fact in rows:
                 if fact.kind not in RELEVANT:
                     continue
                 self.count += 1
                 self.digest.update(encoded(fact))
                 self._apply(fact)
+            if self._pending_refs:
+                # A cited letter that did not fold in this batch may be
+                # historical, outside the bounded checkpoint: replay decides.
+                self._pending_refs.clear()
+                raise Fallback("wish cites a letter outside the checkpoint")
             return self
 
     def _apply(self, fact: Fact):
@@ -292,10 +301,12 @@ class WishState:
         meta = self.recent.get(cid)
         if meta is None:
             meta = self._seen.get(cid)
-        # A miss in a bounded checkpoint cannot distinguish a historical
-        # letter from a forward reference. Canonical replay can.
+        # A miss in a bounded checkpoint is either a historical letter or a
+        # forward reference to one later in this batch (a wish is often
+        # written a second before its letter). Hold it as pending; ingest
+        # falls back only if the letter does not fold in the same batch.
         if meta is None and self._seen_trimmed:
-            raise Fallback("wish cites a letter outside the checkpoint")
+            self._pending_refs.add(cid)
         self.speak[cid] = list(meta) if meta is not None else [False, "", False, ""]
 
     def _candidate_meta(self, cid: str):
@@ -353,6 +364,7 @@ class WishState:
                 self._seen_trimmed = True
         if cid in self.speak:
             self.speak[cid] = list(meta)
+        self._pending_refs.discard(cid)
         if not self.capture:
             self.recent[cid] = list(meta)
             if len(self.recent) > 500:

@@ -1550,6 +1550,34 @@ def test_trimmed_wish_letter_history_replays_before_answering_an_old_reference(t
     same_wishes(load_views(home)["wishes"].to_wishes(), full_views(home))
 
 
+def test_trimmed_wish_history_folds_a_forward_reference_within_the_tail(tmp_path, monkeypatch):
+    # A wish fact commonly cites a letter committed a second later; on a
+    # trimmed checkpoint that letter is absent until it folds in the same
+    # tail, so the miss must wait for the batch instead of forcing a replay.
+    from brr.loom.runtime import wishviews
+    from brr.loom.runtime.checkpoint import load_views
+    from brr.loom.runtime.routerviews import load_shared
+
+    monkeypatch.setattr(wishviews, "SEEN_LIMIT", 2)
+    home = Home(tmp_path, install="aaaa")
+    _write(home, [row(1, "lease", data={"thread": "work", "strand": "s-work", "gen": 1})] + [
+        row(2 + i, "letter", by="person:p-person", ident=f"s-p/{i}", data={
+            "id": f"s-p/{i}", "to": "thread:work", "from": "p-person", "body": str(i)})
+        for i in range(3)])
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    assert publisher.wishes._seen_trimmed
+    _write(home, [
+        row(50, "wish", by="strand:s-work", ident="w-fwd", data={
+            "wish": "w-fwd", "says": [{"letter": "s-p/fwd"}], "from": "person",
+            "line": "forward wish", "thread": "work"}),
+        row(51, "letter", by="person:p-person", ident="s-p/fwd", data={
+            "id": "s-p/fwd", "to": "thread:work", "from": "p-person", "body": "fwd"}),
+    ])
+    same_wishes(load_views(home)["wishes"].to_wishes(), full_views(home))
+    assert load_shared(home).wishes is not None
+
+
 def test_bulk_scan_reads_only_appended_shard(tmp_path, monkeypatch):
     from brr.loom.runtime import checkpoint, ledger
     from brr.loom.runtime.routerviews import load_shared
