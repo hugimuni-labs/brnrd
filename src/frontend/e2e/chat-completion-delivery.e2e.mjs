@@ -193,3 +193,38 @@ for (const narrow of [false, true]) {
 		}
 	});
 }
+
+test('phone chat shows the person’s delivery and keeps legacy results visible', async (t) => {
+	const fixtureParts = parts(true, true, true);
+	const inbox = fixtureParts['thread/inbox'];
+	const personResult = inbox.wishes[0].results[0];
+	personResult.audience = 'person';
+	const worker = {
+		...personResult,
+		delivery_id: 'wish.result:worker',
+		audience: 'thread:inbox',
+		line: 'Delivered to the opener',
+		at: at(574)
+	};
+	inbox.wishes[0].results.push(worker);
+	inbox.board.calls.push({
+		...inbox.board.calls.at(-1),
+		delivery_id: worker.delivery_id,
+		at: worker.at,
+		result: worker.line
+	});
+	const B = await open({
+		parts: reindex(fixtureParts),
+		viewport: { width: 390, height: 844 }
+	});
+	t.after(() => B.close());
+	await B.page.locator('#compose .face').click();
+	const chat = B.page.locator('.conversation-sheet');
+	const personCard = chat.locator(`[data-item="${id}"]`);
+	const workerCard = chat.locator(`[data-item="${worker.delivery_id}"]`);
+	await personCard.waitFor();
+	equal(await workerCard.count(), 0);
+	delete worker.audience;
+	B.loom.set(reindex(fixtureParts));
+	await workerCard.waitFor();
+});

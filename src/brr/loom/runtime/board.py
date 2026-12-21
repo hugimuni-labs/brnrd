@@ -37,7 +37,7 @@ from .dispositions import letter_index, triaged
 from .config import read_array
 from .connector import instances
 from .ledger import kind_facts
-from .home import Home, atomic_write, channel_parts, mint, thread_of
+from .home import Home, atomic_write, channel_parts, is_channel, mint, thread_of
 from .port import _front
 from .lifecycle import CLOSED, main_snapshot
 from .person_names import names as person_names
@@ -903,9 +903,16 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None, root:
     told = told if told is not None else wishes([f for f in facts if f.kind.startswith("wish") or f.kind == "letter"])
     index = letter_index(facts)
     heard = {}
+    audiences = {}
     for f in facts:
         if f.kind == "wish":
             heard.setdefault(f.data["wish"], f.at)
+        elif f.kind == "letter" and (delivery_id := f.data.get("delivery_receipt")):
+            target = f.data.get("to")
+            if is_channel(target):
+                audiences[delivery_id] = "person"
+            elif isinstance(target, str) and target.startswith("thread:"):
+                audiences[delivery_id] = target
     answered: dict[str, list] = {}
     every = []
     for w in told.values():
@@ -941,7 +948,9 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None, root:
                                        if o in told and told[o].open]} if w.same and w.open else {}),
                           **({"versions": [dict(v, at=_iso(v["at"])) for v in w.lines]} if len(w.lines) > 1 else {}),
                           results=[{k: _iso(v) if k == "at" else v for k, v in r.items()
-                                    if k in {"kind", "ref", "line", "delivered", "at", "delivery_id", "not_yet", "cost"}} for r in w.results],
+                                    if k in {"kind", "ref", "line", "delivered", "at", "delivery_id", "not_yet", "cost"}}
+                                   | ({"audience": audience} if (audience := audiences.get(r.get("delivery_id"))) else {})
+                                   for r in w.results],
                           verdict={k: _iso(v) if k == "at" else v for k, v in w.verdict.items()
                                    if k in {"as", "evidence", "ref", "at", "delivery_id", "writer", "id", "same_as"}} if w.verdict else None))
         for ident in dict.fromkeys(s["id"] for s in says):

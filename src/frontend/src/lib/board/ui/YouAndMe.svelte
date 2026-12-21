@@ -96,17 +96,31 @@
 		);
 	});
 	const nodes = $derived.by(() => {
+		const internalDeliveries = new Set(
+			(b.model?.wishes ?? []).flatMap((wish) =>
+				(wish.results ?? [])
+					.filter((r) => r.audience && r.audience !== 'person')
+					.map((r) => r.delivery_id)
+			)
+		);
+		internalDeliveries.delete(undefined);
+		const chatWishes = wishes.map((wish) => ({
+			...wish,
+			results: wish.results?.filter((r) => !r.audience || r.audience === 'person')
+		}));
 		const ids = new Set(wishes.map((wish) => wish.wish));
 		const mail = new Set(letters.map((letter) => letter.id));
-		const calls = allCalls(b.model?.threads ?? []).filter(
-			(call) =>
-				ids.has(call.wish) ||
-				(call.kind === 'ask' &&
-					(askLetters.has(call.wish) || !!(call.letter && mail.has(call.letter)))) ||
-				(callTrace?.thread === 'inbox' && callTrace.key === callKey(call)) ||
-				!!(call.delivery_id && receipts.has(call.delivery_id))
-		);
-		return timeline({ id: 'inbox' }, wishes, letters, calls, b.pending).filter(
+		const calls = allCalls(b.model?.threads ?? [])
+			.filter((call) => !internalDeliveries.has(call.delivery_id))
+			.filter(
+				(call) =>
+					ids.has(call.wish) ||
+					(call.kind === 'ask' &&
+						(askLetters.has(call.wish) || !!(call.letter && mail.has(call.letter)))) ||
+					(callTrace?.thread === 'inbox' && callTrace.key === callKey(call)) ||
+					!!(call.delivery_id && receipts.has(call.delivery_id))
+			);
+		return timeline({ id: 'inbox' }, chatWishes, letters, calls, b.pending).filter(
 			(node): node is TimelineNode => 'mark' in node && dated(node)
 		);
 	});
