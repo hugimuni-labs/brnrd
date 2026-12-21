@@ -464,6 +464,7 @@
 			)}
 			<article
 				class="trace-item"
+				class:delivery={node.mark.kind === 'delivery'}
 				data-trace-node={node.id}
 				data-letter={receipts.get(node.id)?.id}
 				data-item={node.item}
@@ -622,6 +623,32 @@
 		display: block;
 		overflow-wrap: anywhere;
 	}
+	.delivery :global(button.result-strip) {
+		display: flex;
+		align-items: baseline;
+		gap: 5px;
+		max-width: 100%;
+		margin-top: 4px;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		text-decoration: underline;
+	}
+	.delivery :global(.rs-kind),
+	.delivery :global(.rs-go) {
+		flex: none;
+		white-space: nowrap;
+	}
+	.delivery :global(.rs-line) {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	article:not(.his) :global(.thumbs) {
+		justify-content: flex-start;
+	}
 	.delivery-link {
 		display: inline-block;
 		text-decoration: underline;
@@ -652,7 +679,8 @@
 	.trace-parent .say {
 		background: #f2f4f0;
 	}
-	.trace-selected .say {
+	.trace-selected:not(.delivery) .say,
+	.delivery.trace-selected {
 		outline: 1px solid #83917e;
 	}
 	.trace-dim {
