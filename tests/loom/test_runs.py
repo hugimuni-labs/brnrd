@@ -1469,6 +1469,11 @@ def test_a_walled_seat_cannot_see_the_runs_process_and_stop_leaves_a_request(
     """No fake: a child inside a seatbelt that denies process-info* probes a decoy another
     command started and libproc answers EPERM. liveness is None; run --stop prints the stop
     request, not 'already ended: exit 125', and no synthetic exit file is written."""
+    bare = subprocess.run(
+        ["sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
+        capture_output=True, text=True, timeout=60)
+    if bare.returncode != 0:
+        pytest.skip("a seatbelt cannot be applied from inside one")
     home, seat = ledger
     seat = _seat(home, seat, monkeypatch)
     decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
