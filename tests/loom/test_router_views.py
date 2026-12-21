@@ -1050,3 +1050,62 @@ def test_quiet_compact_ticks_do_not_rescan_a_threads_person_letters(tmp_path, mo
     for _ in range(20):
         runtime._commands(None, shared, "work", ("claude", "fable"), parked=True)
     assert len(scans) == 4
+
+
+def test_face_triggers_on_compact_state_read_only_the_strands_rows(tmp_path, monkeypatch):
+    """faces._met on the shared state took every letter and shown row per boundary;
+    it takes the strand's own from cached projections, with the same triggers."""
+    from datetime import datetime, timezone
+    from brr.loom.runtime import faces
+    from brr.loom.runtime.ledger import LedgerReader
+    home, seed = _seed_home(tmp_path)
+    extra = [row(70, "body.started", data={"strand": "s-face", "gen": 1, "thread": "work"})]
+    for i in range(40):
+        extra.append(row(71 + i, "letter", ident=f"other-{i}",
+                         data={"from": f"s-other-{i % 3}", "to": "thread:else", "body": "x"}))
+        extra.append(row(120 + i, "shown", ident=f"shown-other-{i}",
+                         data={"strand": f"s-other-{i % 3}", "gen": 1, "ids": []}))
+    extra.append(row(170, "letter", ident="mine-1", data={"from": "s-face", "to": "thread:work", "body": "y"}))
+    extra.append(row(171, "shown", ident="shown-mine", data={"strand": "s-face", "gen": 1, "ids": []}))
+    with seed.open("a") as handle:
+        for fact in extra:
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    shared = load_shared(home)
+    full = LedgerView(LedgerReader().refresh(home))
+    now = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    met = faces._met(shared, "s-face")
+    assert [f.id for f in met if f.kind in ("letter", "shown")] == ["mine-1", "shown-mine"]
+    assert faces.triggers(shared, "s-face", 1, "work", now) == faces.triggers(full, "s-face", 1, "work", now)
+
+
+
+def test_face_met_on_compact_state_keeps_the_old_compact_order_across_an_after_edge(tmp_path):
+    """A letter whose ``after`` predecessor sorts later by fact order (clock skew).
+
+    The compact four-kind merge (``rows_of_kind``) sorts by ``order_of`` because
+    shown and wish.result are not raw rows, so it already differs from
+    LedgerView's canonical order here (pre-existing since #3261, never seen on the
+    live ledger). The strand-only path must give exactly that merge's order.
+    """
+    from brr.loom.runtime import faces
+    home, seed = _seed_home(tmp_path)
+    extra = [
+        row(60, "lease", data={"thread": "work", "strand": "s-face", "gen": 1, "router_gen": 1}),
+        Fact(kind="body.started", by="loom:aaaa", id="event:61", hlc=(61, 0, "aaaa"),
+             at="2026-01-01T09:40:00+00:00", data={"strand": "s-face", "gen": 1, "thread": "work"}),
+        Fact(kind="letter", by="loom:aaaa", id="P", hlc=(200, 0, "aaaa"),
+             at="2026-01-01T10:20:00+00:00", data={"from": "s-face", "to": "thread:work", "body": "p"}),
+        Fact(kind="letter", by="loom:aaaa", id="D", hlc=(150, 0, "aaaa"),
+             at="2026-01-01T10:00:00+00:00", after=("P",),
+             data={"from": "s-face", "to": "thread:work", "body": "d"}),
+        Fact(kind="shown", by="loom:aaaa", id="S", hlc=(175, 0, "aaaa"),
+             at="2026-01-01T10:10:00+00:00", data={"strand": "s-face", "gen": 1, "ids": []}),
+    ]
+    with seed.open("a") as handle:
+        for fact in extra:
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    shared = load_shared(home)
+    old = [f.id for f in shared.rows_of_kind("shown", "pr.merged", "wish.result", "letter")
+           if f.kind not in ("shown", "letter") or f.id in ("P", "D", "S")]
+    assert [f.id for f in faces._met(shared, "s-face")] == old
+    assert [i for i in old if i in ("P", "D", "S")] == ["D", "S", "P"]

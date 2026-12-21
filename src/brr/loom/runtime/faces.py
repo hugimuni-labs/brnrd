@@ -61,11 +61,30 @@ def _body(facts, strand: str, gen: int):
 def _met(facts, strand: str):
     """The rows ``triggers`` can act on, in ledger order; on a view, without walking every letter."""
     if not isinstance(facts, LedgerView):
-        return kind_facts(facts, "shown", "pr.merged", "wish.result", "letter")
+        if not (hasattr(facts, "project") and hasattr(facts, "rows_of_kind")):
+            return kind_facts(facts, "shown", "pr.merged", "wish.result", "letter")
+        # The compact shared state (#3261): only this strand's shown rows and
+        # letters can trigger (triggers skips the rest), so take them from
+        # projections cached per change of their kind, not every letter.
+        # order_of is the order rows_of_kind gives these four kinds there
+        # (shown and wish.result are not raw rows), so the order is unchanged.
+        from .routerviews import order_of
+        senders = facts.project("letters-by-sender", None, _letters_by_sender)
+        shown = facts.project("shown-by-strand", None, _shown_by_strand, kinds=("shown",))
+        rows = [*shown.get(strand, ()), *kind_facts(facts, "pr.merged"),
+                *kind_facts(facts, "wish.result"), *senders.get(strand, ())]
+        return sorted(rows, key=order_of)
     senders = facts.project("letters-by-sender", None, _letters_by_sender)
     rows = [f for f in facts.by_strand[strand] if f.kind == "shown"]
     rows += [*kind_facts(facts, "pr.merged"), *kind_facts(facts, "wish.result"), *senders.get(strand, ())]
     return sorted(rows, key=lambda f: facts.positions[f.id])
+
+
+def _shown_by_strand(facts) -> dict[str, list]:
+    found: dict[str, list] = {}
+    for fact in kind_facts(facts, "shown"):
+        found.setdefault(fact.data.get("strand"), []).append(fact)
+    return found
 
 
 def _letters_by_sender(facts) -> dict[str, list]:

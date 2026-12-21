@@ -246,3 +246,26 @@ def test_send_without_help_does_not_read_the_body_menu(tmp_path, monkeypatch):
         verbs_loom._molt(["--room", str(room), "--body", "claude/opus"])
     assert stopped.value.code == 2
     assert calls == []
+
+
+def test_settings_read_providers_toml_once_per_tick(tmp_path, monkeypatch):
+    """Every boundary asks each shell's settings; one tick reads the file once."""
+    from brr.loom.runtime import config
+    from brr.loom.runtime.tick_inputs import tick_inputs
+    home = Home(tmp_path)
+    path = home.root / "loom" / "providers.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    name = sorted(providers.PROVIDERS)[0]
+    path.write_text(f'{name}.key = "k-1"\n')
+    reads = []
+    real = config.read_values
+    monkeypatch.setattr(config, "read_values", lambda p: reads.append(p) or real(p))
+    with tick_inputs():
+        for _ in range(50):
+            assert providers.settings(home, name) == {"key": "k-1"}
+    assert len(reads) == 1
+    path.write_text(f'{name}.key = "k-2"\n')
+    with tick_inputs():
+        assert providers.settings(home, name) == {"key": "k-2"}
+    assert providers.settings(home, name) == {"key": "k-2"}
+    assert len(reads) == 3
