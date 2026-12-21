@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>Ollivier Dépannage</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#c9dee7;color:#132d43;font:1rem/1.5 system-ui,sans-serif}
+main{width:min(92%,1400px);margin:auto}
+header,.call,.choices button{display:flex;align-items:center}
+header{justify-content:space-between;border-bottom:2px solid;padding-block:10px;font-size:.86rem;font-weight:650;gap:8px}
+button,a{color:inherit}
+button{min-height:44px;font:inherit;background:transparent;border:0;cursor:pointer}
+.hero{display:grid;align-items:center;gap:4vw;padding:clamp(28px,6vw,104px) 0}
+h1,h2,p{margin:0}
+h1{font-size:min(14.8vw,106px);line-height:.9;letter-spacing:-.041em}
+h1 span{display:block;color:#9b3417}
+.trade{font-size:clamp(.72rem,1.08vw,1.1rem);letter-spacing:.06em;text-transform:uppercase;font-weight:750;margin:1.6em 0}
+.call,#copy{background:#132d43;color:white;text-decoration:none;padding:1em 1.15em;gap:.7em;width:fit-content;font-weight:620}
+.call strong{font-variant-numeric:tabular-nums;border-left:1px solid #87a7b6;padding-left:.8em;white-space:nowrap}
+.call:hover,#copy:hover{background:#913317}
+.chooser{background:#fffaf0;border:2px solid;box-shadow:5px 5px 0 #132d43;padding:clamp(15px,2.4vw,36px)}
+h2{font-size:clamp(1.42rem,2.6vw,2.55rem);line-height:1.08;letter-spacing:-.04em}
+.chooser p{font-size:.92em;margin:.55em 0 1.45em}
+.choices button{border-top:1px solid #557080;width:100%;text-align:left;gap:4%;padding:8px 0;font-weight:675;font-size:clamp(1rem,1.55vw,1.55rem);letter-spacing:-.019em}
+.choices button:after{content:'↓';margin-left:auto;color:#9b3417;font-size:1.32em}
+.choices button:last-child{padding-bottom:0}
+.choices button:hover,.choices button:focus-visible{color:#963113;background:#f8ecd5}
+.choices svg{width:24%;max-width:118px;stroke:#132d43;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+#brief{background:#edf5f8;border-top:4px solid #9b3417;padding:clamp(17px,4vw,52px);margin-bottom:2em}
+#brief p{margin:1em 0;max-width:68ch}
+label{display:block;font-weight:660;margin:1rem 0}
+select,input,textarea{width:100%;font:inherit;color:inherit;background:white;border:1px solid #527084;padding:.62em;min-height:44px}
+textarea{resize:vertical}small{display:block;font-weight:450}footer{padding-bottom:25px}
+@media(min-width:850px){.hero{grid-template-columns:1fr 1fr;min-height:min(82vh,860px)}h1{font-size:min(7.5vw,110px)}.fields{display:grid;grid-template-columns:1fr 1fr;gap:0 25px}.fields label:last-of-type{grid-column:span 2}}
+@media(max-width:849px){.hero{gap:32px}.chooser{margin-right:5px}.call{font-size:clamp(.81rem,3.8vw,1rem);justify-content:center;width:100%;padding:.9em .5em}header{font-size:clamp(.7rem,3.2vw,.86rem);padding:3px 0}.trade{letter-spacing:.025em;margin:1.2em 0}.chooser p{font-size:.86em;margin-bottom:1em}}
+:focus-visible{outline:3px solid #9a3215;outline-offset:3px}
+#lang, .intro #language, header #language {
+  min-height:44px;
+  min-width:44px;
+  white-space:nowrap;
+}
+#lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+html[lang=fr] button[lang=en] bdi[lang=fr],
+html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+</style>
+<main>
+<header><span>Saint-Rémy-de-Provence</span><button id="lang" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button></header>
+<div class="hero">
+<div class="identity"><h1>Ollivier <span>Dépannage</span></h1>
+<p class="trade" data-en="Home appliances · TV · Aerials">Électroménager · TV · Antenne</p>
+<a class="call" href="tel:+33636372456"><svg viewBox="0 0 24 24" width="25" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 3h4l2 5-3 3q2 4 6 6l3-3 5 2v4q0 2-3 2C10 21 3 14 2 6q0-3 2-3Z"/></svg><span data-en="Call Ollivier">Appeler Ollivier</span> <strong>06 36 37 24 56</strong></a>
+</div>
+<div class="chooser">
+<h2 data-en="What’s gone wrong?">Qu’est-ce qui est en panne ?</h2>
+<p data-en="Choose your equipment to prepare a message.">Choisissez votre équipement pour préparer un message.</p>
+<div class="choices">
+<button data-device="0">
+<svg viewBox="0 0 120 90" aria-hidden="true">
+<path fill="#9b3417" stroke="none" d="M9 76l43-8 60 6-37 12z"/>
+<path fill="#83aaba" d="M31 13L75 6l17 8v59L75 81 31 74Z"/>
+<path fill="#fff9eb" d="M31 13l44 6v62l-44-7zM31 13l43-7 18 8-17 5z"/>
+<path d="M31 26l44 6m-39-12 11 1m16 3 5 .8"/>
+<circle cx="55" cy="22" r="3" fill="#c2502c"/>
+<ellipse cx="53" cy="51" rx="16" ry="18" fill="#9fc5d2"/>
+<ellipse cx="53" cy="51" rx="12" ry="14" fill="#132d43"/>
+<path d="M43 52q4-3 10 1t10 0q-3 17-17 6z" stroke="none" fill="#f3c477"/>
+<path d="M46 47q1-5 5-6" stroke="#fff9eb"/>
+</svg><span data-en="Home appliances">Électroménager</span></button>
+<button data-device="3">
+<svg viewBox="0 0 120 90" aria-hidden="true">
+<path fill="#9b3417" stroke="none" d="M6 74l47-7 63 8-56 8z"/>
+<path d="M42 69l-6 7m46-8 6 7" stroke-width="5"/>
+<path fill="#96b9c5" d="M14 19l17-7 78 4v48l-15 7-80-3z"/>
+<path d="M94 21l15-5"/>
+<rect x="14" y="19" width="81" height="51" rx="5" fill="#fff9eb"/>
+<rect x="20" y="25" width="54" height="39" rx="9" fill="#132d43"/>
+<path fill="#a5ced9" d="M23 51l14-10 13 10 8-5 13 8v6H23z" stroke="none"/>
+<circle cx="57" cy="36" r="6" fill="#ee9c54" stroke="none"/>
+<circle cx="84" cy="31" r="5" fill="#c2502c"/>
+<path d="M80 44h8m-8 5h8m-8 5h8m-8 5h8"/>
+</svg><span data-en="Television">Télévision</span></button>
+<button data-device="4">
+<svg viewBox="0 0 120 90" aria-hidden="true">
+<path fill="#9b3417" stroke="none" d="M6 75l40-6 70 7-60 7z"/>
+<path fill="#fff9eb" d="M21 71l23-18 25 19z"/>
+<path fill="#ce6039" d="M44 53l33-3 26 19-34 3z"/>
+<path d="M54 54l22 17m-11-18 21 17M58 31v32m5-33v31M18 45l84-27" stroke-width="3"/>
+<path d="M14 30l16 27M30 26l15 25M46 22l14 23M62 18l13 22M78 14l12 20M94 10l11 18" stroke-width="3.5"/>
+<path d="M21 35l-4-7m20 3-4-7m20 3-4-7m20 3-4-7m20 3-4-7m20 3-4-7" stroke="#b84219" stroke-width="3.5"/>
+</svg><span data-en="Aerial or satellite">Antenne ou satellite</span></button>
+</div></div></div>
+<section id="brief">
+<h2 data-en="Describe the fault">Décrivez la panne</h2>
+<p data-en="Copy your message and send it from your messaging app. Nothing is sent from this page.">Copiez votre message, puis envoyez-le depuis votre messagerie. Rien n’est envoyé depuis cette page.</p>
+<div class="fields">
+<label><span data-en="Equipment">Équipement</span><select id="device"><option data-en="Washing machine">Lave-linge</option><option data-en="Dishwasher">Lave-vaisselle</option><option data-en="Fridge or freezer">Réfrigérateur ou congélateur</option><option data-en="TV">Téléviseur</option><option data-en="Aerial or satellite">Antenne ou satellite</option><option data-en="Other appliance">Autre appareil</option></select></label>
+<label><span data-en="Your town">Votre commune</span><input id="town" maxlength="100"></label>
+<label><span data-en="Make and model, if known">Marque et modèle, si connus</span><input id="model" maxlength="100"></label>
+<label><span data-en="What happens?">Que se passe-t-il ?</span><small id="hint"></small><textarea id="symptom" rows="2" maxlength="500" aria-describedby="hint"></textarea></label>
+</div>
+<label for="draft" data-en="Message to copy">Message à copier</label><textarea id="draft" readonly rows="6"></textarea>
+<button id="copy" type="button" data-en="Copy the message">Copier le message</button>
+<p id="status" role="status"></p>
+</section>
+<footer><a href="tel:+33636372456" data-en="Call 06 36 37 24 56">Appeler le 06 36 37 24 56</a></footer>
+</main>
+<script>
+const find = id => document.getElementById(id);
+const nodes = [...document.querySelectorAll('[data-en]')];
+const french = nodes.map(node => node.textContent);
+const deviceLabels = [...find('device').options].map(option => option.textContent);
+const hints = [
+ ['À quel moment du cycle ? Le tambour tourne-t-il ?','When in the cycle does it happen? Does the drum turn?'],
+ ['Reste-t-il de l’eau au fond ? Un code s’affiche-t-il ?','Is water left at the bottom? Does a code appear?'],
+ ['Quel compartiment est concerné ? Depuis quand ?','Which compartment is affected, and since when?'],
+ ['Sur une seule source ou sur toutes ? Son ou image ?','One source or all sources? Sound or picture?'],
+ ['Toutes les chaînes ou quelques-unes ? Depuis quand ?','All channels or some? Since when?'],
+ ['Quel signe observez-vous ? Un code s’affiche-t-il ?','What do you notice? Does a code appear?']
+];
+let en = new URLSearchParams(location.search).get('lang') === 'en';
+function update(){
+ const device = find('device').selectedIndex;
+ find('hint').textContent = hints[device][Number(en)];
+ const lines = [
+  en ? 'Hello, I’m contacting you about a repair.' : 'Bonjour, je vous contacte pour un dépannage.',
+  en ? 'Equipment: ' + find('device').options[device].textContent : 'Appareil : ' + deviceLabels[device],
+  ...[['town',en ? 'Town' : 'Commune'],['model',en ? 'Make and model' : 'Marque et modèle'],['symptom',en ? 'Fault' : 'Panne constatée']]
+    .map(([id,label]) => [label,find(id).value.trim()]).filter(([,value]) => value)
+    .map(([label,value]) => label + ' : ' + value),
+  en ? 'Thank you.' : 'Merci.'
+ ];
+ find('draft').value = lines.join('\n');
+ find('status').textContent = '';
+}
+function translate(){
+ document.documentElement.lang = en ? 'en' : 'fr';
+ find('lang').lang = en ? 'fr' : 'en';
+ find('lang').setAttribute('aria-label', find('lang').lang === 'en' ? 'Switch to English' : 'Passer en français');
+ nodes.forEach((node,index) => node.textContent = en ? node.dataset.en : french[index]);
+ update();
+}
+find('lang').onclick = () => {en = !en; translate();};
+find('device').onchange = update;
+for(const button of document.querySelectorAll('[data-device]')){
+ button.onclick=()=>{
+  const device=find('device'), idx=Number(button.dataset.device);
+  if(idx || [3,4].includes(device.selectedIndex)) device.selectedIndex=idx;
+  update();
+  find('brief').scrollIntoView();
+  device.focus({preventScroll:true});
+ };
+}
+for(const id of ['town','model','symptom'])find(id).oninput = update;
+find('copy').onclick = async () => {
+ const draft = find('draft');
+ try {
+  await navigator.clipboard.writeText(draft.value);
+  find('status').textContent = en ? 'Copied. Paste into your conversation.' : 'Copié. Collez le texte dans votre conversation.';
+ } catch {
+  draft.focus();
+  draft.select();
+  find('status').textContent = en ? 'Text selected. Copy it using your browser or keyboard.' : 'Texte sélectionné. Copiez-le avec votre navigateur ou votre clavier.';
+ }
+};
+translate();
+</script>
+</html>

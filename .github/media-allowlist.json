@@ -62,5 +62,121 @@
   "apps/ios/Brnrd/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png": {
     "max_bytes": 165036,
     "reason": "Required bundled iOS AppIcon asset compiled by Xcode; App Store Connect requires the opaque 1024px icon inside the app asset catalog."
+  },
+  "src/frontend/static/gifts/asbc-electricite/study.svg": {
+    "max_bytes": 12825,
+    "reason": "Image study.svg of the ASBC gift page, served beside its index.html at /gifts/asbc-electricite/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/atelier-de-la-croix-couverte/plate-1.jpg": {
+    "max_bytes": 212823,
+    "reason": "Image plate-1.jpg of the L'Atelier de la Croix Couverte gift page, served beside its index.html at /gifts/atelier-de-la-croix-couverte/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/atelier-de-la-croix-couverte/plate-2.jpg": {
+    "max_bytes": 173480,
+    "reason": "Image plate-2.jpg of the L'Atelier de la Croix Couverte gift page, served beside its index.html at /gifts/atelier-de-la-croix-couverte/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/atelier-de-la-croix-couverte/plate-3.jpg": {
+    "max_bytes": 84636,
+    "reason": "Image plate-3.jpg of the L'Atelier de la Croix Couverte gift page, served beside its index.html at /gifts/atelier-de-la-croix-couverte/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/atelier-de-la-croix-couverte/study.jpg": {
+    "max_bytes": 371364,
+    "reason": "Image study.jpg of the L'Atelier de la Croix Couverte gift page, served beside its index.html at /gifts/atelier-de-la-croix-couverte/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/bsp-plomberie/hero.webp": {
+    "max_bytes": 18315,
+    "reason": "Image hero.webp of the BSP gift page, served beside its index.html at /gifts/bsp-plomberie/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/cafe-de-l-avenir/marais.svg": {
+    "max_bytes": 4922,
+    "reason": "Image marais.svg of the Café de l’Avenir gift page, served beside its index.html at /gifts/cafe-de-l-avenir/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/climair/study.svg": {
+    "max_bytes": 6323,
+    "reason": "Image study.svg of the Climair gift page, served beside its index.html at /gifts/climair/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/eclectic-lisa-land/plate-1.jpg": {
+    "max_bytes": 52600,
+    "reason": "Image plate-1.jpg of the Eclectic Lisa Land gift page, served beside its index.html at /gifts/eclectic-lisa-land/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/eclectic-lisa-land/plate-2.jpg": {
+    "max_bytes": 61443,
+    "reason": "Image plate-2.jpg of the Eclectic Lisa Land gift page, served beside its index.html at /gifts/eclectic-lisa-land/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/eclectic-lisa-land/plate-3.jpg": {
+    "max_bytes": 295344,
+    "reason": "Image plate-3.jpg of the Eclectic Lisa Land gift page, served beside its index.html at /gifts/eclectic-lisa-land/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/eclectic-lisa-land/study.jpg": {
+    "max_bytes": 605669,
+    "reason": "Image study.jpg of the Eclectic Lisa Land gift page, served beside its index.html at /gifts/eclectic-lisa-land/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/egp-hoffer/ochre.svg": {
+    "max_bytes": 2006,
+    "reason": "Image ochre.svg of the E.G.P. Hoffer gift page, served beside its index.html at /gifts/egp-hoffer/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/le-local-a-ceramique/plate-1.jpg": {
+    "max_bytes": 174561,
+    "reason": "Image plate-1.jpg of the Le local à Céramique gift page, served beside its index.html at /gifts/le-local-a-ceramique/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/le-local-a-ceramique/plate-2.jpg": {
+    "max_bytes": 41638,
+    "reason": "Image plate-2.jpg of the Le local à Céramique gift page, served beside its index.html at /gifts/le-local-a-ceramique/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/le-local-a-ceramique/plate-3.jpg": {
+    "max_bytes": 27650,
+    "reason": "Image plate-3.jpg of the Le local à Céramique gift page, served beside its index.html at /gifts/le-local-a-ceramique/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/le-local-a-ceramique/study.jpg": {
+    "max_bytes": 365268,
+    "reason": "Image study.jpg of the Le local à Céramique gift page, served beside its index.html at /gifts/le-local-a-ceramique/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/menuiserie-des-alpilles/hero.webp": {
+    "max_bytes": 18079,
+    "reason": "Image hero.webp of the Menuiserie Ébénisterie des Alpilles gift page, served beside its index.html at /gifts/menuiserie-des-alpilles/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/ollivier-depannage/hero.webp": {
+    "max_bytes": 22371,
+    "reason": "Image hero.webp of the Ollivier Dépannage gift page, served beside its index.html at /gifts/ollivier-depannage/; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/asbc-electricite.webp": {
+    "max_bytes": 19109,
+    "reason": "Preview thumbnail of the ASBC gift page on the /gifts/ index, served beside it at /gifts/previews/asbc-electricite.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/atelier-de-la-croix-couverte.webp": {
+    "max_bytes": 36455,
+    "reason": "Preview thumbnail of the L'Atelier de la Croix Couverte gift page on the /gifts/ index, served beside it at /gifts/previews/atelier-de-la-croix-couverte.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/bsp-plomberie.webp": {
+    "max_bytes": 17883,
+    "reason": "Preview thumbnail of the BSP gift page on the /gifts/ index, served beside it at /gifts/previews/bsp-plomberie.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/cafe-de-l-avenir.webp": {
+    "max_bytes": 30421,
+    "reason": "Preview thumbnail of the Café de l’Avenir gift page on the /gifts/ index, served beside it at /gifts/previews/cafe-de-l-avenir.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/climair.webp": {
+    "max_bytes": 21421,
+    "reason": "Preview thumbnail of the Climair gift page on the /gifts/ index, served beside it at /gifts/previews/climair.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/eclectic-lisa-land.webp": {
+    "max_bytes": 58433,
+    "reason": "Preview thumbnail of the Eclectic Lisa Land gift page on the /gifts/ index, served beside it at /gifts/previews/eclectic-lisa-land.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/egp-hoffer.webp": {
+    "max_bytes": 37701,
+    "reason": "Preview thumbnail of the E.G.P. Hoffer gift page on the /gifts/ index, served beside it at /gifts/previews/egp-hoffer.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/le-local-a-ceramique.webp": {
+    "max_bytes": 44675,
+    "reason": "Preview thumbnail of the Le local à Céramique gift page on the /gifts/ index, served beside it at /gifts/previews/le-local-a-ceramique.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/menuiserie-des-alpilles.webp": {
+    "max_bytes": 20401,
+    "reason": "Preview thumbnail of the Menuiserie Ébénisterie des Alpilles gift page on the /gifts/ index, served beside it at /gifts/previews/menuiserie-des-alpilles.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/previews/ollivier-depannage.webp": {
+    "max_bytes": 29577,
+    "reason": "Preview thumbnail of the Ollivier Dépannage gift page on the /gifts/ index, served beside it at /gifts/previews/ollivier-depannage.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
   }
 }

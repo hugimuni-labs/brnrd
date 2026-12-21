@@ -188,6 +188,25 @@ def _safe_file(root: Path, url_path: str) -> Path | None:
     return index_child if index_child.is_file() else None
 
 
+def _directory_page_without_slash(root: Path, url_path: str) -> bool:
+    """True when ``url_path`` names a directory holding ``index.html`` and was
+    requested without its trailing slash.
+
+    ``/gifts/cafe-de-l-avenir/index.html`` is served at
+    ``/gifts/cafe-de-l-avenir/``. A request for the slash-less spelling would
+    otherwise be answered with that same document at ``/gifts/cafe-de-l-avenir``,
+    where the browser resolves the page's relative assets (``hero.webp``) one
+    directory too high — a page that loads and shows broken images. The
+    redirect puts the document at its canonical directory URL instead.
+    """
+    if not url_path or url_path.endswith("/"):
+        return False
+    candidate = (root / url_path.lstrip("/")).resolve()
+    if not candidate.is_relative_to(root) or candidate == root:
+        return False
+    return candidate.is_dir() and (candidate / "index.html").is_file()
+
+
 def mount_frontend(app: FastAPI, directory: Path, claimed: frozenset[str]) -> None:
     """Register the SPA fallback. Must be called after every ``include_router``.
 
@@ -236,6 +255,9 @@ def mount_frontend(app: FastAPI, directory: Path, claimed: frozenset[str]) -> No
                 "Access-Control-Allow-Origin": HANDOFF_PEER_ORIGIN,
                 "Cache-Control": _SHELL_CACHE_CONTROL,
             })
+        if _directory_page_without_slash(root, spa_path):
+            query = f"?{request.url.query}" if request.url.query else ""
+            return RedirectResponse(f"/{spa_path}/{query}", status_code=308)
         asset = _safe_file(root, spa_path)
         if asset is not None:
             response = FileResponse(asset)
