@@ -1305,6 +1305,10 @@ class SharedFacts:
         # cache key unit for kinds-scoped projections, the compact twin of
         # LedgerView.by_kind's lengths.
         self.kind_changes: dict[str, int] = {}
+        # Person letters and sources per addressed thread ("*" for any other
+        # address) since load: the compact twin of LedgerView.person_inputs, the
+        # key loom._commands uses to skip a thread whose direct chat has not moved.
+        self.person_inputs: dict[str, int] = {}
         # Latest order of a local append per _fact_keys key: a tail fact
         # older than a local append on the same key falls back as late.
         self._local_latest: dict[tuple, tuple] = {}
@@ -1408,6 +1412,11 @@ class SharedFacts:
         rows = list(rows)
         if not rows:
             return
+        for fact in rows:
+            if fact.kind in ("letter", "source") and str((fact.data or {}).get("from", "")).startswith(("person:", "p-")):
+                target = str(fact.data.get("to", ""))
+                key = target.removeprefix("thread:") if target.startswith("thread:") else "*"
+                self.person_inputs[key] = self.person_inputs.get(key, 0) + 1
         if self.threads is not None and hasattr(self.threads, "ingest"):
             self.threads.ingest(rows)
         if self.projections is not None and hasattr(self.projections, "ingest"):
