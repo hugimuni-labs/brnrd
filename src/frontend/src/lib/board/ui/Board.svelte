@@ -164,9 +164,7 @@
 		const own = wishes.filter((wish) =>
 			inspectorGoal
 				? wish.goal === inspectorGoal.id
-				: target
-					? wish.wish === target
-					: wish.says?.some((say) => conversationIds.has(say.id))
+				: wish.says?.some((say) => conversationIds.has(say.id))
 		);
 		return withWishAncestors(timelineWishes(own, wishes), wishes);
 	});
