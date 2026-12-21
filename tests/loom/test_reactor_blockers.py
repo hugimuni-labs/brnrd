@@ -194,6 +194,45 @@ def test_compact_wishes_rows_and_counts_follow_a_thread_restamp(tmp_path):
     assert list(view) == list(oracle)
 
 
+def test_progress_on_compact_wishes_reads_one_thread_and_equals_the_full_fold(tmp_path, monkeypatch):
+    """A boundary computes progress per thread row; on the compact view each value
+    access decodes a stored row, so walking values() decoded the whole home per
+    thread (most of a live tick after #3261). It reads the thread's rows only."""
+    from brr.loom.runtime import wishviews
+    from brr.loom.runtime.checkpoint import load_wishes
+    from brr.loom.runtime.wishes import progress, wishes
+
+    home = Home(tmp_path, install='aaaa')
+    threads = ('alpha', 'beta', 'gamma', 'delta')
+    rows = [_row(1, 'lease', data={'thread': 'alpha', 'strand': 's-a', 'gen': 1})]
+    for i in range(200):
+        rows.append(_row(100 + i, 'wish', by='person:p', ident=f'w-{i:03d}', data={
+            'wish': f'w-{i:03d}', 'says': [], 'from': 'person', 'line': f'wish {i}',
+            'thread': threads[i % 4]}))
+    rows.append(_row(400, 'wish.verdict', by='person:p', ident='verdict:w-004',
+                     data={'wish': 'w-004', 'as': 'accepted', 'evidence': 'word'}))
+    rows.append(_row(401, 'wish.verdict', by='person:p', ident='verdict:w-008',
+                     data={'wish': 'w-008', 'as': 'dropped', 'evidence': 'word'}))
+    _write(home, rows)
+    Checkpointer(home).step(force=True)
+    # A tail restamp moves a stored wish to another thread.
+    _write(home, [_row(500, 'wish', by='strand:s-a', ident='stamp:1', data={
+        'wish': 'w-012', 'says': [], 'from': 'person', 'line': 'wish 12', 'thread': 'beta'})],
+        filename='tail.jsonl')
+    view = load_wishes(home)
+    assert view is not None and hasattr(view, 'iter_rows')
+    oracle = wishes(list(LedgerReader().refresh(home)))
+
+    for thread in (*threads, 'none'):
+        assert progress(view, thread) == progress(oracle, thread), thread
+
+    decoded = []
+    real = wishviews.wish_from_row
+    monkeypatch.setattr(wishviews, 'wish_from_row', lambda row: decoded.append(row) or real(row))
+    assert progress(view, 'gamma') == progress(oracle, 'gamma')
+    assert 0 < len(decoded) < len(oracle) // 2, len(decoded)
+
+
 # -- N1: a tail wish citing a letter older than the tail resumes the set ---
 
 def test_wish_tail_citing_an_old_letter_resumes_the_checkpoint(tmp_path):

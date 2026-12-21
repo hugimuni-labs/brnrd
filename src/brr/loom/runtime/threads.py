@@ -169,7 +169,7 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
         _MAIN[repo] = (tip, snapshot)
         _ROWS[repo] = kept
     now, rows = time.time(), []
-    from .wishes import plan_word, told as fold_wishes
+    from .wishes import told as fold_wishes
     told = fold_wishes(facts)
     # A gauge depends on its shell alone: read it once per table, not per row.
     tanks = {}
@@ -234,14 +234,16 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             count = len(axes[thread]['letters'])
             cause = axes[thread]['cause']
             value = 'idle ' + _age(now - last) if cause == 'idle' else cause
+        plan = progress(told, thread)
         rows.append({'thread': thread, 'seat': seat, 'now': value, 'owed': count, 'unanswered': len(unanswered.get(thread, ())),
-                     'opened-by': data.get('opened-by') or '—', 'opened-for': why, 'plan': plan_word(told, thread),
+                     'opened-by': data.get('opened-by') or '—', 'opened-for': why,
+                     'plan': f"{plan['done']}/{plan['total']}" if plan else '—',
                      'status': data['status'], 'rest': rest, **{k: axes[thread][k] for k in ('owed-by', 'restart', 'control')},
                      'receipts': '; '.join(r.line() for r in shipped.get(thread, ())) or '—',
                      'prs': [card for r in shipped.get(thread, ()) if not r.merge_commit
                              and (card := pr_word(r.number, cards.get(f'{r.repo}#{r.number}'), now))],
                      'waits': parked.get(thread, ''),
-                     'headline': _short((progress(told, thread) or {}).get('next') or '', 60)})
+                     'headline': _short((plan or {}).get('next') or '', 60)})
     for ident, fate in ownership.items():
         if fate.owner == 'operator' and (opened_by is None or (fate.thread or '—') == opened_by):
             rows.append({'thread': 'operator', 'seat': '—', 'now': ident + ': ' + fate.reason,
