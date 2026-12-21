@@ -756,23 +756,25 @@ def test_attach_lazy_bodies_walks_accepted_list_once_for_many_stripped_letters()
         assert router.accepted_list[index] is wrapped.get(fact.id, fact)
 
 
-def test_shared_owners_keeps_one_main_snapshot_result():
-    from brr.loom.runtime.owners import letter_owners
+def test_shared_owners_updates_from_tail_and_main_without_rebuilding():
+    from brr.loom.runtime.owners import _letter_owners, letter_owners
     from brr.loom.runtime.routerviews import RouterState, SharedFacts
 
     shared = SharedFacts(RouterState())
     main = {"inbox": {"status": "open"}}
     original = letter_owners(shared, main)
+    shared.append(Fact(kind="letter", by="person:p-test", id="p-test/one",
+                       data={"id": "p-test/one", "from": "p-test", "to": "thread:inbox"}))
     assert letter_owners(shared, main) is original
+    assert original == _letter_owners(shared, main)
     main["inbox"]["status"] = "settled"
-    second = letter_owners(shared, main)
-    assert second is not original
+    assert letter_owners(shared, main) == _letter_owners(shared, main)
     shared.append(Fact(kind="router.renewed", by="loom:aaaa", id="renewal",
                        data={"install": "aaaa", "gen": 1, "until": 123}))
-    assert letter_owners(shared, main) is second
-    shared.append(Fact(kind="note", by="loom:aaaa", id="note"))
-    assert letter_owners(shared, main) is not second
-    assert [key for key in shared.cache if key[0] == "owners"] == [("owners", None)]
+    assert letter_owners(shared, main) is original
+    shared.append(Fact(kind="note", by="loom:aaaa", id="note", data={"re": "p-test/one"}))
+    assert letter_owners(shared, main) == _letter_owners(shared, main)
+    assert original["p-test/one"].done
 
 
 def test_published_router_batches_restore_the_same_rows():

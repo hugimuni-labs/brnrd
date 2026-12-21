@@ -19,6 +19,7 @@ import threading
 from brr.daemon2.facts import Fact
 
 VERSION = 1
+THIN_VERSION = 2
 RELEVANT = frozenset((
     "loom.degraded", "loom.recovered", "pr.merged", "pr.opened", "loom.started",
     "update.checked",
@@ -56,13 +57,14 @@ class StartupState:
         # (install, step).
         self.open: list[list] = []
         self.closed: set[str] = set()
+        self.thin_recovered = False
         self.recovered: dict[tuple[str, str], tuple[str, int, float]] = {}
         self.latest: dict[tuple[str, str], list] = {}
         # record_start: deduped rows in canonical order.
         self.merged: list[list] = []   # [repo, number, merge_commit]
         self.opened: list[list] = []   # [repo, number, head]
         self.starts: dict[str, list] = {}   # install -> [first_commit, last_commit]
-        self.updates: list[list] = []  # [install, root, ok, new, base, tip, mode, own]
+        self.updates: dict[tuple[str, str], list] = {}  # latest per install and root
         self._seen: set = set()
 
     # ------------------------------------------------------------------ inputs
@@ -144,15 +146,7 @@ class StartupState:
             row = [data.get("install"), data.get("root"), bool(data.get("ok")),
                    data.get("new"), data.get("base"), data.get("tip"),
                    data.get("mode"), data.get("own")]
-            key = ("u",) + tuple(map(repr, row))
-            if key not in self._seen:
-                self._seen.add(key)
-                self.updates.append(row)
-            elif row in self.updates:
-                # An A, B, A sequence: the last row is the latest check, so the
-                # duplicate moves to the end instead of keeping its first slot.
-                self.updates = [existing for existing in self.updates if existing != row]
-                self.updates.append(row)
+            self.updates[(repr(row[0]), repr(row[1]))] = row
             return
 
     # ------------------------------------------------------------------ reads
@@ -189,36 +183,43 @@ class StartupState:
     def latest_update(self, install: str, root: str) -> dict | None:
         """The last ``update.checked`` row for this install and root, as data."""
         with self.lock:
-            found = None
-            for row in self.updates:
-                if row[0] == install and row[1] == root:
-                    found = row
+            found = self.updates.get((repr(install), repr(root)))
             if found is None:
                 return None
             return {"install": found[0], "root": found[1], "ok": found[2], "new": found[3],
                     "base": found[4], "tip": found[5], "mode": found[6], "own": found[7]}
 
     # ------------------------------------------------------------- persistence
-    def to_data(self) -> dict:
+    def to_data(self, *, thin_recovered=False) -> dict:
         with self.lock:
+            thin = self.thin_recovered or thin_recovered
+            if thin:
+                # The router already stores the full history. Startup's episode
+                # query only reads the recovery for the latest ID in each step.
+                recovered = {(install, latest[0]): self.recovered[(install, latest[0])]
+                             for (install, _), latest in self.latest.items()
+                             if (install, latest[0]) in self.recovered}
+            else:
+                recovered = self.recovered
+            omitted = len(recovered) < len(self.recovered)
             return {
-                "version": VERSION,
+                "version": THIN_VERSION if self.thin_recovered or omitted else VERSION,
                 "open": [list(row) for row in self.open],
                 "closed": sorted(self.closed),
                 "recovered": [[inst, ident, *row]
-                              for (inst, ident), row in self.recovered.items()],
+                              for (inst, ident), row in recovered.items()],
                 "latest": [[inst, step, ident, since, episode, dips]
                            for (inst, step), (ident, since, episode, dips)
                            in self.latest.items()],
                 "merged": deepcopy(self.merged),
                 "opened": deepcopy(self.opened),
                 "starts": {install: list(entry) for install, entry in self.starts.items()},
-                "updates": deepcopy(self.updates),
+                "updates": deepcopy(list(self.updates.values())),
             }
 
     @classmethod
     def from_data(cls, data: dict, *, count: int = 0, digest: str | None = None) -> "StartupState":
-        if not isinstance(data, dict) or data.get("version") != VERSION:
+        if not isinstance(data, dict) or data.get("version") not in (VERSION, THIN_VERSION):
             raise Fallback("unknown startup checkpoint version")
         required = ("open", "closed", "recovered", "latest", "merged", "opened", "starts", "updates")
         if any(key not in data for key in required):
@@ -231,6 +232,7 @@ class StartupState:
             self.open = [list(row) for row in data["open"]]
             self.open = [row + [""] * (8 - len(row)) for row in self.open]
             self.closed = {str(x) for x in data["closed"]}
+            self.thin_recovered = data["version"] == THIN_VERSION
             self.recovered = {
                 (row[0], str(row[1])): (
                     str(row[2]), int(row[3]), float(row[4]),
@@ -241,9 +243,9 @@ class StartupState:
             self.merged = [list(row) for row in data["merged"]]
             self.opened = [list(row) for row in data["opened"]]
             self.starts = {str(k): [v[0], v[1]] for k, v in data["starts"].items()}
-            self.updates = [list(row) for row in data["updates"]]
+            self.updates = {(repr(row[0]), repr(row[1])): list(row) for row in data["updates"]}
             self._seen = set()
-            for tag, rows in (("m", self.merged), ("o", self.opened), ("u", self.updates)):
+            for tag, rows in (("m", self.merged), ("o", self.opened)):
                 for row in rows:
                     self._seen.add((tag,) + tuple(map(repr, row)))
         except Fallback:

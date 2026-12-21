@@ -165,6 +165,7 @@ class RouterState:
         self.notice_count = 0
         self.available: dict[str, int] = {}
         self.pending_handled: set[str] = set()
+        self.owner_handled_changes = None
         self.handovers: set[str] = set()
         self.strand_activity: dict[str, float] = {}
         self.activity_parts: dict[str, dict] = {}
@@ -383,7 +384,7 @@ class RouterState:
                 for ident in pair:
                     if ident not in self.available:
                         self.available[ident] = index
-                        self.published.add(ident)
+                        self._publish(ident)
 
     def _apply(self, fact: Fact) -> None:
         kind, by, data = fact.kind, fact.by, fact.data
@@ -420,7 +421,7 @@ class RouterState:
                 if disposition.get("outcome") == "done":
                     ident = str(disposition["id"])
                     self.disposed.add(ident)
-                    self.published.add(ident)
+                    self._publish(ident)
                     if waiting := self.failure_thread.pop(ident, None):
                         self.failed_letters[waiting].discard(ident)
                     if failed_letter_notice(disposition) and data.get("thread"):
@@ -458,6 +459,8 @@ class RouterState:
                 self.failure_thread.pop(ident, None)
                 self.disposed.discard(ident)
                 if ident not in self.explicit and ident not in self.available:
+                    if self.owner_handled_changes is not None and ident in self.published:
+                        self.owner_handled_changes.add(ident)
                     self.published.discard(ident)
             previous = self.holder.get(thread)
             if previous is not None and previous != (strand, gen):
@@ -539,11 +542,16 @@ class RouterState:
                         consider(strand, gen, ident)
         self._accept(newly)
 
+    def _publish(self, ident):
+        if self.owner_handled_changes is not None and ident not in self.published:
+            self.owner_handled_changes.add(ident)
+        self.published.add(ident)
+
     def _finish(self) -> None:
         pending = []
         for ident in self.pending_handled:
             self.available[ident] = -1
-            self.published.add(ident)
+            self._publish(ident)
             heapq.heappush(pending, (-1, ident))
         self.pending_handled.clear()
         while pending:
@@ -553,7 +561,7 @@ class RouterState:
             for edge, other in self.notice_edges.get(ident, ()):
                 if edge > available and edge < self.available.get(other, float("inf")):
                     self.available[other] = edge
-                    self.published.add(other)
+                    self._publish(other)
                     heapq.heappush(pending, (edge, other))
         self.handled = self.published
 
@@ -1244,6 +1252,9 @@ class SharedFacts:
         self.projections = projections
         self.home = home
         self.cache: dict = {}
+        self.ownership = None
+        self._owner_rows = []
+        self._reply_revision = 0
         self.revision = 0
         self.reads = {"iter": 0, "reversed": 0, "kind": 0}
         # Resume position shared by every view (one checkpoint set + one tail sca).
@@ -1373,12 +1384,16 @@ class SharedFacts:
         from .checkpoint import _order_tuple
         self.router.ingest([fact])
         self._ingest_views([fact])
+        if self.ownership is not None and fact.kind != "router.renewed":
+            self._owner_rows.append(fact)
         key = _order_tuple(fact)
         if self.max_order is None or key > self.max_order:
             self.max_order = key
         self.tail_ids.add(fact.id)
         self.missing.discard(fact.id)
         self.revision += 1
+        if fact.kind in ("letter", "source"):
+            self._reply_revision += 1
         if fact.kind != "router.renewed":
             self.semantic_revision += 1
         if fact.kind in ("loom.degraded", "loom.recovered"):
@@ -1395,6 +1410,8 @@ class SharedFacts:
             raise FullRead("no startup view attached to this shared state")
         from datetime import datetime, timezone as _tz
         if kind == "loom.recovered":
+            if state.thin_recovered and state.closed:
+                raise FullRead("historical recoveries require router rows")
             out = []
             for (install, closed_id), row in state.recovered.items():
                 told, grade, up = row[:3]
@@ -1597,6 +1614,8 @@ class SharedFacts:
                 return False
         self.router.ingest(fresh)
         self._ingest_views(fresh, wishes_done=bool(wish_rows))
+        if self.ownership is not None:
+            self._owner_rows.extend(f for f in fresh if f.kind != "router.renewed")
         for fact in fresh:
             if fact.kind in ("loom.degraded", "loom.recovered"):
                 self._ordered_cache = None
@@ -1605,19 +1624,46 @@ class SharedFacts:
         self.frontier = frontier
         self.max_order = best
         self.revision += 1
+        if any(f.kind in ("letter", "source") for f in fresh):
+            self._reply_revision += 1
         if any(f.kind != "router.renewed" for f in fresh):
             self.semantic_revision += 1
         self.advances += 1
         return True
 
+    def read_letter_owners(self, main):
+        from .owners import OwnerProjection
+        from .project import _with_retired_reminders
+
+        router = self.router
+        with router.lock:
+            if self.ownership is None:
+                self.ownership = OwnerProjection()
+                self._owner_rows = list(self.rows_of_kind("speech"))
+                router.owner_handled_changes = set()
+            elif not self._owner_rows and self.ownership.main == main:
+                return self.ownership.result
+            state = Fold()
+            state.accepted = router.accepted_list
+            state.holder = router.holder
+            state.handled = router.handled
+            state.shown = router.shown
+            state.channel_replies = router.channel_replies
+            state.routes = router.routes
+            state.merge_reminders = router.merge_reminders
+            state = _with_retired_reminders(self, state)
+            result = self.ownership.read(self, main, raw=self._owner_rows, state=state,
+                                         handled_changes=router.owner_handled_changes)
+            self._owner_rows = []
+            router.owner_handled_changes.clear()
+            return result
+
     def project(self, name, inputs, build, kinds=None):
-        # Ownership takes the main snapshot as input. Keep one result as it changes.
-        key = (name, None if name == "owners" else inputs)
-        # Router renewals move the heartbeat but none of the ownership inputs.
-        revision = self.semantic_revision if name == "owners" else self.revision
+        key = (name, inputs)
+        revision = self._reply_revision if name == "reply-channels" else self.revision
         prior = self.cache.get(key)
-        if prior is not None and prior[0] == revision and prior[1] == inputs:
-            return prior[2]
+        if prior is not None and prior[0] == revision:
+            return prior[1]
         if name == "wishes":
             result = self.told_wishes()
         elif kinds is not None:
@@ -1629,7 +1675,7 @@ class SharedFacts:
                 result = build(rows)
         else:
             result = build(self)
-        self.cache[key] = (revision, inputs, result)
+        self.cache[key] = (revision, result)
         return result
 
 

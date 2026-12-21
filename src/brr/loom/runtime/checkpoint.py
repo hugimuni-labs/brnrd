@@ -623,6 +623,9 @@ class _ScannedFrontier(list):
     def __init__(self):
         super().__init__()
         self.stamps = {}
+        self.batches = {}
+        self.checked_rows = []
+        self.positions = {}
 
 
 def _scan_stamp(stat):
@@ -656,6 +659,71 @@ def _advance_file(path, rel, entry, facts):
     return _entry(rel, end, (tail + complete)[-TAIL:], head, generation)
 
 
+def _bulk_advance(home, folders, frontier, *, blocking):
+    """Advance only files with changed metadata in a stable directory listing."""
+    from .dirstamps import bulk_stamps
+
+    previous = getattr(frontier, "batches", {})
+    if not previous or previous.keys() != {folder.name for folder in folders}:
+        return None
+    if frontier != frontier.checked_rows:
+        return None
+    facts, batches, updates = [], {}, {}
+    for folder in folders:
+        try:
+            with facts_lock(folder, shared=True, blocking=blocking):
+                before = previous[folder.name]
+                after = bulk_stamps(folder, before)
+                if after is None or len(before) != len(after):
+                    return None
+                batches[folder.name] = after
+                if after is not before:
+                    changed = set()
+                    for old, new in zip(before, after):
+                        if old is new:
+                            continue
+                        prior, current = old[1], new[1]
+                        if prior.keys() != current.keys():
+                            return None
+                        changed.update(name for name, stamp in current.items()
+                                       if stamp != prior[name])
+
+                    def stamp_of(name):
+                        return next((page[name] for _, page, _, _ in after if name in page), None)
+
+                    names = {name[1:-4] if name.startswith(".") and name.endswith(".gen") else name
+                             for name in changed}
+                    for name in sorted(name for name in names if name.endswith(".jsonl")):
+                        rel = f"{folder.name}/{name}"
+                        prior = frontier.stamps.get(rel)
+                        stamp = (stamp_of(name), stamp_of(f".{name}.gen"))
+                        if prior is None or stamp[0] is None:
+                            return None
+                        if stamp != prior[1]:
+                            updated = _advance_file(folder / name, rel, prior[0], facts)
+                            updates[rel] = (updated, stamp)
+                _note_read_ok([folder / ".lock"])
+        except LockContended as exc:
+            _note_deferred(home, exc.folder)
+            raise
+        except OSError:
+            return None
+    if not updates and all(batches[name] is previous[name] for name in batches):
+        return facts, frontier
+    result = _ScannedFrontier()
+    result.extend(frontier)
+    result.positions = frontier.positions
+    result.checked_rows = frontier.checked_rows.copy()
+    result.stamps = frontier.stamps.copy()
+    result.batches = batches
+    for rel, (row, stamp) in updates.items():
+        index = result.positions[rel]
+        result[index] = row
+        result.checked_rows[index] = list(row)
+        result.stamps[rel] = (tuple(row[1:]), stamp)
+    return facts, result
+
+
 @counted("checkpoint_scan")
 def advance_scan(home, frontier_entries, *, blocking=True):
     """Read complete-line additions after a frontier, verifying continuity.
@@ -666,37 +734,57 @@ def advance_scan(home, frontier_entries, *, blocking=True):
     :class:`~brr.loom.runtime.ledger.LockContended` instead of waiting (the
     frontier is left untouched), and the deferral is counted for that folder.
     """
+    from .dirstamps import bulk_stamps
+
     root = home.root / "ledger" / "facts"
+    folders = sorted(folder for folder in root.iterdir() if folder.is_dir()) if root.is_dir() else []
+    bulk = _bulk_advance(home, folders, frontier_entries, blocking=blocking)
+    if bulk is not None:
+        return bulk
     frontier = {}
-    for entry in frontier_entries or ():
-        rel, offset, tail_len, sha, identity, generation = _frontier_entry(entry)
-        frontier[rel] = (offset, tail_len, sha, identity, generation)
+    prior_stamps = getattr(frontier_entries, "stamps", {})
+    for row in frontier_entries or ():
+        prior = (prior_stamps.get(row[0]) if isinstance(row, (list, tuple))
+                 and row and isinstance(row[0], str) else None)
+        if prior is not None and prior[0] == tuple(row[1:]):
+            frontier[row[0]] = prior[0]
+        else:
+            rel, *entry = _frontier_entry(row)
+            frontier[rel] = tuple(entry)
     facts = []
     entries = _ScannedFrontier()
-    previous_stamps = getattr(frontier_entries, "stamps", {})
+    previous_batches = getattr(frontier_entries, "batches", {})
     seen = set()
-    for folder in sorted(root.iterdir()) if root.is_dir() else ():
-        if not folder.is_dir():
-            continue
+    for folder in folders:
         try:
             with facts_lock(folder, shared=True, blocking=blocking):
-                with os.scandir(folder) as listing:
-                    files = {item.name: item for item in listing}
-                for name, item in sorted(files.items()):
-                    if not name.endswith(".jsonl") or not item.is_file():
-                        continue
+                batches = bulk_stamps(folder, previous_batches.get(folder.name, ()))
+                if batches is None:
+                    with os.scandir(folder) as listing:
+                        files = {item.name: item for item in listing}
+                    metadata = ((name, _scan_stamp(item.stat()),
+                                 _scan_stamp(files[f".{name}.gen"].stat())
+                                 if f".{name}.gen" in files else None)
+                                for name, item in sorted(files.items())
+                                if name.endswith(".jsonl") and item.is_file())
+                else:
+                    entries.batches[folder.name] = batches
+                    stamps = {name: stamp for _, page, _, _ in batches for name, stamp in page.items()}
+                    metadata = ((name, stamps[name], stamps.get(f".{name}.gen"))
+                                for name in sorted(stamps) if name.endswith(".jsonl"))
+                for name, file_stamp, generation_stamp in metadata:
                     rel = f"{folder.name}/{name}"
                     seen.add(rel)
                     entry = frontier.get(rel)
-                    generation_file = files.get(f".{name}.gen")
-                    stamp = (_scan_stamp(item.stat()),
-                             _scan_stamp(generation_file.stat()) if generation_file else None)
-                    if entry is not None and previous_stamps.get(rel) == (entry, stamp):
+                    stamp = (file_stamp, generation_stamp)
+                    prior = prior_stamps.get(rel)
+                    if prior is not None and prior == (entry, stamp):
                         entries.append([rel, *entry])
+                        entries.stamps[rel] = prior
                     else:
-                        path = folder / name
-                        entries.append(_advance_file(path, rel, entry, facts))
-                    entries.stamps[rel] = (tuple(entries[-1][1:]), stamp)
+                        updated = _advance_file(folder / name, rel, entry, facts)
+                        entries.append(updated)
+                        entries.stamps[rel] = (tuple(updated[1:]), stamp)
                 _note_read_ok([folder / ".lock"])
         except LockContended as exc:
             _note_deferred(home, exc.folder)
@@ -706,6 +794,8 @@ def advance_scan(home, frontier_entries, *, blocking=True):
     for rel, (offset, _tail_len, _sha, _identity, _gen) in frontier.items():
         if offset > 0 and rel not in seen:
             raise Fallback(f"frontier file disappeared: {rel}")
+    entries.checked_rows = [list(row) for row in entries]
+    entries.positions = {row[0]: index for index, row in enumerate(entries)}
     return facts, entries
 
 
@@ -734,7 +824,8 @@ class _FileStream:
         self.consumed = 0       # bytes of complete lines consumed
         self.tail = b""         # last TAIL bytes of consumed complete lines
         self.head = b""         # first BLOCK bytes read from disk
-        self.buf = b""          # bytes read from disk but not yet consumed
+        self.buf = b""
+        self.cursor = 0
         self.end = 0            # absolute offset read from disk so far
         self.digest = hashlib.sha256()   # over every byte read from disk
         self.last_sig = None    # (dev, ino, size, mtime_ns, ctime_ns) at last fill's stat
@@ -774,7 +865,10 @@ class _FileStream:
                         if check.digest() != self.digest.digest():
                             raise FileChanged(f"file rewritten during replay: {self.rel}")
                     handle.seek(self.end)
-                    chunk = handle.read(self.CHUNK)
+                    # Large shards amortize the reopen and flock without
+                    # allocating a large buffer for every small stream.
+                    sizing = min(32 * self.CHUNK, stat.st_size // 64)
+                    chunk = handle.read(max(self.CHUNK, sizing))
                     # Record the stat taken before the read: any later change of
                     # metadata triggers prefix verification on the next fill.
                     self.last_sig = sig
@@ -785,17 +879,18 @@ class _FileStream:
             return False
         self.digest.update(chunk)
         self.end += len(chunk)
-        self.buf += chunk
+        self.buf = self.buf[self.cursor:] + chunk
+        self.cursor = 0
         if len(self.head) < BLOCK:
             self.head += chunk[:BLOCK - len(self.head)]
         return True
 
     def next_fact(self):
         while True:
-            cut = self.buf.find(b"\n")
+            cut = self.buf.find(b"\n", self.cursor)
             if cut >= 0:
-                line = self.buf[:cut + 1]
-                self.buf = self.buf[cut + 1:]
+                line = self.buf[self.cursor:cut + 1]
+                self.cursor = cut + 1
                 self.consumed += len(line)
                 self.tail = (self.tail + line)[-TAIL:]
                 body = line[:-1]
@@ -838,7 +933,7 @@ class CanonicalStream:
         self.root = Path(facts_root) if facts_root is not None else home.root / "ledger" / "facts"
         self.frontier = []
         self.renewals = {}
-        self.emitted_ids = set()
+        self.renewal_ids = set()
         self.canonical_ids = set()
         self.missing_refs = set()
         self.waiting = set()
@@ -890,9 +985,9 @@ class CanonicalStream:
                 heapq.heappush(heap, (fact_order(fact), idx, fact))
         while heap:
             key, idx, fact = heapq.heappop(heap)
-            if fact.id not in self.emitted_ids:
-                self.emitted_ids.add(fact.id)
+            if fact.id not in self.canonical_ids and fact.id not in self.renewal_ids:
                 if fact.kind == "router.renewed":
+                    self.renewal_ids.add(fact.id)
                     self.renewal_rows += 1
                     k = (fact.data.get("install"), fact.data.get("gen"))
                     old = self.renewals.get(k)
@@ -1597,7 +1692,10 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
             "view": VIEW_STARTUP,
             "counts": {"startup": sstate.count},
             "digests": {"startup": sstate.digest_text()},
-            "startup_zlib": _pack(sstate.to_data()),
+            "startup_zlib": _pack(sstate.to_data(thin_recovered=(
+                rstate is not None and
+                len(rstate.extra_of_kind("loom.recovered")) >= len(sstate.recovered)
+            ))),
         }))
     if rstate is not None:
         out.append(Fact(kind="view.checkpoint", by=f"loom:{install}", data={
