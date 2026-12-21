@@ -57,10 +57,12 @@ def test_the_delivery_letter_names_the_file_and_stamps_it(monkeypatch, tmp_path)
                                "Reply ok to accept, or say what is off.\n")
     from brr.daemon2.facts import Fact
     from brr.loom.runtime.board import letters_of
+    # The lease is stamped first: a letter stamped before its strand's lease has
+    # no holder and is not accepted (main went red on a slow runner, 2026-12-21).
+    lease = Fact(kind="lease", by="loom:aaaa", data={"thread": "work", "strand": "s-aaaa-work", "gen": 1})
     fact = fact_from_port(dict(kind="letter", id="s-aaaa-work/report", to=sent[0]["to"],
                                body=sent[0]["body"], delivery_receipt=sent[0]["delivery_receipt"]),
                           "s-aaaa-work", 1)
-    lease = Fact(kind="lease", by="loom:aaaa", data={"thread": "work", "strand": "s-aaaa-work", "gen": 1})
     rows, _ = letters_of([lease, fact])
     assert rows[0]["delivery_receipt"] == "wish.result:report"
     assert sent[0]["attach"] == f"{sha} report.pdf"
