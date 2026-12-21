@@ -2911,11 +2911,15 @@ _BOUNDARY_KEY = ("strand", "gen", "revision", "thread", "fuel", "why")
 def _read_class(path):
     """A read path as a gauge word: ``room.port/in``, ``loom.gauges``; no strand, no file name."""
     parts = Path(path).parts
+
+    def after(name):
+        # The last one: a home may itself sit under a room (a test's tmp in a room).
+        return parts[len(parts) - parts[::-1].index(name):]
     if "rooms" in parts:
-        rest = parts[parts.index("rooms") + 2:]
+        rest = after("rooms")[1:]
         return "room." + "/".join(rest[:2]) if rest else "room"
     if "loom" in parts:
-        rest = parts[parts.index("loom") + 1:]
+        rest = after("loom")
         return "loom." + rest[0] if rest else "loom"
     return "other"
 

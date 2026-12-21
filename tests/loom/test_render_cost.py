@@ -105,3 +105,74 @@ def test_an_ask_flavour_on_the_tick_view_goes_through_its_projection_cache():
     since = {"w-ask": datetime(2026, 12, 21, 11, tzinfo=timezone.utc)}
     assert flavour(facts, ask, {}, None, raised=since) == ("moved", "a letter of theirs")
     assert facts.asked == [("ask-move", MOVES)]
+
+
+# --- thread_axes: one pass over the owner table, the fold's ends and edges ---
+
+from brr.daemon2.facts import Fact
+from brr.loom.runtime import owners
+from brr.loom.runtime.owners import Ownership, thread_axes
+from brr.loom.runtime.project import Fold
+
+_DONE_READS = []
+
+
+class _CountedOwnership(Ownership):
+    """An owner row that counts each ``done`` read."""
+
+    @property
+    def done(self):
+        _DONE_READS.append(self.letter.id)
+        return self.owner is None
+
+
+class _NoRewalk(list):
+    def __iter__(self):
+        raise AssertionError("thread_axes walked every accepted row again")
+
+
+def _letter(ident, thread):
+    return Fact(kind="letter", by="person:test", id=ident, data={"to": f"thread:{thread}", "body": "x"})
+
+
+def _axes_fold(letters):
+    state = Fold()
+    state.accepted = _NoRewalk(letters)
+    return state
+
+
+def test_thread_axes_reads_each_owner_once_however_many_threads(monkeypatch):
+    # The live table holds every letter ever owned (20,675 on 2026-12-21) and
+    # main every thread (486); reading the table per thread cost ~0.5 s a render.
+    letters = [_letter(f"l-{i}", f"t{i % 40}") for i in range(200)]
+    table = {f.id: _CountedOwnership(f, "body" if i < 3 else None, "test", thread=f"t{i % 40}")
+             for i, f in enumerate(letters)}
+    main = {f"t{i}": {"status": "open"} for i in range(40)}
+    state = _axes_fold(letters)
+    monkeypatch.setattr(owners, "fold", lambda facts: state)
+    _DONE_READS.clear()
+
+    rows = thread_axes([], main, table)
+
+    assert len(_DONE_READS) <= len(table)
+    assert rows["t0"]["letters"] == ("l-0",) and rows["t0"]["owed-by"] == "body:t0"
+    assert rows["t3"]["letters"] == () and rows["t3"]["owed-by"] == "nobody"
+
+
+def test_thread_axes_takes_ends_and_successors_from_the_fold(monkeypatch):
+    old, new = _letter("l-old", "t7"), _letter("l-new", "t9")
+    table = {"l-old": Ownership(old, None, "answered", thread="t7"),
+             "l-new": Ownership(new, "body", "owed", thread="t9")}
+    state = _axes_fold([old, new])
+    # l-old was disposed into l-new: the debt is still t7's too.
+    state.origin_parents["l-new"].append((0, "l-old"))
+    state.ends["t5"] = Fact(kind="attempt.ended", by="loom:test", id="end-t5",
+                            data={"thread": "t5", "strand": "s-x", "gen": 1, "cause": "failed"})
+    main = {t: {"status": "open"} for t in ("t5", "t7", "t9")}
+    monkeypatch.setattr(owners, "fold", lambda facts: state)
+
+    rows = thread_axes([], main, table)
+
+    assert rows["t7"]["letters"] == ("l-new",)
+    assert rows["t9"]["letters"] == ("l-new",)
+    assert rows["t5"]["cause"] == "failed"
