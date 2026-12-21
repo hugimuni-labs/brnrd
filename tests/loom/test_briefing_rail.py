@@ -77,8 +77,10 @@ def test_a_walled_rail_body_is_told_that_run_carries_its_wrapped_command_s_mark(
     # because the wrapped command is the call's reach, so the wall note must say so.
     assert "no mark required, except `brnrd runtime run -- <cmd>`" in DOORS
     assert "the wrapped command is the call's reach" in DOORS
-    assert 'BRNRD_SAY="look · <what>" brnrd runtime run -- <cmd>' in DOORS
+    assert "`look · <what>` for a watch or read" in DOORS
     assert "`change · <what it does> · <for> · <back>` for a job" in DOORS
+    # The wall note names BRNRD_SAY once, in its opening sentence; the examples give the mark's value only.
+    assert DOORS.count("BRNRD_SAY") == 1
     # The two shapes the note shows are the two marks mark.parse accepts for a run.
     from brr.loom.runtime.mark import parse
     look, why = parse("look · gh pr checks 1 --watch", owed=("l-1",))
