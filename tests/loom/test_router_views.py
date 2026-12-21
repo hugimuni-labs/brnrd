@@ -767,7 +767,10 @@ def test_shared_owners_keeps_one_main_snapshot_result():
     main["inbox"]["status"] = "settled"
     second = letter_owners(shared, main)
     assert second is not original
-    shared.revision += 1
+    shared.append(Fact(kind="router.renewed", by="loom:aaaa", id="renewal",
+                       data={"install": "aaaa", "gen": 1, "until": 123}))
+    assert letter_owners(shared, main) is second
+    shared.append(Fact(kind="note", by="loom:aaaa", id="note"))
     assert letter_owners(shared, main) is not second
     assert [key for key in shared.cache if key[0] == "owners"] == [("owners", None)]
 

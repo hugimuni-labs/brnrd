@@ -1613,8 +1613,10 @@ class SharedFacts:
     def project(self, name, inputs, build, kinds=None):
         # Ownership takes the main snapshot as input. Keep one result as it changes.
         key = (name, None if name == "owners" else inputs)
+        # Router renewals move the heartbeat but none of the ownership inputs.
+        revision = self.semantic_revision if name == "owners" else self.revision
         prior = self.cache.get(key)
-        if prior is not None and prior[0] == self.revision and prior[1] == inputs:
+        if prior is not None and prior[0] == revision and prior[1] == inputs:
             return prior[2]
         if name == "wishes":
             result = self.told_wishes()
@@ -1627,7 +1629,7 @@ class SharedFacts:
                 result = build(rows)
         else:
             result = build(self)
-        self.cache[key] = (self.revision, inputs, result)
+        self.cache[key] = (revision, inputs, result)
         return result
 
 
