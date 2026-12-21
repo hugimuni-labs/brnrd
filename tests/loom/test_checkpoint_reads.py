@@ -1495,3 +1495,29 @@ def test_one_deferral_is_counted_per_folder_per_tick(tmp_path):
         lock.close()
     advance_scan(home, frontier, blocking=False)
     assert ck.deferral_counts()[str(folder)]["run"] == 0
+
+
+def test_cached_advance_revalidates_a_generation_change(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint, ledger
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    assert shared.advance(home)
+    path = next(home.facts_dir().glob("*.jsonl"))
+    calls = []
+    read_generation = checkpoint.read_generation
+
+    def track(file):
+        calls.append(file)
+        return read_generation(file)
+
+    monkeypatch.setattr(checkpoint, "read_generation", track)
+    assert shared.advance(home)
+    assert calls == []
+    with ledger.facts_lock(path.parent, shared=False):
+        ledger.bump_generation(path.parent, path)
+    assert not shared.advance(home)
+    assert calls == [path]

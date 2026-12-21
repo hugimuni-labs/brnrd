@@ -556,7 +556,11 @@ def test_mid_tick_fallback_from_competing_release_matches_full_reader(tmp_path, 
     phase["inject"] = True
     a_t2 = _tick_run(oracle_root, monkeypatch, False, router=a[6], bodies=a[4], locks=a[5])
     phase["inject"] = True
+    from brr.loom.runtime.tally import snapshot
+    counter = "checkpoint_fallback.advance.late-fact"
+    before = snapshot().get(counter, (0, 0))[0]
     b_t2 = _tick_run(compact_root, monkeypatch, True, router=b[6], bodies=b[4], locks=b[5])
+    assert snapshot()[counter][0] == before + 1
     _compare_tick(a_t2, b_t2, "tick 2 mid-tick fallback")
     assert shared_one.fell_back is True, "the compact reader did not report the fallback"
     assert shared_one.fallback_scans == 1

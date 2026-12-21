@@ -81,3 +81,26 @@ def take_wall_max(name="tick") -> float:
     """Maximum completed call wall time since the gauge's previous read."""
     with _lock:
         return _wall_max.pop(name, 0.0)
+
+
+def checkpoint_fallback(stage: str, reason: str) -> None:
+    """Count checkpoint fallback causes without retaining paths or fact IDs."""
+    for prefix, cause in (
+        ("late fact", "late-fact"),
+        ("predecessor resolved", "resolved-predecessor"),
+        ("generation changed", "generation-changed"),
+        ("prefix changed", "prefix-changed"),
+        ("prefix replaced", "prefix-replaced"),
+        ("file shrank", "file-shrank"),
+        ("frontier file disappeared", "file-disappeared"),
+        ("cannot read", "read-error"),
+        ("malformed", "malformed-view"),
+        ("incomplete", "incomplete-set"),
+        ("legacy", "legacy-set"),
+        ("checkpoint views do not share", "frontier-mismatch"),
+    ):
+        if reason.startswith(prefix):
+            break
+    else:
+        cause = "other"
+    add(f"checkpoint_fallback.{stage}.{cause}", 0)

@@ -117,6 +117,19 @@ def _letter_lacks_body(fact: Fact) -> bool:
     return fact.kind == "letter" and "body" not in (fact.data or {})
 
 
+def _router_rows(data):
+    """Read both legacy row lists and bounded batches from the binary set."""
+    if isinstance(data, dict) and "chunks" in data:
+        from .checkpoint import _unpack
+        for chunk in data["chunks"]:
+            rows = _unpack(chunk)
+            if not isinstance(rows, list):
+                raise Fallback("malformed router row batch")
+            yield from rows
+    else:
+        yield from data
+
+
 class RouterState:
     """Incremental state behind the router's fold/mail/wake reads."""
 
@@ -733,7 +746,7 @@ class RouterState:
             raise BodyMissing(f"letter {fact.id} body was omitted at checkpoint and not found in the ledger")
 
     # ------------------------------------------------------------- persistence
-    def to_data(self) -> dict:
+    def to_data(self, *, row_packer=None) -> dict:
         with self.lock:
             done = set(self.handled) | self.sent_keys
             # A failed letter still owed to the next lease must keep its body:
@@ -804,7 +817,12 @@ class RouterState:
             routes_out = [row_of(f) for f in self.routes.values()]
             ends_out = [row_of(f) for f in self.ends.values()]
             bodies_out = [row_of(f) for f in self.bodies.values()]
-            rows_out = [row_of(f) for f in self.raw]
+            def serialize_rows(facts):
+                rows = map(row_of, facts)
+                return list(rows) if row_packer is None else row_packer(rows)
+
+            rows_out = serialize_rows(self.raw)
+            extra_out = serialize_rows(self.extra)
             embedded_out = [row_of(f) for f in self.embedded]
             return {
                 "version": VERSION,
@@ -845,7 +863,7 @@ class RouterState:
                 "body_outcomes": [[inst, shell, outcome, stamp, at, reason]
                                   for (inst, shell, outcome), (stamp, at, reason)
                                   in self.body_outcomes.items()],
-                "extra": [row_of(f) for f in self.extra],
+                "extra": extra_out,
                 "rows": rows_out,
                 # Accepted order as indexes: >= 0 into rows, < 0 into embedded
                 # (a disposition's embedded successor letter). Accepted facts of
@@ -932,7 +950,7 @@ class RouterState:
             self.body_outcomes = {
                 (str(inst), str(shell), str(outcome)): (float(stamp), str(at), str(reason))
                 for inst, shell, outcome, stamp, at, reason in data["body_outcomes"]}
-            for row in data["rows"]:
+            for row in _router_rows(data["rows"]):
                 fact = fact_of(row)
                 self._store(fact)
                 if fact.kind == "lease":
@@ -940,7 +958,7 @@ class RouterState:
                         self.latest_lease[(fact.data.get("strand"), fact.data.get("gen"))] = fact
                     except TypeError:
                         pass
-            for row in data["extra"]:
+            for row in _router_rows(data["extra"]):
                 self._store_extra(fact_of(row))
             for row in data["embedded"]:
                 fact = fact_of(row)
@@ -1227,7 +1245,6 @@ class SharedFacts:
         self.home = home
         self.cache: dict = {}
         self.revision = 0
-        self._local: set[str] = set()
         self.reads = {"iter": 0, "reversed": 0, "kind": 0}
         # Resume position shared by every view (one checkpoint set + one tail sca).
         self.frontier = None
@@ -1350,11 +1367,10 @@ class SharedFacts:
             self.startup.ingest(rows)
 
     def append(self, fact: Fact) -> None:
-        if (fact.id in self._local or fact.id in self.router.raw_by_id
+        if (fact.id in self.tail_ids or fact.id in self.router.raw_by_id
                 or fact.id in self.router.extra_by_id):
             return
         from .checkpoint import _order_tuple
-        self._local.add(fact.id)
         self.router.ingest([fact])
         self._ingest_views([fact])
         key = _order_tuple(fact)
@@ -1505,11 +1521,13 @@ class SharedFacts:
         exactly as it was; the caller keeps this view and retries later.
         """
         from .checkpoint import Fallback as CkFallback, _order_tuple, advance_scan
+        from .tally import add, checkpoint_fallback
         if self.frontier is None:
             return False
         try:
             facts, frontier = advance_scan(home, self.frontier, blocking=blocking)
-        except CkFallback:
+        except CkFallback as exc:
+            checkpoint_fallback("advance", str(exc))
             return False
         if not facts:
             self.frontier = frontier
@@ -1518,11 +1536,12 @@ class SharedFacts:
         try:
             fresh = union(facts)
         except Exception:
+            add("checkpoint_fallback.advance.union", 0)
             return False
         # Rows this state already folded as local appends reappear in the tail;
         # skip them (LedgerView.incoming does the same by id).
         fresh = [f for f in fresh if f.id not in self.router.raw_by_id
-                 and f.id not in self.router.extra_by_id and f.id not in self._local]
+                 and f.id not in self.router.extra_by_id and f.id not in self.tail_ids]
         if not fresh:
             self.frontier = frontier
             self.advances += 1
@@ -1540,11 +1559,14 @@ class SharedFacts:
                 if fact.kind in unread:
                     late_unread.append(fact)
                     continue
+                add("checkpoint_fallback.advance.late-fact", 0)
                 return False
             if fact.id in self.missing:
+                add("checkpoint_fallback.advance.resolved-predecessor", 0)
                 return False
             for pred in getattr(fact, "after", ()) or ():
                 if pred not in self.tail_ids and pred not in fresh_ids:
+                    add("checkpoint_fallback.advance.prefix-predecessor", 0)
                     return False
             ordered.append(fact)
         fresh = ordered
@@ -1571,6 +1593,7 @@ class SharedFacts:
                 if hasattr(self.wishes, "validate"):
                     self.wishes.validate()
             except (WishFallback, CkFallback):
+                add("checkpoint_fallback.advance.wishes", 0)
                 return False
         self.router.ingest(fresh)
         self._ingest_views(fresh, wishes_done=bool(wish_rows))
@@ -1588,10 +1611,11 @@ class SharedFacts:
         return True
 
     def project(self, name, inputs, build, kinds=None):
-        key = (name, inputs)
+        # Ownership takes the main snapshot as input. Keep one result as it changes.
+        key = (name, None if name == "owners" else inputs)
         prior = self.cache.get(key)
-        if prior is not None and prior[0] == self.revision:
-            return prior[1]
+        if prior is not None and prior[0] == self.revision and prior[1] == inputs:
+            return prior[2]
         if name == "wishes":
             result = self.told_wishes()
         elif kinds is not None:
@@ -1603,7 +1627,7 @@ class SharedFacts:
                 result = build(rows)
         else:
             result = build(self)
-        self.cache[key] = (self.revision, result)
+        self.cache[key] = (self.revision, inputs, result)
         return result
 
 

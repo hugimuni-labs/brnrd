@@ -1216,3 +1216,27 @@ def test_try_commit_with_unusable_receipt_queues_for_the_live_writer(tmp_path, m
     finally:
         release.set()
         writer.close()
+
+
+def test_warm_duplicate_append_decodes_only_its_indexed_row(tmp_path, monkeypatch):
+    from brr.loom.runtime import ledger
+
+    home = Home(tmp_path, install="aaaa")
+    first = Fact(kind="note", by="loom:aaaa", id="before")
+    duplicate = Fact(kind="note", by="loom:aaaa", id="duplicate")
+    last = Fact(kind="note", by="loom:aaaa", id="after")
+    append(home, first)
+    stored = append(home, duplicate)
+    append(home, last)
+    ledger._writer_index(home.facts_dir())
+    parsed = []
+    decode = ledger._fact_row
+
+    def track(body):
+        row = decode(body)
+        parsed.append(row["id"])
+        return row
+
+    monkeypatch.setattr(ledger, "_fact_row", track)
+    assert append(home, duplicate) == stored
+    assert parsed == [duplicate.id]

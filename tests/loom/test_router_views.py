@@ -754,3 +754,33 @@ def test_attach_lazy_bodies_walks_accepted_list_once_for_many_stripped_letters()
     assert [fact.id for fact in router.accepted_list] == [fact.id for fact in rows]
     for index, fact in enumerate(rows):
         assert router.accepted_list[index] is wrapped.get(fact.id, fact)
+
+
+def test_shared_owners_keeps_one_main_snapshot_result():
+    from brr.loom.runtime.owners import letter_owners
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+
+    shared = SharedFacts(RouterState())
+    main = {"inbox": {"status": "open"}}
+    original = letter_owners(shared, main)
+    assert letter_owners(shared, main) is original
+    main["inbox"]["status"] = "settled"
+    second = letter_owners(shared, main)
+    assert second is not original
+    shared.revision += 1
+    assert letter_owners(shared, main) is not second
+    assert [key for key in shared.cache if key[0] == "owners"] == [("owners", None)]
+
+
+def test_published_router_batches_restore_the_same_rows():
+    from brr.loom.runtime import checkpoint
+    from brr.loom.runtime.routerviews import RouterState
+
+    rows = [Fact(kind="note", by="loom:aaaa", id=f"note:{n}", data={"body": str(n)})
+            for n in range(5000)]
+    source = RouterState.from_facts(rows)
+    packed = source.to_data(row_packer=checkpoint._pack_router_rows)
+    assert len(packed["extra"]["chunks"]) == 3
+    restored = RouterState.from_data(checkpoint._unpack(checkpoint._pack(packed)),
+                                     count=source.count, digest=source.digest_text())
+    assert restored.to_data() == source.to_data()
