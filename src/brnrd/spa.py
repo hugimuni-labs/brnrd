@@ -257,7 +257,10 @@ def mount_frontend(app: FastAPI, directory: Path, claimed: frozenset[str]) -> No
             })
         if _directory_page_without_slash(root, spa_path):
             query = f"?{request.url.query}" if request.url.query else ""
-            return RedirectResponse(f"/{spa_path}/{query}", status_code=308)
+            # lstrip every leading slash: an encoded leading slash arrives in
+            # ``spa_path`` verbatim, and ``//gifts/...`` in a Location is a
+            # protocol-relative URL to host ``gifts`` — an open redirect.
+            return RedirectResponse(f"/{spa_path.lstrip('/')}/{query}", status_code=308)
         asset = _safe_file(root, spa_path)
         if asset is not None:
             response = FileResponse(asset)

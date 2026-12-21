@@ -370,6 +370,18 @@ def test_the_directory_redirect_keeps_the_query_string(directory_pages_client):
     assert directory_pages_client.get("/gifts/").status_code == 200
 
 
+def test_a_leading_encoded_slash_cannot_make_the_redirect_protocol_relative(directory_pages_client):
+    """A request for ``/%2Fgifts/...`` reaches the fallback with a leading slash
+    in ``spa_path``. A Location built from it verbatim is ``//gifts/...`` — a
+    protocol-relative URL to host ``gifts``, an open redirect. Every leading
+    slash comes off before the slash form is built."""
+    r = directory_pages_client.get(
+        "/%2Fgifts/cafe-de-l-avenir?lang=en", follow_redirects=False)
+    assert r.status_code in (301, 308)
+    assert r.headers["location"] == "/gifts/cafe-de-l-avenir/?lang=en"
+    assert not r.headers["location"].startswith("//")
+
+
 def test_plain_routes_and_indexless_directories_are_not_redirected(prerendered_client):
     """Only a directory holding ``index.html`` gets the slash redirect; a
     prerendered ``<route>.html`` file and a directory without an index keep
