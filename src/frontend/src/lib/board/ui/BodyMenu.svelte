@@ -87,7 +87,13 @@
 				{#if i === 0 || item.group !== choices[i - 1].group || item.runnable !== choices[i - 1].runnable}
 					<div class="tank">
 						<strong>{item.runnable ? item.group : 'Cannot run · ' + item.group}</strong><small
-							>{item.fuel}</small
+							>{item.runnable
+								? item.fuel
+								: item.why === 'unproven'
+									? 'Availability unknown'
+									: item.why === 'dry'
+										? 'No fuel available'
+										: item.why}</small
 						>
 					</div>
 				{/if}
@@ -105,7 +111,7 @@
 					<span
 						>{item.label}{#if item.choice === awake.body}
 							<strong>✓ current</strong>{/if}</span
-					><small>{item.runnable ? '' : `cannot run: ${item.why ?? 'unproven'}`}</small>
+					><small></small>
 				</button>
 			{/each}
 		</div>

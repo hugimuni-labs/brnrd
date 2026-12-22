@@ -23,6 +23,27 @@ for (const width of [390, 1440]) {
 			'grok/grok-4.7': 'grok-4.7'
 		}
 	};
+	p.index.bodies.choices.push(
+		'claude/fable',
+		'claude/haiku',
+		'claude/unknown',
+		'codex/gpt-6.1-sol',
+		'codex/gpt-6.0',
+		'codex/gpt-5.8',
+		'codex/gpt-5.7',
+		'codex/gpt-5.6-mini',
+		'claude/sonnet@key',
+		'claude/haiku@key'
+	);
+	Object.assign(p.index.bodies.models, {
+		'claude/fable': 'claude-fable-5-2',
+		'claude/haiku': 'claude-haiku-5-5',
+		'claude/sonnet@key': 'claude-sonnet-5-6',
+		'claude/haiku@key': 'claude-haiku-5-5'
+	});
+	for (const choice of p.index.bodies.choices.filter((x) => x.startsWith('codex/')))
+		p.index.bodies.models[choice] = choice.split('/')[1];
+
 	p.index.fuel.push(
 		{ shell: 'codex', state: 'ok', gauges: [{ window: 'week', left_pct: 78 }] },
 		{ shell: 'key', tank: 'key', state: 'ok', spent_usd: 0 },
