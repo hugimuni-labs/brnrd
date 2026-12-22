@@ -382,3 +382,30 @@ def test_protocol_floor_refuses_expired_takeover(pair):
     a.poll()
     assert a.view('inbox')['protocol_floor'] == 2
     assert a.acquire('inbox', 'aaaa', 90)
+
+
+def test_floor_escalation_fences_existing_holder(pair):
+    a, b, _, _, _ = pair
+    lease = a.acquire("inbox", "aaaa", 90)
+    b.protocol = 2
+    assert b.set_priority("inbox", "bbbb")
+    a.poll()
+    assert not a.authorize(lease)
+    assert a.renew(lease, 90) is None
+    assert a.acquire("inbox", "aaaa", 90) is None
+    assert a.refusals["inbox"] == 2
+
+
+def test_floor_survives_priority_request_and_legacy_record(pair):
+    a, b, _, _, _ = pair
+    lease = a.acquire("inbox", "aaaa", 90)
+    body = dict(a.view("inbox"))
+    body.pop("protocol_floor")
+    sha = a._commit(body)
+    result = a.git(["push", "--quiet", a.remote, f"{sha}:refs/leases/inbox"])
+    assert result.returncode == 0
+    b.protocol = 2
+    assert b.set_priority("inbox", "bbbb")
+    assert b.acquire("inbox", "bbbb", 90) is None
+    assert b.view("inbox")["request"] == "bbbb"
+    assert b.view("inbox")["protocol_floor"] == 2

@@ -147,7 +147,7 @@ class GitLeaseAuthority:
         # hands at that observation, not at the next scheduled renew.
         for what, (lease, _sha, _until) in list(self.held.items()):
             current = self.view(what)
-            if current and (current.get("released") or (
+            if current and (current.get("protocol_floor", 0) > self.protocol or current.get("released") or (
                     current.get("holder") != lease.holder
                     and int(current.get("gen", 0)) > lease.gen)):
                 self.before_yield()
@@ -288,7 +288,7 @@ class GitLeaseAuthority:
             self.graced.add(lease.what)
             return lease
         current = self.view(lease.what)
-        if current and (current.get("released") or (
+        if current and (current.get("protocol_floor", 0) > self.protocol or current.get("released") or (
                 current.get("holder") != lease.holder and int(current.get("gen", 0)) > lease.gen)):
             self._drop(lease.what)
             return None
@@ -373,7 +373,7 @@ class GitLeaseAuthority:
         if held is None or held[0].gen != lease.gen or held[0].holder != lease.holder:
             return False
         current = self.view(lease.what)
-        if current and (current.get("released") or (
+        if current and (current.get("protocol_floor", 0) > self.protocol or current.get("released") or (
                 current.get("holder") != lease.holder and int(current.get("gen", 0)) > lease.gen)):
             return False
         if self.clock() < held[2] - self.margin:
