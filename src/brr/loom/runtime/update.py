@@ -577,9 +577,7 @@ class Updater:
             with checkout_lock(self.root):
                 def authorized():
                     config = load_config(self.home.root)
-                    mode = checkout_mode(self.root) if config.update == "auto" else config.update
-                    return (mode == ("stable" if isinstance(source, ReleaseSource) else "dev")
-                            and config.update_take == "on"
+                    return (config.update != "off" and config.update_take == "on"
                             and self._following_target(following, read_facts(self.home)) == target
                             and idle(None))
 
@@ -595,14 +593,6 @@ class Updater:
                             "+refs/heads/main:refs/remotes/origin/main")
                 if not source._ancestor(tip, "refs/remotes/origin/main"):
                     raise Refused(f"holder {holder} runs {tip[:8]} outside upstream main; staying put")
-                if isinstance(source, ReleaseSource):
-                    released = newest_release(source._git("ls-remote", "--tags", "origin", "refs/tags/v*"))
-                    if released is None:
-                        raise Refused("stable follower has no release to follow; staying put")
-                    tag, _ = released
-                    source._git("fetch", "--quiet", "--no-tags", "origin", f"refs/tags/{tag}")
-                    if not source._ancestor(tip, "FETCH_HEAD^{commit}"):
-                        raise Refused(f"holder {holder} runs outside stable release {tag}; staying put")
                 if source._ancestor(tip, before):
                     raise Refused("checkout is ahead of holder; staying put")
                 if (source._git("status", "--porcelain")
