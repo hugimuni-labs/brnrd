@@ -149,6 +149,17 @@ for (const width of [390, 1440]) {
 			await b.page.locator('#compose .face').first().click();
 		await b.page.getByRole('button', { name: 'Change the body on inbox', exact: true }).click();
 		await b.page.getByRole('menu').waitFor();
+		const fits = await b.page.getByRole('menu').evaluate((menu) => {
+			const box = menu.getBoundingClientRect();
+			return {
+				width: box.width,
+				inside: box.left >= 0 && box.right <= window.innerWidth,
+				cut: menu.scrollWidth > menu.clientWidth
+			};
+		});
+		equal(fits.width, 300);
+		equal(fits.inside, true);
+		equal(fits.cut, false);
 		await b.page.screenshot({ path: `${out}/seat-${width}.png` });
 	} finally {
 		await b.close();

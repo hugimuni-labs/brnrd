@@ -15,6 +15,7 @@
 	let pressed = $state(false);
 	let width = $state(300);
 	let height = $state(280);
+	let shift = $state(0);
 	let menu: HTMLDivElement | undefined = $state();
 	let more = $state(false);
 	const current = $derived(b.bodyChoices.find((x) => x.choice === awake.body));
@@ -40,7 +41,9 @@
 	function fit() {
 		const box = trigger?.getBoundingClientRect();
 		if (!box) return;
-		width = Math.max(0, Math.min(300, window.innerWidth - box.left - 8));
+		// A trigger near the right edge keeps the menu's full width: the menu moves left instead.
+		width = Math.max(0, Math.min(300, window.innerWidth - 16));
+		shift = Math.min(0, window.innerWidth - 8 - width - box.left);
 		height = Math.max(0, window.innerHeight - box.bottom - 12);
 	}
 	async function toggle() {
@@ -87,6 +90,7 @@
 			role="menu"
 			aria-label={`Switch the body on ${thread}`}
 			style:width={width + 'px'}
+			style:left={shift + 'px'}
 			style:max-height={height + 'px'}
 		>
 			{#if more}<small class="scroll-hint">Scroll for more models</small>{/if}
