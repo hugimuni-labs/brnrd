@@ -3059,6 +3059,47 @@ def _boundary_local_counts(rows):
     return shown, runs, unknown
 
 
+class _BoundaryCounts:
+    """Commutative counts: read each kind's appended suffix, without merging it.
+
+    Keep the source list alive and its last consumed row. Replacement, shrink
+    or a late insertion across the cursor rebuilds that kind. A new facts
+    view owns a new projection, so checkpoint reloads cannot retain cursors.
+    """
+
+    def __init__(self):
+        self.parts = {}
+        self.result = None
+
+    def read(self, facts):
+        sources = {kind: kind_facts(facts, kind) for kind in ("shown", "run", "run.ended")}
+        if self.result is not None and all(
+                (prior := self.parts[kind])[0] is rows and prior[1] == len(rows)
+                and (not rows or prior[2] is rows[-1]) for kind, rows in sources.items()):
+            return self.result
+        shown, runs, unknown = {}, {}, 0
+        for kind, rows in sources.items():
+            prior = self.parts.get(kind)
+            if (prior is None or prior[0] is not rows or len(rows) < prior[1]
+                    or (prior[1] and rows[prior[1] - 1] is not prior[2])):
+                offset, counts, bad = 0, {}, 0
+            else:
+                _, offset, _, counts, bad = prior
+            if len(rows) != offset:
+                added_shown, added_runs, added_bad = _boundary_local_counts(rows[offset:])
+                counts = dict(counts)
+                for name, count in (added_shown if kind == "shown" else added_runs).items():
+                    counts[name] = counts.get(name, 0) + count
+                bad += added_bad
+            self.parts[kind] = (rows, len(rows), rows[-1] if rows else None, counts, bad)
+            target = shown if kind == "shown" else runs
+            for name, count in counts.items():
+                target[name] = target.get(name, 0) + count
+            unknown += bad
+        self.result = shown, runs, unknown
+        return self.result
+
+
 def _boundary_strands(rows):
     found = {}
     for fact in rows:
@@ -3081,8 +3122,8 @@ def _boundary_revision(home, facts, strand, thread):
     visible_strands = {strand}
     for name in threads:
         visible_strands.update(strands.get(name, ()))
-    shown, runs, unknown = cached_projection(facts, "boundary-local-counts", (), _boundary_local_counts,
-                                            kinds=("shown", "run", "run.ended"))
+    counts = cached_projection(facts, "boundary-count-reader", (), lambda _: _BoundaryCounts(), kinds=())
+    shown, runs, unknown = counts.read(facts)
     # Any body's receipt can settle a passive notice. Retain the observable
     # mail result as well as local receipt counts, including opened children.
     mail = mail_by_thread(facts, main)
