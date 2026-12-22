@@ -269,14 +269,14 @@ def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: st
     unavailable = {}
     bad = unproven_cores(facts or ())
     for entry in body_menu(home, cores, default, facts=facts, include_unavailable=include_unavailable):
-        reason = core_refusal(entry["shell"], entry["core"])
+        reason = "not available on this login" if core_refusal(entry["shell"], entry["core"]) else ""
         if (entry["shell"], entry["core"]) in bad:
             reason = "failed when last tried"
         try:
             if resolve(home, entry["shell"]):
                 kept.append(entry)
         except ValueError as exc:
-            reason = str(exc)
+            reason = "not set up on this computer"
             if include_unavailable:
                 kept.append(entry)
         if reason:

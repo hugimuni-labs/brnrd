@@ -69,8 +69,16 @@ def test_board_unavailable_inventory_does_not_expand_runnable_choices(tmp_path, 
     assert 'claude/failed-model' not in board.get('choices', [])
     assert 'claude/refused-model' not in board.get('choices', [])
     assert board['unavailable']['claude/failed-model'] == 'failed when last tried'
-    assert board['unavailable']['claude/refused-model'] == 'not signed in'
+    assert board['unavailable']['claude/refused-model'] == 'not available on this login'
     cli = adapters.home_body_menu(home, cores, facts=[])
     assert 'unavailable' not in cli
     assert 'claude/failed-model' not in cli.get('choices', [])
     assert 'claude/refused-model' not in cli.get('choices', [])
+
+
+def test_board_short_reasons_through_real_refusal_and_resolve(tmp_path, monkeypatch):
+    monkeypatch.setattr(adapters, 'codex_login', lambda: 'chatgpt')
+    menu = adapters.home_body_menu(Home(tmp_path), {'codex': ['core'], 'missing-harness-test': ['model']}, facts=[], include_unavailable=True)
+    assert menu['unavailable']['codex/core'] == 'not available on this login'
+    assert menu['unavailable']['missing-harness-test/model'] == 'not set up on this computer'
+    assert 'refuses the model' in adapters.core_refusal('codex', 'core')

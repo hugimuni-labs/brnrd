@@ -58,7 +58,10 @@ for (const width of [390, 1440]) {
 		choices,
 		models,
 		default: 'claude/opus',
-		unavailable: { 'claude/failed': 'failed when last tried', 'claude/refused': 'not signed in' }
+		unavailable: {
+			'claude/failed': 'failed when last tried',
+			'claude/refused': 'not available on this login'
+		}
 	};
 	p.index.fuel.push(
 		{ shell: 'agy', state: 'dry', gauges: [] },
@@ -96,7 +99,13 @@ for (const width of [390, 1440]) {
 			await b.page.getByRole('menu').getByText('failed when last tried', { exact: true }).count(),
 			1
 		);
-		equal(await b.page.getByRole('menu').getByText('not signed in', { exact: true }).count(), 1);
+		equal(
+			await b.page
+				.getByRole('menu')
+				.getByText('not available on this login', { exact: true })
+				.count(),
+			1
+		);
 
 		await b.page.screenshot({ path: `${out}/${process.env.SHOT_PHASE || 'after'}-${width}.png` });
 		if (process.env.SHOT_PHASE !== 'before') {
