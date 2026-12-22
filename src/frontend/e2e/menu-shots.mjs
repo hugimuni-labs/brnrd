@@ -54,7 +54,12 @@ for (const width of [390, 1440]) {
 				? 'deepseek-v4.1-flash'
 				: aliases[core] || (/\d/.test(core || '') ? core : null);
 	}
-	p.index.bodies = { choices, models, default: 'claude/opus' };
+	p.index.bodies = {
+		choices,
+		models,
+		default: 'claude/opus',
+		unavailable: { 'claude/failed': 'failed when last tried', 'claude/refused': 'not signed in' }
+	};
 	p.index.fuel.push(
 		{ shell: 'agy', state: 'dry', gauges: [] },
 		{ shell: 'copilot', state: 'ok', gauges: [] },
@@ -74,6 +79,14 @@ for (const width of [390, 1440]) {
 		const button = b.page.getByRole('button', { name: 'Change the body on alpha' });
 		await button.click();
 		await b.page.getByRole('menu').waitFor();
+		for (const choice of ['claude/failed', 'claude/refused'])
+			equal(await b.page.locator(`[data-choice="${choice}"]`).isDisabled(), true);
+		equal(
+			await b.page.getByRole('menu').getByText('failed when last tried', { exact: true }).count(),
+			1
+		);
+		equal(await b.page.getByRole('menu').getByText('not signed in', { exact: true }).count(), 1);
+
 		await b.page.screenshot({ path: `${out}/${process.env.SHOT_PHASE || 'after'}-${width}.png` });
 		if (process.env.SHOT_PHASE !== 'before') {
 			for (const body of ['claude', 'claude/opus@key']) {
