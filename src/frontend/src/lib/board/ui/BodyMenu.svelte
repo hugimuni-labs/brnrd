@@ -64,7 +64,15 @@
 			style:width={width + 'px'}
 			style:max-height={height + 'px'}
 		>
-			{#each b.bodyChoices as item (item.choice)}
+			<small class="scroll-hint">Scroll for more models ↓</small>
+			{#each b.bodyChoices as item, i (item.choice)}
+				{#if i === 0 || item.group !== b.bodyChoices[i - 1].group || item.runnable !== b.bodyChoices[i - 1].runnable}
+					<div class="tank">
+						<strong>{item.runnable ? item.group : 'Cannot run · ' + item.group}</strong><small
+							>{item.fuel}</small
+						>
+					</div>
+				{/if}
 				<button
 					type="button"
 					role="menuitem"
@@ -76,9 +84,10 @@
 						void b.switchBody(thread, item.choice);
 					}}
 				>
-					<span>{item.choice}</span><small
-						>{item.runnable ? item.fuel : `cannot run: ${item.why ?? 'unproven'}`}</small
-					>
+					<span
+						>{item.label}{#if item.choice === awake.body}
+							· current{/if}</span
+					><small>{item.runnable ? '' : `cannot run: ${item.why ?? 'unproven'}`}</small>
 				</button>
 			{/each}
 		</div>
@@ -129,7 +138,7 @@
 		box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
 	}
 	.body-choice {
-		display: flex;
+		display: block;
 		align-items: baseline;
 		justify-content: space-between;
 		gap: 8px;
@@ -140,7 +149,8 @@
 		font: inherit;
 		font-size: 12px;
 		white-space: normal;
-		overflow-wrap: anywhere;
+		overflow-wrap: normal;
+		word-break: normal;
 		text-align: left;
 		cursor: pointer;
 	}
@@ -150,6 +160,19 @@
 	.body-choice:disabled {
 		color: #777;
 		cursor: default;
+	}
+	.tank {
+		padding: 8px;
+		border-top: 1px solid #ddd;
+		display: grid;
+		gap: 3px;
+		font-size: 12px;
+	}
+	.scroll-hint {
+		position: sticky;
+		top: 0;
+		background: white;
+		padding: 5px 8px;
 	}
 	small {
 		color: #666;

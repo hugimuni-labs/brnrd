@@ -295,7 +295,12 @@ export type Presence = {
 	starting?: string;
 };
 // The bodies this install can run (snapshot.bodies): `shell` or `shell/core`, the default first.
-export type Bodies = { default?: string; choices?: string[]; commands?: string[] };
+export type Bodies = {
+	models?: Record<string, string | null>;
+	default?: string;
+	choices?: string[];
+	commands?: string[];
+};
 export type Fuel = {
 	shell: string;
 	gauges: Gauge[];
