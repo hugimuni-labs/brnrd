@@ -269,14 +269,16 @@ def reading(home, shell: str, after: float = 0, *, fresh=False, cached_only=Fals
     return value
 
 
-def _current_reading(payload, after, fresh):
+def _current_reading(payload, after, fresh, *, allow_stale=False):
     # A reset invalidates older readings, even within the usual cache TTL.
     try:
         if payload is not None:
             now = time.time()
             windows = payload["windows"]
             after = max([after] + [_reset(w) for w in windows if _reset(w) <= now])
-            if 0 <= now - payload["at"] < CACHE_TTL and (payload["at"] > after or not fresh and not windows):
+            age = now - payload["at"]
+            if age >= 0 and (allow_stale or age < CACHE_TTL) and (
+                    payload["at"] > after or not fresh and not windows):
                 return payload
     except (ValueError, KeyError, TypeError):
         pass
@@ -350,17 +352,22 @@ def dry_until_for(home, shell: str, *, on_key: bool = False, tank: str = ""):
     return _dry_until(home, shell, on_key=on_key, tank=tank)
 
 
-def dry_window(home, shell: str, *, on_key: bool = False, tank: str = ""):
+def dry_window(home, shell: str, *, on_key: bool = False, tank: str = "", held=False):
     """The dry window of the latest reading that refills last, and its reset (epoch seconds).
 
     ``(window, until)`` in the same terms as ``dry_until``: a dry window with
     no reset ahead falls back to fifteen minutes from now. None when the
-    reading is unknown or no window gates this seat.
+    reading is unknown or no window gates this seat. A confirmed hook hold
+    may describe its last reading while the collector refreshes it.
     """
     from .config import load_config
     from . import tanks
 
     value = reading(home, shell)
+    if value is None and held:
+        valid, payload = read_json(home.root / "loom/usage" / f"{shell}.json")
+        if valid:
+            value = _current_reading(payload, 0, False, allow_stale=True)
     dry = tanks.dry_windows(home, shell, value, load_config(home.root), on_key=on_key, tank=tank)
     if not dry:
         return None

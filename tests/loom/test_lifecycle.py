@@ -563,8 +563,16 @@ def test_body_held_dry_woken_on_another_body_ends_molted_and_the_next_gen_runs_t
     loom.start()
     try:
         log, before = _held_dry(home, loom)
-        home.person.says("again", "are you there?")
-        wait_until(lambda: any(m["re"] == "telegram:42:again" for m in home.sent), 10, loom.dump)
+        from brr.loom.runtime import usage
+
+        # The stop hook has confirmed the hold. Expire the loom's gauge
+        # across delivery to reproduce a refresh that never finishes in time.
+        with monkeypatch.context() as refresh:
+            refresh.setattr(usage, "CACHE_TTL", 0)
+            home.person.says("again", "are you there?")
+            wait_until(lambda: any(m["re"] == "telegram:42:again" for m in home.sent), 10, loom.dump)
+        told = next(m for m in home.sent if m["re"] == "telegram:42:again")
+        assert "Claude's session limit is reached" in told["body"]
         home.person.says("move", "wake spare/x")
         wait_until(lambda: _start_lines(home.starts), 15, loom.dump)
         assert home.starts.read_text() == "spare\n"

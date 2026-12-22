@@ -2256,11 +2256,23 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                      (empty["name"], empty["left_pct"], until) if empty else
                      (park.data["window"], park.data["left_pct"], park.data["until"]),
                      dms or _person_dms(home, facts, thread))
-    elif held and empty:
+    elif held and dms:
         # Only letters this body has not been shown wait on its fuel.
         shown = fold(facts).shown.get(strand, set())
-        _park_notice(home, facts, thread, (shell, core), (empty["name"], empty["left_pct"], until),
-                     [(letter, channel) for letter, channel in dms if letter.id not in shown], held=True)
+        waiting = [(letter, channel) for letter, channel in dms if letter.id not in shown]
+        if waiting:
+            # The stop hook stays dry during a refresh. Use the last reading
+            # for the notice only, leaving lifecycle decisions on fresh fuel.
+            notice_window, notice_until = empty, until
+            if notice_window is None and gauge is None:
+                from .usage import dry_window
+                previous = dry_window(home, shell, on_key=on_key, tank=named, held=True)
+                if previous:
+                    notice_window, notice_until = previous
+            if notice_window:
+                _park_notice(home, facts, thread, (shell, core),
+                             (notice_window["name"], notice_window["left_pct"], notice_until),
+                             waiting, held=True)
     elif row.observed == "memory pressed" and row.next == "wanted":
         _memory_hold(home, facts, thread, squeeze, _person_dms(home, facts, thread))
     return o, context
