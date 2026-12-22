@@ -64,8 +64,8 @@ from .ledger import LockContended, fact_order, facts_lock, read_generation, rena
 from .threadviews import KINDS as THREAD_KINDS
 
 CHECKPOINT_VIEW = "views"
-CHECKPOINT_VERSION = 2
-COMPACT_VERSION = 3
+CHECKPOINT_VERSION = 3
+COMPACT_VERSION = 4
 VIEW_WISHES = "wishes"
 VIEW_THREADS = "thread-reads"
 VIEW_PROJECTIONS = "projections"

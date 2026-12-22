@@ -101,6 +101,11 @@ def _fact_row(body: bytes):
     return row if isinstance(row, dict) else None
 
 
+def attempt_fact_id(kind: str, thread: str, gen: int, strand: str) -> str:
+    """A thread generation is only unique within one install's known history."""
+    return f"{kind}:{thread}:{gen}:{strand}"
+
+
 def renamed(row: dict) -> dict:
     """The one place an old name is read: kind ``molt``, a letter's ``molt`` marker, the
     ``molted`` ending map to the existing schema. Fresh control letters use molt wording."""
@@ -108,6 +113,10 @@ def renamed(row: dict) -> dict:
     if kind == "molt":
         row = {**row, "kind": "reincarnate"}
     if isinstance(data, dict):
+        if kind in {"lease", "released"}:
+            thread, gen, strand = (data.get(key) for key in ("thread", "gen", "strand"))
+            if strand and row.get("id") == f"{kind}:{thread}:{gen}":
+                row = {**row, "id": attempt_fact_id(kind, thread, gen, strand)}
         if "molt" in data:
             data = {("reincarnate" if key == "molt" else key): value for key, value in data.items()}
         if kind == "attempt.ended" and data.get("cause") == "molted":
@@ -1045,12 +1054,16 @@ def _stored_fact(index, fact: Fact, entry: bytes) -> Fact:
         handle.seek(offset)
         line = handle.readline()
         row = _fact_row(line[:-1]) if line.endswith(b"\n") else None
+    if row is not None:
+        row = renamed(row)
     if row is None or row.get("id") != fact.id:
         raise LedgerConflict(f"stored fact not found for duplicate id: {fact.id}")
-    return Fact.from_row(renamed(row))
+    return Fact.from_row(row)
 
 
 def _append_batch_locked(home, facts, *, blocking=True):
+    facts = [Fact.from_row(renamed(fact.row())) if fact.kind in {"lease", "released"} else fact
+             for fact in facts]
     for fact in facts:
         admit(fact)
     directory = home.facts_dir()
