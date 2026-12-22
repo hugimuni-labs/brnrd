@@ -260,3 +260,22 @@ def test_thread_marks_visit_wish_relation_once():
         str(i): {'ready': True} for i in range(3)}
     assert found.calls == 1
 
+
+def test_board_letter_join_reused_and_live_typing_stays_fresh(monkeypatch):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime import board
+    from brr.loom.runtime.ledger import LedgerView
+    row = Fact(kind='letter', id='letter:one', by='person:ada',
+               data={'from': 'person:ada', 'to': 'thread:one', 'body': 'hello'})
+    facts = LedgerView([row])
+    calls, original = [], board._iso
+    monkeypatch.setattr(board, '_iso', lambda value: (calls.append(True), original(value))[1])
+    first = board.letters_of(facts)
+    calls.clear()
+    second = board.letters_of(facts, {'letter:one': 'codex'})
+    assert calls == []
+    assert second[0][0]['typed_by'] == 'codex'
+    assert board.letters_of(facts) == first
+    facts.append(Fact(kind='letter', id='letter:two', by='person:ada',
+                      data={'from': 'person:ada', 'to': 'thread:two', 'body': 'new'}))
+    assert len(board.letters_of(facts)[0]) == 2

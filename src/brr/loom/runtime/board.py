@@ -893,7 +893,7 @@ def letter_files(facts, root: Path | None = None) -> dict[str, list[dict]]:
     return files
 
 
-def letters_of(facts, typed: dict | None = None, told: dict | None = None, root: Path | None = None) -> tuple[list[dict], list[dict]]:
+def _letters_of(facts, typed: dict | None = None, told: dict | None = None, root: Path | None = None) -> tuple[list[dict], list[dict]]:
     """Every accepted letter, full text, with the stamps it has gathered; and every wish with its stamps."""
     state = fold(facts)
     writers = sender_threads(facts)
@@ -1055,6 +1055,42 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None, root:
                     tied[child] = place[child]
                     todo.append(child)
         w["letters"] = sorted((i for i in tied if i in place), key=place.__getitem__)
+    return rows, every
+
+
+class _LetterRows:
+    def __init__(self):
+        self.states = None
+        self.found = None
+        self.rows = None
+
+    def get(self, facts, found):
+        states = tuple((w.id, w.state) for w in found.values())
+        if self.rows is None or self.states != states or self.found is not found:
+            self.rows = _letters_of(facts, told=found)
+            self.states, self.found = states, found
+        return self.rows
+
+
+def letters_of(facts, typed: dict | None = None, told: dict | None = None,
+               root: Path | None = None) -> tuple[list[dict], list[dict]]:
+    # The ledger join is shared; live typing and attachment bytes remain reads
+    # of this call. Public callers own the returned dictionaries.
+    import copy
+    if told is not None and told is not told_of(facts):
+        return _letters_of(facts, typed, told, root)
+    found = told if told is not None else cached_projection(
+        facts, "board-letter-wishes", (),
+        lambda rows: wishes([f for f in rows if f.kind.startswith("wish") or f.kind == "letter"]))
+    core = cached_projection(facts, "board-letter-rows", (), lambda _: _LetterRows())
+    rows, every = copy.deepcopy(core.get(facts, found))
+    files = letter_files(facts, root)
+    for row in rows:
+        ident = row["id"]
+        if (typed or {}).get(ident):
+            row["typed_by"] = typed[ident]
+        if files.get(ident):
+            row["blobs"] = files[ident]
     return rows, every
 
 
