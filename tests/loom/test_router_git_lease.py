@@ -655,3 +655,65 @@ def test_failed_restart_promise_does_not_prevent_exec(tmp_path, monkeypatch):
     assert loom._reexec({}, SimpleNamespace(close=lambda: None), router=a)
     assert len(execs) == 1
     assert a.armed()
+
+
+def test_following_identifies_only_the_current_other_lease_holder(tmp_path):
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    a_home, b_home = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(a_home, 100), _router(b_home, 9000)
+    assert a.following() is None and b.following() is None
+    a.begin_tick(read_facts(a_home))
+    b.begin_tick(read_facts(b_home))
+    assert a.armed() and not b.armed()
+    assert a.following() is None
+    assert b.following() == ('aaaa', a.gate_lease.gen)
+    # Run facts from another follower cannot make the leader follow it.
+    append(a_home, Fact(kind='loom.started', by='loom:bbbb',
+                        data={'install': 'bbbb', 'commit': 'f' * 40, 'pid': 1, 'loaded': []}))
+    assert a.following() is None
+    b.gate.clock.now += GATE_MIN_TTL + GATE_MARGIN + 1
+    assert b.following() is None
+    a.gate.release(a.gate_lease)
+    b.gate.poll()
+    assert b.following() is None
+    assert Router(Home(tmp_path / 'local', install='cccc')).following() is None
+
+
+def test_following_keeps_complete_lease_during_fetch_but_not_past_its_expiry(tmp_path, monkeypatch):
+    import threading
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    a_home, b_home = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(a_home, 100), _router(b_home, 9000)
+    a.begin_tick(read_facts(a_home))
+    b.begin_tick(read_facts(b_home))
+    expected = b.following()
+    assert expected == ('aaaa', a.gate_lease.gen)
+    a.gate.clock.now += 60
+    assert a.gate.renew(a.gate_lease, a.gate_ttl)
+    entered, finish = threading.Event(), threading.Event()
+    original = b.gate.git
+    errors = []
+    def git(args):
+        if args[0] == 'fetch':
+            entered.set()
+            assert finish.wait(10)
+        return original(args)
+    monkeypatch.setattr(b.gate, 'git', git)
+    def poll():
+        try:
+            b.gate.poll()
+        except BaseException as exc:
+            errors.append(exc)
+    worker = threading.Thread(target=poll)
+    worker.start()
+    try:
+        assert entered.wait(10)
+        assert b.following() == expected
+        b.gate.clock.now += GATE_MIN_TTL + GATE_MARGIN + 1
+        assert b.following() is None
+    finally:
+        finish.set()
+        worker.join(10)
+    assert not worker.is_alive() and not errors

@@ -128,7 +128,8 @@ class GitLeaseAuthority:
             if ref not in refs:
                 del self.seen[ref]
         for ref in moved:
-            self.seen[ref] = _Seen(refs[ref], now)
+            if not ref.startswith(LEASES):
+                self.seen[ref] = _Seen(refs[ref], now)
         wanted = [ref for ref in moved if ref.startswith(LEASES)]
         if wanted:
             fetch = self.git(["fetch", "--no-tags", "--quiet", self.remote,
@@ -136,7 +137,10 @@ class GitLeaseAuthority:
             if fetch.returncode != 0:
                 raise Unreachable(fetch.stderr.strip() or "fetch failed")
             for ref in wanted:
-                self.seen[ref].body = self._body(refs[ref])
+                # The loop reads view() while this lane fetches. Keep the last
+                # complete answer, with its original expiry, until the new
+                # commit body is present; never publish an empty renewal.
+                self.seen[ref] = _Seen(refs[ref], now, self._body(refs[ref]))
         self.polled = now
         # A shuttle poll can observe loss between renewals. Fence the local
         # hands at that observation, not at the next scheduled renew.

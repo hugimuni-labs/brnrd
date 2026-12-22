@@ -316,6 +316,20 @@ class Router:
             self.config.max_skew, self.config.margin,
         )
 
+    def following(self) -> tuple[str, int] | None:
+        """The other install's live inbox lease, as last observed by the lease lane.
+
+        Never infer leadership from a run receipt: a follower has those too.
+        This reads the cached lease only; the updater must not perform lease I/O.
+        """
+        if self.gate is None:
+            return None
+        current = self.gate.view("inbox")
+        if (not current or current.get("expired") or current.get("released")
+                or not current.get("holder") or current["holder"] == self.home.install_id()):
+            return None
+        return current["holder"], int(current["gen"])
+
     def armed(self) -> bool:
         """Authorize, then refuse the skew window. A false steps down now."""
         if self.lease is None or not self.granting or not self.caught_up:
