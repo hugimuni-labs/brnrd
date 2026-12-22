@@ -628,6 +628,14 @@
 </div>
 
 <style>
+	.decision-row .say {
+		width: fit-content;
+		max-width: 100%;
+		margin-inline-start: auto;
+	}
+	.decision + .say {
+		margin-block-start: 4px;
+	}
 	.decision-row .say > .at {
 		display: none;
 	}

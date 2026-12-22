@@ -60,6 +60,15 @@ for (const width of [390, 1440]) {
 		const decisions = pane.locator('.decision');
 		if (!process.env.CHAT_BEFORE) {
 			equal(await decisions.count(), 3);
+			const remark = await pane.locator('[data-letter="decision-0"] .say').boundingBox();
+			const row = await pane.locator('[data-letter="decision-0"]').boundingBox();
+			const decision = await decisions.first().boundingBox();
+			ok(remark.width < row.width - 16, 'remark bubble hugs its own words');
+			ok(
+				Math.abs(remark.y - decision.y - decision.height - 4) <= 1,
+				'four pixels separate decision and remark'
+			);
+
 			equal(await pane.locator('[data-letter="decision-2"] .say').count(), 0);
 			await pane.getByText('Please keep the model version visible.', { exact: true }).waitFor();
 			await pane.getByText('Thanks, the labels are clear.', { exact: true }).waitFor();
