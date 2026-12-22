@@ -4197,7 +4197,7 @@ def _converge_forge_token(home: Home) -> None:
 SPEECH_SETTLE = 15.0
 
 
-def _reexec(bodies, inputs, speaker=None) -> bool:
+def _reexec(bodies, inputs, speaker=None, *, router=None) -> bool:
     if speaker is not None:
         # Do not cut an intended send into maybe-sent before its connector runs.
         # Keep the loop alive and retry the update after the hand has drained.
@@ -4205,6 +4205,8 @@ def _reexec(bodies, inputs, speaker=None) -> bool:
             return False
     inputs.close()
     _shutdown(bodies)
+    if router is not None:
+        router.promise_restart()
     from .entry import reexec_argv
     argv = reexec_argv() or [sys.executable, *sys.orig_argv[1:]]
     os.execv(argv[0], argv)
@@ -4417,7 +4419,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 # a shared self. Never start its new relay on the old authority.
                 router._fence_local()
                 _log(home, "lease settings changed; re-executing loom before inputs")
-                if _reexec(bodies, inputs, router.speaker):
+                if _reexec(bodies, inputs, router.speaker, router=router):
                     return
                 if _pause(stop, tick, ear, breath):
                     break
@@ -4480,7 +4482,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                         source_moved = _source_fingerprint() != fingerprint
             if updater.moved is not None or source_moved:
                 _log(home, "runtime source changed; re-executing loom")
-                if _reexec(bodies, inputs, router.speaker):
+                if _reexec(bodies, inputs, router.speaker, router=router):
                     return
             if _pause(stop, tick, ear, breath):
                 break

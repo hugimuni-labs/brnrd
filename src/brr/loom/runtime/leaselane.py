@@ -68,8 +68,18 @@ class LeaseLane:
                 self.inflight = False
             yield kind, value
 
+    def finish(self, callback):
+        """After the loop fences, serialize one final job behind existing I/O."""
+        self.closed = True
+        if self.yield_ack is not None:
+            self.yield_ack.set()
+        self.jobs.put(callback)
+
     def _run(self):
         while (job := self.jobs.get()) is not None:
+            if callable(job):
+                job()
+                continue
             lease, ttl, floor, operate, release_to = job
             try:
                 if release_to is not None:

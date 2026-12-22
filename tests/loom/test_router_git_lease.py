@@ -579,3 +579,76 @@ def test_a_loom_that_stops_getting_past_anything_is_replaced_as_before(tmp_path)
     assert row["until"] == 0
     facts = a.begin_tick(read_facts(a_home))
     assert [f for f in facts if f.kind == "lease.fenced"] and a.lease is None
+
+
+def test_reexec_promises_followers_time_without_extending_local_authority(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from brr.loom.runtime import loom
+
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    ah, bh = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(ah, 100), _router(bh, 9000)
+    a.begin_tick(read_facts(ah))
+    b.begin_tick(read_facts(bh))
+    deadline = a.gate.held['inbox'][2]
+    monkeypatch.setattr(loom.os, 'execv', lambda *args: None)
+    monkeypatch.setattr(loom, '_shutdown', lambda bodies: None)
+    assert loom._reexec({}, SimpleNamespace(close=lambda: None), router=a)
+    assert a.gate.held['inbox'][2] == deadline
+    b.gate.poll()
+    b.gate.clock.now += 191
+    b.begin_tick(read_facts(bh))
+    assert not b.armed()
+    b.gate.clock.now += 420
+    b.begin_tick(read_facts(bh))
+    assert b.armed()
+
+
+def test_source_change_caller_preserves_shared_lease_across_reexec(tmp_path, monkeypatch):
+    import threading
+    from brr.loom.runtime import loom, router as routers, usage
+    from _step import write_thread
+
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    ah, bh = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    write_thread(ah.root, 'restart', 'Restart', 'quit-now')
+    a, b = _router(ah, 100), _router(bh, 9000)
+    a.begin_tick(read_facts(ah))
+    b.begin_tick(read_facts(bh))
+    monkeypatch.setattr(routers, 'Router', lambda *args: a)
+    monkeypatch.setattr(usage, 'shells', lambda home: ())
+    monkeypatch.setattr(loom, 'SOURCE_EVERY', 0)
+    fingerprints = iter(['before', 'after'])
+    monkeypatch.setattr(loom, '_source_fingerprint', lambda: next(fingerprints))
+    monkeypatch.setattr(loom, 'tick_once', lambda *args: None)
+    executions = []
+    monkeypatch.setattr(loom.os, 'execv', lambda *args: executions.append(args))
+    loom.run(ah.root, install='aaaa', stop=threading.Event())
+    assert len(executions) == 1
+    b.gate.poll()  # observe the final sha at restart, on its own clock
+    b.gate.clock.now += 191
+    b.begin_tick(read_facts(bh))
+    assert not b.armed()
+    b.gate.clock.now += 420
+    b.begin_tick(read_facts(bh))
+    assert b.armed()
+
+
+def test_failed_restart_promise_does_not_prevent_exec(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from brr.loom.runtime import loom
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    ah = _home(tmp_path, 'aaaa', remote)
+    a = _router(ah, 100)
+    a.begin_tick(read_facts(ah))
+    def fail(*args):
+        raise OSError('offline')
+    monkeypatch.setattr(a.gate, 'promise_restart', fail)
+    execs = []
+    monkeypatch.setattr(loom.os, 'execv', lambda *args: execs.append(args))
+    assert loom._reexec({}, SimpleNamespace(close=lambda: None), router=a)
+    assert len(execs) == 1
+    assert not a.armed()

@@ -325,3 +325,37 @@ def test_outage_grace_matches_git_authority_across_renewals(router, strict, cont
             assert r._local_ttl() == 30
             assert r.authority.authorize(r.lease)
         assert len(polls) >= 5
+
+
+def test_restart_promise_waits_behind_lane_and_bounds_the_wait(router, monkeypatch):
+    r = router
+    entered, unblock, promised = threading.Event(), threading.Event(), threading.Event()
+    original = r.gate.renew
+
+    def blocked(*args):
+        entered.set()
+        assert unblock.wait(10)
+        return original(*args)
+
+    monkeypatch.setattr(r.gate, 'renew', blocked)
+    original_promise = r.gate.promise_restart
+
+    def promise(*args):
+        assert unblock.is_set()
+        try:
+            return original_promise(*args)
+        finally:
+            promised.set()
+
+    monkeypatch.setattr(r.gate, 'promise_restart', promise)
+    r.start_lease_lane()
+    assert r.lease_lane.submit(r.gate_lease, r.gate_ttl, 1)
+    assert entered.wait(10)
+    started = time.monotonic()
+    r.promise_restart(timeout=0.02)
+    assert time.monotonic() - started < 1
+    assert not r.armed()
+    assert not promised.is_set()
+    unblock.set()
+    assert promised.wait(10)
+    assert r.gate.view('inbox')['ttl'] == 600

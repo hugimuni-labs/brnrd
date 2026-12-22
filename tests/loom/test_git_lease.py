@@ -360,3 +360,20 @@ def test_request_racing_a_renewal_is_not_erased(pair):
     assert a.renew(old, 180) is None
     assert not a.authorize(old)
     assert b.acquire("inbox", "bbbb", 180) is not None
+
+
+def test_restart_promise_keeps_deadline_and_same_install_recovers_immediately(pair):
+    a, b, ca, cb, remote = pair
+    lease = a.acquire('inbox', 'aaaa', 180)
+    deadline = a.held['inbox'][2]
+    assert a.promise_restart(lease, 600)
+    assert a.held['inbox'][2] == deadline
+    ca.now = deadline
+    assert not a.authorize(lease)
+    # A new process has no in-memory held lease, but retains its install id.
+    a.held.clear()
+    recovered = a.acquire('inbox', 'aaaa', 180)
+    assert recovered.gen == lease.gen + 1
+    assert a.view('inbox')['ttl'] == 180
+    assert a.renew(recovered, 180) is not None
+    assert a.view('inbox')['ttl'] == 180

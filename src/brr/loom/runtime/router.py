@@ -192,6 +192,34 @@ class Router:
         self._lane_discard = False
         self._tick_facts = []
 
+    def promise_restart(self, ttl=600.0, timeout=5.0) -> None:
+        """Serialize the last promise with lease I/O; never delay exec unboundedly."""
+        # 403 s was observed for a first tick, before shutdown overhead.
+        # Ten minutes covers that tail while keeping abandoned restarts finite.
+        import threading
+        lease = self.gate_lease
+        self._fence_local()
+        if self.gate is None or lease is None:
+            return
+        done = threading.Event()
+
+        def promise():
+            try:
+                self.gate.promise_restart(lease, ttl)
+            except Exception:
+                pass  # A restart must also work with an unreachable remote.
+            finally:
+                done.set()
+
+        lane = self.lease_lane
+        if lane is not None:
+            # A pending cooperative yield otherwise needs an acknowledgement
+            # from the loop we are leaving. Local speech is already fenced.
+            lane.finish(promise)
+        else:
+            threading.Thread(target=promise, daemon=True, name="restart-lease").start()
+        done.wait(timeout)
+
     def start_lease_lane(self) -> None:
         """The running loom hands the gate and shuttle to their sole I/O owner.
 
