@@ -579,3 +579,26 @@ def test_a_loom_that_stops_getting_past_anything_is_replaced_as_before(tmp_path)
     assert row["until"] == 0
     facts = a.begin_tick(read_facts(a_home))
     assert [f for f in facts if f.kind == "lease.fenced"] and a.lease is None
+
+
+def test_following_identifies_only_the_current_other_lease_holder(tmp_path):
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    a_home, b_home = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(a_home, 100), _router(b_home, 9000)
+    assert a.following() is None and b.following() is None
+    a.begin_tick(read_facts(a_home))
+    b.begin_tick(read_facts(b_home))
+    assert a.armed() and not b.armed()
+    assert a.following() is None
+    assert b.following() == ('aaaa', a.gate_lease.gen)
+    # Run facts from another follower cannot make the leader follow it.
+    append(a_home, Fact(kind='loom.started', by='loom:bbbb',
+                        data={'install': 'bbbb', 'commit': 'f' * 40, 'pid': 1, 'loaded': []}))
+    assert a.following() is None
+    b.gate.clock.now += GATE_MIN_TTL + GATE_MARGIN + 1
+    assert b.following() is None
+    a.gate.release(a.gate_lease)
+    b.gate.poll()
+    assert b.following() is None
+    assert Router(Home(tmp_path / 'local', install='cccc')).following() is None

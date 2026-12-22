@@ -4470,8 +4470,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             with lock as available:
                 if available:
                     reconciled = updater.reconciled
-                    if router.armed():
-                        health.guard("update", updater.step, config, functools.partial(_idle, home), backoff=False)
+                    health.guard("update", functools.partial(updater.step,
+                                 following=None if router.armed() else router.following),
+                                 config, functools.partial(_idle, home), backoff=False)
                     if reconciled != updater.reconciled:
                         fingerprint = _source_fingerprint()
                     if (updater.moved is None and not updater.pending and not updater.loading

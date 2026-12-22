@@ -4,6 +4,9 @@ clean updates without own commits are taken automatically by default. Both move 
 Offers and decisions live in the ledger. The loop polls off-thread, sends one
 notice per open offer, and re-execs only after take checked the merged tree.
 The existing CI gate judgment is shared; checked reloads have a bounded idle wait.
+Followers instead take the current inbox holder's running commit from shared
+receipts, only when upstream contains it and the checkout is clean with no own
+commits. They use the same checked take, but never force a reload past idle.
 """
 
 from __future__ import annotations
@@ -417,6 +420,7 @@ class Updater:
         self.looked = 0.0
         self.source = None
         self.source_mode = None
+        self.follow_checked: tuple[tuple, float] | None = None
         #: Monotonic time a green move first waited for an idle tick; cleared by the move.
         self.waiting: float | None = None
         self.said: set[str] = set()
@@ -464,7 +468,7 @@ class Updater:
             self.source_mode = (mode, config.forge_token)
         return self.source
 
-    def step(self, config, idle) -> None:
+    def step(self, config, idle, *, following=None) -> None:
         """Offer, start eligible takes at idle, and load only a checked tree."""
         from .ledger import shared_reader, kind_facts
         source = self._source(config)
@@ -495,7 +499,8 @@ class Updater:
                 age = max(0, (datetime.now(timezone.utc) - at).total_seconds()) if at else 0
                 self.waiting = time.monotonic() - age
                 self._say_once(f"{checked.data['new'][:8]} checked; waiting for an idle tick")
-            forced = time.monotonic() - self.waiting >= MAX_WAIT
+            forced = (not checked.data["offer"].startswith("follow:")
+                      and time.monotonic() - self.waiting >= MAX_WAIT)
             if forced or time.monotonic() - self.looked >= LOOK_EVERY:
                 self.looked = time.monotonic()
                 if forced or idle(None):
@@ -505,6 +510,24 @@ class Updater:
                              f"{checked.data['new'][:8]} ({gate})")
             return
         self.waiting = None
+        if following is not None:
+            # A follower takes only the holder's running version, never a forge
+            # offer left by a previous term as leader. Pinned local bodies use
+            # the same idle gate, without the leader's forced-reload ceiling.
+            self.offer = self.held = self.failing = None
+            if (config.update_take == "on" and time.monotonic() - self.looked >= LOOK_EVERY
+                    and not (self.taker and self.taker.is_alive())):
+                self.looked = time.monotonic()
+                if idle(None):
+                    target = self._following_target(following, facts)
+                    if target is not None and (self.follow_checked is None
+                            or self.follow_checked[0] != target
+                            or time.monotonic() - self.follow_checked[1] >= EVERY):
+                        self.follow_checked = (target, time.monotonic())
+                        self.taker = threading.Thread(target=self._follow, args=(source, target, following, idle),
+                                                      name="loom-follow-take", daemon=True)
+                        self.taker.start()
+            return
         if self.offer is not None:
             found, self.offer = self.offer, None
             if not source._ancestor(found.new, source._git("rev-parse", "HEAD")):
@@ -529,6 +552,63 @@ class Updater:
             self._say_once(f"{held.tip[:8]} is red on {held.check}; staying on {held.head[:8]}")
         if self.failing is not None:
             raise self.failing[0].with_traceback(self.failing[1])
+
+    def _following_target(self, following, facts):
+        from .ledger import kind_facts
+        lease = following()
+        if lease is None or lease[0] == self.home.install_id():
+            return None
+        receipt = next((f for f in reversed(kind_facts(facts, "loom.started", "loom.moved"))
+                        if f.data.get("install") == lease[0]), None)
+        if receipt is None:
+            return None
+        commit = receipt.data.get("commit" if receipt.kind == "loom.started" else "to")
+        # A receipt is data, never a git revision expression or a fetch refspec.
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            return None
+        return (*lease, commit)
+
+    def _follow(self, source, target, following, idle):
+        from .config import load_config
+        from .ledger import read_facts
+        try:
+            with checkout_lock(self.root):
+                def authorized():
+                    config = load_config(self.home.root)
+                    return (config.update != "off" and config.update_take == "on"
+                            and self._following_target(following, read_facts(self.home)) == target
+                            and idle(None))
+
+                if not authorized():
+                    return
+                holder, gen, tip = target
+                before = source._git("rev-parse", "HEAD")
+                if before == tip:
+                    return
+                # Fetch the upstream branch, never an arbitrary holder SHA. A
+                # holder's private commit is followed only after it lands there.
+                source._git("fetch", "--quiet", "--no-tags", "origin",
+                            "+refs/heads/main:refs/remotes/origin/main")
+                if not source._ancestor(tip, "refs/remotes/origin/main"):
+                    raise Refused(f"holder {holder} runs {tip[:8]} outside upstream main; staying put")
+                if source._ancestor(tip, before):
+                    raise Refused("checkout is ahead of holder; staying put")
+                if (source._git("status", "--porcelain")
+                        or not source._ancestor(before, tip)):
+                    raise Refused("following requires a clean checkout with no own commits; staying put")
+                if not authorized():
+                    return
+                # Record the holder's decision, without offering it to a resident
+                # who does not run here. _decide retains the normal checked-take
+                # receipt, dependency validation and rollback.
+                from .home import mint
+                offered = record(self.home, self.root, "update.offered", offer=f"follow:{mint(12)}",
+                                 subject=f"follow:{holder}:{gen}", old=before, new=tip,
+                                 own=0, dirty=False, pulls=[], omitted=0, ref=f"holder {holder}")
+                _decide(self.home, self.root, source, read_facts(self.home), "take", automatic=True,
+                        offered=offered, authorize=authorized)
+        except Exception as exc:
+            self._say_once(f"following refused: {exc}")
 
     def _take(self, source, tip, idle):
         from .ledger import read_facts
@@ -834,10 +914,11 @@ def decide(home, root, action, why=""):
         return _decide(home, root, source, read_facts(home), action, why)
 
 
-def _decide(home, root, source, facts, action, why="", *, automatic=False):
+def _decide(home, root, source, facts, action, why="", *, automatic=False,
+            offered=None, authorize=None):
     """The checked take, called only while holding the checkout lock."""
     from .ledger import Fact, append
-    offered = open_offer(facts, home, root)
+    offered = offered or open_offer(facts, home, root)
     if offered is None and action == "take":
         decided = latest(facts, home, root, "update.decided")
         if decided and decided.data["action"] in ("hold", "take"):
@@ -864,12 +945,16 @@ def _decide(home, root, source, facts, action, why="", *, automatic=False):
         from . import ledger_spool, renewals, wake  # noqa: F401
         from .launcher import dependencies, reinstall
         try:
+            if authorize is not None and not authorize():
+                raise Refused("holder or idle state changed before take")
             before, mode, own = source.apply(Offer(data["old"], data["new"]), fast_forward=automatic)
             changed = dependencies(root, before, source._git("rev-parse", "HEAD"))
             try:
                 if changed:
                     reinstall(root, sys.executable)
                 check_tree(root, home)
+                if authorize is not None and not authorize():
+                    raise Refused("holder or idle state changed during take")
             except BaseException as failure:
                 source._git("reset", "--hard", before)
                 if changed:
