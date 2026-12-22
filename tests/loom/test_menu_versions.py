@@ -44,3 +44,9 @@ def test_menu_detects_cli_replaced_at_same_path(tmp_path, monkeypatch):
     assert adapters.home_body_menu(home, {'claude': ['opus']}, facts=facts)['models']['claude/opus'] == 'claude-opus-5-5'
     binary.write_text('#!/bin/sh\necho 2.1.355\n# upgraded\n')
     assert adapters.home_body_menu(home, {'claude': ['opus']}, facts=facts)['models']['claude/opus'] is None
+
+
+def test_single_number_model_ids_are_exact(tmp_path):
+    for shell, core in [('codex', 'gpt-6-sol'), ('codex', 'gpt-6-luna'), ('codex', 'gpt-6-astra'), ('codex', 'kimi-k3'), ('codex', 'deepseek-v4'), ('codex', 'gemini-3-pro')]:
+        menu = adapters.home_body_menu(Home(tmp_path), {shell: [core]}, facts=[])
+        assert menu['models'][f'{shell}/{core}'] == core

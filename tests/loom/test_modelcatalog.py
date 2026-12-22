@@ -26,3 +26,24 @@ def test_hung_initialize_is_bounded(tmp_path):
     before = time.monotonic()
     assert modelcatalog.probe(path, timeout=.1) == {}
     assert time.monotonic() - before < 2
+
+
+def test_failed_refresh_backs_off_until_binary_changes(monkeypatch):
+    modelcatalog._cache.clear()
+    modelcatalog._attempts.clear()
+    key = ['first']
+    calls = []
+    monkeypatch.setattr(modelcatalog, 'identity', lambda: tuple(key))
+    def fail(binary):
+        calls.append(binary)
+        raise AttributeError('odd metadata')
+    monkeypatch.setattr(modelcatalog, 'probe', fail)
+    modelcatalog.refresh()
+    modelcatalog.refresh()
+    assert calls == ['first']
+    key[:] = ['second']
+    modelcatalog.refresh()
+    assert calls == ['first', 'second']
+    modelcatalog._attempts[('second',)] -= 3601
+    modelcatalog.refresh()
+    assert calls == ['first', 'second', 'second']

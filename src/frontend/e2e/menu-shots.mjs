@@ -5,44 +5,62 @@ const out = process.env.BRNRD_VIEWPORT_SHOTS;
 mkdirSync(out, { recursive: true });
 for (const width of [390, 1440]) {
 	const p = fixture();
-	p.index.bodies = {
-		choices: [
-			'claude/opus',
-			'claude/sonnet',
-			'codex/gpt-5.6',
-			'codex/gpt-6.1',
-			'claude/opus@key',
-			'grok/grok-4.7'
-		],
-		models: {
-			'claude/opus': 'claude-opus-5-6',
-			'claude/sonnet': 'claude-sonnet-5-5',
-			'codex/gpt-5.6': 'gpt-5.6',
-			'codex/gpt-6.1': 'gpt-6.1',
-			'claude/opus@key': 'claude-opus-5-6',
-			'grok/grok-4.7': 'grok-4.7'
-		}
-	};
-	p.index.bodies.choices.push(
+
+	const choices = [
+		'claude/opus',
+		'agy',
 		'claude/fable',
+		'claude/fable@key',
 		'claude/haiku',
-		'claude/unknown',
-		'codex/gpt-6.1-sol',
-		'codex/gpt-6.0',
-		'codex/gpt-5.8',
-		'codex/gpt-5.7',
-		'codex/gpt-5.6-mini',
+		'claude/haiku@key',
+		'claude/opus@key',
+		'claude/sonnet',
 		'claude/sonnet@key',
-		'claude/haiku@key'
+		'codex/gpt-5.6-luna',
+		'codex/gpt-5.6-sol',
+		'codex/gpt-5.6-terra',
+		'codex/gpt-6-astra',
+		'codex/gpt-6-luna',
+		'codex/gpt-6-sol',
+		'codex/gpt-6.1-sol',
+		'codex/gpt-6.1-terra',
+		'codex/gpt-6.2-astra',
+		'codex/gpt-6.2-sol',
+		'codex/gpt-6.3-astra',
+		'copilot',
+		'grok/grok-4.5',
+		'grok/grok-4.6',
+		'grok/grok-4.7',
+		'grok/grok-4.7-build-fast',
+		'opencode',
+		'opencode-go',
+		'vibe',
+		'vibe/glm-5-3',
+		'vibe/local',
+		'vibe/mistral-medium-3.5'
+	];
+	const aliases = {
+		opus: 'claude-opus-5-6',
+		sonnet: 'claude-sonnet-5-6',
+		haiku: 'claude-haiku-5-5',
+		fable: 'claude-fable-5-2'
+	};
+	const models = {};
+	for (const c of choices) {
+		const core = c.split('/')[1]?.split('@')[0];
+		models[c] =
+			c === 'opencode-go'
+				? 'deepseek-v4.1-flash'
+				: aliases[core] || (/\d/.test(core || '') ? core : null);
+	}
+	p.index.bodies = { choices, models, default: 'claude/opus' };
+	p.index.fuel.push(
+		{ shell: 'agy', state: 'dry', gauges: [] },
+		{ shell: 'copilot', state: 'ok', gauges: [] },
+		{ shell: 'opencode', state: 'unmetered' },
+		{ shell: 'opencode-go', state: 'ok', gauges: [{ window: 'week', left_pct: 84 }] },
+		{ shell: 'vibe', state: 'unmetered' }
 	);
-	Object.assign(p.index.bodies.models, {
-		'claude/fable': 'claude-fable-5-2',
-		'claude/haiku': 'claude-haiku-5-5',
-		'claude/sonnet@key': 'claude-sonnet-5-6',
-		'claude/haiku@key': 'claude-haiku-5-5'
-	});
-	for (const choice of p.index.bodies.choices.filter((x) => x.startsWith('codex/')))
-		p.index.bodies.models[choice] = choice.split('/')[1];
 
 	p.index.fuel.push(
 		{ shell: 'codex', state: 'ok', gauges: [{ window: 'week', left_pct: 78 }] },

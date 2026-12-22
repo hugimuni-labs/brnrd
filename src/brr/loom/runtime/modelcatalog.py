@@ -11,6 +11,7 @@ import threading
 _cache = {}
 _lock = threading.Lock()
 _started = False
+_attempts = {}
 
 
 def identity():
@@ -66,11 +67,12 @@ def refresh():
     if not key:
         return
     with _lock:
-        if key in _cache:
+        if key in _cache or time.monotonic() - _attempts.get(key, float("-inf")) < 3600:
             return
+        _attempts[key] = time.monotonic()
     try:
         models = probe(key[0])
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except Exception:
         return
     if models and identity() == key:
         with _lock:

@@ -199,7 +199,7 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
     """
     from . import tanks
     from .config import load_config
-    from .providers import PROVIDERS, configured_providers
+    from .providers import PROVIDERS, configured_providers, settings
     entries: dict[str, dict] = {}
     recorded = cores or {}
     bad = unproven_cores(facts or ())
@@ -208,7 +208,7 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
             choice = body_label(shell, core)
             entries[choice] = {"choice": choice, "words": choice, "shell": shell, "core": core}
     for name, said in configured_providers(home):
-        entries.setdefault(name, {"choice": name, "words": said, "shell": name, "core": ""})
+        entries.setdefault(name, {"choice": name, "words": said, "shell": name, "core": "", "model": settings(home, name).get("model") or PROVIDERS[name].model})
     if default:
         try:
             shell, core, _tank = parse_choice(default)

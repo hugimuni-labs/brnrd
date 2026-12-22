@@ -133,7 +133,10 @@ export function switchChoices(
 			const base = row.choice.replace(/@[^/@]+$/u, '');
 			const label = model
 				? bodyWords(`${row.shell}/${model}`)
-				: bodyWords(base) + ' · version unknown';
+				: bodyWords(base) +
+					(!base.includes('/') && ['copilot', 'vibe', 'agy', 'opencode'].includes(base)
+						? ' · its own default model'
+						: ' · version unknown');
 			return {
 				...row,
 				label,
