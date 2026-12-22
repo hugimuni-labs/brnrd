@@ -34,6 +34,7 @@ def test_spawned_body_script_resolves_python3_to_this_interpreter(tmp_path: Path
     """loom._spawn's child env keeps a failing python3 first on PATH from winning the shebang."""
     from brr.loom.runtime import loom
 
+    monkeypatch.setattr("brr.runner_cores.shell_version", lambda shell: None)
     stub = tmp_path / "stub-bin"
     stub.mkdir()
     failing = stub / "python3"

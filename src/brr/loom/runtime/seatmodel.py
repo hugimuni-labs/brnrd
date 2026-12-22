@@ -184,6 +184,11 @@ def menu_models(entries: list[dict], facts) -> dict:
     import re
     from brr.runner_cores import shell_version
 
+    observed = {}
+    for fact in facts or ():
+        if fact.kind == "seat.model":
+            data = fact.data
+            observed[(data.get("shell"), data.get("core"), data.get("cli_version"))] = data.get("model")
     versions = {}
     result = {}
     for entry in entries:
@@ -193,12 +198,7 @@ def menu_models(entries: list[dict], facts) -> dict:
             if shell not in versions:
                 versions[shell] = shell_version(shell)
             version = versions[shell]
-            for fact in reversed(list(facts or ())):
-                data = fact.data
-                if (fact.kind == "seat.model" and version
-                        and data.get("shell") == shell and data.get("core") == core
-                        and data.get("cli_version") == version):
-                    model = data.get("model") or None
-                    break
+            if version:
+                model = observed.get((shell, core, version)) or None
         result[entry["choice"]] = model
     return result
