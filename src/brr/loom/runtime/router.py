@@ -537,7 +537,8 @@ class Router:
             required = self.gate.refusals.get("inbox")
             if required is None:
                 for streak in open_streaks(facts, self.home.install_id()):
-                    if streak.data.get("step") == "lease-protocol":
+                    if (streak.data.get("step") == "lease-protocol"
+                            and self.gate.protocol >= int(streak.id.rsplit(":", 1)[1])):
                         facts = self._keep_nowait(facts, "loom.recovered", {
                             "install": self.home.install_id(), "step": "lease-protocol",
                             "since": streak.data["since"], "count": 1,
