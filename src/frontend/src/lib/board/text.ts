@@ -153,3 +153,26 @@ export function links(text: string): LinkRun[] {
 	if (last < s.length) out.push({ text: s.slice(last) });
 	return out;
 }
+
+// Inline formatting only: code is opaque, underscores are ordinary text.
+export type InlineRun = { text: string; kind: 'text' | 'code' | 'bold' };
+export function inlineRuns(text: string): InlineRun[] {
+	const out: InlineRun[] = [];
+	const plain = (value: string) => {
+		let pos = 0;
+		for (const match of value.matchAll(/\*\*(?=\S)([^\n]*?\S)\*\*/g)) {
+			if (match.index! > pos) out.push({ kind: 'text', text: value.slice(pos, match.index) });
+			out.push({ kind: 'bold', text: match[1] });
+			pos = match.index! + match[0].length;
+		}
+		if (pos < value.length) out.push({ kind: 'text', text: value.slice(pos) });
+	};
+	let pos = 0;
+	for (const match of text.matchAll(/`([^`\n]*)`/g)) {
+		plain(text.slice(pos, match.index));
+		out.push({ kind: 'code', text: match[1] });
+		pos = match.index! + match[0].length;
+	}
+	plain(text.slice(pos));
+	return out;
+}

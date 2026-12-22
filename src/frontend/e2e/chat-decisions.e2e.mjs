@@ -13,7 +13,17 @@ for (const width of [390, 1440]) {
 			thread: 'inbox',
 			line: 'The model menu names every version clearly',
 			state: 'accepted',
-			stamps: []
+			stamps: [],
+			results: [
+				{
+					kind: 'file',
+					ref: 'review.md',
+					line: 'The model menu review',
+					at: at(599),
+					delivered: true,
+					delivery_id: 'wish.result:decision-test'
+				}
+			]
 		});
 		parts['conversation/0'] = ['agree', 'correct', 'drop'].map((verdict, i) => ({
 			id: 'decision-' + i,
@@ -23,8 +33,13 @@ for (const width of [390, 1440]) {
 			threads: ['inbox'],
 			wish,
 			verdict,
-			delivery_id: 'delivery-example',
-			body: verdict + ' &' + wish
+			delivery_id: 'wish.result:decision-test',
+			body:
+				verdict === 'correct'
+					? 'Please keep the model version visible.'
+					: verdict === 'agree'
+						? 'Thanks, the labels are clear.'
+						: verdict + ' &' + wish
 		}));
 		parts['conversation/0'].push({
 			id: 'preview-example',
@@ -45,13 +60,15 @@ for (const width of [390, 1440]) {
 		const decisions = pane.locator('.decision');
 		if (!process.env.CHAT_BEFORE) {
 			equal(await decisions.count(), 3);
+			await pane.getByText('Please keep the model version visible.', { exact: true }).waitFor();
+			await pane.getByText('Thanks, the labels are clear.', { exact: true }).waitFor();
 			for (const [i, label] of [
 				'You accepted',
 				'You asked for a change',
 				'You dropped'
 			].entries()) {
 				ok((await decisions.nth(i).innerText()).includes(label));
-				ok((await decisions.nth(i).boundingBox()).height <= 44);
+				ok((await decisions.nth(i).boundingBox()).height <= 60);
 			}
 			equal(
 				(await pane.locator('[data-letter="preview-example"] .body').innerText()).includes('**'),
@@ -68,6 +85,10 @@ for (const width of [390, 1440]) {
 					width +
 					'.png'
 			});
+		}
+		if (!process.env.CHAT_BEFORE) {
+			await decisions.first().click();
+			await B.page.locator('[data-item="wish.result:decision-test"]').first().waitFor();
 		}
 	});
 }

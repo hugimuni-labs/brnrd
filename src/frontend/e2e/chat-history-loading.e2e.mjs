@@ -154,3 +154,50 @@ for (const width of [390, 1440]) {
 		);
 	});
 }
+
+for (const width of [390, 1440]) {
+	test(`WebKit cold short chat remains still through staged page arrivals at ${width}px`, async (t) => {
+		const parts = fixture();
+		const message = (i) => ({
+			id: 'cold-' + i,
+			at: at(i + 100),
+			from: 's-test-inbox',
+			threads: ['inbox'],
+			body: 'Cold conversation message ' + i
+		});
+		parts['conversation/0'] = [message(49)];
+		const B = await open({
+			parts: reindex(parts),
+			browserType: webkit,
+			viewport: { width, height: 844 }
+		});
+		t.after(() => B.close());
+		if (width < 800) await B.page.locator('#compose .face').click();
+		const newest = B.page.locator('[data-letter="cold-49"]');
+		await newest.waitFor();
+		await B.page.evaluate(() => {
+			window.chatFrames = [];
+			window.chatSampling = true;
+			const sample = () => {
+				const row = document.querySelector('[data-letter="cold-49"]');
+				if (row) window.chatFrames.push(row.getBoundingClientRect().bottom);
+				if (window.chatSampling) requestAnimationFrame(sample);
+			};
+			requestAnimationFrame(sample);
+		});
+		for (const count of [3, 15, 50]) {
+			parts['conversation/0'] = Array.from({ length: count }, (_, i) => message(50 - count + i));
+			B.loom.set(reindex(parts));
+			await B.page.locator('[data-letter="cold-' + (50 - count) + '"]').waitFor();
+		}
+		await B.page.evaluate(
+			() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+		);
+		const frames = await B.page.evaluate(() => {
+			window.chatSampling = false;
+			return window.chatFrames;
+		});
+		equal(frames.length > 3, true);
+		equal(Math.max(...frames) - Math.min(...frames) <= 2, true, JSON.stringify(frames));
+	});
+}

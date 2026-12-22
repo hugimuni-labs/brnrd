@@ -332,10 +332,16 @@
 			{@const decisionWish = decision
 				? b.model?.wishes.find((w) => w.wish === letter.wish)
 				: undefined}
+			{@const words =
+				decision &&
+				['agree', 'done', 'correct', 'drop'].some((act) => letter.body === `${act} &${letter.wish}`)
+					? ''
+					: letter.body}
 			{@const queued =
 				letter.id === letter.from_draft ? b.outbox.find((q) => q.id === letter.id) : undefined}
 			<article
 				class:his={letter.person}
+				class:decision-row={!!decision}
 				class:open
 				class:trace-parent={trail?.parents.has(letter.id)}
 				class:trace-dim={trail && !trail.visible.has(letter.id)}
@@ -367,10 +373,13 @@
 								? '✓ You accepted'
 								: letter.verdict === 'correct'
 									? 'You asked for a change'
-									: 'You dropped'}: {decisionWish?.line ?? 'this delivery'}</span
+									: 'You dropped'}: {decisionWish?.line ??
+								receiptHeading.exec(letter.body ?? '')?.[2] ??
+								'this delivery'}</span
 						>
 					</button>
-				{:else}
+				{/if}
+				{#if !decision || words}
 					<div
 						class="say"
 						role="button"
@@ -399,10 +408,8 @@
 								>{:else}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
 						>
 						{#if letter.body}<span class="body" class:clamp={!open}
-								>{#if letter.person}<AskLinked text={letter.body} />{:else}<Linked
-										text={(askId(letter) ? letter.body.replace(askHeading, '') : letter.body)
-											.replace(/(\*\*|__)(.*?)\1/g, '$2')
-											.replace(/`([^`]+)`/g, '$1')}
+								>{#if letter.person}<AskLinked text={words} />{:else}<Linked
+										text={askId(letter) ? letter.body.replace(askHeading, '') : letter.body}
 										markdown={true}
 									/>{/if}</span
 							>{/if}
@@ -622,12 +629,26 @@
 </div>
 
 <style>
+	.decision-row .say > .at {
+		display: none;
+	}
+	.decision-row {
+		width: 100%;
+	}
 	.decision {
+		border: 0;
+		background: transparent;
+		padding: 0;
+		min-height: 0;
+		width: 100%;
+		flex-direction: column;
+		align-items: flex-end;
 		display: flex;
-		gap: 0.5rem;
+		gap: 0;
 		max-width: 100%;
 		font-size: 0.75rem;
-		text-align: left;
+		line-height: 1.15;
+		text-align: right;
 	}
 	.decision .at {
 		flex: none;
@@ -636,7 +657,10 @@
 	.decision > span:last-child {
 		min-width: 0;
 		overflow: hidden;
-		white-space: nowrap;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		text-overflow: ellipsis;
 	}
 	.chat-queue {

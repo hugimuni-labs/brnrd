@@ -187,6 +187,21 @@
 </div>
 
 <style>
+	.conversation-messages {
+		display: flex;
+		flex-direction: column;
+	}
+	:global(.brd) .conversation-messages > :global(.you) {
+		flex: 1 0 auto;
+		justify-content: flex-end;
+		margin-block-start: 0;
+		width: 100%;
+		box-sizing: border-box;
+	}
+	.conversation-messages > :global(.chat-page) {
+		flex: none;
+	}
+
 	.history-loading {
 		display: flex;
 		align-items: center;
