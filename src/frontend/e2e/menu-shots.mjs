@@ -139,6 +139,17 @@ for (const width of [390, 1440]) {
 				equal(await b.page.getByRole('menu').getByText('current', { exact: true }).count(), 1);
 			}
 		}
+		await button.click();
+		if (
+			!(await b.page
+				.getByRole('button', { name: 'Change the body on inbox', exact: true })
+				.isVisible()
+				.catch(() => false))
+		)
+			await b.page.locator('#compose .face').first().click();
+		await b.page.getByRole('button', { name: 'Change the body on inbox', exact: true }).click();
+		await b.page.getByRole('menu').waitFor();
+		await b.page.screenshot({ path: `${out}/seat-${width}.png` });
 	} finally {
 		await b.close();
 	}
