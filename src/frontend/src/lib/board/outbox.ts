@@ -29,8 +29,7 @@ const replyRefusals = new Set([
 	'not sent: wish is a wish id',
 	'not sent: verdict is agree or correct',
 	'not sent: invalid delivery id',
-	'not sent: re names no letter in this home',
-	'not sent: unknown thread'
+	'not sent: re names no letter in this home'
 ]);
 
 export function plainRefusal(message: string) {
