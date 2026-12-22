@@ -260,3 +260,73 @@ def test_a_later_budget_sets_the_allocation_only_when_marked(home):
         assert fact.data["budget"] == expected and fact.data.get("budget_sets") is True
         append(home, fact)
         assert spend.allocation(read_facts(home), "work", "thread:parent", writers, 2_000_000) == expected
+
+
+def test_released_spend_reuses_totals_and_observes_late_writes_and_reseat(home, tmp_path, monkeypatch):
+    folder = _transcripts(tmp_path / "claude" / "projects", home.room(CHILD))
+    transcript = folder / "s.jsonl"
+    transcript.write_text(_turn("m1", inp=100))
+    data = {"thread": "work", "strand": CHILD, "gen": 1, "install": "aaaa"}
+    append(home, Fact(kind="released", by="loom:aaaa", data=data))
+    monkeypatch.setattr(spend, "HOLD", 0)
+    original = spend._sum_sessions
+    reads = []
+
+    def count(*args):
+        reads.append(args[0])
+        return original(*args)
+
+    monkeypatch.setattr(spend, "_sum_sessions", count)
+    for _ in range(3):
+        assert spend.thread_spent(home, read_facts(home), "work") == 100
+    assert reads == [folder]
+    with transcript.open("a") as out:
+        out.write(_turn("m2", inp=10))
+    assert spend.thread_spent(home, read_facts(home), "work") == 110
+
+    subagents = folder / "s" / "subagents"
+    subagents.mkdir(parents=True)
+    (subagents / "agent.jsonl").write_text(_turn("m3", inp=20))
+    assert spend.thread_spent(home, read_facts(home), "work") == 130
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        **data, "gen": 2, "router_gen": 1, "shell": "claude", "core": "opus", "repos": []}))
+    for _ in range(2):
+        assert spend.thread_spent(home, read_facts(home), "work") == 130
+    assert reads == [folder] * 5
+
+
+def test_released_codex_spend_does_not_reread_the_body_log(home, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    data = {"thread": "work", "strand": CHILD, "gen": 2, "install": "aaaa"}
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        **data, "router_gen": 1, "shell": "codex", "core": "gpt-5", "repos": []}))
+    append(home, Fact(kind="released", by="loom:aaaa", data=data))
+    log = home.room(CHILD) / "port" / "body.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    ident = "01a14a3b-a921-7043-a1d8-44d2ba165bc8"
+    log.write_text(f'{{"type":"thread.started","thread_id":"{ident}"}}\n')
+    monkeypatch.setattr(spend, "_ROLLOUTS", {})
+    archive = tmp_path / "codex" / "archived_sessions"
+    archive.mkdir(parents=True)
+    rollout = archive / f"rollout-test-{ident}.jsonl"
+
+    def usage(tokens):
+        rollout.write_text(json.dumps({"type": "token_count", "payload": {"info": {
+            "total_token_usage": {"input_tokens": tokens}}}}) + "\n")
+
+    assert spend.thread_spent(home, read_facts(home), "work") == 0
+    usage(10)
+    assert spend.thread_spent(home, read_facts(home), "work") == 10
+    original = Path.read_text
+    reads = []
+
+    def track(path, *args, **kwargs):
+        if path == log:
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", track)
+    assert spend.thread_spent(home, read_facts(home), "work") == 10
+    assert reads == []
+    usage(100)
+    assert spend.thread_spent(home, read_facts(home), "work") == 100

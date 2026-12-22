@@ -764,8 +764,7 @@ class WriterIndex:
         repair = bool(set(self.stamps) - set(paths))
         for path in paths:
             try:
-                with path.open('rb') as handle:
-                    stat = os.fstat(handle.fileno())
+                stat = path.stat()
             except OSError:
                 repair = True
                 continue
@@ -790,8 +789,7 @@ class WriterIndex:
             streams = []
             for path in paths:
                 try:
-                    with path.open('rb') as handle:
-                        stat = os.fstat(handle.fileno())
+                    stat = path.stat()
                     stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
                              stat.st_ctime_ns)
                 except OSError:

@@ -1251,3 +1251,24 @@ def test_warm_duplicate_append_decodes_only_its_indexed_row(tmp_path, monkeypatc
     monkeypatch.setattr(ledger, "_fact_row", track)
     assert append(home, duplicate) == stored
     assert parsed == [duplicate.id]
+
+
+def test_warm_append_does_not_open_unrelated_fact_streams(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    home = Home(tmp_path, install="aaaa")
+    cold = home.facts_dir() / "cold.jsonl"
+    cold.write_text("\n")
+    append(home, Fact(kind="note", by="loom:aaaa", id="warmup"))
+    original = Path.open
+    opened = []
+
+    def track(path, *args, **kwargs):
+        if path == cold:
+            opened.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", track)
+    stored = append(home, Fact(kind="note", by="loom:aaaa", id="next"))
+    assert stored.id == "next"
+    assert opened == []
