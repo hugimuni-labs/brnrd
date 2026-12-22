@@ -333,8 +333,7 @@
 				? b.model?.wishes.find((w) => w.wish === letter.wish)
 				: undefined}
 			{@const words =
-				decision &&
-				['agree', 'done', 'correct', 'drop'].some((act) => letter.body === `${act} &${letter.wish}`)
+				decision && ['agree', 'done'].some((act) => letter.body === `${act} &${letter.wish}`)
 					? ''
 					: letter.body}
 			{@const queued =

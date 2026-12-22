@@ -39,7 +39,7 @@ for (const width of [390, 1440]) {
 					? 'Please keep the model version visible.'
 					: verdict === 'agree'
 						? 'Thanks, the labels are clear.'
-						: verdict + ' &' + wish
+						: ''
 		}));
 		parts['conversation/0'].push({
 			id: 'preview-example',

@@ -127,7 +127,7 @@
 			pinned = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 60;
 			const top = scroll.getBoundingClientRect().top;
 			anchor =
-				[...scroll.querySelectorAll('[data-letter]')].find(
+				[...scroll.querySelectorAll('.chat-page, [data-letter]')].find(
 					(row) => row.getBoundingClientRect().bottom > top
 				) ?? null;
 			anchorTop = anchor?.getBoundingClientRect().top ?? 0;
