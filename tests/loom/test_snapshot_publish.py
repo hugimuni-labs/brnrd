@@ -108,10 +108,26 @@ def board(tmp_path, monkeypatch):
     monkeypatch.setattr(cloud, "_request", fake)
     parts = Parts(fake)
     monkeypatch.setattr(cloud._SESSION, "request", parts)
+    pushers = []
+    for cls in (snapshot.Publisher, board_parts.Pusher):
+        init = cls.__init__
+
+        def remember(self, *args, _init=init, **kwargs):
+            _init(self, *args, **kwargs)
+            pushers.append(self)
+
+        monkeypatch.setattr(cls, "__init__", remember)
     loom = Loom(root)
     loom.now, loom.cloud, loom.parts, loom.assembled = now, fake, parts, assembled
     yield loom
     loom.halt()
+    # halt stops the loop, but its last snapshot/parts PUT may still be running.
+    # Finish both under their stand-ins, before monkeypatch restores the network.
+    assert not loom.thread.is_alive(), loom.dump()
+    for pusher in pushers:
+        if pusher.worker is not None:
+            pusher.worker.join(10)
+            assert not pusher.worker.is_alive(), pusher.worker.name
     kill_bodies(loom)
     assert not loom.errors, loom.dump()
 
