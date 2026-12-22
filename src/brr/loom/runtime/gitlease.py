@@ -42,6 +42,7 @@ LEASE_PROTOCOL = 1
 
 LEASES = "refs/leases/"
 LEDGERS = "refs/ledger/"
+ALIVE = "refs/alive/"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
@@ -94,6 +95,7 @@ class GitLeaseAuthority:
         self.riders = riders
         self.seen: dict[str, _Seen] = {}
         self.polled: float | None = None
+        self.alive_pending: set[str] = set()
         self.held: dict[str, tuple[Lease, str, float]] = {}  # what -> (lease, sha, valid_until)
         self.graced: set[str] = set()
         self.before_yield: Callable[[], None] = lambda: None
@@ -118,7 +120,7 @@ class GitLeaseAuthority:
 
     def poll(self) -> dict[str, str]:
         """``ls-remote`` the lease and ledger refs; note when each sha changed."""
-        proc = self.git(["ls-remote", self.remote, LEASES + "*", LEDGERS + "*"])
+        proc = self.git(["ls-remote", self.remote, LEASES + "*", LEDGERS + "*", ALIVE + "*"])
         if proc.returncode != 0:
             raise Unreachable(proc.stderr.strip() or f"ls-remote exited {proc.returncode}")
         now = self.clock()
@@ -129,11 +131,12 @@ class GitLeaseAuthority:
                 refs[ref] = sha
         moved = [ref for ref, sha in refs.items()
                  if ref not in self.seen or self.seen[ref].sha != sha]
+        self.alive_pending = {ref for ref in moved if ref.startswith(ALIVE)}
         for ref in list(self.seen):
             if ref not in refs:
                 del self.seen[ref]
         for ref in moved:
-            if not ref.startswith(LEASES):
+            if not ref.startswith((LEASES, ALIVE)):
                 self.seen[ref] = _Seen(refs[ref], now)
         wanted = [ref for ref in moved if ref.startswith(LEASES)]
         if wanted:
@@ -157,7 +160,22 @@ class GitLeaseAuthority:
                 self.before_yield()
                 self.held.pop(what, None)
                 self.graced.discard(what)
+        # Presence is advisory. Failure must not discard this poll's lease answer.
+        alive = [ref for ref in moved if ref.startswith(ALIVE)]
+        try:
+            self._read_alive(alive, refs, now)
+        except Exception:
+            pass  # Advisory I/O must never escape or postpone fencing.
         return refs
+
+    def _read_alive(self, alive, refs, now):
+        if alive:
+            fetch = self.git(["fetch", "--no-tags", "--quiet", self.remote,
+                              *(f"+{ref}:refs/seen/{ref[5:]}" for ref in alive)])
+            if fetch.returncode == 0:
+                for ref in alive:
+                    self.seen[ref] = _Seen(refs[ref], now, self._body(refs[ref]))
+                    self.alive_pending.discard(ref)
 
     def _body(self, sha: str) -> dict:
         try:

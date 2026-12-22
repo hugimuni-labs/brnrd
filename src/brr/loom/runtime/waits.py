@@ -345,13 +345,41 @@ def closed_parks(facts):
     return gone
 
 
+class _LiveRows:
+    def __init__(self):
+        self.found = None
+        self.at = None
+        self.expires = None
+        self.rows = []
+
+    def get(self, found):
+        from .wishes import EXPIRES
+        now = datetime.now(timezone.utc)
+        if (self.found is not found or self.at is None or now < self.at
+                or self.expires is not None and now > self.expires):
+            self.found, self.at = found, now
+            self.rows = live(found)
+            self.expires = min((datetime.fromisoformat(r["at"]) + EXPIRES
+                                for wish in found.values() for r in wish.results
+                                if r.get("delivered")
+                                and datetime.fromisoformat(r["at"]) + EXPIRES >= now), default=None)
+        return self.rows
+
+
+def live_rows(found, facts):
+    from .project import cached_projection
+    from .wishes import WISH_KINDS
+    return cached_projection(facts, "live-wait-join", (), lambda _: _LiveRows(),
+                             kinds=WISH_KINDS).get(found)
+
+
 def unresolved(found, facts):
     """Live waits that have yet to produce their terminal notice, but a closed thread's own."""
     from .home import notice_id
     from .ledger import LedgerView, kind_facts
     ids = facts.by_id if isinstance(facts, LedgerView) else {f.id for f in kind_facts(facts, "letter")}
     gone = closed_parks(facts)
-    return [(wish, read) for wish, read in live(found)
+    return [(wish, read) for wish, read in live_rows(found, facts)
             if notice_id("wait", subject(wish, read)) not in ids and not gone(read)]
 
 
@@ -741,6 +769,12 @@ def _turn(home, facts, wish, read, now: datetime, pace, held) -> None:
         _TURNED[thread] = now
 
 
+def _kind_revision(facts, kinds):
+    if hasattr(facts, "kind_changes"):
+        return tuple(facts.kind_changes.get(kind, 0) for kind in kinds)
+    return tuple(len(facts.by_kind[kind]) for kind in kinds)
+
+
 class _Pending:
     """Indexes for one wish projection; the clock visits only due parks.
 
@@ -753,6 +787,14 @@ class _Pending:
 
     def __init__(self, found, facts, now):
         self.found = found
+        from .wishes import WISH_KINDS
+        self.inputs = _kind_revision(facts, WISH_KINDS + ("thread.closed", "thread.reopened"))
+        self.built_at = now
+        from .wishes import EXPIRES
+        expiries = [datetime.fromisoformat(r["at"]) + EXPIRES
+                    for wish in found.values() for r in wish.results
+                    if r.get("delivered") and datetime.fromisoformat(r["at"]) + EXPIRES >= now]
+        self.expires = min(expiries, default=None)
         self.rows = {}
         self.files = set()
         self.forge = {}
@@ -799,11 +841,11 @@ class _Pending:
         selected = set(self.rows) if self.first else set(self.files)
         selected.update(self.retry)
         self.first = False
-        revision = tuple(len(facts.by_kind[k]) for k in ("pr.opened", "pr.merged"))
+        revision = _kind_revision(facts, ("pr.opened", "pr.merged"))
         if revision != self.pr_revision:
             selected.update(self.prs)
             self.pr_revision = revision
-        heard = tuple(len(facts.by_kind[k]) for k in ("sense", "sense.said", "sense.exited"))
+        heard = _kind_revision(facts, ("sense", "sense.said", "sense.exited"))
         if heard != self.sense_revision:
             selected.update(self.senses)
             self.sense_revision = heard
@@ -837,9 +879,13 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
     from .ledger import LedgerView
     found = told(facts)
     now = now or datetime.now(timezone.utc)
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or hasattr(facts, "kind_changes"):
         pending = getattr(facts, "_pending_waits", None)
-        if pending is None or pending.found is not found:
+        from .wishes import WISH_KINDS
+        inputs = _kind_revision(facts, WISH_KINDS + ("thread.closed", "thread.reopened"))
+        if (pending is None or pending.found is not found or pending.inputs != inputs
+                or now < pending.built_at
+                or pending.expires is not None and now >= pending.expires):
             pending = facts._pending_waits = _Pending(found, facts, now)
         rows = pending.candidates(facts, forge or {}, now)
     else:

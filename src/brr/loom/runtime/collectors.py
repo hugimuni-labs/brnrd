@@ -123,10 +123,17 @@ def observe_collectors(home, facts, armed: bool):
             atomic_write(_clean_path(home, shell), f"{payload['at']}\n")
         if error is None and not clean and not unmetered:
             continue
-        found = told(facts)
-        parent = next((w.id for w in found.values() if (w.thread, w.line) == (thread, FUEL_WISH)), None)
-        mine = sorted((w for w in found.values() if parent and w.parent == parent
-                       and w.line.startswith(_prefix(shell))), key=lambda w: (w.born, w.id))
+        from .project import cached_projection
+        from .wishes import WISH_KINDS
+        def family(rows):
+            wishes = told(rows)
+            parent = next((w.id for w in wishes.values()
+                           if (w.thread, w.line) == (thread, FUEL_WISH)), None)
+            children = sorted((w for w in wishes.values() if parent and w.parent == parent
+                               and w.line.startswith(_prefix(shell))), key=lambda w: (w.born, w.id))
+            return parent, children
+        parent, mine = cached_projection(facts, "collector-family", (thread, shell), family,
+                                        kinds=WISH_KINDS)
         actionable = error and (shell != "grok" or error.startswith(_GROK_AUTH_ERRORS))
         want = line(shell, error) if actionable else None
         for ask in mine:

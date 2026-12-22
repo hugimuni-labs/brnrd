@@ -286,3 +286,18 @@ def test_a_first_letter_on_another_connector_is_not_described_as_the_local_page(
     assert "the person wrote first at channel:mine/ada, not on the local page (channel:web/local)" in body
     assert "wrote first on their local page" not in body
     assert "no separate welcome" in body
+
+
+def test_established_compact_home_does_not_build_all_ids(ledger, monkeypatch):
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    home, _ = ledger
+    rows = [Fact(kind='body.started', id='start:one', by='loom:aaaa',
+                 data={'strand': 's-one', 'gen': 1})]
+    calls = []
+    original = welcome._ids
+    monkeypatch.setattr(welcome, '_ids', lambda facts: (calls.append(True), original(facts))[1])
+    facts = SharedFacts(RouterState.from_facts(rows))
+    welcome.observe_welcome(home, facts, True)
+    welcome.observe_welcome(home, facts, True)
+    assert calls == []
+    assert welcome.fresh_local(home, rows) is None

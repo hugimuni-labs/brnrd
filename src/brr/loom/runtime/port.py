@@ -804,7 +804,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                clean: bool = False, kind: str | None = None,
                refs: tuple[str, ...] | list[str] = (),
                reincarnate: str | None = None, body_choice: str | None = None,
-               spend: bool = False,
+               spend: bool = False, on: str | None = None,
                at: str | None = None, repo_sources: tuple[str, ...] | list[str] = (),
                wish: str | tuple | list | None = None,
                budget: int | None = None, chatter: list[str] | None = None,
@@ -854,7 +854,16 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             missing.append((refusal, 'BRNRD_SAY="final · <what> · <letter it serves>" before the command', None))
         from .loom import _handed_away
         seen = shared_reader(home).now(home) if ack else read_facts(home)
-        if _handed_away(home, seen):
+        from .project import fold
+        from .router import pinned_to
+        state = fold(seen)
+        lease = next((f for f in reversed(state.accepted) if f.kind == "lease"
+                      and f.data.get("strand") == sender), None)
+        pinned_writer = bool(lease and lease.data.get("pin") == home.install_id()
+                             and lease.data.get("install") == home.install_id()
+                             and state.holder.get(lease.data["thread"]) == (sender, lease.data["gen"])
+                             and pinned_to(seen, lease.data["thread"], home) == home.install_id())
+        if _handed_away(home, seen) and not pinned_writer:
             raise PortError(
                 "send: this machine handed the inbox lease to another; a letter to a person "
                 "would go out from here. Send to a thread or land with send-self."
@@ -866,7 +875,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         # for review as stale-speech, never re-stamped. Only this install's
         # own lapse queues: once another install's gen is the newest here, a
         # gen stamped now would be the new holder's, and it would send at once.
-        queued = _fenced(home, seen)
+        queued = _fenced(home, seen) and not pinned_writer
         newest = _newest_router(seen)
         captured = newest[0] if newest else None
         if queued and (newest is None or newest[1] != home.install_id()):
@@ -917,6 +926,22 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             if note is not None or reincarnate is not None:
                 raise PortError(f"send: no thread {thread} on main")
             opening = thread
+    target_install = None
+    if on is not None:
+        if opening is None:
+            raise PortError("send: --on is only for opening a new thread")
+        from .presence import resolve
+        from .router import gate_for
+        from .config import load_config
+        from .ledger import read_facts
+        gate = gate_for(home, load_config(home.root))
+        if gate:
+            from .gitlease import Unreachable
+            try:
+                gate.poll()
+            except Unreachable as exc:
+                raise PortError(f"send: cannot resolve a computer while the lease remote is unreachable: {exc}") from exc
+        target_install = resolve(on, read_facts(home), gate, home.install_id())
     if may_deliver and opening is None:
         raise PortError("send: --may-deliver is only for opening a new thread")
     if opening is not None:
@@ -1382,7 +1407,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         open_thread(Path(room), opening, sender, body, body_choice, repo_sources,
                     opened_for=opened_for,
                     wish_lines={stamp.data["wish"]: stamp.data.get("line", "") for stamp in wish_stamps},
-                    letter=letter_id, prepare=prepare)
+                    letter=letter_id, opening_install=target_install, prepare=prepare)
         return finish_opening(Path(room), pending, state)
     if ack:
         from .acknowledgments import resume

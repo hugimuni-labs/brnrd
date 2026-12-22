@@ -171,6 +171,7 @@ def _send(argv: list[str]) -> int:
     parser = Parser(verb="send", prog="python -m brr.loom.runtime send")
     parser.add_argument("--room")
     parser.add_argument("--to")
+    parser.add_argument("--on", help="open a new thread on the named computer")
     parser.add_argument("--re")
     parser.add_argument("--forward", action="store_true",
                         help="move the --re letter to --to; the body stays the original")
@@ -235,6 +236,9 @@ def _send(argv: list[str]) -> int:
     published = None
     room = _room(args.room)
     try:
+        if args.on is not None and (args.forward or args.off_topic or args.reopen is not None
+                                    or args.ack or args.note is not None or args.attach or args.page):
+            raise PortError("send: --on is only for opening a new thread with its first assignment")
         if args.re and args.re.startswith("draft:"):
             if args.note is None or any(arg not in {"re", "note", "room", "to"} and value
                                         for arg, value in vars(args).items()) or args.to:
@@ -304,7 +308,7 @@ def _send(argv: list[str]) -> int:
                 body = f"{body}\n{published.url}".strip()
             page = (published.url, published.name)
         letter_id = write_send(
-            room, to=args.to, sender=strand_of_room(room), body=body,
+            room, to=args.to, sender=strand_of_room(room), body=body, on=args.on,
             re=args.re, note=args.note, clean=args.clean, kind=args.kind,
             refs=tuple(args.ref or ()), body_choice=args.body_choice, spend=args.spend,
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
