@@ -19,9 +19,10 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
-from .gitlease import LEDGERS, GitLeaseAuthority
+from .gitlease import ALIVE, LEDGERS, GitLeaseAuthority
 from .home import Home, check_install
 from .installs import TRAILER, here
 from .ledger import bump_generation, facts_lock, mark_changed
@@ -29,6 +30,7 @@ from .renewals import NAME as RENEWAL_STATE
 
 SEGMENT = 1 << 20
 HEARTBEAT = 60.0
+ALIVE_INTERVAL = 120.0
 
 
 def _complete(raw: bytes) -> bytes:
@@ -64,6 +66,7 @@ class Shuttle:
         self.loom_inode = None
         self._beat: float | None = None
         self._seeded = False
+        self._alive_beat: float | None = None
 
     # -- local plumbing -------------------------------------------------
 
@@ -174,6 +177,14 @@ class Shuttle:
             return []
         self._beat = now
         if not holding:
+            if self._alive_beat is None or now - self._alive_beat >= ALIVE_INTERVAL:
+                self._alive_beat = now
+                try:
+                    alive = self.gate._commit({"at": time.time()})
+                    self.gate.git(["push", "--force", "--porcelain", self.gate.remote,
+                                   f"{alive}:{ALIVE}{self.mine}"])
+                except (OSError, subprocess.SubprocessError):
+                    pass  # Presence failure never blocks the ledger or lease poll.
             sha = self.pack()
             seen = self.gate.seen.get(self.ref)
             if sha and (seen is None or seen.sha != sha):
