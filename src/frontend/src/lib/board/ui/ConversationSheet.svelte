@@ -15,6 +15,7 @@
 	let retry = $state(0);
 	let older = $state(false);
 	let landed = $state(false);
+	let bottomOpening = $state(false);
 
 	// A letter sent to brnrd while the chat is open stays until its page brings it back: the board drops it from
 	// `pending` once the inbox echoes it, and the changed page loads a moment later.
@@ -94,6 +95,7 @@
 				const height = scroll.scrollHeight;
 				const top = scroll.scrollTop;
 				const pin = !landed || height - top - scroll.clientHeight < 60;
+				if (!landed) bottomOpening = earliest > 0;
 				loaded = new Map([...held, ...entries]);
 				error = false;
 				landed = true;
@@ -132,7 +134,24 @@
 				) ?? null;
 			anchorTop = anchor?.getBoundingClientRect().top ?? 0;
 		};
+		let pressVersion = 0;
+		const press = (event: Event) => {
+			if (event instanceof KeyboardEvent && !['Enter', ' '].includes(event.key)) return;
+			const row = event.target instanceof Element ? event.target.closest('[data-letter]') : null;
+			if (!row || !scroll.contains(row)) return;
+			anchor = row;
+			anchorTop = row.getBoundingClientRect().top;
+			pinned = false;
+			const version = ++pressVersion;
+			requestAnimationFrame(() =>
+				requestAnimationFrame(() => {
+					if (version === pressVersion) remember();
+				})
+			);
+		};
 		const resize = new ResizeObserver(() => {
+			pressVersion++;
+
 			if (pinned) scroll.scrollTop = scroll.scrollHeight;
 			else if (anchor?.isConnected)
 				scroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
@@ -145,10 +164,15 @@
 		const changes = new MutationObserver(observe);
 		changes.observe(scroll, { childList: true });
 		scroll.addEventListener('scroll', remember);
+		scroll.addEventListener('click', press, true);
+		scroll.addEventListener('keydown', press, true);
 		return () => {
 			resize.disconnect();
 			changes.disconnect();
 			scroll.removeEventListener('scroll', remember);
+			scroll.removeEventListener('click', press, true);
+			scroll.removeEventListener('keydown', press, true);
+			pressVersion++;
 		};
 	});
 
@@ -161,6 +185,7 @@
 
 <div
 	class="conversation-messages messages"
+	class:bottom-opening={bottomOpening}
 	bind:this={pane}
 	onscroll={() => {
 		if (pane && pane.scrollTop < 80 && pane.scrollHeight > pane.clientHeight) previous();
@@ -193,10 +218,13 @@
 	}
 	:global(.brd) .conversation-messages > :global(.you) {
 		flex: 1 0 auto;
-		justify-content: flex-end;
+		justify-content: flex-start;
 		margin-block-start: 0;
 		width: 100%;
 		box-sizing: border-box;
+	}
+	:global(.brd) .conversation-messages.bottom-opening > :global(.you) {
+		justify-content: flex-end;
 	}
 	.conversation-messages > :global(.chat-page) {
 		flex: none;

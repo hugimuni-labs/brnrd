@@ -165,7 +165,8 @@ for (const width of [390, 1440]) {
 			threads: ['inbox'],
 			body: 'Cold conversation message ' + i
 		});
-		parts['conversation/0'] = [message(49)];
+		parts['conversation/0'] = [];
+		parts['conversation/1'] = [message(49)];
 		const B = await open({
 			parts: reindex(parts),
 			browserType: webkit,
@@ -186,7 +187,7 @@ for (const width of [390, 1440]) {
 			requestAnimationFrame(sample);
 		});
 		for (const count of [3, 15, 50]) {
-			parts['conversation/0'] = Array.from({ length: count }, (_, i) => message(50 - count + i));
+			parts['conversation/1'] = Array.from({ length: count }, (_, i) => message(50 - count + i));
 			B.loom.set(reindex(parts));
 			await B.page.locator('[data-letter="cold-' + (50 - count) + '"]').waitFor();
 		}
@@ -199,5 +200,63 @@ for (const width of [390, 1440]) {
 		});
 		equal(frames.length > 3, true);
 		equal(Math.max(...frames) - Math.min(...frames) <= 2, true, JSON.stringify(frames));
+	});
+}
+
+for (const width of [390, 1440]) {
+	test(`a pressed long-chat letter holds, then folding restores arrival following at ${width}px`, async (t) => {
+		const parts = fixture();
+		const msg = (i, body = 'Earlier conversation message ' + i) => ({
+			id: 'press-' + i,
+			at: at(i + 100),
+			from: 's-test-inbox',
+			threads: ['inbox'],
+			body
+		});
+		parts['conversation/0'] = Array.from({ length: 30 }, (_, i) => msg(i));
+		parts['conversation/0'].push(
+			msg(
+				30,
+				Array.from({ length: 16 }, (_, i) => 'Report line ' + i + ' with some words.').join('\n')
+			),
+			msg(31)
+		);
+		const B = await open({
+			parts: reindex(parts),
+			browserType: webkit,
+			viewport: { width, height: 844 }
+		});
+		t.after(() => B.close());
+		if (width < 800) await B.page.locator('#compose .face').click();
+		const pane = B.page.locator('.conversation-messages');
+		const row = pane.locator('[data-letter="press-30"]');
+		await row.waitFor();
+		await pane.evaluate((el) => {
+			el.scrollTop = el.scrollHeight;
+		});
+		const frame = () =>
+			B.page.evaluate(
+				() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+			);
+		await frame();
+		const before = (await row.boundingBox()).y;
+		await row.locator('.say').click();
+		await frame();
+		equal(
+			Math.abs((await row.boundingBox()).y - before) <= 2,
+			true,
+			'pressed letter stays under the finger'
+		);
+		await row.locator('.say').click();
+		await frame();
+		parts['conversation/0'].push(msg(32, 'A new message after folding'));
+		B.loom.set(reindex(parts));
+		await pane.locator('[data-letter="press-32"]').waitFor();
+		await frame();
+		equal(
+			await pane.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 2),
+			true,
+			'arriving content follows the bottom again'
+		);
 	});
 }
