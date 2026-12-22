@@ -3952,30 +3952,42 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         # max_skew + margin before its end, and no other holder can take it sooner,
         # so asking again per observer only reopens the lease file (seven times a
         # tick, each a lock-file open that waits behind the board thread).
+        observe_lap = laps("observe")
         armed = router.armed()
+        observe_lap("armed")
         presence = getattr(router, "presence", None)
         if presence is not None:
             presence.update(facts, armed=armed)
+        observe_lap("presence")
         _displace(home, facts)
+        observe_lap("displace")
         _release_warm(home, facts)
+        observe_lap("release-warm")
         # Time enters the owner table once, using only the facts already held.
         facts = observe_due(home, facts, armed)
+        observe_lap("due")
         # A park's condition is checked the same way; the forge is read off the loop.
         watcher = getattr(router, "watcher", None)
         facts = observe_waits(home, facts, armed, watcher.states if watcher else None,
                               pace=_turn_pace(home, facts, router.config))
+        observe_lap("waits")
         # A run that ended is recorded, and wakes its thread with a notice when the body is gone.
         from .runs import observe as observe_runs
         facts = observe_runs(home, facts, armed)
+        observe_lap("runs")
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
         facts = observe_conditions(home, facts, armed)
+        observe_lap("conditions")
         # A fresh local page gets one welcome and an onboarding first wake, read from the ledger.
         facts = observe_welcome(home, facts, armed)
+        observe_lap("welcome")
         # A fuel collector's error is an ask to the person, with the act that fixes it.
         facts = observe_collectors(home, facts, armed)
+        observe_lap("collectors")
         # What a sense heard reaches the body that is present (stream.py); it wakes nobody.
         from .senses import observe as observe_senses
         observe_senses(home, facts)
+        observe_lap("senses")
         lap("observe")
         if watcher is not None:
             from .comments import claims, observe_comments

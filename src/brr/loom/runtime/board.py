@@ -840,9 +840,16 @@ def thread_marks(threads: list[dict], told: dict, unanswered: dict[str, tuple[st
     the person's letters with no delivered reply on their channel, placed on each thread whose Plan cites them (8u0ru).
     """
     marks: dict[str, dict] = {}
+    by_thread = {}
+    states_by_id = {}
+    for wish in told.values():
+        states_by_id[wish.id] = wish.state
+        by_thread.setdefault(wish.thread, {})[wish.id] = wish.state
     for t in threads:
         mine = {o["wish"] for o in t.get("opened_for") or []}
-        states = [w.state for w in told.values() if w.thread == t["id"] or w.id in mine]
+        states = dict(by_thread.get(t["id"], {}))
+        states.update((ident, states_by_id[ident]) for ident in mine if ident in states_by_id)
+        states = list(states.values())
         if states and all(s in DONE for s in states):
             marks.setdefault(t["id"], {})["ready"] = True
     for thread, ids in unanswered.items():
@@ -886,7 +893,7 @@ def letter_files(facts, root: Path | None = None) -> dict[str, list[dict]]:
     return files
 
 
-def letters_of(facts, typed: dict | None = None, told: dict | None = None, root: Path | None = None) -> tuple[list[dict], list[dict]]:
+def _letters_of(facts, typed: dict | None = None, told: dict | None = None, root: Path | None = None) -> tuple[list[dict], list[dict]]:
     """Every accepted letter, full text, with the stamps it has gathered; and every wish with its stamps."""
     state = fold(facts)
     writers = sender_threads(facts)
@@ -1051,6 +1058,42 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None, root:
     return rows, every
 
 
+class _LetterRows:
+    def __init__(self):
+        self.states = None
+        self.found = None
+        self.rows = None
+
+    def get(self, facts, found):
+        states = tuple((w.id, w.state) for w in found.values())
+        if self.rows is None or self.states != states or self.found is not found:
+            self.rows = _letters_of(facts, told=found)
+            self.states, self.found = states, found
+        return self.rows
+
+
+def letters_of(facts, typed: dict | None = None, told: dict | None = None,
+               root: Path | None = None) -> tuple[list[dict], list[dict]]:
+    # The ledger join is shared; live typing and attachment bytes remain reads
+    # of this call. Public callers own the returned dictionaries.
+    import copy
+    if told is not None and told is not told_of(facts):
+        return _letters_of(facts, typed, told, root)
+    found = told if told is not None else cached_projection(
+        facts, "board-letter-wishes", (),
+        lambda rows: wishes([f for f in rows if f.kind.startswith("wish") or f.kind == "letter"]))
+    core = cached_projection(facts, "board-letter-rows", (), lambda _: _LetterRows())
+    rows, every = copy.deepcopy(core.get(facts, found))
+    files = letter_files(facts, root)
+    for row in rows:
+        ident = row["id"]
+        if (typed or {}).get(ident):
+            row["typed_by"] = typed[ident]
+        if files.get(ident):
+            row["blobs"] = files[ident]
+    return rows, every
+
+
 def _asked(index: dict, ident: str) -> bool:
     """A person wrote ``ident``, or ``ident`` replies to a letter a person wrote: one step up, no further."""
     letter = index.get(ident)
@@ -1137,8 +1180,9 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         if f.kind == "attempt.ended":
             ends[f.data.get("strand")] = (f.data.get("cause"), _iso(f.at))
     lap("scan")
-    left, parked = {}, {}
+    left, parked, own_wishes = {}, {}, {}
     for w in raw.values():
+        own_wishes.setdefault(w.thread, []).append(w)
         if not w.open or w.state == "delivered":
             continue
         left[w.thread] = left.get(w.thread, 0) + 1
@@ -1190,8 +1234,9 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
                                  from_person=bool(person_owed.get(t["id"])), now=now)
         if t["board"]["state"] != "settled":
             t["board"].update(marks.get(t["id"], {}))
-        from .threadrow import work_row
-        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported,
+        from .threadrow import rendered_work_row
+        t["work"] = rendered_work_row(home.root, t, raw, own_wishes.get(t["id"], ()),
+                             row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported,
                              letter_threads={on[7:]: reply_from(t["id"], on[7:])
                                              for _, read in row_parks.get(t["id"], ())
                                              if (on := (read.get("wait") or {}).get("on") or "").startswith("letter:")})
