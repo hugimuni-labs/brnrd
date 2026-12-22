@@ -50,6 +50,7 @@ export function composerPlaceholder(s: DeskSwitch | null): string {
 
 // The body side of the same pill: who is awake on the open thread, on which tank and how much fuel is left, and
 // the choices a press switches to. A choice the read cannot prove runnable is listed and marked, never offered.
+import { bodyWords } from './parts.ts';
 import { keyFuelWords } from '../loomSnapshot.ts';
 
 export type SwitchFuel = {
@@ -65,6 +66,8 @@ export type SwitchFuel = {
 
 export type SwitchChoice = {
 	choice: string;
+	label?: string;
+	group?: string;
 	shell: string;
 	fuel: string;
 	runnable: boolean;
@@ -92,35 +95,70 @@ function gaugeWords(row: SwitchFuel): string {
 
 export function switchChoices(
 	bodies: string[] | undefined,
-	fuel: SwitchFuel[] | undefined
+	fuel: SwitchFuel[] | undefined,
+	models?: Record<string, string | null>
 ): SwitchChoice[] {
 	const key = (fuel ?? []).find((row) => row.tank === 'key');
-	return (bodies ?? []).map((choice) => {
-		const shell = choiceShell(choice);
-		const tank = choiceTank(choice);
-		if (tank === 'key') {
-			const dry = key?.state === 'dry' || key?.state === 'error';
-			const words = key ? keyFuelWords(key.spent_usd, key.cap_usd) : '';
+	return (bodies ?? [])
+		.map((choice) => {
+			const shell = choiceShell(choice);
+			const tank = choiceTank(choice);
+			if (tank === 'key') {
+				const dry = key?.state === 'dry' || key?.state === 'error';
+				const words = key
+					? `${(key.spent_usd ?? 0).toFixed(2)} USD spent · ${typeof key.cap_usd === 'number' ? `${key.cap_usd} USD daily cap` : 'no daily cap set'}`
+					: '';
+				return {
+					choice,
+					shell,
+					fuel: words,
+					runnable: !!key && !dry,
+					...(key ? {} : { why: 'no key configured' }),
+					...(dry ? { why: key?.error || 'key cap reached' } : {})
+				};
+			}
+			const row = (fuel ?? []).find((r) => r.shell === shell && r.tank !== 'key');
+			if (!row) return { choice, shell, fuel: 'unproven', runnable: false, why: 'unproven' };
+			const blocked = row.state === 'dry' || row.state === 'error';
 			return {
 				choice,
 				shell,
-				fuel: words,
-				runnable: !!key && !dry,
-				...(key ? {} : { why: 'no key configured' }),
-				...(dry ? { why: key?.error || 'key cap reached' } : {})
+				fuel: gaugeWords(row),
+				runnable: !blocked,
+				...(blocked ? { why: row.error || row.state || 'cannot run' } : {})
 			};
-		}
-		const row = (fuel ?? []).find((r) => r.shell === shell && r.tank !== 'key');
-		if (!row) return { choice, shell, fuel: 'unproven', runnable: false, why: 'unproven' };
-		const blocked = row.state === 'dry' || row.state === 'error';
-		return {
-			choice,
-			shell,
-			fuel: gaugeWords(row),
-			runnable: !blocked,
-			...(blocked ? { why: row.error || row.state || 'cannot run' } : {})
-		};
-	});
+		})
+		.map((row) => {
+			const model = models?.[row.choice];
+			const base = row.choice.replace(/@[^/@]+$/u, '');
+			const label = model
+				? bodyWords(`${row.shell}/${model}`)
+				: bodyWords(base) +
+					(!base.includes('/') && ['copilot', 'vibe', 'agy', 'opencode'].includes(base)
+						? ' · its own default model'
+						: ' · version unknown');
+			return {
+				...row,
+				label,
+				group:
+					choiceTank(row.choice) === 'key'
+						? 'API key · paid per use'
+						: `${bodyWords(row.shell)} plan`
+			};
+		})
+		.sort(
+			(a, b) =>
+				Number(b.runnable) - Number(a.runnable) ||
+				Number(a.group.startsWith('API')) - Number(b.group.startsWith('API')) ||
+				a.group.localeCompare(b.group) ||
+				Number(a.label.includes('version unknown')) - Number(b.label.includes('version unknown')) ||
+				(b.label.match(/\d+(?:\.\d+)*/u)?.[0] ?? '').localeCompare(
+					a.label.match(/\d+(?:\.\d+)*/u)?.[0] ?? '',
+					undefined,
+					{ numeric: true }
+				) ||
+				b.label.localeCompare(a.label, undefined, { numeric: true })
+		);
 }
 
 export function awakeWords({

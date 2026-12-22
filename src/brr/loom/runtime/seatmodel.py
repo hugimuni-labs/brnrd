@@ -108,7 +108,8 @@ def record(room: Path, model: str) -> None:
         append(home, Fact(kind="seat.model", by=f"loom:{home.install_id()}",
                           id=f"seat.model:{strand}:{gen}",
                           data={"thread": thread, "strand": strand, "gen": gen,
-                                "shell": shell, "model": model}))
+                                "shell": shell, "core": str((lease.data.get("core") if lease else None) or ""),
+                                "cli_version": os.environ.get("BRNRD_BODY_CLI_VERSION", ""), "model": model}))
     except LedgerConflict:
         pass
 
@@ -176,3 +177,32 @@ def seat(facts_by_body: dict, leases: list, strand: str | None, lease) -> dict:
             out["model_was"] = was
         break
     return out
+
+
+def menu_models(entries: list[dict], facts) -> dict:
+    """Concrete pins or observations tied to this installed CLI; never alias history alone."""
+    import re
+    from brr.runner_cores import shell_version
+
+    observed = {}
+    for fact in facts or ():
+        if fact.kind == "seat.model":
+            data = fact.data
+            observed[(data.get("shell"), data.get("core"), data.get("cli_version"))] = data.get("model")
+    from . import modelcatalog
+    catalog = modelcatalog.read()
+    versions = {}
+    result = {}
+    for entry in entries:
+        shell, core = entry["shell"], entry["core"]
+        model = entry.get("model") or (core if re.search(r"\d", core) else None)
+        if model is None and shell == "claude":
+            model = catalog.get(core or "default")
+        if model is None:
+            if shell not in versions:
+                versions[shell] = shell_version(shell)
+            version = versions[shell]
+            if version:
+                model = observed.get((shell, core, version)) or None
+        result[entry["choice"]] = model
+    return result

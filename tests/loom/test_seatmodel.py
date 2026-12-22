@@ -118,3 +118,16 @@ def test_the_seat_shows_the_model_how_it_was_chosen_and_when_the_default_moved(t
     assert seat["model_was"] == "claude-opus-5-4"
     from brnrd import schemas
     schemas.LoomPresenceIn.model_validate(seat)
+
+
+def test_boundary_preserves_launch_cli_version_after_upgrade(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRNRD_BODY_CLI_VERSION", "2.1.353")
+    monkeypatch.setattr("brr.runner_cores.shell_version", lambda shell: "2.1.355")
+    home = _home(tmp_path)
+    _lease(home, core="opus")
+    room = _room(home)
+    transcript = _lines(tmp_path / "launch.jsonl", [{"type": "assistant", "message": {"model": "claude-opus-5-5"}}])
+    execute("pre", room, json.dumps({"tool_name": "Read", "tool_input": {}, "tool_use_id": "launch", "transcript_path": str(transcript)}))
+    execute("post", room, json.dumps({"tool_name": "Read", "tool_input": {}, "tool_use_id": "launch", "transcript_path": str(transcript), "tool_response": "", "duration_ms": 1}))
+    rows = kind_facts(read_facts(home), "seat.model")
+    assert rows[0].data["cli_version"] == "2.1.353"

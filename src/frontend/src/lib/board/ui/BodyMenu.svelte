@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { type Snippet, tick } from 'svelte';
 	import { awakeWords } from '../composerSwitch.ts';
 	import { board } from './board.svelte.ts';
 
@@ -15,16 +15,32 @@
 	let pressed = $state(false);
 	let width = $state(300);
 	let height = $state(280);
+	let menu: HTMLDivElement | undefined = $state();
+	let more = $state(false);
+	const current = $derived(b.bodyChoices.find((x) => x.choice === awake.body));
+	const choices = $derived(
+		[...b.bodyChoices].sort(
+			(a, b) =>
+				Number(b.runnable) - Number(a.runnable) ||
+				Number(b.group === current?.group) - Number(a.group === current?.group) ||
+				Number(a.group?.startsWith('API') ?? false) - Number(b.group?.startsWith('API') ?? false)
+		)
+	);
+	function overflow() {
+		more = !!menu && menu.scrollHeight > menu.clientHeight + menu.scrollTop + 2;
+	}
 
 	function fit() {
 		const box = trigger?.getBoundingClientRect();
 		if (!box) return;
 		width = Math.max(0, Math.min(300, window.innerWidth - box.left - 8));
-		height = Math.max(0, Math.min(280, window.innerHeight - box.bottom - 8));
+		height = Math.max(0, window.innerHeight - box.bottom - 12);
 	}
-	function toggle() {
+	async function toggle() {
 		if (!pressed) fit();
 		pressed = !pressed;
+		await tick();
+		overflow();
 	}
 	function outside(event: PointerEvent) {
 		if (pressed && event.target instanceof Node && !anchor?.contains(event.target)) pressed = false;
@@ -53,18 +69,34 @@
 		onclick={toggle}
 	>
 		{#if children}{@render children()}{:else}
-			{awake.body || 'body'}
+			{current?.label || awake.body || 'body'}
 		{/if}
 	</button>
 	{#if pressed}
 		<div
 			class="body-menu"
+			bind:this={menu}
+			onscroll={overflow}
 			role="menu"
 			aria-label={`Switch the body on ${thread}`}
 			style:width={width + 'px'}
 			style:max-height={height + 'px'}
 		>
-			{#each b.bodyChoices as item (item.choice)}
+			{#if more}<small class="scroll-hint">Scroll for more models</small>{/if}
+			{#each choices as item, i (item.choice)}
+				{#if i === 0 || item.group !== choices[i - 1].group || item.runnable !== choices[i - 1].runnable}
+					<div class="tank">
+						<strong>{item.runnable ? item.group : 'Cannot run · ' + item.group}</strong><small
+							>{item.runnable
+								? item.fuel
+								: item.why === 'unproven'
+									? 'Availability unknown'
+									: item.why === 'dry'
+										? 'No fuel available'
+										: item.why}</small
+						>
+					</div>
+				{/if}
 				<button
 					type="button"
 					role="menuitem"
@@ -76,8 +108,9 @@
 						void b.switchBody(thread, item.choice);
 					}}
 				>
-					<span>{item.choice}</span><small
-						>{item.runnable ? item.fuel : `cannot run: ${item.why ?? 'unproven'}`}</small
+					<span
+						>{item.label}{#if item.choice === awake.body}
+							<strong class="current">current</strong>{/if}</span
 					>
 				</button>
 			{/each}
@@ -129,7 +162,7 @@
 		box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
 	}
 	.body-choice {
-		display: flex;
+		display: block;
 		align-items: baseline;
 		justify-content: space-between;
 		gap: 8px;
@@ -140,9 +173,13 @@
 		font: inherit;
 		font-size: 12px;
 		white-space: normal;
-		overflow-wrap: anywhere;
+		overflow-wrap: normal;
+		word-break: normal;
 		text-align: left;
 		cursor: pointer;
+	}
+	.current {
+		margin-left: 0.5em;
 	}
 	.body-choice:hover:not(:disabled) {
 		background: #f3efe8;
@@ -150,6 +187,19 @@
 	.body-choice:disabled {
 		color: #777;
 		cursor: default;
+	}
+	.tank {
+		padding: 8px;
+		border-top: 1px solid #ddd;
+		display: grid;
+		gap: 3px;
+		font-size: 12px;
+	}
+	.scroll-hint {
+		position: sticky;
+		top: 0;
+		background: white;
+		padding: 5px 8px;
 	}
 	small {
 		color: #666;

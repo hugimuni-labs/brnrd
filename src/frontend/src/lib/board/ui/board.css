@@ -422,7 +422,14 @@
 	}
 	.brd .thread-status .body-switch {
 		order: -1;
-		flex: none;
+		flex: 0 1 auto;
+		min-width: 0;
+	}
+	.brd .thread-status .body-trigger {
+		max-width: 100%;
+	}
+	.brd .thread-status > .state {
+		flex: 0 0 auto;
 	}
 }
 @media (max-width: 799px) {

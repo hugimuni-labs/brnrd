@@ -1,0 +1,101 @@
+import { open, show } from './harness.mjs';
+import { fixture, reindex } from './fixture.mjs';
+import { equal } from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+const out = process.env.BRNRD_VIEWPORT_SHOTS;
+mkdirSync(out, { recursive: true });
+for (const width of [390, 1440]) {
+	const p = fixture();
+
+	const choices = [
+		'claude/opus',
+		'agy',
+		'claude/fable',
+		'claude/fable@key',
+		'claude/haiku',
+		'claude/haiku@key',
+		'claude/opus@key',
+		'claude/sonnet',
+		'claude/sonnet@key',
+		'codex/gpt-5.6-luna',
+		'codex/gpt-5.6-sol',
+		'codex/gpt-5.6-terra',
+		'codex/gpt-6-astra',
+		'codex/gpt-6-luna',
+		'codex/gpt-6-sol',
+		'codex/gpt-6.1-sol',
+		'codex/gpt-6.1-terra',
+		'codex/gpt-6.2-astra',
+		'codex/gpt-6.2-sol',
+		'codex/gpt-6.3-astra',
+		'copilot',
+		'grok/grok-4.5',
+		'grok/grok-4.6',
+		'grok/grok-4.7',
+		'grok/grok-4.7-build-fast',
+		'opencode',
+		'opencode-go',
+		'vibe',
+		'vibe/glm-5-3',
+		'vibe/local',
+		'vibe/mistral-medium-3.5'
+	];
+	const aliases = {
+		opus: 'claude-opus-5-6',
+		sonnet: 'claude-sonnet-5-6',
+		haiku: 'claude-haiku-5-5',
+		fable: 'claude-fable-5-2'
+	};
+	const models = {};
+	for (const c of choices) {
+		const core = c.split('/')[1]?.split('@')[0];
+		models[c] =
+			c === 'opencode-go'
+				? 'deepseek-v4.1-flash'
+				: aliases[core] || (/\d/.test(core || '') ? core : null);
+	}
+	p.index.bodies = { choices, models, default: 'claude/opus' };
+	p.index.fuel.push(
+		{ shell: 'agy', state: 'dry', gauges: [] },
+		{ shell: 'copilot', state: 'ok', gauges: [] },
+		{ shell: 'opencode', state: 'unmetered' },
+		{ shell: 'opencode-go', state: 'ok', gauges: [{ window: 'week', left_pct: 84 }] },
+		{ shell: 'vibe', state: 'unmetered' }
+	);
+
+	p.index.fuel.push(
+		{ shell: 'codex', state: 'ok', gauges: [{ window: 'week', left_pct: 78 }] },
+		{ shell: 'key', tank: 'key', state: 'ok', spent_usd: 0 },
+		{ shell: 'grok', state: 'error', error: 'sign in required' }
+	);
+	const b = await open({ parts: reindex(p), viewport: { width, height: 900 } });
+	try {
+		await show(b.page, 'alpha');
+		const button = b.page.getByRole('button', { name: 'Change the body on alpha' });
+		await button.click();
+		await b.page.getByRole('menu').waitFor();
+		await b.page.screenshot({ path: `${out}/${process.env.SHOT_PHASE || 'after'}-${width}.png` });
+		if (process.env.SHOT_PHASE !== 'before') {
+			for (const body of ['claude', 'claude/opus@key']) {
+				await b.page.evaluate((body) => {
+					const board = window.__board;
+					const model = structuredClone(board.model);
+					const thread = model.threads.find((t) => t.id === 'alpha');
+					thread.seat = body;
+					thread.strands[thread.strands.length - 1].body = body;
+					if (!model.bodies.choices.includes(body)) model.bodies.choices.push(body);
+					model.bodies.models[body] = 'claude-opus-5-6';
+					board.model = model;
+				}, body);
+				await b.page.waitForFunction(
+					(body) =>
+						document.querySelector(`[data-choice="${body}"]`)?.textContent.includes('current'),
+					body
+				);
+				equal(await b.page.getByRole('menu').getByText('current', { exact: true }).count(), 1);
+			}
+		}
+	} finally {
+		await b.close();
+	}
+}
