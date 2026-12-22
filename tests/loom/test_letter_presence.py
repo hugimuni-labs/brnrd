@@ -354,3 +354,37 @@ def test_a_letter_past_the_retention_window_is_not_posted(ledger, monkeypatch):
     worker_.update(facts)
     worker_.flush()
     assert calls == []
+
+
+def test_incremental_steps_late_edges_and_first_words(monkeypatch):
+    from brr.loom.runtime.ledger import LedgerView
+    raw = [incoming()[1], *boot()[:1]]
+    view = LedgerView(raw)
+    assert presence.steps(view) == presence.steps(list(view))
+    for batch in [boot()[1:], incoming()[:1], read(),
+                  [fact('letter', 'reply-later', 1200, by='strand:s-test',
+                        re='letter:tg:42:1', body='Checking', sent_at=1012)],
+                  [fact('letter', 'reply-earlier', 1100, by='strand:s-test',
+                        re='letter:tg:42:1', body='Checking', sent_at=1009)]]:
+        view.extend(batch)
+        assert presence.steps(view) == presence.steps(list(view))
+        assert presence.first_words(view, {'letter:tg:42:1'}) == presence.first_words(
+            list(view), {'letter:tg:42:1'})
+    assert presence.first_words(view, {'letter:tg:42:1'}) == {'letter:tg:42:1': 9}
+
+
+def test_incremental_steps_does_not_rederive_old_letters(monkeypatch):
+    from brr.loom.runtime.ledger import LedgerView
+    view = LedgerView(incoming() + boot())
+    calls = []
+    original = presence.timestamp
+    monkeypatch.setattr(presence, 'timestamp', lambda f: (calls.append(f.id), original(f))[1])
+    presence.steps(view)
+    calls.clear()
+    presence.steps(view)
+    assert calls == []
+    view.append(fact('note', 'unrelated', 2000, body='nothing about a letter'))
+    presence.steps(view)
+    assert calls == []
+    view.extend(read())
+    assert presence.steps(view) == presence.steps(list(view))

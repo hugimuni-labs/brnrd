@@ -13,7 +13,7 @@ def timestamp(fact):
     return datetime.fromisoformat(fact.at).timestamp()
 
 
-def steps(facts):
+def _steps(facts):
     """Stable rows with event time, including letters injected without a connector."""
     # Read by kind: on a ledger view these are its indexes, never a walk of every fact.
     letters = {str(f.data.get('id', f.id)): f for f in kind_facts(facts, 'letter')
@@ -68,6 +68,86 @@ def steps(facts):
             if d.get('channel') and d.get('chat') and separator and native:
                 row.update(channel=d['channel'], native=native, chat=d['chat'])
     return sorted(rows.values(), key=lambda r: (r['at'], r['letter'], r['step']))
+
+
+class _Steps:
+    """Resume the join by letter, retaining unresolved edges for late inputs."""
+    kinds = ('letter', 'source', 'body.started', 'wish', 'note', 'shown')
+
+    def __init__(self):
+        self.inputs = {}
+        self.letters = {}
+        self.sources = {}
+        self.starts = {}
+        self.events = {}
+        self.citations = {}
+        self.shown = {}
+        self.rows = {}
+        self.result = []
+
+    def advance(self, facts):
+        streams = {kind: list(kind_facts(facts, kind)) for kind in self.kinds}
+        # A rebuilt or reordered view is a new join, never an append to stale edges.
+        if any(len(streams[k]) < len(old) or
+               any(a.id != b.id for a, b in zip(old, streams[k]))
+               for k, old in self.inputs.items()):
+            self.__init__()
+        selected = set()
+        for kind, stream in streams.items():
+            for fact in stream[len(self.inputs.get(kind, ())) :]:
+                d = fact.data
+                if kind == 'source':
+                    self.sources[fact.id] = fact
+                    selected.update(self.citations.get(fact.id, ()))
+                    continue
+                if kind == 'body.started':
+                    pair = (d.get('strand'), d.get('gen'))
+                    self.starts[pair] = fact
+                    selected.update(self.shown.get(pair, ()))
+                    continue
+                if kind == 'letter' and (is_person(fact) or d.get('cites', '').startswith('source:')):
+                    ident = str(d.get('id', fact.id))
+                    self.letters[ident] = fact
+                    self.citations.setdefault(d.get('cites'), set()).add(ident)
+                    selected.add(ident)
+                ids = set(d.get('chatter') or ()) if kind in {'letter', 'note'} else set()
+                if kind in {'letter', 'note'} and d.get('re'):
+                    ids.add(d['re'])
+                if kind == 'wish':
+                    ids.update(say.letter for say in read_says(d.get('says')))
+                if kind == 'shown':
+                    ids.update(d.get('ids') or ())
+                    ids.update(d.get('read') or ())
+                    self.shown.setdefault((d.get('strand'), d.get('gen')), set()).update(ids)
+                for ident in ids:
+                    self.events.setdefault(ident, {})[fact.id] = fact
+                selected.update(ids)
+        changed = bool(selected)
+        for ident in selected:
+            letter = self.letters.get(ident)
+            if letter is None:
+                continue
+            events = list(self.events.get(ident, {}).values())
+            rows = [letter, *events]
+            source = self.sources.get(letter.data.get('cites'))
+            if source is not None:
+                rows.append(source)
+            pairs = {(f.data.get('strand'), f.data.get('gen')) for f in events if f.kind == 'shown'}
+            rows.extend(self.starts[pair] for pair in pairs if pair in self.starts)
+            self.rows[ident] = [row for row in _steps(rows) if row['letter'] == ident]
+        self.inputs = streams
+        if changed:
+            self.result = sorted((row for rows in self.rows.values() for row in rows),
+                                 key=lambda r: (r['at'], r['letter'], r['step']))
+        return self.result
+
+
+def steps(facts):
+    cache = getattr(facts, 'cache', None)
+    if cache is None:
+        return _steps(facts)
+    state = cache.setdefault(('letter-presence-steps',), _Steps())
+    return state.advance(facts)
 
 
 def observe(home, facts):
