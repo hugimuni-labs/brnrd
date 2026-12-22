@@ -384,14 +384,14 @@ def thread_axes(facts, main, ownership=None):
     state = fold(facts)
     table = ownership if ownership is not None else letter_owners(facts, main)
     ends, bodies = {}, {}
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or getattr(facts, "ownership", None) is not None:
         table = {fate.letter.id: fate for fate in active_owners(facts, main)}
     origins = {ident: {_current_thread(state, fate.letter)} for ident, fate in table.items()}
     # Existing closure observations name their deterministic result notice.
     for fact in kind_facts(facts, "thread.closed"):
         if fact.kind == 'thread.closed' and fact.by.startswith('loom:'):
             origins.setdefault(notice_id('closed', fact.id), set()).add(fact.data['thread'])
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or getattr(facts, "ownership", None) is not None:
         ends, bodies = state.ends, state.bodies
         all_letters = facts.ownership.inputs.letters
         seeds = dict(origins)
@@ -478,11 +478,11 @@ def unanswered_letters(facts) -> dict[str, Fact]:
     A silent disposition is the one exception: a joke, a test or a mistake is
     answered with nothing on purpose (dispositions.py).
     """
-    if isinstance(facts, LedgerView):
-        return facts.project('unanswered', None, _unanswered_letters)
-    if hasattr(facts, "project"):
-        return facts.project('unanswered', None, _unanswered_letters)
-    return _unanswered_letters(ordered_facts(facts))
+    from .project import excluding_projection
+    # These kinds change no accepted letter, source/channel, hand note or
+    # delivered speech part; every other kind remains conservative input.
+    return excluding_projection(facts, 'unanswered', None, _unanswered_letters,
+                                {'shown', 'run', 'run.ended', 'router.renewed'})
 
 
 def _unanswered_letters(facts) -> dict[str, Fact]:
