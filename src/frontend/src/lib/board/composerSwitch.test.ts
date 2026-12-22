@@ -116,7 +116,7 @@ test('the switch lists only choices it can prove runnable and marks the rest', (
 			['nobody/x', false, 'unproven']
 		]
 	);
-	equal(choices[0].fuel, '1.20 of 10 USD');
+	equal(choices[0].fuel, '1.20 USD spent · 10 USD daily cap');
 });
 
 test('models sort newest first within their shared tank', () => {

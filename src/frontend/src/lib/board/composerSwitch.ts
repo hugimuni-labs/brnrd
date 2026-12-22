@@ -105,7 +105,9 @@ export function switchChoices(
 			const tank = choiceTank(choice);
 			if (tank === 'key') {
 				const dry = key?.state === 'dry' || key?.state === 'error';
-				const words = key ? keyFuelWords(key.spent_usd, key.cap_usd) : '';
+				const words = key
+					? `${(key.spent_usd ?? 0).toFixed(2)} USD spent · ${typeof key.cap_usd === 'number' ? `${key.cap_usd} USD daily cap` : 'no daily cap set'}`
+					: '';
 				return {
 					choice,
 					shell,
