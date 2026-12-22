@@ -89,16 +89,6 @@ elif mode == "caffeinate":
     sleeper = subprocess.Popen(["sleep", "600"], env=env, cwd=room)
     (out.parent / "sleep.pid").write_text(str(sleeper.pid))
     time.sleep(0.3)
-elif mode == "job":
-    started = subprocess.run(
-        [sys.executable, "-m", "brr.loom.runtime", "job", "--room", str(room),
-         "--wish", wish, "--name", "keep", "--", "sleep", "600"],
-        capture_output=True, text=True, env=env, cwd=room, timeout=60)
-    assert started.returncode == 0, started.stderr + started.stdout
-    job = int(next(line.split(":", 1)[1] for line in started.stdout.splitlines()
-                   if line.startswith("pid:")))
-    (out.parent / "job.pid").write_text(str(job))
-    time.sleep(0.2)
 elif mode == "run":
     started = subprocess.run(
         [sys.executable, "-m", "brr.loom.runtime", "run", "--room", str(room),
@@ -171,9 +161,9 @@ def test_a_stop_is_refused_while_a_child_still_runs_in_the_bodys_session(ledger,
     try:
         assert f"pid {sleep_pid}" in reason and "sleep 600" in reason
         end = re.search(r"end them all: `([^`]+)`", reason)
-        keep = re.search(r"keep one as a job[^:]*: `([^`]+)`", reason)
+        keep = re.search(r"keep one as a run[^:]*: `([^`]+)`", reason)
         assert end and end.group(1) == f"kill {sleep_pid}", reason
-        assert keep and keep.group(1) == f"kill {sleep_pid} && brnrd runtime job --wish {wish} -- sleep 600", reason
+        assert keep and keep.group(1) == f"kill {sleep_pid} && brnrd runtime run -- sleep 600", reason
         # The end command is paste-ready: it ends the process as printed.
         ran = subprocess.run(f"kill {sleep_pid}", shell=True, capture_output=True, text=True)
         assert ran.returncode == 0, ran.stderr
@@ -202,9 +192,9 @@ def test_a_stop_is_refused_for_an_orphan_left_by_a_tool_shell_of_its_own_session
         reason = held["reason"]
         assert f"pid {orphan}" in reason and "sleep 600" in reason
         end = re.search(r"end them all: `([^`]+)`", reason)
-        keep = re.search(r"keep one as a job[^:]*: `([^`]+)`", reason)
+        keep = re.search(r"keep one as a run[^:]*: `([^`]+)`", reason)
         assert end and end.group(1) == f"kill {orphan}", reason
-        assert keep and keep.group(1) == f"kill {orphan} && brnrd runtime job --wish {wish} -- sleep 600", reason
+        assert keep and keep.group(1) == f"kill {orphan} && brnrd runtime run -- sleep 600", reason
         ran = subprocess.run(f"kill {orphan}", shell=True, capture_output=True, text=True)
         assert ran.returncode == 0, ran.stderr
         wait_until(lambda: not _alive(orphan), 10, "the printed kill left the orphan running")
@@ -303,23 +293,6 @@ def test_a_clean_session_stops_as_before(ledger, tmp_path):  # noqa: F811
     home, seat, wish = _setup(ledger)
     text = _run(tmp_path, home, seat, "clean", wish)
     assert "still running in this body's session" not in text and "Rest held on" not in text, text
-
-
-def test_a_declared_job_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F811
-    home, seat, wish = _setup(ledger)
-    job = None
-    try:
-        text = _run(tmp_path, home, seat, "job", wish)
-        job = int((tmp_path / "job.pid").read_text())
-        assert os.getsid(job) == job, "a job runs in its own session"
-        assert _alive(job), "the job was ended by the stop"
-        assert "still running in this body's session" not in text and "Rest held on" not in text, text
-    finally:
-        if job is not None:
-            try:
-                os.killpg(job, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
 
 
 def test_a_declared_run_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F811

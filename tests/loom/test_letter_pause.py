@@ -186,7 +186,6 @@ ctx.handoff({str(go)!r}, resumed.stdout)
 
 def test_a_paused_sleep_loop_is_told_to_re_park_as_a_typed_wait(tmp_path, monkeypatch):
     """A body polling CI in a shell loop learns the loom's rest from the pause itself."""
-    from brr.loom.runtime.waits import GRAMMAR
     monkeypatch.setattr(pausing, "MIN_AGE", 0.5)
     root = tmp_path / "home"
     write_thread(root, "work", "Worker", "work", wait="30")
@@ -226,7 +225,8 @@ ctx.handoff({str(seen)!r}, view.raw)
     assert not loom.errors
     said = json.loads(seen.read_text())["hookSpecificOutput"]["additionalContext"]
     assert said.partition(chr(10))[2].startswith("paused: sh ") and "sleep or poll loop" in said
-    assert f"hand the wait to the loom: `expect <{GRAMMAR}>`" in said and "`sense <name> -- <cmd>`" in said
+    assert "hand the wait to the loom: `brnrd runtime run -- <cmd>`" in said
+    assert 'brnrd runtime wish <w-id> --read "waiting: <what>" --wait <condition>' in said
 
 
 def test_call_begun_before_the_last_boundary_is_left_running(tmp_path, monkeypatch):

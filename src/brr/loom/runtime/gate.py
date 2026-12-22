@@ -7,7 +7,7 @@ default 1; 0 is off and leaves every command as it was).
 
 Where it sits, so no body has to remember it: the pre hook (jack.py) rewrites
 a shell call whose command runs one of the ``heavy`` patterns, and
-``brnrd runtime job`` takes a slot inside its detached child, around the
+``brnrd runtime run`` takes a slot inside its detached child, around the
 command and not around the launcher, which returns at once.
 
 A slot is a kernel ``flock`` on ``slot-<n>`` in :func:`folder`, a cache folder
@@ -121,9 +121,9 @@ def heavy(command: str, patterns) -> str | None:
         return None
     for words in commands:
         for head in _heads(words):
-            # brnrd runtime run and job gate their own child: the launcher returns at once.
-            if head[:2] in (["brr.loom.runtime", "run"], ["brr.loom.runtime", "job"]) or (
-                    head and Path(head[0]).name == "brnrd" and head[1:3] in (["runtime", "run"], ["runtime", "job"])):
+            # brnrd runtime run gates its own child: the launcher returns at once.
+            if head[:2] == ["brr.loom.runtime", "run"] or (
+                    head and Path(head[0]).name == "brnrd" and head[1:3] == ["runtime", "run"]):
                 break
             for pattern in patterns:
                 if _fits(head, str(pattern).split()):

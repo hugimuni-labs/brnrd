@@ -206,7 +206,7 @@ KEYS: tuple[Key, ...] = (
     Key("heavy", "words", DEFAULT_HEAVY,
         "Commands that count as heavy, each the words it starts with after any env, npx, uv run, "
         "python -m or perl -e launcher (options may sit between: npm --prefix web run build). "
-        "A body's shell call and brnrd runtime job running one of them wait for heavy_limit."),
+        "A body's shell call and brnrd runtime run running one of them wait for heavy_limit."),
     Key("board_port", "text", None,
         "Loopback port the board's parts are served on (127.0.0.1); unset, the board is off. Read at start."),
     Key("reach_port", "text", None,

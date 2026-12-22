@@ -1,6 +1,6 @@
 """The heavy gate (gate.py): heavy commands from different rooms take turns.
 
-Through the callers a body really uses: ``brnrd runtime job`` from two rooms, and
+Through the callers a body really uses: ``brnrd runtime run`` from two rooms, and
 the pre hook (jack.execute) whose rewritten command a shell then runs. The heavy
 command is a stand-in named ``pytest``, so the default ``heavy`` list matches it.
 """
@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 from brr.loom.runtime import config, gate, jack
-from brr.loom.runtime.ledger import append, inject_letter
+from brr.loom.runtime.ledger import append
 from brr.loom.runtime.selfrepo import room
 from brr.daemon2.facts import Fact
 from _step import wait_until
 from test_marks import _bash, _out, walled  # noqa: F401 (walled is a fixture)
-from test_wishes import command, heard, ledger  # noqa: F401 (ledger is a fixture)
+from test_wishes import command, ledger  # noqa: F401 (ledger is a fixture)
 
 
 WORK = """#!{python}
@@ -68,7 +68,7 @@ def stop(pid):
         pass
 
 
-# -- brnrd runtime job, from two rooms ------------------------------------------
+# -- brnrd runtime run, from two rooms ------------------------------------------
 
 
 @pytest.fixture
@@ -82,28 +82,23 @@ def two_rooms(ledger):
     return home, seat, other
 
 
-def wish_in(home, seat, thread, line):
-    letter = inject_letter(home.root, to=f"thread:{thread}", body="Please: " + line)
-    return command(home, seat, "wish", "new", "--line", line, "--say", letter)
-
-
-def job(home, seat, wish, work, *args):
-    out = command(home, seat, "job", "--wish", wish, "--", str(work), *args)
+def heavy_run(home, seat, work, *args):
+    out = command(home, seat, "run", "--", str(work), *args)
     fields = dict(line.split(": ", 1) for line in out.splitlines())
     return int(fields["pid"]), Path(fields["log"])
 
 
-def test_two_heavy_jobs_from_two_rooms_take_turns(two_rooms, heavy, tmp_path, monkeypatch):
+def test_two_heavy_runs_from_two_rooms_take_turns(two_rooms, heavy, tmp_path, monkeypatch):
     home, seat, other = two_rooms
     work, events = heavy
-    # Started from inside a gated call: a job outlives that call, so its slot is not the job's.
+    # Started from inside a gated call: a run outlives that call, so its slot is not the run's.
     monkeypatch.setenv(gate.HELD, "1")
     first, second = tmp_path / "release-a", tmp_path / "release-b"
-    a = job(home, seat, heard(home, seat, "Run suite a"), work, "a", str(events), str(first))
+    a = heavy_run(home, seat, work, "a", str(events), str(first))
     pids = [a[0]]
     try:
         wait_until(started(events, "a"), 20, lambda: a[1].read_text())
-        b = job(home, other, wish_in(home, other, "other", "Run suite b"), work, "b", str(events), str(second))
+        b = heavy_run(home, other, work, "b", str(events), str(second))
         pids.append(b[0])
         # Today both run at once: b's log says "job started" and nothing waits.
         wait_until(lambda: "waiting behind" in b[1].read_text(), 20, lambda: b[1].read_text())
@@ -122,13 +117,13 @@ def test_two_heavy_jobs_from_two_rooms_take_turns(two_rooms, heavy, tmp_path, mo
             stop(pid)
 
 
-def test_at_limit_zero_jobs_run_as_they_did(two_rooms, heavy, tmp_path):
+def test_at_limit_zero_runs_ran_as_they_did(two_rooms, heavy, tmp_path):
     home, seat, other = two_rooms
     work, events = heavy
     config.set_value(home.root, "heavy_limit", 0)
     release = tmp_path / "release"
-    a = job(home, seat, heard(home, seat, "Run suite a"), work, "a", str(events), str(release))
-    b = job(home, other, wish_in(home, other, "other", "Run suite b"), work, "b", str(events), str(release))
+    a = heavy_run(home, seat, work, "a", str(events), str(release))
+    b = heavy_run(home, other, work, "b", str(events), str(release))
     try:
         wait_until(lambda: {"start a", "start b"} <= set(lines(events)), 20, lambda: b[1].read_text())
         assert "brnrd gate" not in a[1].read_text() + b[1].read_text()
@@ -300,8 +295,8 @@ def test_a_marked_heavy_call_is_lifted_and_gated(walled, heavy, tmp_path):
     ("command pytest -q", "pytest"),
     ("git commit -m 'run pytest'", None),
     ("npm run dev", None),
-    ("brnrd runtime job --wish w-1 -- pytest", None),
-    ("brnrd runtime job --wish w-1 -- x; pytest -q", "pytest"),
+    ("brnrd runtime run -- pytest", None),
+    ("brnrd runtime run -- x; pytest -q", "pytest"),
     ("uv run --with x pytest", "pytest"),
     ("FOO=1 env -u X vite build", "vite"),
     ("echo 'unbalanced", None),
