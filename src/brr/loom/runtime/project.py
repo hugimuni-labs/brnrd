@@ -101,6 +101,30 @@ def cached_projection(facts, name, inputs, build, kinds=None):
     return cache[key][1]
 
 
+def revision_excluding(facts, excluded):
+    """All indexed kinds except proven non-inputs; unknown kinds remain inputs."""
+    if hasattr(facts, "kind_changes"):
+        counts = facts.kind_changes
+    elif isinstance(facts, LedgerView):
+        counts = {kind: len(rows) for kind, rows in facts.by_kind.items()}
+    else:
+        return None
+    return (getattr(facts, "rebuilds", 0),
+            tuple(sorted((kind, count) for kind, count in counts.items()
+                         if kind not in excluded and count)))
+
+
+def excluding_projection(facts, name, inputs, build, excluded):
+    revision = revision_excluding(facts, excluded)
+    if revision is None:
+        return build(ordered_facts(facts))
+    key = ("excluding", name, inputs)
+    prior = facts.cache.get(key)
+    if prior is None or prior[0] != revision:
+        prior = facts.cache[key] = (revision, build(facts))
+    return prior[1]
+
+
 def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
     if isinstance(facts, LedgerView) or hasattr(facts, "fold_state"):
         return facts
