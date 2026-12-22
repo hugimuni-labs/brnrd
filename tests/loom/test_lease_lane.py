@@ -325,3 +325,68 @@ def test_outage_grace_matches_git_authority_across_renewals(router, strict, cont
             assert r._local_ttl() == 30
             assert r.authority.authorize(r.lease)
         assert len(polls) >= 5
+
+
+def test_restart_promise_waits_behind_lane_and_bounds_the_wait(router, monkeypatch):
+    r = router
+    entered, unblock, promised = threading.Event(), threading.Event(), threading.Event()
+    original = r.gate.renew
+
+    def blocked(*args):
+        entered.set()
+        assert unblock.wait(10)
+        return original(*args)
+
+    monkeypatch.setattr(r.gate, 'renew', blocked)
+    original_promise = r.gate.promise_restart
+
+    def promise(*args):
+        assert unblock.is_set()
+        try:
+            return original_promise(*args)
+        finally:
+            promised.set()
+
+    monkeypatch.setattr(r.gate, 'promise_restart', promise)
+    r.start_lease_lane()
+    assert r.lease_lane.submit(r.gate_lease, r.gate_ttl, 1)
+    assert entered.wait(10)
+    started = time.monotonic()
+    r.promise_restart(timeout=0.02)
+    assert time.monotonic() - started < 1
+    assert r.armed()
+    assert not promised.is_set()
+    unblock.set()
+    assert promised.wait(10)
+    assert r.gate.view('inbox')['ttl'] == 600
+
+
+def test_restart_fences_only_pending_yield(router, monkeypatch):
+    r = router
+    r.start_lease_lane()
+    r.lease_lane.yield_ack = threading.Event()
+    local = r.lease
+    ack = r.lease_lane.yield_ack
+    r.promise_restart()
+    assert ack.is_set()
+    assert not r.authority.authorize(local)
+    assert not r.armed()
+    from brr.loom.runtime import loom, config
+    monkeypatch.setattr(config, 'loom_clock', lambda: r.gate.clock.now)
+    assert loom._fenced(r.home, read_facts(r.home))
+
+
+@pytest.mark.parametrize('outcome', ['landed', 'refused', 'unreachable'])
+def test_restart_logs_outcome(router, monkeypatch, outcome):
+    from brr.loom.runtime import loom
+    lines = []
+    monkeypatch.setattr(loom, '_log', lambda home, line: lines.append(line))
+    def promise(*args):
+        if outcome == 'unreachable':
+            raise OSError('offline')
+        return outcome == 'landed'
+    monkeypatch.setattr(router.gate, 'promise_restart', promise)
+    router.promise_restart()
+    assert len(lines) == 1
+    assert lines[0].startswith(f'restart lease: {outcome} (')
+    assert lines[0].endswith('s)')

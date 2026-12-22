@@ -261,6 +261,20 @@ class GitLeaseAuthority:
         self.graced.discard(what)
         return lease
 
+    def promise_restart(self, lease: Lease, ttl: float) -> bool:
+        """Extend only the remote promise, never this process's authority."""
+        held = self.held.get(lease.what)
+        if held is None or held[0].gen != lease.gen:
+            return False
+        current = self.view(lease.what)
+        if not current or current.get("released") or current.get("holder") != lease.holder:
+            return False
+        body = dict(self.seen[LEASES + lease.what].body, ttl=ttl)
+        sha, _ = self._push(lease.what, body, held[1])
+        if sha:
+            self.held[lease.what] = (held[0], sha, held[2])
+        return bool(sha)
+
     def renew(self, lease: Lease, ttl: float) -> Lease | None:
         held = self.held.get(lease.what)
         if held is None or held[0].gen != lease.gen or held[0].holder != lease.holder:

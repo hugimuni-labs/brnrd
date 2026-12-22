@@ -192,6 +192,36 @@ class Router:
         self._lane_discard = False
         self._tick_facts = []
 
+    def promise_restart(self, ttl=600.0, timeout=20.0) -> None:
+        """Serialize the last promise with lease I/O; bound the wait for exec."""
+        # Observed restart tails: 403 s first tick, 284 s re-exec to router.
+        import threading
+        from .loom import _log
+        started = time.monotonic()
+        lease = self.gate_lease
+        lane = self.lease_lane
+        if self.gate is None or lease is None:
+            _log(self.home, "restart lease: refused (0.000s; no lease)")
+            return
+        done = threading.Event()
+        outcome = ["refused"]
+
+        def promise():
+            try:
+                outcome[0] = "landed" if self.gate.promise_restart(lease, ttl) else "refused"
+            except Exception:
+                outcome[0] = "unreachable"
+            finally:
+                done.set()
+
+        if lane is not None:
+            lane.finish(promise, before_yield=self._fence_local)
+        else:
+            threading.Thread(target=promise, daemon=True, name="restart-lease").start()
+        finished = done.wait(timeout)
+        result = outcome[0] if finished else "timed out"
+        _log(self.home, f"restart lease: {result} ({time.monotonic() - started:.3f}s)")
+
     def start_lease_lane(self) -> None:
         """The running loom hands the gate and shuttle to their sole I/O owner.
 
