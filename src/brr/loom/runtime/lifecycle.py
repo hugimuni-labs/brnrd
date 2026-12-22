@@ -219,9 +219,13 @@ def open_thread(room: Path, thread: str, sender: str, text: str,
                 body_choice: str | None = None, repo_sources: tuple[str, ...] | list[str] = (),
                 opened_for: tuple[str, ...] | list[str] = (),
                 wish_lines: dict[str, str] | None = None, *, letter: str,
+                opening_install: str | None = None,
                 prepare: Callable[[str, dict[str, str]], None]) -> None:
     from .port import _current_label
     check_thread_id(thread)
+    if opening_install is not None:
+        from .home import check_install
+        check_install(opening_install)
     home = home_of_room(room)
     own = sender_threads(read_facts(home)).get(sender)
     if own is None:
@@ -260,6 +264,7 @@ def open_thread(room: Path, thread: str, sender: str, text: str,
               f"opened-by: thread:{own}\nopening-letter: {letter}\n"
               + (f"opened-for: [{', '.join(opened_for)}]\n" if opened_for else "")
               + lines
+              + (f"opening-install: {opening_install}\n" if opening_install else "")
               + f"---\n# {first}\n")
     parse_readme(readme)
 

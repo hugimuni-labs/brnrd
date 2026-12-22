@@ -2116,7 +2116,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     start = fact_for(facts, "body.started", strand, gen)
     closed = read_thread(home, thread).get("status") in CLOSED
     from .router import pinned_to
-    pin = pinned_to(facts, thread)
+    pin = pinned_to(facts, thread, home)
     away = pin not in (None, home.install_id())
     # A thread pinned here runs whoever leads, so losing inbox does not fence it.
     # A real loss refuses outward acts and lets a running body finish; a

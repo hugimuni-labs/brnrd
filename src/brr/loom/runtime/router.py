@@ -76,11 +76,18 @@ def readme_for(home: Home, thread: str) -> str | None:
 
 
 
-def pinned_to(facts: list[Fact], thread: str) -> str | None:
-    """The install the newest ``machines.pin`` for ``thread`` names; None when
-    it was never pinned or the newest pin is an unpin."""
-    pins = [f for f in kind_facts(facts, "machines.pin") if f.data.get("thread") == thread]
-    return str(pins[-1].data.get("install") or "") or None if pins else None
+def pinned_to(facts: list[Fact], thread: str, home: Home | None = None) -> str | None:
+    """A person's latest pin/unpin overrides the atomically landed opening pin.
+
+    The README travels with the assignment: another install cannot see a new
+    runnable thread before seeing where it belongs. Historical callers with
+    no home retain the terminal-pin fold.
+    """
+    pins = [f for f in kind_facts(facts, "machines.pin") if f.data.get("thread") == thread
+            and f.by.startswith("person:")]
+    if pins:
+        return str(pins[-1].data.get("install") or "") or None
+    return main_snapshot(home).get(thread, {}).get("opening-install") if home else None
 
 
 def gate_for(home: Home, config: LoomConfig):
@@ -775,7 +782,29 @@ class Router:
         home = self.home
         install = home.install_id()
         ours = (None, install) if holding else (install,)
-        threads = [t for t in _routable(home, facts) if pinned_to(facts, t) in ours]
+        inventory = main_snapshot(home)
+        # Only the leader reports presence. The notice has one durable identity
+        # across opening-time and later-before-start observations.
+        if holding:
+            from .presence import names, status, stamp
+            known_names = names(facts)
+            grants = {f.data.get("strand"): f.data.get("thread") for f in kind_facts(facts, "lease")}
+            started = {grants.get(f.data.get("strand")) for f in kind_facts(facts, "body.started")}
+            for thread, readme in inventory.items():
+                pin = pinned_to(facts, thread, home)
+                if (readme.get("status") in {"settled", "closed"} or not pin
+                        or pin == install or thread in started):
+                    continue
+                condition, at = status(self.gate, facts, pin)
+                if condition == "awake":
+                    continue
+                computer = known_names.get(pin, pin)
+                wording = (f"{computer} is asleep; last seen at {stamp(at)}."
+                           if condition == "asleep" else f"{computer}: last heard from at {stamp(at)}.")
+                opener = str(readme.get("opened-by", "")).removeprefix("thread:")
+                notice(home, facts, "computer-waiting", thread, wording,
+                       "The work waits for that computer; it will not move elsewhere.", thread=opener)
+        threads = [t for t in _routable(home, facts) if pinned_to(facts, t, home) in ours]
         if not threads and not holding:
             return facts
         armed = self.armed if holding else (lambda: True)
@@ -899,7 +928,7 @@ class Router:
                     if command:
                         data["wake_letter"] = command
                         break
-            if pinned_to(facts, thread) == install:
+            if pinned_to(facts, thread, self.home) == install:
                 # Counts whatever router leads: only the pinned install grants it.
                 data["pin"] = install
             parent = heir_of(home, facts, letters, thread, gen)
@@ -1245,7 +1274,8 @@ def _header(state, letter: Fact, facts: list[Fact] | None = None, *, home: Home 
         return LOOM_HEADER
     strand = letter.by.removeprefix("strand:")
     lease = next((f for f in reversed(state.accepted)
-                  if f.kind == "lease" and f.data["strand"] == strand), None)
+                  if f.kind == "lease" and f.data["strand"] == strand
+                  and (letter.data.get("gen") is None or f.data["gen"] == letter.data["gen"])), None)
     if lease is None:
         return f"{REST_FACE} ⌁"
     thread, gen = lease.data["thread"], lease.data["gen"]
@@ -1257,16 +1287,22 @@ def _header(state, letter: Fact, facts: list[Fact] | None = None, *, home: Home 
     if home is not None:
         here = home.install_id()
         known = {here} | {str(f.data["install"]) for f in facts
-                          if f.kind in {"router", "router.renewed", "loom.started"}
+                          if f.kind in {"router", "router.renewed", "loom.started", "machines.name", "lease"}
                           and f.data.get("install")}
         folder = home.root / "ledger" / "facts"
         if folder.is_dir():
             known.update(p.name for p in folder.iterdir() if p.is_dir())
         if len(known) > 1:
-            # Identify this transport's sender, never the cached lease holder
-            # or the install that originally drafted a shuttled letter.
             from .installs import display_name
-            machine = f" · {display_name(load_config(home.root))}"
+            from .presence import names
+            known_names = names(facts)
+            origin = lease.data.get("install") or (lease.by.removeprefix("loom:") if lease.by.startswith("loom:") else None)
+            sender_name = known_names.get(here, display_name(load_config(home.root)))
+            origin_name = known_names.get(origin, str(origin or sender_name))
+            machine = f" · {origin_name}"
+            if origin and origin != here:
+                machine += f" · sent through {sender_name}"
+
     return f"{face} ⌁ [ {thread}{machine} ]" + (f" · {said}" if said else "")
 
 
