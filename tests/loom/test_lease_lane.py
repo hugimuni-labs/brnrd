@@ -365,10 +365,11 @@ def test_restart_fences_only_pending_yield(router, monkeypatch):
     r = router
     r.start_lease_lane()
     r.lease_lane.yield_ack = threading.Event()
+    local = r.lease
     ack = r.lease_lane.yield_ack
     r.promise_restart()
     assert ack.is_set()
-    assert not r.authority.authorize(r.lease)
+    assert not r.authority.authorize(local)
     assert not r.armed()
     from brr.loom.runtime import loom, config
     monkeypatch.setattr(config, 'loom_clock', lambda: r.gate.clock.now)
