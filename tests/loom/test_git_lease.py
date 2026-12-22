@@ -403,7 +403,9 @@ def test_floor_survives_priority_request_and_legacy_record(pair):
     body = dict(a.view("inbox"))
     body.pop("protocol_floor")
     sha = a._commit(body)
-    result = a.git(["push", "--quiet", a.remote, f"{sha}:refs/leases/inbox"])
+    result = a.git(["push", "--quiet",
+                    f"--force-with-lease=refs/leases/inbox:{body['sha']}",
+                    a.remote, f"{sha}:refs/leases/inbox"])
     assert result.returncode == 0
     b.protocol = 2
     assert b.set_priority("inbox", "bbbb")
