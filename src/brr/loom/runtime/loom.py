@@ -38,7 +38,7 @@ from .receipts import source_root
 from .tally import add as tally_add, checkpoint_fallback, counted, laps
 from .update import Updater, moved_line, offer_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
-from .ledger import LedgerView, kind_facts, LedgerConflict, append, try_append, read_facts
+from .ledger import LedgerConflict, LedgerView, append, attempt_fact_id, kind_facts, read_facts, try_append
 from .registry import KINDS
 from .port import (
     fact_from_port, fact_from_taint, letter_attachments, letter_replies,
@@ -1679,7 +1679,7 @@ def _release(home, facts, strand, thread, gen):
     facts.append(_record(home, "released", {
         "thread": thread, "strand": strand, "gen": gen,
         "why": "body ended", "install": home.install_id(),
-    }, f"released:{thread}:{gen}"))
+    }, attempt_fact_id("released", thread, gen, strand)))
     return facts
 
 

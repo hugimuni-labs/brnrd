@@ -18,7 +18,7 @@ from brr.daemon2.leases import Lease, LocalLeaseAuthority
 from .adapters import body_label
 from .config import LoomConfig, granting_window, load_config, loom_clock
 from .home import HOME_THREAD, Home, is_channel, mint
-from .ledger import LedgerConflict, kind_facts, shared_reader
+from .ledger import LedgerConflict, attempt_fact_id, kind_facts, shared_reader
 from .project import (
     fold, holder, is_notice, reply_channels, sender_threads,
 )
@@ -832,7 +832,7 @@ class Router:
             if parent:
                 data["parent"] = parent
             try:
-                stored = _record(home, "lease", data, f"lease:{thread}:{gen}")
+                stored = _record(home, "lease", data, attempt_fact_id("lease", thread, gen, strand))
             except LedgerConflict:
                 continue
             facts.append(stored)
@@ -904,7 +904,7 @@ class Router:
             "thread": thread, "strand": strand, "gen": gen,
             "why": "holder gone", "install": self.home.install_id(),
             "router_gen": self.lease.gen,
-        }, f"released:{thread}:{gen}")
+        }, attempt_fact_id("released", thread, gen, strand))
 
     def _refused(self, facts: list[Fact], thread: str, letters: list[Fact], kind: str,
                  reason: str, what: str, can: str) -> None:

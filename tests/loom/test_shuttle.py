@@ -249,3 +249,63 @@ def test_peer_replacement_with_same_sampled_bytes_falls_back(tmp_path):
     assert peer.read_bytes() == changed
     with pytest.raises(Fallback, match='generation changed'):
         load_views(b_home)
+
+
+def test_late_install_history_preserves_the_original_inbox_reply(tmp_path):
+    import json
+
+    import pytest
+
+    from brr.loom.runtime.checkpoint import Fallback
+    from brr.loom.runtime.ledger import LedgerReader
+    from brr.loom.runtime.owners import mail_by_thread
+    from brr.loom.runtime.routerviews import load_shared
+    from brr.loom.runtime.threadviews import Checkpointer
+
+    remote = _remote(tmp_path)
+    home, peer = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
+    local = home.facts_dir()
+    a, b = _router(home, 100), _router(peer, 100)
+
+    def fact(kind, ident, clock, install, data, by=None):
+        return json.dumps(Fact(kind=kind, id=ident, by=by or f"loom:{install}",
+                               hlc=(clock, 0, install), data=data).row()) + "\n"
+
+    def attempt(install, strand):
+        return dict(install=install, strand=strand, gen=624, thread="inbox")
+
+    original = attempt(local.name, "s-local")
+    visiting = attempt("bbbb", "s-other")
+    (local / "loom.jsonl").write_text(
+        fact("router", "router:2033", 30, local.name, {"gen": 2033})
+        + fact("lease", "lease:inbox:624", 40, local.name, dict(original, router_gen=2033))
+        + fact("letter", "ask", 50, local.name, {"id": "ask", "to": "thread:inbox"}, "person:test")
+        + fact("speech", "receipt", 70, local.name, {"state": "sent", "key": "reply"})
+        + fact("released", "released:inbox:624", 80, local.name, original)
+        + fact("lease", "lease:inbox:625", 90, local.name,
+               dict(original, strand="s-next", gen=625, router_gen=2033))
+    )
+    (local / "s-local.jsonl").write_text(
+        fact("letter", "reply", 60, local.name,
+             {"gen": 624, "re": "ask", "to": "channel:test", "id": "reply"}, "strand:s-local")
+    )
+    reader = LedgerReader()
+    main = {"inbox": {"status": "open"}}
+    assert not mail_by_thread(reader.now(home), main).get("inbox")
+
+    (peer.facts_dir() / "loom.jsonl").write_text(
+        fact("router", "router:2032", 10, "bbbb", {"gen": 2032})
+        + fact("lease", "lease:inbox:624", 20, "bbbb", dict(visiting, router_gen=2032))
+        + fact("released", "released:inbox:624", 25, "bbbb", visiting)
+    )
+    checkpointer = Checkpointer(home)
+    checkpointer.step(force=True)
+    assert not mail_by_thread(load_shared(home), main).get("inbox")
+    sha = b.shuttle.pack()
+    b.gate.git(["push", "--quiet", str(remote), f"{sha}:{b.shuttle.ref}"])
+    assert a.shuttle.sync(holding=True) == ["bbbb"]
+    assert not mail_by_thread(reader.now(home), main).get("inbox")
+    with pytest.raises(Fallback, match="late fact"):
+        load_shared(home)
+    checkpointer.step(force=True)
+    assert not mail_by_thread(load_shared(home), main).get("inbox")

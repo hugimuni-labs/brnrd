@@ -198,6 +198,14 @@ def _person(letter) -> bool:
     return str(letter.data.get("from", "")).startswith(("p-", "person:"))
 
 
+def boot_install(fact: Fact) -> str | None:
+    """Install named by a router grant or loom start, including legacy rows."""
+    install = fact.data.get("install")
+    if install:
+        return str(install)
+    return fact.by.removeprefix("loom:") if fact.by.startswith("loom:") else None
+
+
 def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     """Every wish, folded from its facts.
 
@@ -317,8 +325,24 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     for letter in letters.values():
         if letter.data.get("wish") and _person(letter):
             named[str(letter.data["wish"])] = max(named.get(str(letter.data["wish"]), ""), letter.at)
-    starts = [f for f in ordered if f.kind == "loom.started"]
-    start = starts[-1].data if starts else None
+    # A follower's newer boot cannot tell us what code the router has loaded.
+    router_gen, router_install, start = None, None, None
+    starts = {}
+    for fact in ordered:
+        if fact.kind == "router":
+            try:
+                gen = int(fact.data["gen"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if router_gen is None or gen > router_gen:
+                router_gen = gen
+                router_install = boot_install(fact)
+        elif fact.kind == "loom.started":
+            start = fact.data
+            if install := boot_install(fact):
+                starts[install] = start
+    if router_install is not None:
+        start = starts.get(router_install)
     for wish in found.values():
         for result in wish.results:
             if not result["delivered"] and start and start.get("commit"):

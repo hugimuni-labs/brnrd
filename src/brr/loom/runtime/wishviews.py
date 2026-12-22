@@ -17,10 +17,10 @@ from datetime import datetime
 from brr.daemon2.facts import Fact
 
 from .factcodec import encoded
-from .wishes import RELAYS, Say, Wish, _person, delivery_id, read_says
+from .wishes import RELAYS, Say, Wish, _person, boot_install, delivery_id, read_says
 
-VERSION = 1
-TRIMMED_VERSION = 2
+VERSION = 3
+TRIMMED_VERSION = 4
 SEEN_LIMIT = 16384
 RELEVANT = frozenset((
     "wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "wish.need",
@@ -68,9 +68,11 @@ class WishState:
         self.found: dict[str, Wish] = {}
         self.writers: dict[str, str] = {}
         self.newest_router = None
+        self.router_install: str | None = None
         self.senders: dict[str, str] = {}
         self.gens: dict[str, int] = {}
         self.start: dict | None = None
+        self.starts: dict[str, dict] = {}
         self.named: dict[str, str] = {}
         self.closed: dict[str, str] = {}
         # Per ask: [[place, canonical_letter_id], ...] sorted by place.
@@ -152,9 +154,12 @@ class WishState:
                 return
             if self.newest_router is None or gen > self.newest_router:
                 self.newest_router = gen
+                self.router_install = boot_install(fact)
             return
         if kind == "loom.started":
             self.start = deepcopy(d)
+            if install := boot_install(fact):
+                self.starts[install] = self.start
             return
         if kind not in _HANDLED:
             raise Fallback(f"unhandled wish input: {kind}")
@@ -507,7 +512,7 @@ class WishState:
         return bool(strand and replies and writer != ask.thread and writer not in RELAYS)
 
     def _auto_hold(self):
-        start = self.start
+        start = self.starts.get(self.router_install) if self.router_install is not None else self.start
         if not start or not start.get("commit"):
             return
         from .receipts import held_merge
@@ -586,6 +591,8 @@ class WishState:
             'version': TRIMMED_VERSION if self._seen_trimmed else VERSION,
             'writers': dict(self.writers),
             'newest_router': self.newest_router,
+            'router_install': self.router_install,
+            'starts': deepcopy(self.starts),
             'senders': dict(self.senders),
             'gens': dict(self.gens),
             'start': deepcopy(self.start),
@@ -691,7 +698,7 @@ class WishState:
         """A wishless state carrying the saved globals, to ingest a tail over a subset."""
         if not isinstance(data, dict) or data.get('version') not in (VERSION, TRIMMED_VERSION):
             raise Fallback("unknown wishes checkpoint version")
-        required = ('writers', 'newest_router', 'senders', 'gens',
+        required = ('writers', 'newest_router', 'router_install', 'starts', 'senders', 'gens',
                     'named', 'closed', 'cands', 'cand_meta',
                     'letter_links', 'speak', 'recent', 'review', 'verdict_refs',
                     'valid_refs', 'place')
@@ -702,6 +709,8 @@ class WishState:
         try:
             self.writers = {str(k): str(v) for k, v in data['writers'].items()}
             self.newest_router = data['newest_router']
+            self.router_install = data['router_install']
+            self.starts = deepcopy(data['starts'])
             self.senders = {str(k): str(v) for k, v in data['senders'].items()}
             self.gens = {str(k): int(v) for k, v in data['gens'].items()}
             self.start = deepcopy(data['start'])
@@ -736,7 +745,7 @@ class WishState:
                   offset: int = 0) -> "WishState":
         if not isinstance(data, dict) or data.get('version') not in (VERSION, TRIMMED_VERSION):
             raise Fallback("unknown wishes checkpoint version")
-        required = ('wishes', 'writers', 'newest_router', 'senders', 'gens',
+        required = ('wishes', 'writers', 'newest_router', 'router_install', 'starts', 'senders', 'gens',
                     'named', 'closed', 'cands', 'cand_meta',
                     'letter_links', 'speak', 'recent', 'review', 'verdict_refs',
                     'valid_refs', 'place')
@@ -758,6 +767,8 @@ class WishState:
                 self.found[wid] = wish_from_row(row)
             self.writers = {str(k): str(v) for k, v in data.pop('writers').items()}
             self.newest_router = data.pop('newest_router')
+            self.router_install = data.pop('router_install')
+            self.starts = deepcopy(data.pop('starts'))
             self.senders = {str(k): str(v) for k, v in data.pop('senders').items()}
             self.gens = {str(k): int(v) for k, v in data.pop('gens').items()}
             self.start = deepcopy(data.pop('start'))

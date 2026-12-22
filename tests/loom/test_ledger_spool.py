@@ -14,12 +14,12 @@ EXPECTED_VIEWS = ["thread-reads", "wishes", "projections", "startup", "router"]
 
 def _checkpoint_views(home):
     """The views of the side-store set (None before a publish)."""
-    from brr.loom.runtime.checkpoint import load_checkpoint_set
+    from brr.loom.runtime.checkpoint import COMPACT_VERSION, load_checkpoint_set
     rows = load_checkpoint_set(home)
     if not rows:
         return None
     return [row["data"]["view"] for row in rows
-            if row.get("kind") == "view.checkpoint" and row["data"].get("version") == 3]
+            if row.get("kind") == "view.checkpoint" and row["data"].get("version") == COMPACT_VERSION]
 
 
 def _drop_checkpoint(home):
