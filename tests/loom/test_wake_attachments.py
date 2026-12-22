@@ -130,13 +130,12 @@ def test_loom_part_points_at_wishes(home, jack):
     room = _prepare(home, STRAND, "inbox", 1, [], sender_threads(facts), facts, jack)
     part = (room / "port/loom.md").read_text()
     # How to reply, leave and end rides in the core's briefing, once, not in the loom part.
-    from brr.loom.runtime.waits import GRAMMAR
     core = (room / "port/core.md").read_text()
     assert "Record all remaining steps with `wish <w-id> --left" in core
     assert "Record a wish with `send --wish`" in core
     assert "--result pr:<url> --line" in core and "--deliver" in core
     assert "send --wish" not in part and "--left" not in part
-    assert f'`brnrd runtime expect <{GRAMMAR}> --until <when>`' in core and 'then `expect sense:<name>`' in core
+    assert 'brnrd runtime run -- <cmd>' in core and 'brnrd runtime wish <w-id> --read "waiting: <what>" --wait <condition>' in core
     assert core.count("Stay present after the immediate job") == 1 and "A sleep or poll loop is never the wait" in core
     assert core.index("## memory/stance.md") < core.index("## loom briefing")
     assert "Resting between turns" not in part and "poll loop" not in part

@@ -1,7 +1,7 @@
-"""Step 3 of body-rails (§5): one body at a time moves onto the run rail.
+"""The run rail is the one briefing every seat reads.
 
-A moved body's seat reads run and stop; every other body keeps the old
-wait verbs. The lease's shell is what the wake reads.
+The old wait verbs are gone; every shell gets the same text, and its wake
+carries the rail. The lease's shell is still read (``lease_shell``).
 """
 
 from io import StringIO
@@ -9,28 +9,11 @@ from io import StringIO
 import pytest
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime.briefing import DOORS, OLD_WAIT, RAIL_WAIT, lease_shell, on_rail, section
+from brr.loom.runtime.briefing import DOORS, RAIL_WAIT, lease_shell, section
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.selfrepo import init_self, room, run_wake
 from _step import home_with_install
 from test_wake import commit, write_thread
-
-
-@pytest.mark.parametrize("shell, expected", [
-    ("agy", True), ("agy/gemini-pro", True),
-    ("grok", True), ("grok/grok-4.7", True),
-    ("claude", True), ("claude/opus", True),
-    ("vibe", True), ("vibe/some-model", True),
-    ("codex", True), ("codex/gpt-6-sol", True),
-    ("opencode-go", True), ("opencode-go/deepseek-v4.1-flash", True),
-    ("copilot", True), ("copilot/gpt-4o", True),
-    ("deepseek", True), ("deepseek/deepseek-v4.1-pro", True),
-    ("openrouter", True), ("openrouter/anthropic/claude-opus", True),
-    ("opencode", True), ("opencode/deepseek-v4.1-pro", True),
-    ("fake", False), ("", False),
-])
-def test_on_rail_matches_only_the_moved_body(shell, expected):
-    assert on_rail(shell) is expected
 
 
 def _assert_rail_text(text):
@@ -44,56 +27,19 @@ def _assert_rail_text(text):
     assert "brnrd runtime expect" not in text
     assert "`sense <name>" not in text
     assert "brnrd runtime attend" not in text
-    assert OLD_WAIT not in text and RAIL_WAIT in text
+    assert "brnrd runtime job" not in text
+    assert "stay aliases for one release" not in text
+    assert RAIL_WAIT in text
 
 
-def test_an_agy_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="agy"))
-
-
-def test_a_grok_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="grok"))
-
-
-def test_a_vibe_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="vibe"))
-
-
-def test_a_codex_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="codex"))
-
-
-def test_a_claude_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="claude"))
-
-
-def test_an_opencode_go_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="opencode-go"))
-
-
-def test_a_copilot_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="copilot"))
-
-
-def test_a_deepseek_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="deepseek"))
-
-
-def test_an_openrouter_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="openrouter"))
-
-
-def test_an_opencode_seat_reads_run_and_stop_and_no_old_wait_verb():
-    _assert_rail_text(section(None, shell="opencode"))
-
-
-@pytest.mark.parametrize("shell", ["fake", "", None])
-def test_every_other_body_keeps_the_old_wait_verbs(shell):
+@pytest.mark.parametrize("shell", [
+    "agy", "agy/gemini-pro", "grok", "claude", "claude/opus", "vibe", "codex",
+    "codex/gpt-6-sol", "opencode-go", "opencode-go/deepseek-v4.1-flash",
+    "copilot", "deepseek", "openrouter", "opencode", "fake", "", None,
+])
+def test_every_shell_reads_the_same_rail_text(shell):
     text = section(None, shell=shell)
-    assert "brnrd runtime expect" in text
-    assert "`sense <name>" in text
-    assert "brnrd runtime attend" in text
-    assert "brnrd runtime run -- <cmd>" not in text
+    _assert_rail_text(text)
     assert text == section(None)
 
 
@@ -114,12 +60,9 @@ def test_a_walled_rail_body_is_told_that_run_carries_its_wrapped_command_s_mark(
     assert change is not None and change.reach == "change", why
 
 
-def test_the_rail_briefing_stays_within_the_wake_ceiling():
-    old = len(section(None).encode("utf-8"))
-    for shell in ("agy", "grok", "vibe", "codex", "claude", "opencode-go",
-                  "copilot", "deepseek", "openrouter", "opencode"):
-        rail = len(section(None, shell=shell).encode("utf-8"))
-        assert rail <= old + 300
+def test_the_briefing_carries_the_rail_wait_and_fits_the_wake_ceiling():
+    text = section(None)
+    assert len(text.encode("utf-8")) <= len(RAIL_WAIT.encode("utf-8")) + 9000
 
 
 def _lease(thread, shell, gen=1):
@@ -151,126 +94,12 @@ def _agy_ledger(tmp_path, monkeypatch, shell):
     return home, clone.parent
 
 
-def test_the_wake_of_an_agy_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "agy")
+@pytest.mark.parametrize("shell", ["agy", "grok", "vibe", "codex", "claude", "opencode-go",
+                                   "copilot", "deepseek", "openrouter", "opencode", "fake"])
+def test_the_wake_of_every_seat_carries_the_rail_text(shell, tmp_path, monkeypatch):
+    home, seat = _agy_ledger(tmp_path, monkeypatch, shell)
     output = StringIO()
     assert run_wake(seat, "work", stdout=output) == 0
     text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_a_grok_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "grok")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_a_vibe_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "vibe")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_a_codex_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "codex")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_a_claude_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "claude")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_an_opencode_go_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "opencode-go")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_a_copilot_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "copilot")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_a_deepseek_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "deepseek")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_an_openrouter_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "openrouter")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_an_opencode_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "opencode")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "fake")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime expect" in text
-    assert "brnrd runtime run -- <cmd>" not in text
-    facts = read_facts(_home)
-    assert lease_shell(facts, "work") == "fake"
-
-
-@pytest.mark.parametrize("shells, rail", [
-    (("agy", "fake"), False),
-    (("grok", "fake"), False),
-    (("fake", "agy"), True),
-    (("vibe", "fake"), False),
-    (("fake", "vibe"), True),
-    (("codex", "fake"), False),
-    (("fake", "codex"), True),
-    (("agy", "claude"), True),
-    (("claude", "agy"), True),
-])
-def test_a_thread_that_changed_body_reads_the_old_verbs_of_its_newest_lease(
-        tmp_path, monkeypatch, shells, rail):
-    """Lease order: a thread that ran on agy then a non-rail body (fake) reads the newest lease's text."""
-    home, seat = _agy_ledger(tmp_path, monkeypatch, shells[0])
-    append(home, _lease("work", shells[1], gen=2))
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert ("brnrd runtime run -- <cmd>" in text) is rail
-    assert ("brnrd runtime expect" in text) is not rail
-    assert lease_shell(read_facts(home), "work") == shells[1]
+    _assert_rail_text(text)
+    assert lease_shell(read_facts(home), "work") == shell

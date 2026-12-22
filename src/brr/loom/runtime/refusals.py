@@ -65,7 +65,6 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
         ("--default-at", 'ask "merge #12?" --for <w-id> --rec "yes" --default-at +1d'),
         ("--rec", 'ask "merge #12?" --for <w-id> --rec "yes"'),
     ],
-    "attend": [("--streams", "attend --streams letters,board")],
     "attention": [("--note", 'attention --note <letter id> --why "what was done"')],
     "machines": [("prefer", "machines prefer <install>")],
     "face": [("nothing is proposed", "face b·w·d")],
@@ -74,9 +73,17 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
              ("--body", 'molt --carry <file> --body claude/sonnet --reason "<why this body>"')],
 }
 
+#: Verbs that were removed, with one line naming their replacement. ``__main__``
+#: prints the line and exits 2 instead of "no verb".
+REMOVED: dict[str, str] = {
+    "expect": "brnrd runtime expect was removed: park with `brnrd runtime wish <w-id> --read \"waiting: <what>\" --wait <condition>` (expect -> wish --read --wait)",
+    "sense": "brnrd runtime sense was removed: start the command with `brnrd runtime run -- <cmd>` and park with `brnrd runtime wish <w-id> --read \"waiting: <what>\" --wait <condition>` (sense -> run or wish --wait)",
+    "job": "brnrd runtime job was removed: start the command with `brnrd runtime run -- <cmd>` (job -> run)",
+    "attend": "brnrd runtime attend was removed: stay warm with `brnrd runtime run -- sleep 110` (attend -> run)",
+}
+
 VERB: dict[str, str] = {
     "update": "update take",
-    "attend": "attend --for 30s",
     "preview": "preview --expand",
     "letter": "letter <id>",
     "drafts": "drafts <id>",
@@ -95,9 +102,6 @@ VERB: dict[str, str] = {
     "wishes": "wishes --all",
     "cost": "cost <w-id>",
     "run": "run -- <command>",
-    "job": "job --wish <w-id> -- python render.py",
-    "sense": "sense ci-3154 -- gh run watch 48127967591 --exit-status",
-    "expect": "expect sense:ci-3154 --until +45m",
     "ask": 'ask "merge #12?" --for <w-id> --rec "yes" --kind merge',
     "grant": 'grant --re <letter id> --quote "merge green ones yourself" --hand "gh pr merge" "merge green PRs"',
     "recall": 'recall "wake budget topic heads"',

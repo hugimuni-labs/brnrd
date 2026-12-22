@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib
 import sys
 
+from .refusals import REMOVED
+
 VERBS = {
     "ledger": ("threadviews", "main"),
     "audit": ("audit", "main"),
@@ -24,7 +26,6 @@ VERBS = {
     "jack": ("verbs_loom", "_jack"),
     "preview": ("stop_preview", "main"),
     "receipt": ("outbound_receipts", "main"),
-    "attend": ("attend", "main"),
     "letter": ("intake", "main"),
     "drafts": ("intake", "drafts"),
     "letter-wait": ("letter_wait", "main"),
@@ -32,9 +33,6 @@ VERBS = {
     "drop": ("verbs_loom", "_drop"),
     "wish": ("verbs_wishes", "_wish"),
     "run": ("runs", "main"),
-    "job": ("jobs", "main"),
-    "sense": ("senses", "main"),
-    "expect": ("expect", "main"),
     "wishes": ("verbs_wishes", "_wishes"),
     "cost": ("cost", "main"),
     "ask": ("verbs_wishes", "_ask"),
@@ -72,9 +70,6 @@ SUMMARY = {
     "send": "send a letter: a reply (--re), a note, a new thread, a timer (--at)",
     "wish": "what is left on a wish (--left), its result, a park (--wait)",
     "run": "start a command detached; the post and stop hooks report its end",
-    "job": "start a detached command and park its wish until the command exits",
-    "sense": "hand the loom a command to keep (once or --every); its end or lines are news",
-    "expect": "park this thread's wish on a condition (sense:, pr:, ci:, then(…)…), then stop",
     "ask": "ask a person for a decision or an act, --for the wish it unblocks",
     "goal": "confirm that an active goal's route only waits, and on whom, for this body",
     "grant": "keep a person's standing grant with their words (--re, --quote, --hand); --list",
@@ -117,7 +112,6 @@ SUMMARY = {
     "jack": "a body's hook (loom machinery)",
     "preview": "inspect stop obligations without changing the room",
     "receipt": "inspect outbound delivery evidence by message ID",
-    "attend": "wait warm on letters or the board",
     "letter": "print a letter by id and record the read, including a letter this strand does not hold",
     "drafts": "list open drafts or print a draft by id and record the read",
     "letter-wait": "read how long letters waited for a thread’s boundaries",
@@ -139,6 +133,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["_gh"]:
         from .forge_origin import main as gh_main
         return gh_main(argv[1:])
+    if argv and argv[0] in REMOVED:
+        sys.stderr.write(REMOVED[argv[0]] + "\n")
+        return 2
     target = VERBS.get("molt" if argv[0] == "reincarnate" else argv[0]) if argv else None
     if target is None:
         if argv:

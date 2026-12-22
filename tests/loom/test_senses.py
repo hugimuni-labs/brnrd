@@ -1,9 +1,11 @@
-"""A strand hands the loom what it waits on: senses, and waits made of several conditions."""
+"""Waits made of several conditions, and the kept ``sense:`` leaf.
 
-import os
-import signal
-import sys
-from datetime import datetime, timedelta, timezone
+The ``sense`` verb was removed with the old wait verbs (a command is now a
+``brnrd runtime run``); a park already made on ``sense:<name>`` still judges
+from the sense facts in the ledger.
+"""
+
+from datetime import datetime, timezone
 
 import pytest
 
@@ -12,9 +14,7 @@ from brr.loom.runtime import senses, waits
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.registry import admit, UndeclaredFact
 
-from _step import wait_until
-from test_waits import told
-from test_wishes import command, heard, ledger, view  # noqa: F401 (fixture)
+from test_wishes import ledger  # noqa: F401 (fixture)
 
 NOW = datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc)
 
@@ -92,103 +92,28 @@ def test_the_registry_keeps_a_senses_shape():
         admit(Fact(kind="sense.said", by="strand:s-x", data={"sense": "work/api", "run": "sense:x", "line": "200"}))
 
 
-def _run(home, ident):
-    return next(f for f in read_facts(home) if f.kind == "sense" and f.data["sense"] == f"work/{ident}")
+def test_an_existing_sense_park_still_judges_from_the_ledger(ledger):
+    home, _seat = ledger
+    append(home, Fact(kind="sense", by="strand:s-x", id="sense:old-1", at="2026-12-11T18:00:00Z", data={
+        "sense": "work/api", "thread": "work", "command": "true", "every": 0, "for": 0,
+        "lines": None, "pid": 0, "install": home.install_id(), "log": ""}))
+    append(home, Fact(kind="sense.exited", by="loom:aaaa", id="sense.exited:sense:old-1",
+                      at="2026-12-11T18:01:00Z", data={
+                          "sense": "work/api", "run": "sense:old-1", "code": 0, "last": "200 ok", "why": "exited"}))
+    facts = read_facts(home)
+    said, hoped = senses.judge(facts, "sense:work/api", "2026-12-11T19:00:00Z", home)
+    assert hoped and "exited 0: 200 ok" in said
+    said, hoped = senses.judge(facts, "sense:work/api~/^200$/", "2026-12-11T19:00:00Z", home)
+    assert not hoped and "no line matching /^200$/" in said
 
 
-def test_a_sense_runs_detached_and_its_end_resolves_the_park(ledger, tmp_path):
-    home, seat = ledger
-    wish = heard(home, seat, "Ship the deploy")
-    release = tmp_path / "release"
-    script = ("import pathlib, sys, time\nprint('waiting for the deploy', flush=True)\n"
-              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.05)\n"
-              "print('Frontend tests: 2 failed', flush=True)\nsys.exit(1)\n")
-    out = command(home, seat, "sense", "deploy", "--", sys.executable, "-c", script, str(release))
-    assert "park on it: brnrd runtime expect sense:deploy" in out
-    run = _run(home, "deploy")
-    assert run.by == "strand:" + seat.name and run.data["thread"] == "work"
-    try:
-        command(home, seat, "expect", "sense:deploy", "--until", "+45m")
-        read = view(home, wish).reads[-1]
-        assert read["wait"]["on"] == "sense:work/deploy"
-        assert read["reading"] == "waiting: sense:deploy"
-        assert told(home) == []
-        release.touch()
-        wait_until(lambda: any(f.kind == "sense.exited" for f in read_facts(home)), 10, "the run did not end")
-        [ended] = [f for f in read_facts(home) if f.kind == "sense.exited"]
-        assert ended.by == "loom:aaaa" and ended.data["code"] == 1
-        assert ended.data["last"] == "Frontend tests: 2 failed"
-        [letter] = told(home)
-        assert letter.data["to"] == "thread:work"
-        assert "sense deploy exited 1: Frontend tests: 2 failed" in letter.data["body"]
-        log = senses.folder_of(home.root, "work/deploy", run.id) / "output.log"
-        assert "waiting for the deploy" in log.read_text()
-    finally:
-        _end(run)
-
-
-def test_a_matching_line_resolves_a_sense_regex_and_stop_ends_the_run(ledger):
-    home, seat = ledger
-    wish = heard(home, seat, "Bring the api up")
-    script = ("import time\nfor code in ('000', '502', '200'):\n"
-              "    print(code, flush=True); time.sleep(0.1)\ntime.sleep(60)\n")
-    command(home, seat, "sense", "api", "--lines", r"^\d{3}$", "--", sys.executable, "-c", script)
-    run = _run(home, "api")
-    try:
-        command(home, seat, "wish", wish, "--read", "waiting: the api", "--wait", "sense:api~/^200$/")
-        wait_until(lambda: sum(f.kind == "sense.said" for f in read_facts(home)) == 3, 10, "lines not heard")
-        [letter] = told(home)
-        assert "sense api said: 200" in letter.data["body"]
-        command(home, seat, "sense", "api", "--stop")
-        wait_until(lambda: any(f.kind == "sense.exited" for f in read_facts(home)), 10, "stop did not end it")
-        [ended] = [f for f in read_facts(home) if f.kind == "sense.exited"]
-        assert ended.data["why"] == "stopped"
-    finally:
-        _end(run)
-
-
-def test_a_periodic_sense_says_only_what_changed(ledger, tmp_path):
-    home, seat = ledger
-    state = tmp_path / "state"
-    state.write_text("502")
-    command(home, seat, "sense", "health", "--every", "5s", "--for", "1m", "--",
-            sys.executable, "-c", f"print(open({str(state)!r}).read())")
-    run = _run(home, "health")
-    try:
-        wait_until(lambda: any(f.kind == "sense.said" for f in read_facts(home)), 10, "first reading")
-        state.write_text("200")
-        wait_until(lambda: sum(f.kind == "sense.said" for f in read_facts(home)) == 2, 15, "the change")
-        said = [f.data["line"] for f in read_facts(home) if f.kind == "sense.said"]
-        assert said == ["502", "200"]
-    finally:
-        _end(run)
-
-
-def test_a_runner_that_died_is_an_outcome(ledger):
-    home, seat = ledger
-    wish = heard(home, seat, "Watch the logs")
-    command(home, seat, "sense", "tail", "--", sys.executable, "-c", "import time; time.sleep(20)")
-    run = _run(home, "tail")
-    command(home, seat, "expect", "sense:tail", "--wish", wish)
-    os.killpg(run.data["pid"], signal.SIGKILL)
-    letters = []
-    wait_until(lambda: letters.extend(told(home)) or letters, 10, "no notice for a dead runner")
-    assert "sense tail died without an exit" in letters[0].data["body"]
-
-
-def test_expect_finds_the_one_open_wish_or_names_them(ledger):
-    home, seat = ledger
-    first = heard(home, seat, "One")
-    out = command(home, seat, "expect", "at:+1h")
-    assert out == first
-    assert view(home, first).reads[-1]["wait"]["on"].startswith("at:")
-    heard(home, seat, "Two")
-    refusal = command(home, seat, "expect", "at:+1h", ok=False)
-    assert "2 open wishes" in refusal and first in refusal
-
-
-def _end(run):
-    try:
-        os.killpg(run.data["pid"], signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+def test_an_existing_sense_regex_park_reads_the_said_line(ledger):
+    home, _seat = ledger
+    append(home, Fact(kind="sense", by="strand:s-x", id="sense:old-2", at="2026-12-11T18:00:00Z", data={
+        "sense": "work/api", "thread": "work", "command": "true", "every": 0, "for": 0,
+        "lines": r"^\d{3}$", "pid": 0, "install": home.install_id(), "log": ""}))
+    append(home, Fact(kind="sense.said", by="loom:aaaa", id="sense.said:sense:old-2#1",
+                      at="2026-12-11T18:01:00Z", data={
+                          "sense": "work/api", "run": "sense:old-2", "line": "200", "code": 0}))
+    said, hoped = senses.judge(read_facts(home), "sense:work/api~/^200$/", "2026-12-11T19:00:00Z", home)
+    assert hoped and said == "sense api said: 200"

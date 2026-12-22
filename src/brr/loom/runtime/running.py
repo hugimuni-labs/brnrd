@@ -2,11 +2,11 @@
 
 A body's stop is held while processes it started still run. Each is listed
 with its pid, age and trimmed command, then one paste-ready command ends them
-all and one ends the first and starts the same command as a declared job
-(``brnrd runtime job --wish <w-id> -- <command>``; a job runs in its own
-session and parks the wish on its exit marker). Jobs, senses and declared
-runs (``brnrd runtime run -- <command>``) run in their own sessions, so they
-are left out by the pids and sessions the ledger records for them.
+all and one ends the first and starts the same command as a declared run
+(``brnrd runtime run -- <command>``; a run lives in its own session and the
+stop hook holds and reports its end). Runs and old senses run in their own
+sessions, so they are left out by the pids and sessions the ledger records
+for them.
 
 A process is the body's when any of these holds:
 - its parent chain reaches the live body pid recorded at ``body.started`` for
@@ -384,31 +384,14 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
     return out
 
 
-def _open_wish(room, facts, hint: str = "") -> str:
-    """An open wish of this room's thread to park a job on, or empty."""
-    from .lifecycle import own_thread
-    from .wishes import wishes
-
-    try:
-        thread = own_thread(room)
-    except Exception:
-        thread = hint
-    if not thread:
-        return ""
-    for wish in wishes(facts).values():
-        if wish.open and wish.thread == thread:
-            return wish.id
-    return ""
-
-
-def _job_command(proc, wish_id: str) -> str:
+def _run_command(proc) -> str:
     try:
         argv = shlex.split(proc.command)
     except ValueError:
         argv = proc.command.split()
     if not argv:
         argv = [proc.command]
-    return shlex.join(["brnrd", "runtime", "job", "--wish", wish_id, "--", *argv])
+    return shlex.join(["brnrd", "runtime", "run", "--", *argv])
 
 
 def section(room, strand: str, gen: int | None, *, now: float | None = None) -> str:
@@ -435,17 +418,11 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
     if not found:
         return ""
     stamp = time.time() if now is None else now
-    lines = ["still running in this body's session (jobs, senses and runs run in their own sessions, not listed):"]
+    lines = ["still running in this body's session (runs run in their own sessions, not listed):"]
     for proc in found:
         lines.append(f"- pid {proc.pid} · {_age(proc.started_at, stamp)} · {_command_text(proc.command)}")
     lines.append("end them all: `kill " + " ".join(str(p.pid) for p in found) + "`")
     first = found[0]
-    from .wishes import WISH_KINDS
-    wish = _open_wish(room, read_kinds(home, WISH_KINDS), os.environ.get("BRNRD_THREAD") or "")
-    if wish:
-        lines.append(f"keep one as a job (ends pid {first.pid} and starts its command in its own session):"
-                     f" `kill {first.pid} && {_job_command(first, wish)}`")
-    else:
-        lines.append("keep one as a job: no open wish on this thread to park it on; the verb is"
-                     f" `brnrd runtime job --wish <w-id> -- {_command_text(first.command)}`")
+    lines.append(f"keep one as a run (ends pid {first.pid} and starts its command in its own session):"
+                 f" `kill {first.pid} && {_run_command(first)}`")
     return "\n".join(lines)
