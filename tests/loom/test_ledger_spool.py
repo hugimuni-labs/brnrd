@@ -701,6 +701,25 @@ def test_crash_retry_pending_after_commit_is_exactly_once_on_resumed_checkpoint(
     assert not pending.exists() and not bad_pending.exists()
 
 
+def test_a_stop_while_wishes_decode_is_a_stop_and_not_a_bad_checkpoint(tmp_path, monkeypatch):
+    """Read as a malformed checkpoint, a stop starts the full replay it should prevent."""
+    import threading
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    stop = threading.Event()
+    scan = cp._tail_scan
+
+    def scanned_then_stopped(*args, **kw):
+        found = scan(*args, **kw)
+        stop.set()
+        return found
+
+    monkeypatch.setattr(cp, "_tail_scan", scanned_then_stopped)
+    with pytest.raises(cp.ReplayStopped):
+        cp.resume_replay(home, stop=stop)
+
+
 @pytest.mark.parametrize("missing", [False, True])
 def test_first_request_after_empty_initial_spool_poll(tmp_path, monkeypatch, missing):
     """A request arriving after the writer's first empty idle poll is serviced."""
