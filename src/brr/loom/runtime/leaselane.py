@@ -68,8 +68,22 @@ class LeaseLane:
                 self.inflight = False
             yield kind, value
 
+    def finish(self, callback, *, before_yield=None):
+        """Serialize a final job; fence before acknowledging a pending yield."""
+        if before_yield is not None:
+            self.gate.before_yield = before_yield
+        self.closed = True
+        if self.yield_ack is not None:
+            if before_yield is not None:
+                before_yield()
+            self.yield_ack.set()
+        self.jobs.put(callback)
+
     def _run(self):
         while (job := self.jobs.get()) is not None:
+            if callable(job):
+                job()
+                continue
             lease, ttl, floor, operate, release_to = job
             try:
                 if release_to is not None:

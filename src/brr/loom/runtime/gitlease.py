@@ -37,6 +37,9 @@ from typing import Callable
 
 from brr.daemon2.leases import Lease
 
+# Bump when older lease-aware builds must remain followers.
+LEASE_PROTOCOL = 1
+
 LEASES = "refs/leases/"
 LEDGERS = "refs/ledger/"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -79,6 +82,8 @@ class GitLeaseAuthority:
                  clock: Callable[[], float] = boot_clock, margin: float = 10.0,
                  strict: bool = False, contest_window: float = 600.0,
                  riders: Callable[[], dict[str, str]] = dict):
+        self.protocol = LEASE_PROTOCOL
+        self.refusals: dict[str, int] = {}
         self.repo = Path(repo)
         self.remote = remote
         self.git = git
@@ -128,7 +133,8 @@ class GitLeaseAuthority:
             if ref not in refs:
                 del self.seen[ref]
         for ref in moved:
-            self.seen[ref] = _Seen(refs[ref], now)
+            if not ref.startswith(LEASES):
+                self.seen[ref] = _Seen(refs[ref], now)
         wanted = [ref for ref in moved if ref.startswith(LEASES)]
         if wanted:
             fetch = self.git(["fetch", "--no-tags", "--quiet", self.remote,
@@ -136,7 +142,10 @@ class GitLeaseAuthority:
             if fetch.returncode != 0:
                 raise Unreachable(fetch.stderr.strip() or "fetch failed")
             for ref in wanted:
-                self.seen[ref].body = self._body(refs[ref])
+                # The loop reads view() while this lane fetches. Keep the last
+                # complete answer, with its original expiry, until the new
+                # commit body is present; never publish an empty renewal.
+                self.seen[ref] = _Seen(refs[ref], now, self._body(refs[ref]))
         self.polled = now
         # A shuttle poll can observe loss between renewals. Fence the local
         # hands at that observation, not at the next scheduled renew.
@@ -184,6 +193,8 @@ class GitLeaseAuthority:
         Returns ``("", t_send)`` when the swap lost, raises ``Unreachable``
         when nothing is known.
         """
+        prior = (self.view(what) or {}).get("protocol_floor", 0)
+        body = dict(body, protocol_floor=max(prior, body.get("protocol_floor", 0)))
         riders = self.riders()
         ledger = riders.get(LEDGERS + body["holder"])
         if ledger:
@@ -232,6 +243,11 @@ class GitLeaseAuthority:
         except Unreachable:
             return None
         current = self.view(what)
+        required_protocol = (current or {}).get("protocol_floor", 0)
+        if self.protocol < required_protocol:
+            self.refusals[what] = required_protocol
+            return None
+        self.refusals.pop(what, None)
         if current is not None and not current["expired"] and current.get("holder") != holder:
             if current.get("priority") == holder and current.get("request") != holder:
                 body = dict(self.seen[LEASES + what].body, request=holder)
@@ -249,7 +265,7 @@ class GitLeaseAuthority:
                             if current else ("", ""))
         try:
             sha, t_send = self._push(what, {"holder": holder, "gen": gen, "ttl": ttl,
-                                            "released": False,
+                                            "released": False, "protocol_floor": self.protocol,
                                             "priority": current.get("priority", "") if current else ""}, expected)
         except Unreachable:
             return None
@@ -260,6 +276,20 @@ class GitLeaseAuthority:
         self.held[what] = (lease, sha, t_send + ttl)
         self.graced.discard(what)
         return lease
+
+    def promise_restart(self, lease: Lease, ttl: float) -> bool:
+        """Extend only the remote promise, never this process's authority."""
+        held = self.held.get(lease.what)
+        if held is None or held[0].gen != lease.gen:
+            return False
+        current = self.view(lease.what)
+        if not current or current.get("released") or current.get("holder") != lease.holder:
+            return False
+        body = dict(self.seen[LEASES + lease.what].body, ttl=ttl)
+        sha, _ = self._push(lease.what, body, held[1])
+        if sha:
+            self.held[lease.what] = (held[0], sha, held[2])
+        return bool(sha)
 
     def renew(self, lease: Lease, ttl: float) -> Lease | None:
         held = self.held.get(lease.what)
@@ -285,7 +315,7 @@ class GitLeaseAuthority:
             return None
         if current and current.get("holder") == lease.holder and current.get("gen") == lease.gen:
             sha = current["sha"]
-        body = {"holder": lease.holder, "gen": lease.gen, "ttl": ttl, "released": False, "priority": priority}
+        body = {"holder": lease.holder, "gen": lease.gen, "ttl": ttl, "released": False, "priority": priority, "protocol_floor": self.protocol}
         try:
             new, t_send = self._push(lease.what, body, sha)
         except Unreachable:

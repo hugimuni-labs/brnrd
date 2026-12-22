@@ -179,6 +179,7 @@ class Router:
             self.gate.before_yield = self._fence_local
         self.gate_lease: Lease | None = None
         self._gate_at: float | None = None
+        self._protocol_refusal: tuple[int, str] | None = None
         # A git renew is a network round trip that may stall for tens of
         # seconds; the local 30 s default would fence on one slow push.
         self.gate_ttl = max(float(self.config.router_ttl), GATE_MIN_TTL)
@@ -191,6 +192,36 @@ class Router:
         self._lane_sync_at = None
         self._lane_discard = False
         self._tick_facts = []
+
+    def promise_restart(self, ttl=600.0, timeout=20.0) -> None:
+        """Serialize the last promise with lease I/O; bound the wait for exec."""
+        # Observed restart tails: 403 s first tick, 284 s re-exec to router.
+        import threading
+        from .loom import _log
+        started = time.monotonic()
+        lease = self.gate_lease
+        lane = self.lease_lane
+        if self.gate is None or lease is None:
+            _log(self.home, "restart lease: refused (0.000s; no lease)")
+            return
+        done = threading.Event()
+        outcome = ["refused"]
+
+        def promise():
+            try:
+                outcome[0] = "landed" if self.gate.promise_restart(lease, ttl) else "refused"
+            except Exception:
+                outcome[0] = "unreachable"
+            finally:
+                done.set()
+
+        if lane is not None:
+            lane.finish(promise, before_yield=self._fence_local)
+        else:
+            threading.Thread(target=promise, daemon=True, name="restart-lease").start()
+        finished = done.wait(timeout)
+        result = outcome[0] if finished else "timed out"
+        _log(self.home, f"restart lease: {result} ({time.monotonic() - started:.3f}s)")
 
     def start_lease_lane(self) -> None:
         """The running loom hands the gate and shuttle to their sole I/O owner.
@@ -285,6 +316,20 @@ class Router:
             self.clock(), self.lease.until,
             self.config.max_skew, self.config.margin,
         )
+
+    def following(self) -> tuple[str, int] | None:
+        """The other install's live inbox lease, as last observed by the lease lane.
+
+        Never infer leadership from a run receipt: a follower has those too.
+        This reads the cached lease only; the updater must not perform lease I/O.
+        """
+        if self.gate is None:
+            return None
+        current = self.gate.view("inbox")
+        if (not current or current.get("expired") or current.get("released")
+                or not current.get("holder") or current["holder"] == self.home.install_id()):
+            return None
+        return current["holder"], int(current["gen"])
 
     def armed(self) -> bool:
         """Authorize, then refuse the skew window. A false steps down now."""
@@ -533,7 +578,36 @@ class Router:
             facts = self._gate_tick(facts)
             if self.lease_lane is None:
                 self.shuttle.sync(holding=self.gate_lease is not None)
+            from .health import open_streaks
+            required = self.gate.refusals.get("inbox")
+            if required is None:
+                self._protocol_refusal = None
+                for streak in open_streaks(facts, self.home.install_id()):
+                    if (streak.data.get("step") == "lease-protocol"
+                            and self.gate.protocol >= int(streak.id.rsplit(":", 1)[1])):
+                        facts = self._keep_nowait(facts, "loom.recovered", {
+                            "install": self.home.install_id(), "step": "lease-protocol",
+                            "since": streak.data["since"], "count": 1,
+                            "last": streak.data.get("error", ""),
+                        }, streak.id.replace("loom.degraded:", "loom.recovered:", 1))
             if self.gate_lease is None:
+                required = self.gate.refusals.get("inbox")
+                if required is not None:
+                    install = self.home.install_id()
+                    if self._protocol_refusal is None or self._protocol_refusal[0] != required:
+                        self._protocol_refusal = (required, datetime.now(timezone.utc).isoformat())
+                    if not any(f.data.get("step") == "lease-protocol"
+                               for f in open_streaks(facts, install)):
+                        facts = self._keep_nowait(facts, "loom.degraded", {
+                            "install": install, "step": "lease-protocol",
+                            "since": self._protocol_refusal[1], "where": "runtime/router.py:begin_tick",
+                            "error": f"This computer needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}. It will stay a follower, even if no leader remains.",
+                        }, f"loom.degraded:{install}:lease-protocol:{required}")
+                    from .loom import notice
+                    notice(self.home, facts, "degraded", f"lease-protocol:{install}:{required}",
+                           f"Computer {install} needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}.",
+                           "Update this computer. It stays a follower even if no leader remains.",
+                           thread=self.home.main_thread())
                 return facts
             if self._gate_authorized():
                 # A recovered row dropped under contention is re-derived every

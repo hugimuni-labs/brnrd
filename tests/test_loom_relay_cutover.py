@@ -217,9 +217,9 @@ def test_enabled_folder_is_started_and_its_drop_is_ingested(home):
     (local / 'in').rmdir()
     script = local / 'in'
     script.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n"
-                      + "(Path(sys.argv[1]) / 'wired.md').write_text("
+                      + "drop = Path(sys.argv[1]) / 'wired.tmp'\ndrop.write_text("
                       + repr(_front(dict(kind='letter', id='wired', to='telegram:555',
-                                         **{'from': 'telegram:42'}), 'wired')) + ")\n")
+                                         **{'from': 'telegram:42'}), 'wired')) + ")\ndrop.rename(drop.with_suffix('.md'))\n")
     script.chmod(0o755)
     inputs = Inputs(home)
     try:
