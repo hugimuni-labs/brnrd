@@ -3032,12 +3032,19 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
     return Handler
 
 
+class LoopbackServer(ThreadingHTTPServer):
+    """``socketserver`` queues 5 unaccepted connections. A page asks for its scripts all at once, and macOS resets
+    each connection past the queue, so the page failed to start; 128 is the kernel's own ceiling there."""
+
+    request_queue_size = 128
+    daemon_threads = True
+
+
 def serve(parts: Parts, port: int, spa=spa_root) -> ThreadingHTTPServer:
     """The loopback shell: GET ``/v1/loom/{index,thread/<id>,beads,topics,unthreaded,events}`` (beads takes ``?since=<hash>``),
     GET ``/p/<token>`` for a page this home published, POST ``/v1/loom/letters``, and every other GET outside
     ``/v1/`` from the SPA build ``spa()`` names (its ``/`` is the board), on 127.0.0.1. A page is loopback too."""
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler(parts, port, spa))
-    server.daemon_threads = True
+    server = LoopbackServer(("127.0.0.1", port), handler(parts, port, spa))
     if port == 0:  # a test's free port: the Host check needs the bound one
         server.RequestHandlerClass = handler(parts, server.server_address[1], spa)
     threading.Thread(target=server.serve_forever, name="board-http", daemon=True).start()
