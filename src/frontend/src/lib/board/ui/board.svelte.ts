@@ -74,6 +74,7 @@ const ASK_RECEIPTS = 'board.ask-receipts';
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 const ASIDE_SENT = 'aside sent';
+const GATEWAY = new Set([502, 503, 504]);
 // How long a send waits before it tries again: 1 s, doubling, at most 15 s.
 const retryIn = (attempt: number) => Math.min(15_000, 1000 * 2 ** attempt);
 const local = (k: string, d: string) =>
@@ -1052,7 +1053,7 @@ export class Board {
 			if (cancelled(e)) throw e;
 			throw new Unsent(noAnswer());
 		}
-		if (r.status >= 500) throw new Unsent(noAnswer());
+		if (GATEWAY.has(r.status)) throw new Unsent(noAnswer());
 		const j = await r.json().catch(() => ({}));
 		if (r.status === 402) this.onRefused?.();
 		if (!r.ok)

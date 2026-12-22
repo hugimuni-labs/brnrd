@@ -257,6 +257,12 @@ def test_a_board_wish_reply_goes_through_the_relay_without_a_verdict(client):
     for invalid in ({"wish": None, "verdict": "agree"}, {"delivery_id": "wish.result:one"},
                     {"aside": True}, {"aside": True, "verdict": "agree"}):
         assert client.post("/v1/loom/letters", json={**body, **invalid}).status_code == 400
+    too_long = client.post("/v1/loom/letters", json={**body, "body": "x" * 20_001})
+    assert too_long.status_code == 400
+    assert too_long.json()["error"] == "brnrd could not accept this message. Review it and try again."
+    invalid_link = client.post("/v1/loom/letters", json={**body, "wish": "invalid"})
+    assert invalid_link.status_code == 400
+    assert "could not be linked" in invalid_link.json()["error"]
     reply = client.post("/v1/loom/letters", json=body)
     assert reply.status_code == 200, reply.text
     _signed_in(client, None)
