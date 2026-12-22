@@ -206,3 +206,57 @@ def test_parks_name_the_other_party_and_never_the_thread_itself(tmp_path):
     assert lines['sent'] == 'waits on a reply from inbox'
     assert lines['received'] == 'waits on a reply from design'
     assert lines['noted'] == 'waits on a reply from design'
+
+
+def test_rendered_rows_skip_unchanged_columns_and_keep_target_changes(monkeypatch):
+    from brr.loom.runtime import threadrow
+    from brr.loom.runtime.wishes import Wish
+    own = Wish('w-own', thread='one', line='own')
+    target = Wish('w-target', thread='two', line='target')
+    found = {w.id: w for w in (own, target)}
+    thread = {'id': 'one'}
+    parks = [(own, {'wait': {'on': 'wish:w-target'}})]
+    calls = []
+    original = threadrow.work_row
+    monkeypatch.setattr(threadrow, 'work_row', lambda *a, **k: (calls.append(True), original(*a, **k))[1])
+    def render():
+        renderer = getattr(threadrow, 'rendered_work_row',
+                           lambda scope, t, f, own, *a, **k: threadrow.work_row(t, f, *a, **k))
+        return renderer('test-reuse', thread, found, [own], parks, now=1000)
+    assert render() == original(thread, found, parks, now=1000)
+    calls.clear()
+    assert render() == original(thread, found, parks, now=1000)
+    assert calls == []
+    found['unrelated'] = Wish('unrelated', thread='elsewhere')
+    render()
+    assert calls == []
+    target.line = 'new target'
+    assert render() == original(thread, found, parks, now=1000)
+    assert calls == [True]
+    # Returned dictionaries cannot contaminate the retained row.
+    render()['line'] = 'corrupted'
+    assert render() == original(thread, found, parks, now=1000)
+
+
+def test_rendered_rows_keep_clock_deferral_boundary():
+    from brr.loom.runtime.threadrow import rendered_work_row, work_row
+    from brr.loom.runtime.wishes import Wish
+    wish = Wish('w-defer', thread='work', deferred_until=1001)
+    thread, found = {'id': 'work'}, {wish.id: wish}
+    for now in (1000, 1001, 999):
+        assert rendered_work_row('test-clock', thread, found, [wish], now=now) == work_row(thread, found, now=now)
+
+
+def test_thread_marks_visit_wish_relation_once():
+    from brr.loom.runtime.board import thread_marks
+    from brr.loom.runtime.wishes import Wish
+    class Counted(dict):
+        calls = 0
+        def values(self):
+            self.calls += 1
+            return super().values()
+    found = Counted({str(i): Wish(str(i), thread=str(i), verdict={'as': 'accepted'}) for i in range(3)})
+    assert thread_marks([{'id': str(i)} for i in range(3)], found, {}) == {
+        str(i): {'ready': True} for i in range(3)}
+    assert found.calls == 1
+

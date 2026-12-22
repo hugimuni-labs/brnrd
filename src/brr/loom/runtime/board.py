@@ -840,9 +840,16 @@ def thread_marks(threads: list[dict], told: dict, unanswered: dict[str, tuple[st
     the person's letters with no delivered reply on their channel, placed on each thread whose Plan cites them (8u0ru).
     """
     marks: dict[str, dict] = {}
+    by_thread = {}
+    states_by_id = {}
+    for wish in told.values():
+        states_by_id[wish.id] = wish.state
+        by_thread.setdefault(wish.thread, {})[wish.id] = wish.state
     for t in threads:
         mine = {o["wish"] for o in t.get("opened_for") or []}
-        states = [w.state for w in told.values() if w.thread == t["id"] or w.id in mine]
+        states = dict(by_thread.get(t["id"], {}))
+        states.update((ident, states_by_id[ident]) for ident in mine if ident in states_by_id)
+        states = list(states.values())
         if states and all(s in DONE for s in states):
             marks.setdefault(t["id"], {})["ready"] = True
     for thread, ids in unanswered.items():
@@ -1137,8 +1144,9 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         if f.kind == "attempt.ended":
             ends[f.data.get("strand")] = (f.data.get("cause"), _iso(f.at))
     lap("scan")
-    left, parked = {}, {}
+    left, parked, own_wishes = {}, {}, {}
     for w in raw.values():
+        own_wishes.setdefault(w.thread, []).append(w)
         if not w.open or w.state == "delivered":
             continue
         left[w.thread] = left.get(w.thread, 0) + 1
@@ -1190,8 +1198,9 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
                                  from_person=bool(person_owed.get(t["id"])), now=now)
         if t["board"]["state"] != "settled":
             t["board"].update(marks.get(t["id"], {}))
-        from .threadrow import work_row
-        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported,
+        from .threadrow import rendered_work_row
+        t["work"] = rendered_work_row(home.root, t, raw, own_wishes.get(t["id"], ()),
+                             row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported,
                              letter_threads={on[7:]: reply_from(t["id"], on[7:])
                                              for _, read in row_parks.get(t["id"], ())
                                              if (on := (read.get("wait") or {}).get("on") or "").startswith("letter:")})

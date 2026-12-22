@@ -1,5 +1,8 @@
 """Dashboard wording only; ownership and waits come from the existing projections."""
 import re
+import copy
+import json
+from collections import OrderedDict
 import time
 from pathlib import PurePosixPath
 from datetime import datetime
@@ -143,3 +146,37 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
     if last == 'holding':
         return row('resident', 'holding, no wait recorded', 'hold')
     return row('none', 'quiet')
+
+
+# Content keys describe the pure renderer's inputs; no time-to-live or file cache.
+# Retain one row per home/thread, bounded across homes used by a process.
+_WORK_ROWS = OrderedDict()
+
+
+def rendered_work_row(scope, thread, found, own, parks=(), *, now=None, person=None,
+                      ask_waits=None, reported=False, letter_threads=None):
+    now = time.time() if now is None else now
+    selected = {w.id: w for w in own}
+    ids = {o['wish'] for o in thread.get('opened_for', []) if o.get('wish')}
+    ids.update(on[5:] for _, read in parks
+               if (on := (read.get('wait') or {}).get('on') or '').startswith('wish:'))
+    selected.update((ident, found[ident]) for ident in ids if ident in found)
+    wishes = [(w.id, w.thread, w.line, w.state, w.left, w.results,
+               w.deferred(now), w.deferral_line() if w.deferred(now) else None)
+              for w in selected.values()]
+    signature = json.dumps(({k: v for k, v in thread.items() if k != 'work'}, wishes,
+                            [(w.id, read) for w, read in parks], person,
+                            {ident: (ask_waits or {}).get(ident) for ident in selected},
+                            reported, letter_threads), sort_keys=True)
+    key = (str(scope), thread['id'])
+    prior = _WORK_ROWS.get(key)
+    if prior is not None and prior[0] == signature:
+        _WORK_ROWS.move_to_end(key)
+        return copy.deepcopy(prior[1])
+    row = work_row(thread, selected, parks, now=now, person=person, ask_waits=ask_waits,
+                   reported=reported, letter_threads=letter_threads)
+    _WORK_ROWS[key] = (signature, copy.deepcopy(row))
+    _WORK_ROWS.move_to_end(key)
+    if len(_WORK_ROWS) > 4096:
+        _WORK_ROWS.popitem(last=False)
+    return row
