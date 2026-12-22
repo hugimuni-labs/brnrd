@@ -56,6 +56,8 @@ def _machines(argv: list[str]) -> int:
         except (JoinError, SelfError) as exc:
             return refuse("machines", exc, prefix="not joined: ")
         return 0
+    if args.verb in {"pin", "unpin"} and os.environ.get("BRNRD_ROOM"):
+        return refuse("machines", "only a person at a terminal may move or undo a pin; a body may use send --on only at opening")
     root, _ = resolve_home(args.home)
     home = Home(root, install=args.install)
     if args.verb == "connectors":

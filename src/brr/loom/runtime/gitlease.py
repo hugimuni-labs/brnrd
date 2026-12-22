@@ -42,6 +42,7 @@ LEASE_PROTOCOL = 1
 
 LEASES = "refs/leases/"
 LEDGERS = "refs/ledger/"
+ALIVE = "refs/alive/"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
@@ -118,7 +119,7 @@ class GitLeaseAuthority:
 
     def poll(self) -> dict[str, str]:
         """``ls-remote`` the lease and ledger refs; note when each sha changed."""
-        proc = self.git(["ls-remote", self.remote, LEASES + "*", LEDGERS + "*"])
+        proc = self.git(["ls-remote", self.remote, LEASES + "*", LEDGERS + "*", ALIVE + "*"])
         if proc.returncode != 0:
             raise Unreachable(proc.stderr.strip() or f"ls-remote exited {proc.returncode}")
         now = self.clock()
@@ -133,7 +134,7 @@ class GitLeaseAuthority:
             if ref not in refs:
                 del self.seen[ref]
         for ref in moved:
-            if not ref.startswith(LEASES):
+            if not ref.startswith((LEASES, ALIVE)):
                 self.seen[ref] = _Seen(refs[ref], now)
         wanted = [ref for ref in moved if ref.startswith(LEASES)]
         if wanted:
@@ -146,6 +147,14 @@ class GitLeaseAuthority:
                 # complete answer, with its original expiry, until the new
                 # commit body is present; never publish an empty renewal.
                 self.seen[ref] = _Seen(refs[ref], now, self._body(refs[ref]))
+        # Presence is advisory. Failure must not discard this poll's lease answer.
+        alive = [ref for ref in moved if ref.startswith(ALIVE)]
+        if alive:
+            fetch = self.git(["fetch", "--no-tags", "--quiet", self.remote,
+                              *(f"+{ref}:refs/seen/{ref[5:]}" for ref in alive)])
+            if fetch.returncode == 0:
+                for ref in alive:
+                    self.seen[ref] = _Seen(refs[ref], now, self._body(refs[ref]))
         self.polled = now
         # A shuttle poll can observe loss between renewals. Fence the local
         # hands at that observation, not at the next scheduled renew.
