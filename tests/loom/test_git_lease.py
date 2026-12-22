@@ -362,6 +362,58 @@ def test_request_racing_a_renewal_is_not_erased(pair):
     assert b.acquire("inbox", "bbbb", 180) is not None
 
 
+def test_protocol_floor_refuses_expired_takeover(pair):
+    a, b, _, clock_b, _ = pair
+    a.protocol = 2
+    b.protocol = 1
+    assert a.acquire('inbox', 'aaaa', 90)
+    b.poll()
+    clock_b.now += 96
+    assert b.acquire('inbox', 'bbbb', 90) is None
+    assert b.refusals['inbox'] == 2
+    b.protocol = 2
+    taken = b.acquire('inbox', 'bbbb', 90)
+    assert taken
+    assert b.view('inbox')['protocol_floor'] == 2
+    assert b.renew(taken, 90)
+    assert b.view('inbox')['protocol_floor'] == 2
+    assert b.release(taken, preferred='aaaa', ttl=90)
+    assert b.view('inbox') is None
+    a.poll()
+    assert a.view('inbox')['protocol_floor'] == 2
+    assert a.acquire('inbox', 'aaaa', 90)
+
+
+def test_newer_follower_preserves_existing_holder(pair):
+    a, b, _, _, _ = pair
+    lease = a.acquire("inbox", "aaaa", 90)
+    floor = a.protocol
+    b.protocol = 2
+    assert b.set_priority("inbox", "bbbb")
+    assert b.acquire("inbox", "bbbb", 90) is None
+    assert b.view("inbox")["request"] == "bbbb"
+    a.poll()
+    assert a.authorize(lease)
+    assert a.view("inbox")["protocol_floor"] == floor
+
+
+def test_floor_survives_priority_request_and_legacy_record(pair):
+    a, b, _, _, _ = pair
+    lease = a.acquire("inbox", "aaaa", 90)
+    body = dict(a.view("inbox"))
+    body.pop("protocol_floor")
+    sha = a._commit(body)
+    result = a.git(["push", "--quiet",
+                    f"--force-with-lease=refs/leases/inbox:{body['sha']}",
+                    a.remote, f"{sha}:refs/leases/inbox"])
+    assert result.returncode == 0
+    b.protocol = 2
+    assert b.set_priority("inbox", "bbbb")
+    assert b.acquire("inbox", "bbbb", 90) is None
+    assert b.view("inbox")["request"] == "bbbb"
+    assert b.view("inbox")["protocol_floor"] == 0
+
+
 def test_restart_promise_keeps_deadline_and_same_install_recovers_immediately(pair):
     a, b, ca, cb, remote = pair
     lease = a.acquire('inbox', 'aaaa', 180)

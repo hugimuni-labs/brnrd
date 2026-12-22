@@ -37,6 +37,9 @@ from typing import Callable
 
 from brr.daemon2.leases import Lease
 
+# Bump when older lease-aware builds must remain followers.
+LEASE_PROTOCOL = 1
+
 LEASES = "refs/leases/"
 LEDGERS = "refs/ledger/"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -79,6 +82,8 @@ class GitLeaseAuthority:
                  clock: Callable[[], float] = boot_clock, margin: float = 10.0,
                  strict: bool = False, contest_window: float = 600.0,
                  riders: Callable[[], dict[str, str]] = dict):
+        self.protocol = LEASE_PROTOCOL
+        self.refusals: dict[str, int] = {}
         self.repo = Path(repo)
         self.remote = remote
         self.git = git
@@ -188,6 +193,8 @@ class GitLeaseAuthority:
         Returns ``("", t_send)`` when the swap lost, raises ``Unreachable``
         when nothing is known.
         """
+        prior = (self.view(what) or {}).get("protocol_floor", 0)
+        body = dict(body, protocol_floor=max(prior, body.get("protocol_floor", 0)))
         riders = self.riders()
         ledger = riders.get(LEDGERS + body["holder"])
         if ledger:
@@ -236,6 +243,11 @@ class GitLeaseAuthority:
         except Unreachable:
             return None
         current = self.view(what)
+        required_protocol = (current or {}).get("protocol_floor", 0)
+        if self.protocol < required_protocol:
+            self.refusals[what] = required_protocol
+            return None
+        self.refusals.pop(what, None)
         if current is not None and not current["expired"] and current.get("holder") != holder:
             if current.get("priority") == holder and current.get("request") != holder:
                 body = dict(self.seen[LEASES + what].body, request=holder)
@@ -253,7 +265,7 @@ class GitLeaseAuthority:
                             if current else ("", ""))
         try:
             sha, t_send = self._push(what, {"holder": holder, "gen": gen, "ttl": ttl,
-                                            "released": False,
+                                            "released": False, "protocol_floor": self.protocol,
                                             "priority": current.get("priority", "") if current else ""}, expected)
         except Unreachable:
             return None
@@ -303,7 +315,7 @@ class GitLeaseAuthority:
             return None
         if current and current.get("holder") == lease.holder and current.get("gen") == lease.gen:
             sha = current["sha"]
-        body = {"holder": lease.holder, "gen": lease.gen, "ttl": ttl, "released": False, "priority": priority}
+        body = {"holder": lease.holder, "gen": lease.gen, "ttl": ttl, "released": False, "priority": priority, "protocol_floor": self.protocol}
         try:
             new, t_send = self._push(lease.what, body, sha)
         except Unreachable:

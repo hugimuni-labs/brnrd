@@ -310,9 +310,28 @@ def test_a_pinned_thread_is_granted_only_by_its_install_whoever_holds_inbox(tmp_
     subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
     a_home, b_home = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
     a, b = _router(a_home, 100), _router(b_home, 9_000)
+    a.gate.protocol = 2
+    b.gate.protocol = 1
     a.begin_tick(read_facts(a_home))
     b.begin_tick(read_facts(b_home))
     assert a.armed() and not b.armed()
+    assert b.gate.refusals["inbox"] == 2
+    for _ in range(2):
+        b.begin_tick(read_facts(b_home))
+    notices = [f for f in read_facts(b_home)
+               if f.kind == "loom.degraded" and f.data.get("step") == "lease-protocol"]
+    assert len(notices) == 1
+    assert "update" in notices[0].data["error"]
+    from brr.loom.runtime.health import Health, open_streaks
+    health = Health(b_home, read_facts(b_home), lambda *args: None)
+    assert "lease-protocol" in health.streaks
+    from brr.loom.runtime.home import notice_id
+    notice_key = notice_id("degraded", "lease-protocol:bbbb:2")
+    _carry(a, b)
+    letters = [f for f in read_facts(a_home) if f.id == notice_key]
+    assert len(letters) == 1
+    assert letters[0].data["to"] == "thread:" + b_home.main_thread()
+
     _carry(a, b)
     started = _routing(monkeypatch, ["deck", "work"])
     (a_home.root / "ledger" / "facts" / "bbbb").mkdir(parents=True, exist_ok=True)
@@ -339,6 +358,15 @@ def test_a_pinned_thread_is_granted_only_by_its_install_whoever_holds_inbox(tmp_
     started.clear()
     b.route(read_facts(b_home), {}, ("fake", "echo"))
     assert started == []
+
+    b.gate.protocol = 2
+    b._gate_at = None  # the updated process polls the shared lease again
+    b.begin_tick(read_facts(b_home))
+    b.begin_tick(read_facts(b_home))
+    assert not [f for f in open_streaks(read_facts(b_home), "bbbb")
+                if f.data["step"] == "lease-protocol"]
+    assert len([f for f in read_facts(b_home) if f.kind == "loom.recovered"
+                and f.data.get("step") == "lease-protocol"]) == 1
 
 
 def test_a_body_seated_away_from_its_pinned_install_leaves_and_a_park_there_ends(tmp_path, monkeypatch):
@@ -579,6 +607,45 @@ def test_a_loom_that_stops_getting_past_anything_is_replaced_as_before(tmp_path)
     assert row["until"] == 0
     facts = a.begin_tick(read_facts(a_home))
     assert [f for f in facts if f.kind == "lease.fenced"] and a.lease is None
+
+
+def test_protocol_refusal_queues_one_payload_while_writer_is_stalled(tmp_path, monkeypatch):
+    import json
+    import os
+    import threading
+    from brr.loom.runtime import ledger_spool
+
+    remote = tmp_path / "self.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    home = _home(tmp_path, "bbbb", remote)
+    router = _router(home, 100)
+    router.gate.refusals["inbox"] = 2
+    monkeypatch.setattr(router, "_gate_tick", lambda facts: facts)
+    monkeypatch.setattr(router.shuttle, "sync", lambda **kwargs: None)
+    release = threading.Event()
+
+    def hold_lane(self):
+        release.wait(10)
+        os.close(self.fd)
+        self.fd = None
+        if self.lane is not None:
+            os.close(self.lane)
+            self.lane = None
+
+    monkeypatch.setattr(ledger_spool.Writer, "run", hold_lane)
+    writer = ledger_spool.Writer(home).start()
+    try:
+        assert ledger_spool.draining(home)
+        for _ in range(10):
+            router.begin_tick([])
+        rows = [json.loads(p.read_text()) for p in
+                (ledger_spool._root(home) / "pending").glob("*.json")]
+        refusals = [r for r in rows if r["kind"] == "loom.degraded"
+                    and r["data"].get("step") == "lease-protocol"]
+        assert len(refusals) == 1, refusals
+    finally:
+        release.set()
+        writer.close()
 
 
 def test_reexec_promises_followers_time_without_extending_local_authority(tmp_path, monkeypatch):
