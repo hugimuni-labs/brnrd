@@ -60,13 +60,11 @@ const noAnswer = () => (offline() ? 'offline' : 'no answer from brnrd');
 // A server refusal: only a missing upload can be repaired, once, before showing its words.
 export class Refused extends Error {
 	readonly filesGone: boolean;
-	constructor(
-		message: string,
-		filesGone = false,
-		readonly blocksQueue = false
-	) {
+	readonly blocksQueue: boolean;
+	constructor(message: string, filesGone = false, blocksQueue = false) {
 		super(message);
 		this.filesGone = filesGone;
+		this.blocksQueue = blocksQueue;
 	}
 }
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.

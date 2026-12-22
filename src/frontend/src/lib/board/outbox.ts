@@ -24,10 +24,23 @@ export type Queued = {
 export const isChatQueued = (q: Queued) =>
 	!!q.chatBubble && !q.extra.aside && (!q.extra.thread || q.extra.thread === 'inbox');
 
+const replyRefusals = new Set([
+	'not sent: Value error, wish and verdict come together',
+	'not sent: wish is a wish id',
+	'not sent: verdict is agree or correct',
+	'not sent: invalid delivery id',
+	'not sent: re names no letter in this home',
+	'not sent: unknown thread'
+]);
+
 export function plainRefusal(message: string) {
-	if (message === 'not sent: Value error, wish and verdict come together')
+	if (replyRefusals.has(message))
 		return 'not sent: this reply could not be linked. Reload the page, then tap Retry.';
-	if (message.startsWith('not sent: Value error,'))
+	if (
+		message.startsWith('not sent: Value error,') ||
+		message === 'not sent: invalid from_draft' ||
+		message === 'not sent: typed_by is a strand id'
+	)
 		return 'not sent: brnrd could not accept this message. Reload the page and try again.';
 	return message;
 }
