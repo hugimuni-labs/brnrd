@@ -50,17 +50,15 @@ def observe_due(home: Home, facts: list, armed: bool) -> list:
     """
     if not armed:
         return facts
-    seen = facts.due_ids if isinstance(facts, LedgerView) else {fact.id for fact in kind_facts(facts, "letter.due")}
+    from .project import cached_projection
     now = datetime.now(timezone.utc)
-    # The clock is read before anything is folded: a letter due in three days
-    # costs each tick one comparison, never a pass over the whole ledger.
-    passed = set()
-    candidates = list(facts.timed.values()) if isinstance(facts, LedgerView) else facts
-    for fact in candidates:
-        if fact.kind == "letter" and fact.data.get("at") and f"due:{fact.id}" not in seen:
-            due = parse_instant(fact.data["at"])
-            if due is not None and due <= now:
-                passed.add(fact.id)
+    def schedule(rows):
+        seen = {f.id for f in rows if f.kind == "letter.due"}
+        return [(f.id, due) for f in rows if f.kind == "letter"
+                and f"due:{f.id}" not in seen and (due := parse_instant(f.data.get("at"))) is not None]
+    scheduled = cached_projection(facts, "due-schedule", (), schedule,
+                                  kinds=("letter", "letter.due"))
+    passed = {ident for ident, due in scheduled if due <= now}
     if not passed:
         return facts
     state = fold(facts)
