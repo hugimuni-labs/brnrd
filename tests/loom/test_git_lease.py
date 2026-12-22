@@ -360,3 +360,25 @@ def test_request_racing_a_renewal_is_not_erased(pair):
     assert a.renew(old, 180) is None
     assert not a.authorize(old)
     assert b.acquire("inbox", "bbbb", 180) is not None
+
+
+def test_protocol_floor_refuses_expired_takeover(pair):
+    a, b, _, clock_b, _ = pair
+    a.protocol = 2
+    b.protocol = 1
+    assert a.acquire('inbox', 'aaaa', 90)
+    b.poll()
+    clock_b.now += 96
+    assert b.acquire('inbox', 'bbbb', 90) is None
+    assert b.refusals['inbox'] == 2
+    b.protocol = 2
+    taken = b.acquire('inbox', 'bbbb', 90)
+    assert taken
+    assert b.view('inbox')['protocol_floor'] == 2
+    assert b.renew(taken, 90)
+    assert b.view('inbox')['protocol_floor'] == 2
+    assert b.release(taken, preferred='aaaa', ttl=90)
+    assert b.view('inbox') is None
+    a.poll()
+    assert a.view('inbox')['protocol_floor'] == 2
+    assert a.acquire('inbox', 'aaaa', 90)

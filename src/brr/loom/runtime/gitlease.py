@@ -37,6 +37,11 @@ from typing import Callable
 
 from brr.daemon2.leases import Lease
 
+LEASE_PROTOCOL = 1
+
+# Bump when older lease-aware builds must remain followers.
+LEASE_PROTOCOL = 1
+
 LEASES = "refs/leases/"
 LEDGERS = "refs/ledger/"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -79,6 +84,10 @@ class GitLeaseAuthority:
                  clock: Callable[[], float] = boot_clock, margin: float = 10.0,
                  strict: bool = False, contest_window: float = 600.0,
                  riders: Callable[[], dict[str, str]] = dict):
+        self.protocol = LEASE_PROTOCOL
+        self.refusals: dict[str, int] = {}
+        self.protocol = LEASE_PROTOCOL
+        self.refusals: dict[str, int] = {}
         self.repo = Path(repo)
         self.remote = remote
         self.git = git
@@ -184,6 +193,10 @@ class GitLeaseAuthority:
         Returns ``("", t_send)`` when the swap lost, raises ``Unreachable``
         when nothing is known.
         """
+        prior = (self.view(what) or {}).get("protocol_floor", 0)
+        body = dict(body, protocol_floor=max(self.protocol, prior, body.get("protocol_floor", 0)))
+        prior = (self.view(what) or {}).get("protocol_floor", 0)
+        body = dict(body, protocol_floor=max(self.protocol, prior, body.get("protocol_floor", 0)))
         riders = self.riders()
         ledger = riders.get(LEDGERS + body["holder"])
         if ledger:
@@ -232,6 +245,16 @@ class GitLeaseAuthority:
         except Unreachable:
             return None
         current = self.view(what)
+        required_protocol = (current or {}).get("protocol_floor", 0)
+        if self.protocol < required_protocol:
+            self.refusals[what] = required_protocol
+            return None
+        self.refusals.pop(what, None)
+        required_protocol = (current or {}).get("protocol_floor", 0)
+        if self.protocol < required_protocol:
+            self.refusals[what] = required_protocol
+            return None
+        self.refusals.pop(what, None)
         if current is not None and not current["expired"] and current.get("holder") != holder:
             if current.get("priority") == holder and current.get("request") != holder:
                 body = dict(self.seen[LEASES + what].body, request=holder)

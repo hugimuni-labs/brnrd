@@ -534,6 +534,13 @@ class Router:
             if self.lease_lane is None:
                 self.shuttle.sync(holding=self.gate_lease is not None)
             if self.gate_lease is None:
+                required = self.gate.refusals.get("inbox")
+                if required is not None:
+                    install = self.home.install_id()
+                    facts = self._keep_nowait(facts, "loom.degraded", {
+                        "install": install, "step": "lease-protocol",
+                        "error": f"This computer needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}. It will stay a follower, even if no leader remains.",
+                    }, f"loom.degraded:{install}:lease-protocol:{required}")
                 return facts
             if self._gate_authorized():
                 # A recovered row dropped under contention is re-derived every
