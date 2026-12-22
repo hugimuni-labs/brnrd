@@ -147,7 +147,7 @@ class GitLeaseAuthority:
         # hands at that observation, not at the next scheduled renew.
         for what, (lease, _sha, _until) in list(self.held.items()):
             current = self.view(what)
-            if current and (current.get("protocol_floor", 0) > self.protocol or current.get("released") or (
+            if current and (current.get("released") or (
                     current.get("holder") != lease.holder
                     and int(current.get("gen", 0)) > lease.gen)):
                 self.before_yield()
@@ -190,7 +190,7 @@ class GitLeaseAuthority:
         when nothing is known.
         """
         prior = (self.view(what) or {}).get("protocol_floor", 0)
-        body = dict(body, protocol_floor=max(self.protocol, prior, body.get("protocol_floor", 0)))
+        body = dict(body, protocol_floor=max(prior, body.get("protocol_floor", 0)))
         riders = self.riders()
         ledger = riders.get(LEDGERS + body["holder"])
         if ledger:
@@ -261,7 +261,7 @@ class GitLeaseAuthority:
                             if current else ("", ""))
         try:
             sha, t_send = self._push(what, {"holder": holder, "gen": gen, "ttl": ttl,
-                                            "released": False,
+                                            "released": False, "protocol_floor": self.protocol,
                                             "priority": current.get("priority", "") if current else ""}, expected)
         except Unreachable:
             return None
@@ -288,7 +288,7 @@ class GitLeaseAuthority:
             self.graced.add(lease.what)
             return lease
         current = self.view(lease.what)
-        if current and (current.get("protocol_floor", 0) > self.protocol or current.get("released") or (
+        if current and (current.get("released") or (
                 current.get("holder") != lease.holder and int(current.get("gen", 0)) > lease.gen)):
             self._drop(lease.what)
             return None
@@ -297,7 +297,7 @@ class GitLeaseAuthority:
             return None
         if current and current.get("holder") == lease.holder and current.get("gen") == lease.gen:
             sha = current["sha"]
-        body = {"holder": lease.holder, "gen": lease.gen, "ttl": ttl, "released": False, "priority": priority}
+        body = {"holder": lease.holder, "gen": lease.gen, "ttl": ttl, "released": False, "priority": priority, "protocol_floor": self.protocol}
         try:
             new, t_send = self._push(lease.what, body, sha)
         except Unreachable:
@@ -373,7 +373,7 @@ class GitLeaseAuthority:
         if held is None or held[0].gen != lease.gen or held[0].holder != lease.holder:
             return False
         current = self.view(lease.what)
-        if current and (current.get("protocol_floor", 0) > self.protocol or current.get("released") or (
+        if current and (current.get("released") or (
                 current.get("holder") != lease.holder and int(current.get("gen", 0)) > lease.gen)):
             return False
         if self.clock() < held[2] - self.margin:

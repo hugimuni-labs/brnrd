@@ -384,16 +384,15 @@ def test_protocol_floor_refuses_expired_takeover(pair):
     assert a.acquire('inbox', 'aaaa', 90)
 
 
-def test_floor_escalation_fences_existing_holder(pair):
+def test_newer_follower_preserves_existing_holder(pair):
     a, b, _, _, _ = pair
     lease = a.acquire("inbox", "aaaa", 90)
+    floor = a.protocol
     b.protocol = 2
     assert b.set_priority("inbox", "bbbb")
     a.poll()
-    assert not a.authorize(lease)
-    assert a.renew(lease, 90) is None
-    assert a.acquire("inbox", "aaaa", 90) is None
-    assert a.refusals["inbox"] == 2
+    assert a.authorize(lease)
+    assert a.view("inbox")["protocol_floor"] == floor
 
 
 def test_floor_survives_priority_request_and_legacy_record(pair):
