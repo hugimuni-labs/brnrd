@@ -2069,3 +2069,25 @@ def test_a_threads_seat_body_rides_on_the_board_and_the_index(parts):
     assert row["seat"] == "opencode-go"
     # A thread without a seat pin carries none.
     assert "seat" not in parts.parts["thread/web"]
+
+
+@pytest.mark.parametrize("door", ["board", "reach"])
+def test_a_page_asking_for_everything_at_once_is_queued_not_reset(parts, monkeypatch, door):
+    # 2026-12-22 21:14Z: 16 of a page's scripts were reset on the live board, and it never started. The accept
+    # loop is held still here, so the queue alone answers: past it macOS resets and Linux lets the connect hang.
+    import http.server
+    import socket
+    from brr.loom.runtime import reach
+
+    monkeypatch.setattr(http.server.ThreadingHTTPServer, "serve_forever", lambda self: None)
+    server = serve(parts, 0) if door == "board" else reach.serve(parts, 0, ["board.test"])
+    clients = []
+    try:
+        for _ in range(64):
+            clients.append(socket.create_connection(server.server_address, timeout=2))
+        for client in clients:
+            client.sendall(b"GET / HTTP/1.0\r\n\r\n")
+    finally:
+        for client in clients:
+            client.close()
+        server.server_close()
