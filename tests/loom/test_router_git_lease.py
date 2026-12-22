@@ -310,9 +310,18 @@ def test_a_pinned_thread_is_granted_only_by_its_install_whoever_holds_inbox(tmp_
     subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
     a_home, b_home = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
     a, b = _router(a_home, 100), _router(b_home, 9_000)
+    a.gate.protocol = 2
+    b.gate.protocol = 1
     a.begin_tick(read_facts(a_home))
     b.begin_tick(read_facts(b_home))
     assert a.armed() and not b.armed()
+    assert b.gate.refusals["inbox"] == 2
+    for _ in range(2):
+        b.begin_tick(read_facts(b_home))
+    notices = [f for f in read_facts(b_home)
+               if f.kind == "loom.degraded" and f.data.get("step") == "lease-protocol"]
+    assert len(notices) == 1
+    assert "update" in notices[0].data["error"]
     _carry(a, b)
     started = _routing(monkeypatch, ["deck", "work"])
     (a_home.root / "ledger" / "facts" / "bbbb").mkdir(parents=True, exist_ok=True)

@@ -37,8 +37,6 @@ from typing import Callable
 
 from brr.daemon2.leases import Lease
 
-LEASE_PROTOCOL = 1
-
 # Bump when older lease-aware builds must remain followers.
 LEASE_PROTOCOL = 1
 
@@ -84,8 +82,6 @@ class GitLeaseAuthority:
                  clock: Callable[[], float] = boot_clock, margin: float = 10.0,
                  strict: bool = False, contest_window: float = 600.0,
                  riders: Callable[[], dict[str, str]] = dict):
-        self.protocol = LEASE_PROTOCOL
-        self.refusals: dict[str, int] = {}
         self.protocol = LEASE_PROTOCOL
         self.refusals: dict[str, int] = {}
         self.repo = Path(repo)
@@ -195,8 +191,6 @@ class GitLeaseAuthority:
         """
         prior = (self.view(what) or {}).get("protocol_floor", 0)
         body = dict(body, protocol_floor=max(self.protocol, prior, body.get("protocol_floor", 0)))
-        prior = (self.view(what) or {}).get("protocol_floor", 0)
-        body = dict(body, protocol_floor=max(self.protocol, prior, body.get("protocol_floor", 0)))
         riders = self.riders()
         ledger = riders.get(LEDGERS + body["holder"])
         if ledger:
@@ -245,11 +239,6 @@ class GitLeaseAuthority:
         except Unreachable:
             return None
         current = self.view(what)
-        required_protocol = (current or {}).get("protocol_floor", 0)
-        if self.protocol < required_protocol:
-            self.refusals[what] = required_protocol
-            return None
-        self.refusals.pop(what, None)
         required_protocol = (current or {}).get("protocol_floor", 0)
         if self.protocol < required_protocol:
             self.refusals[what] = required_protocol
