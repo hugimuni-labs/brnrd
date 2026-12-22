@@ -271,7 +271,9 @@ def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: st
                 kept.append(entry)
         except ValueError:
             continue
-    found = {"default": default, "choices": [entry["choice"] for entry in kept]}
+    from .seatmodel import menu_models
+    found = {"default": default, "choices": [entry["choice"] for entry in kept],
+             "models": menu_models(kept, facts)}
     words = {entry["choice"]: entry["words"] for entry in kept if entry["words"] != entry["choice"]}
     if words:
         found["words"] = words

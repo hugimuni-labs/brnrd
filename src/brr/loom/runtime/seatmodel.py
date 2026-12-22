@@ -104,11 +104,13 @@ def record(room: Path, model: str) -> None:
     strand, gen, thread = place
     lease = fact_for(facts, "lease", strand, gen)
     shell = str((lease.data.get("shell") if lease else None) or os.environ.get("BRNRD_BODY_SHELL") or "")
+    from brr.runner_cores import shell_version
     try:
         append(home, Fact(kind="seat.model", by=f"loom:{home.install_id()}",
                           id=f"seat.model:{strand}:{gen}",
                           data={"thread": thread, "strand": strand, "gen": gen,
-                                "shell": shell, "model": model}))
+                                "shell": shell, "core": str((lease.data.get("core") if lease else None) or ""),
+                                "cli_version": shell_version(shell), "model": model}))
     except LedgerConflict:
         pass
 
@@ -176,3 +178,28 @@ def seat(facts_by_body: dict, leases: list, strand: str | None, lease) -> dict:
             out["model_was"] = was
         break
     return out
+
+
+def menu_models(entries: list[dict], facts) -> dict:
+    """Concrete pins or observations tied to this installed CLI; never alias history alone."""
+    import re
+    from brr.runner_cores import shell_version
+
+    versions = {}
+    result = {}
+    for entry in entries:
+        shell, core = entry["shell"], entry["core"]
+        model = core if re.search(r"(?:^|[-_])\d+(?:[.-]\d+)", core) else None
+        if model is None:
+            if shell not in versions:
+                versions[shell] = shell_version(shell)
+            version = versions[shell]
+            for fact in reversed(list(facts or ())):
+                data = fact.data
+                if (fact.kind == "seat.model" and version
+                        and data.get("shell") == shell and data.get("core") == core
+                        and data.get("cli_version") == version):
+                    model = data.get("model") or None
+                    break
+        result[entry["choice"]] = model
+    return result
