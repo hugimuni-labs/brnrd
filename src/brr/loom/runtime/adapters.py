@@ -273,7 +273,7 @@ def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: st
             continue
     from .seatmodel import menu_models
     found = {"default": default, "choices": [entry["choice"] for entry in kept],
-             "models": menu_models(kept, facts)}
+             "models": {choice: model for choice, model in menu_models(kept, facts).items() if model}}
     words = {entry["choice"]: entry["words"] for entry in kept if entry["words"] != entry["choice"]}
     if words:
         found["words"] = words

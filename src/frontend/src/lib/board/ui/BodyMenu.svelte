@@ -110,7 +110,7 @@
 				>
 					<span
 						>{item.label}{#if item.choice === awake.body}
-							{' '}<strong>✓ current</strong>{/if}</span
+							<strong class="current">✓ current</strong>{/if}</span
 					>
 				</button>
 			{/each}
@@ -177,6 +177,9 @@
 		word-break: normal;
 		text-align: left;
 		cursor: pointer;
+	}
+	.current {
+		margin-left: 0.5em;
 	}
 	.body-choice:hover:not(:disabled) {
 		background: #f3efe8;
