@@ -79,6 +79,17 @@ for (const width of [390, 1440]) {
 		const button = b.page.getByRole('button', { name: 'Change the body on alpha' });
 		await button.click();
 		await b.page.getByRole('menu').waitFor();
+		const layers = await b.page.getByRole('menu').evaluate((menu) => {
+			const heading = menu.closest('.heading');
+			const rails = [...document.querySelectorAll('.trace-lines')];
+			return {
+				heading: heading ? Number(getComputedStyle(heading).zIndex) : null,
+				rails: rails.map((rail) => Number(getComputedStyle(rail).zIndex))
+			};
+		});
+		equal(layers.heading, 5);
+		for (const z of layers.rails) equal(z < layers.heading, true);
+
 		for (const choice of ['claude/failed', 'claude/refused'])
 			equal(await b.page.locator(`[data-choice="${choice}"]`).isDisabled(), true);
 		equal(
@@ -92,7 +103,7 @@ for (const width of [390, 1440]) {
 			for (const body of ['claude', 'claude/opus@key']) {
 				await b.page.evaluate((body) => {
 					const board = window.__board;
-					const model = structuredClone(board.model);
+					const model = JSON.parse(JSON.stringify(board.model));
 					const thread = model.threads.find((t) => t.id === 'alpha');
 					thread.seat = body;
 					thread.strands[thread.strands.length - 1].body = body;
