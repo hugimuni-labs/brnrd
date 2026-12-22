@@ -110,7 +110,7 @@
 				>
 					<span
 						>{item.label}{#if item.choice === awake.body}
-							<strong>✓ current</strong>{/if}</span
+							{' '}<strong>✓ current</strong>{/if}</span
 					><small></small>
 				</button>
 			{/each}
