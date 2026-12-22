@@ -103,7 +103,18 @@ for (const width of [390, 1440]) {
 			for (const body of ['claude', 'claude/opus@key']) {
 				await b.page.evaluate((body) => {
 					const board = window.__board;
-					const model = JSON.parse(JSON.stringify(board.model));
+					const model = {
+						...board.model,
+						threads: board.model.threads.map((t) => ({
+							...t,
+							strands: t.strands.map((s) => ({ ...s }))
+						})),
+						bodies: {
+							...board.model.bodies,
+							choices: [...board.model.bodies.choices],
+							models: { ...board.model.bodies.models }
+						}
+					};
 					const thread = model.threads.find((t) => t.id === 'alpha');
 					thread.seat = body;
 					thread.strands[thread.strands.length - 1].body = body;
