@@ -556,7 +556,7 @@
 						class="about-stub"
 						aria-hidden="true"
 					></span>{/if}<span class="about-tag"
-					><b aria-hidden="true">{pointed ? '↩' : 'about'}</b><span
+					><b aria-hidden="true">{pointed ? '↩︎' : 'about'}</b><span
 						class="about-words"
 						aria-hidden="true">{about}</span
 					><button
