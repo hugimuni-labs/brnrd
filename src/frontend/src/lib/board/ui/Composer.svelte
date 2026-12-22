@@ -494,11 +494,20 @@
 			{#if b.fileNote}<span class="file-note" role="status">{b.fileNote}</span>{/if}
 		</div>{/if}
 	{#if shelf.length}<section class="outbox" aria-label="Messages waiting to send">
-			{#each shelf as q, i (q.id)}
+			{#each shelf as q (q.id)}
 				<div class="outbox-message" role="status" data-outbox={q.id}>
 					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
 					<p>{q.held || 'not sent yet, kept on this device'}: {q.body}</p>
-					{#if q.held && i === 0 && b.outbox.length > 1}<p>the others wait for this one</p>{/if}
+					{#if q.blocksQueue && b.outbox.some((entry) => !entry.held && entry.at >= q.at)}
+						<p>the others wait for this one</p>
+					{/if}
+					{#if q.held}
+						<button
+							type="button"
+							disabled={b.activeSend === q.id}
+							onclick={() => b.retryQueued(q.id)}>Retry</button
+						>
+					{/if}
 					<button type="button" disabled={b.activeSend === q.id} onclick={() => b.dropQueued(q.id)}
 						>drop</button
 					>

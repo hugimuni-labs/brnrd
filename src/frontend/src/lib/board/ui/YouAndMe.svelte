@@ -400,7 +400,7 @@
 								b.outboxFailures.get(queued.id) ||
 								'not sent yet, kept on this device'}</span
 						>
-						{#if queued.held && b.outbox[0]?.id === queued.id && b.outbox.length > 1}
+						{#if queued.blocksQueue && b.outbox.some((q) => !q.held && q.at >= queued.at)}
 							<span>the others wait for this one</span>
 						{/if}
 						<button

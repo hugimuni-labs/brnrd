@@ -4,6 +4,7 @@ import {
 	directSend,
 	keepOrSend,
 	keepQueued,
+	plainRefusal,
 	readQueued,
 	removeQueued,
 	type Delivered,
@@ -59,7 +60,11 @@ const noAnswer = () => (offline() ? 'offline' : 'no answer from brnrd');
 // A server refusal: only a missing upload can be repaired, once, before showing its words.
 export class Refused extends Error {
 	readonly filesGone: boolean;
-	constructor(message: string, filesGone = false) {
+	constructor(
+		message: string,
+		filesGone = false,
+		readonly blocksQueue = false
+	) {
 		super(message);
 		this.filesGone = filesGone;
 	}
@@ -71,7 +76,6 @@ const ASK_RECEIPTS = 'board.ask-receipts';
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 const ASIDE_SENT = 'aside sent';
-const GATEWAY = new Set([502, 503, 504]);
 // How long a send waits before it tries again: 1 s, doubling, at most 15 s.
 const retryIn = (attempt: number) => Math.min(15_000, 1000 * 2 ** attempt);
 const local = (k: string, d: string) =>
@@ -1050,14 +1054,17 @@ export class Board {
 			if (cancelled(e)) throw e;
 			throw new Unsent(noAnswer());
 		}
-		if (GATEWAY.has(r.status)) throw new Unsent(noAnswer());
+		if (r.status >= 500) throw new Unsent(noAnswer());
 		const j = await r.json().catch(() => ({}));
 		if (r.status === 402) this.onRefused?.();
 		if (!r.ok)
 			throw new Refused(
-				'not sent: ' + (j.error || j.detail || `the server said ${r.status}`),
+				plainRefusal(
+					'not sent: ' + (j.error || j.detail || 'brnrd refused this message. Try again.')
+				),
 				r.status === 410 ||
-					(r.status === 400 && j.error === 'a file is gone from the board: attach it again')
+					(r.status === 400 && j.error === 'a file is gone from the board: attach it again'),
+				[401, 402, 403, 429].includes(r.status)
 			);
 		// An aside lands in a thread the loom names as it takes the letter: no pending copy in the conversation.
 		if (extra.aside || extra.ask_action) return j;
@@ -1223,8 +1230,8 @@ export class Board {
 	}
 	async #drainLocked() {
 		while (this.outbox.length) {
-			const q = this.outbox[0];
-			if (q.held) break;
+			const q = this.outbox.find((entry) => !entry.held || entry.blocksQueue);
+			if (!q || q.held) break;
 			let step: 'owner' | 'files' | 'letters' = 'owner';
 			try {
 				this.activeSend = q.id;
@@ -1299,10 +1306,14 @@ export class Board {
 				}
 				if (e instanceof Refused) {
 					q.held = e.message;
+					// Account and rate refusals apply to the following letters as well.
+					q.blocksQueue = e.blocksQueue;
 					await keepQueued($state.snapshot(q));
-					this.outbox = this.outbox.map((x) => (x.id === q.id ? { ...x, held: q.held } : x));
+					this.outbox = this.outbox.map((x) =>
+						x.id === q.id ? { ...x, held: q.held, blocksQueue: q.blocksQueue } : x
+					);
 					if (this.#mirror(q)) this.sendError = e.message;
-					break;
+					continue;
 				}
 				traceSend(step, this.#outboxAttempt);
 				const status = offline()

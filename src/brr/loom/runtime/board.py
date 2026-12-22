@@ -2136,10 +2136,12 @@ class Parts:
             raise ValueError("a file is gone from the board: attach it again")
         if files and ask_action:
             raise ValueError("an answer to an ask carries no file")
-        if wish and not re.fullmatch(r"w-[a-z0-9]{6,16}", wish):
+        if wish and not re.fullmatch(r"w-[A-Za-z0-9]{1,32}", wish):
             raise ValueError("wish is a wish id")
         if verdict not in (None, "agree", "correct"):
             raise ValueError("verdict is agree or correct")
+        if verdict and not wish:
+            raise ValueError("a decision must name the request it answers")
         if delivery_id and (not wish or not verdict or not re.fullmatch(r"wish\.result:[A-Za-z0-9_.:-]{1,128}", delivery_id)):
             raise ValueError("invalid delivery id")
         if typed_by and not re.fullmatch(r"s-[a-z0-9]{2,8}-[a-z0-9]{4,12}", typed_by):

@@ -17,11 +17,20 @@ export type Queued = {
 	};
 	files: { id: string; name: string; type: string; bytes: ArrayBuffer | File; token?: string }[];
 	held?: string;
+	blocksQueue?: boolean;
 	chatBubble?: boolean;
 	renewedFiles?: boolean;
 };
 export const isChatQueued = (q: Queued) =>
 	!!q.chatBubble && !q.extra.aside && (!q.extra.thread || q.extra.thread === 'inbox');
+
+export function plainRefusal(message: string) {
+	if (message === 'not sent: Value error, wish and verdict come together')
+		return 'not sent: this reply could not be linked. Reload the page, then tap Retry.';
+	if (message.startsWith('not sent: Value error,'))
+		return 'not sent: brnrd could not accept this message. Reload the page and try again.';
+	return message;
+}
 
 const DB = 'board.outbox';
 async function database(): Promise<IDBDatabase> {
@@ -57,9 +66,9 @@ export const keepQueued = (q: Queued) => transaction('readwrite', (s) => s.put(q
 export const removeQueued = (owner: string, id: string) =>
 	transaction('readwrite', (s) => s.delete([owner, id]));
 export async function readQueued(owner: string) {
-	return ((await transaction('readonly', (s) => s.index('owner').getAll(owner))) as Queued[]).sort(
-		(a, b) => a.at.localeCompare(b.at)
-	);
+	return ((await transaction('readonly', (s) => s.index('owner').getAll(owner))) as Queued[])
+		.map((q) => (q.held ? { ...q, held: plainRefusal(q.held) } : q))
+		.sort((a, b) => a.at.localeCompare(b.at));
 }
 
 export type Delivered = { id?: string; thread?: string };

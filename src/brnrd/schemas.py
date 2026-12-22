@@ -647,7 +647,7 @@ class LoomLetterPost(BaseModel):
         if action_message_id(self.wish, self.ask_action, self.ask_request, verdict=self.verdict,
                              aside=self.aside, from_draft=self.from_draft, delivery_id=self.delivery_id):
             return self
-        if (self.wish is None) != (self.verdict is None):
+        if self.verdict is not None and self.wish is None:
             raise ValueError("wish and verdict come together")
         if self.aside and self.wish:
             raise ValueError("an aside is a new letter, not a verdict")
