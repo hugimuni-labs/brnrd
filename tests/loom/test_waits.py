@@ -1010,3 +1010,48 @@ def park(home, seat, ident, *args):
     command(home, seat, "wish", ident, "--read", "waiting: the merge", *args)
     return view(home, ident).reads[-1]
 
+
+
+def test_live_join_is_shared_but_expires_on_the_clock(monkeypatch):
+    from brr.loom.runtime import wishes as wishmod
+    from brr.loom.runtime.ledger import LedgerView
+    from brr.loom.runtime.wishes import Wish
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    class Clock(datetime):
+        instant = at
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant
+    monkeypatch.setattr(waits, 'datetime', Clock)
+    monkeypatch.setattr(wishmod, 'datetime', Clock)
+    wish = Wish('w-clock', thread='one', results=[{'at': at.isoformat(), 'delivered': True}],
+                reads=[{'at': at.isoformat(), 'thread': 'one', 'reading': 'waiting: later',
+                        'wait': {'on': 'at:2027-01-01T00:00:00Z'}}])
+    found, facts = {wish.id: wish}, LedgerView([])
+    calls, original = [], waits.live
+    monkeypatch.setattr(waits, 'live', lambda rows: (calls.append(True), original(rows))[1])
+    assert waits.unresolved(found, facts) == original(found)
+    waits.unresolved(found, facts)
+    assert len(calls) == 1
+    Clock.instant = at + wishmod.EXPIRES + timedelta(microseconds=1)
+    assert waits.unresolved(found, facts) == original(found) == []
+    assert len(calls) == 2
+
+
+def test_compact_pending_index_rebuilds_when_held_wishes_mutate(ledger, monkeypatch):
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    from brr.loom.runtime.wishviews import WishState
+    home, seat = ledger
+    ident = heard(home, seat, 'Await reply')
+    park(home, seat, ident, '--wait', 'letter:reply-target')
+    rows = read_facts(home)
+    found = WishState().ingest(rows).found
+    facts = SharedFacts(RouterState.from_facts(rows), wishes=found)
+    waits.observe_waits(home, facts, True)
+    first = facts._pending_waits
+    # The checkpoint's wishes mapping keeps its identity while a tail moves.
+    extra = Fact(kind='letter', by='person:ada', id='reply-event',
+                 data={'from': 'person:ada', 'to': 'thread:inbox', 'body': 'reply', 're': 'reply-target'})
+    facts.append(extra)
+    waits.observe_waits(home, facts, True)
+    assert facts._pending_waits is not first
