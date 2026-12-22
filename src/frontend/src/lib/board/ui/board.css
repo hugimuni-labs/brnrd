@@ -404,7 +404,7 @@
 }
 .brd .heading:has(.body-menu) {
 	position: relative;
-	z-index: 3;
+	z-index: 5;
 	overflow: visible;
 }
 .brd .thread-status {

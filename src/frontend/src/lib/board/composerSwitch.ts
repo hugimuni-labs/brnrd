@@ -96,7 +96,8 @@ function gaugeWords(row: SwitchFuel): string {
 export function switchChoices(
 	bodies: string[] | undefined,
 	fuel: SwitchFuel[] | undefined,
-	models?: Record<string, string | null>
+	models?: Record<string, string | null>,
+	unavailable?: Record<string, string>
 ): SwitchChoice[] {
 	const key = (fuel ?? []).find((row) => row.tank === 'key');
 	return (bodies ?? [])
@@ -129,6 +130,8 @@ export function switchChoices(
 			};
 		})
 		.map((row) => {
+			if (unavailable?.[row.choice])
+				row = { ...row, runnable: false, why: unavailable[row.choice] };
 			const model = models?.[row.choice];
 			const base = row.choice.replace(/@[^/@]+$/u, '');
 			const label = model
