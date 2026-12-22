@@ -1498,3 +1498,190 @@ def test_offer_status_resolves_the_root_once_however_many_offers(tmp_path):
     status = update.offer_status(facts, "i", Root(), now)
     assert status["new"] == f"{49:012d}"
     assert len(calls) == 1
+
+
+def test_follower_loop_takes_only_the_leaders_running_commit(world, tmp_path, monkeypatch):
+    """Two installs and a real origin: the follower must not take main past its holder."""
+    from brr.loom.runtime.router import Router
+    follower = tmp_path / 'follower'
+    write_thread(follower, 'brnrd', 'Brnrd', 'brnrd')
+    checkout = tmp_path / 'follower-source'
+    _git(tmp_path, 'clone', '-q', str(world.source), str(checkout))
+    _git(checkout, 'remote', 'set-url', 'origin', str(world.upstream.parent / 'origin.git'))
+    _automatic(world)
+    _run(world.root, lambda: world.execs, timeout=30)
+    _run(world.root, lambda: any(f.kind == 'loom.moved' for f in read_facts(Home(world.root))))
+    leader = Home(world.root).install_id()
+    for fact in read_facts(Home(world.root)):
+        if fact.kind in ('loom.started', 'loom.moved'):
+            append(Home(follower), fact)
+    (world.upstream / 'later.py').write_text('newer main\n')
+    _git(world.upstream, 'add', '-A')
+    _git(world.upstream, 'commit', '-qm', 'newer than leader')
+    _git(world.upstream, 'push', '-q', 'origin', 'main')
+    newest = _git(world.upstream, 'rev-parse', 'HEAD')
+    monkeypatch.setenv('BRNRD_LOOM_SOURCE', str(checkout))
+    monkeypatch.setattr(Router, 'armed', lambda self: False)
+    monkeypatch.setattr(Router, 'following', lambda self: (leader, 7), raising=False)
+    world.execs.clear()
+    _run(follower, lambda: world.execs, timeout=10)
+    assert _git(checkout, 'rev-parse', 'HEAD') == world.tip
+    assert world.tip != newest
+    checked = update.latest(read_facts(Home(follower)), Home(follower), checkout, 'update.checked')
+    assert checked.data['ok'] and checked.data['own'] == 0
+
+
+def _follower(world):
+    from brr.loom.runtime.config import load_config
+    _automatic(world)
+    home = Home(world.root)
+    append(home, Fact(kind='loom.started', by='loom:leader',
+                      data={'install': 'leader', 'commit': world.tip, 'pid': 1, 'loaded': []}))
+    lines = []
+    updater = update.Updater(home, lambda home, text: lines.append(text), world.source)
+    following = lambda: ('leader', 7)
+    target = ('leader', 7, world.tip)
+    source = updater._source(load_config(world.root))
+    return updater, source, following, target, lines
+
+
+@pytest.mark.parametrize('local', ['own', 'dirty', 'untracked', 'missing', 'private', 'diverged'])
+def test_follower_refuses_unsafe_checkout_once(world, local):
+    updater, source, following, target, lines = _follower(world)
+    if local == 'own':
+        _git(world.source, 'fetch', '-q', 'origin', 'main')
+        _git(world.source, 'merge', '-q', '--ff-only', world.tip)
+    if local in ('own', 'dirty', 'untracked', 'diverged'):
+        (world.source / ('untracked.py' if local == 'untracked' else 'loom.py')).write_text('mine\n')
+        if local in ('own', 'diverged'):
+            _git(world.source, 'commit', '-qam', 'own work')
+    else:
+        # Even when the private object is present locally, origin/main does not contain it.
+        _git(world.upstream, 'checkout', '-qb', 'private')
+        (world.upstream / 'private.py').write_text('private\n')
+        _git(world.upstream, 'add', '-A')
+        _git(world.upstream, 'commit', '-qm', 'private leader work')
+        private = _git(world.upstream, 'rev-parse', 'HEAD')
+        if local == 'private':
+            _git(world.source, 'fetch', '-q', str(world.upstream), 'private')
+        append(Home(world.root), Fact(kind='loom.moved', by='loom:leader',
+                                      data={'install': 'leader', 'from': world.tip, 'to': private,
+                                            'merges': [], 'started': 'private-start'}))
+        target = ('leader', 7, private)
+    before = _git(world.source, 'rev-parse', 'HEAD')
+    status = _git(world.source, 'status', '--porcelain')
+    for _ in range(2):
+        updater._follow(source, target, following, lambda young: True)
+    assert _git(world.source, 'rev-parse', 'HEAD') == before
+    assert _git(world.source, 'status', '--porcelain') == status
+    assert len(lines) == 1 and 'staying put' in lines[0]
+    assert not _offered(world) and not world.forge.asked
+
+
+@pytest.mark.parametrize('setting', ['update', 'update_take'])
+def test_follower_respects_automatic_updates_off_even_after_queued(world, setting):
+    from brr.loom.runtime.config import load_config
+    updater, source, following, target, lines = _follower(world)
+    with (world.root / 'loom/config.toml').open('a') as file:
+        file.write(f'\n{setting} = "off"\n')
+    updater.step(load_config(world.root), lambda young: True, following=following)
+    assert updater.taker is None and updater.worker is None
+    updater._follow(source, target, following, lambda young: True)
+    assert _git(world.source, 'rev-parse', 'HEAD') == world.old
+    assert not _offered(world)
+
+
+@pytest.mark.parametrize('change', ['holder', 'generation', 'receipt', 'idle', 'config', 'invalid'])
+def test_follower_rolls_back_if_authority_or_idle_changes_during_validation(world, monkeypatch, change):
+    updater, source, following, target, lines = _follower(world)
+    lease, idle = [('leader', 7)], [True]
+    real_check = update.check_tree
+    def check(root, home):
+        assert _git(root, 'rev-parse', 'HEAD') == world.tip
+        real_check(root, home)
+        if change == 'holder':
+            lease[0] = ('other', 8)
+        elif change == 'generation':
+            lease[0] = ('leader', 8)
+        elif change == 'receipt':
+            append(home, Fact(kind='loom.started', by='loom:leader',
+                              data={'install': 'leader', 'commit': world.old, 'pid': 1, 'loaded': []}))
+        elif change == 'idle':
+            idle[0] = False
+        elif change == 'config':
+            with (world.root / 'loom/config.toml').open('a') as file:
+                file.write('\nupdate_take = "off"\n')
+        else:
+            raise update.Refused('bad candidate')
+    monkeypatch.setattr(update, 'check_tree', check)
+    updater._follow(source, target, lambda: lease[0], lambda young: idle[0])
+    assert _git(world.source, 'rev-parse', 'HEAD') == world.old
+    checked = update.latest(read_facts(Home(world.root)), Home(world.root), world.source, 'update.checked')
+    assert checked.data['ok'] is False
+    assert not update.latest(read_facts(Home(world.root)), Home(world.root), world.source, 'update.decided')
+    assert len(lines) == 1
+
+
+def test_follower_waits_for_idle_and_never_uses_the_reload_ceiling(world, monkeypatch):
+    from brr.loom.runtime.config import load_config
+    from brr.loom.runtime import tooltrace
+    updater, source, following, target, lines = _follower(world)
+    config = load_config(world.root)
+    home = Home(world.root)
+    strand = f's-{home.install_id()}-aaaaaa'
+    room = home.room(strand)
+    (room / 'port').mkdir(parents=True)
+    append(home, Fact(kind='machines.pin', by='person:test',
+                      data={'thread': 'brnrd', 'install': home.install_id(), 'from': 'test'}))
+    monkeypatch.setattr(loom, '_holders', lambda *args, **kwargs: {'brnrd': (strand, 1)})
+    monkeypatch.setattr(loom, 'body_alive', lambda room: True)
+    call = '{"tool_name": "Bash", "tool_use_id": "pinned", "tool_input": {"command": "git status"}}'
+    tooltrace.note(room, call, 'pre')
+    idle = lambda young: loom._idle(home, young)
+    assert not idle(None)
+    updater.step(config, idle, following=following)
+    assert updater.taker is None
+    updater._follow(source, target, following, idle)
+    assert _git(world.source, 'rev-parse', 'HEAD') == world.old
+    tooltrace.note(room, call, 'post')
+    updater._follow(source, target, following, idle)
+    tooltrace.note(room, call, 'pre')
+    monkeypatch.setattr(update, 'MAX_WAIT', -1)
+    updater.step(config, idle, following=following)
+    assert updater.loading and updater.moved is None
+    tooltrace.note(room, call, 'post')
+    updater.step(config, idle, following=following)
+    assert updater.moved.new == world.tip
+
+
+def test_follower_ignores_nonholders_receipts_and_never_rolls_back_ahead(world):
+    updater, source, following, target, lines = _follower(world)
+    home = Home(world.root)
+    append(home, Fact(kind='loom.started', by='loom:follower',
+                      data={'install': 'follower', 'commit': world.old, 'pid': 1, 'loaded': []}))
+    assert updater._following_target(following, read_facts(home)) == target
+    assert updater._following_target(lambda: (home.install_id(), 8), read_facts(home)) is None
+    assert updater._following_target(lambda: None, read_facts(home)) is None
+    assert updater._following_target(lambda: ('unknown', 8), read_facts(home)) is None
+    _git(world.source, 'fetch', '-q', 'origin', 'main')
+    _git(world.source, 'merge', '-q', '--ff-only', world.tip)
+    append(home, Fact(kind='loom.started', by='loom:leader',
+                      data={'install': 'leader', 'commit': world.old, 'pid': 1, 'loaded': []}))
+    updater._follow(source, ('leader', 7, world.old), following, lambda young: True)
+    assert _git(world.source, 'rev-parse', 'HEAD') == world.tip
+    assert not _offered(world)
+
+
+def test_follower_at_holders_version_starts_no_thread_and_never_asks_idle(world):
+    from brr.loom.runtime.config import load_config
+    updater, source, following, target, lines = _follower(world)
+    _git(world.source, 'fetch', '-q', 'origin', 'main')
+    _git(world.source, 'merge', '-q', '--ff-only', world.tip)
+    home = Home(world.root)
+    append(home, Fact(kind='loom.started', by=f'loom:{home.install_id()}',
+                      data={'install': home.install_id(), 'commit': world.tip, 'pid': 1, 'loaded': []}))
+    def idle(young):
+        pytest.fail('an up-to-date follower must not ask idle')
+    for _ in range(10):
+        updater.step(load_config(world.root), idle, following=following)
+    assert updater.taker is None and updater.worker is None
