@@ -1292,6 +1292,8 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str,
         env = _env(room)
         env["BRNRD_THREAD"] = thread
         env["BRNRD_BODY_SHELL"] = shell
+        from brr.runner_cores import shell_version
+        env["BRNRD_BODY_CLI_VERSION"] = shell_version(shell)
         env["BRNRD_TANK"] = tank
         env["BRNRD_BODY_JACK"] = (Path(argv[0]).parent / "jack").read_text().strip()
         proc = subprocess.Popen(

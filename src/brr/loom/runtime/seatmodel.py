@@ -104,13 +104,12 @@ def record(room: Path, model: str) -> None:
     strand, gen, thread = place
     lease = fact_for(facts, "lease", strand, gen)
     shell = str((lease.data.get("shell") if lease else None) or os.environ.get("BRNRD_BODY_SHELL") or "")
-    from brr.runner_cores import shell_version
     try:
         append(home, Fact(kind="seat.model", by=f"loom:{home.install_id()}",
                           id=f"seat.model:{strand}:{gen}",
                           data={"thread": thread, "strand": strand, "gen": gen,
                                 "shell": shell, "core": str((lease.data.get("core") if lease else None) or ""),
-                                "cli_version": shell_version(shell), "model": model}))
+                                "cli_version": os.environ.get("BRNRD_BODY_CLI_VERSION", ""), "model": model}))
     except LedgerConflict:
         pass
 
