@@ -360,6 +360,7 @@ def test_a_pinned_thread_is_granted_only_by_its_install_whoever_holds_inbox(tmp_
     assert started == []
 
     b.gate.protocol = 2
+    b._gate_at = None  # the updated process polls the shared lease again
     b.begin_tick(read_facts(b_home))
     b.begin_tick(read_facts(b_home))
     assert not [f for f in open_streaks(read_facts(b_home), "bbbb")
