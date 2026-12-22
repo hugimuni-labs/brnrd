@@ -89,10 +89,10 @@ for (const width of [390, 1440]) {
 				}, body);
 				await b.page.waitForFunction(
 					(body) =>
-						document.querySelector(`[data-choice="${body}"]`)?.textContent.includes('✓ current'),
+						document.querySelector(`[data-choice="${body}"]`)?.textContent.includes('current'),
 					body
 				);
-				equal(await b.page.getByRole('menu').getByText('✓ current', { exact: true }).count(), 1);
+				equal(await b.page.getByRole('menu').getByText('current', { exact: true }).count(), 1);
 			}
 		}
 	} finally {

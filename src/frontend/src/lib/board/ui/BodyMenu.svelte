@@ -82,7 +82,7 @@
 			style:width={width + 'px'}
 			style:max-height={height + 'px'}
 		>
-			{#if more}<small class="scroll-hint">Scroll for more models ↓</small>{/if}
+			{#if more}<small class="scroll-hint">Scroll for more models</small>{/if}
 			{#each choices as item, i (item.choice)}
 				{#if i === 0 || item.group !== choices[i - 1].group || item.runnable !== choices[i - 1].runnable}
 					<div class="tank">
@@ -110,7 +110,7 @@
 				>
 					<span
 						>{item.label}{#if item.choice === awake.body}
-							<strong class="current">✓ current</strong>{/if}</span
+							<strong class="current">current</strong>{/if}</span
 					>
 				</button>
 			{/each}
