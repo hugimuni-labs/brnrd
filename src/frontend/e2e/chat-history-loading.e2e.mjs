@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { equal } from 'node:assert/strict';
 import { at, fixture, reindex } from './fixture.mjs';
 import { open } from './harness.mjs';
+import { webkit } from 'playwright';
 
 for (const [width, height] of [
 	[375, 812],
@@ -113,5 +114,43 @@ for (const [width, height] of [
 		equal(Math.abs(after - before) <= 1, true, 'same message stays within one pixel');
 		equal(await editor.inputValue(), 'Keep this draft and focus');
 		equal(await editor.evaluate((el) => el === document.activeElement), true);
+	});
+}
+
+for (const width of [390, 1440]) {
+	test(`WebKit keeps the newest message pinned during late content growth at ${width}px`, async (t) => {
+		const parts = fixture();
+		parts['conversation/0'] = Array.from({ length: 8 }, (_, i) => ({
+			id: 's-test-inbox/growth-' + i,
+			at: at(i + 100),
+			body: 'Late layout message ' + i,
+			from: 's-test-inbox',
+			threads: ['inbox']
+		}));
+		const B = await open({
+			parts: reindex(parts),
+			browserType: webkit,
+			viewport: { width, height: 844 },
+			hasTouch: width < 800
+		});
+		t.after(() => B.close());
+		if (width < 800) await B.page.locator('#compose .face').tap();
+		const rows = B.page.locator('.conversation-messages');
+		await rows.getByText('Late layout message 7', { exact: true }).waitFor();
+		const gaps = await rows.evaluate(async (pane) => {
+			const samples = [];
+			const target = pane.querySelector('[data-letter="s-test-inbox/growth-0"]');
+			for (let frame = 0; frame < 24; frame++) {
+				if (frame % 6 === 0) target.style.paddingBottom = (frame + 6) * 20 + 'px';
+				await new Promise(requestAnimationFrame);
+				samples.push(pane.scrollHeight - pane.clientHeight - pane.scrollTop);
+			}
+			return samples;
+		});
+		equal(
+			gaps.every((gap) => Math.abs(gap) <= 2),
+			true,
+			JSON.stringify(gaps)
+		);
 	});
 }
