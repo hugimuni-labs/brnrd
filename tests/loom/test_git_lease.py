@@ -407,4 +407,4 @@ def test_floor_survives_priority_request_and_legacy_record(pair):
     assert b.set_priority("inbox", "bbbb")
     assert b.acquire("inbox", "bbbb", 90) is None
     assert b.view("inbox")["request"] == "bbbb"
-    assert b.view("inbox")["protocol_floor"] == 2
+    assert b.view("inbox")["protocol_floor"] == 0

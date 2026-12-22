@@ -539,6 +539,7 @@ class Router:
                     install = self.home.install_id()
                     facts = self._keep_nowait(facts, "loom.degraded", {
                         "install": install, "step": "lease-protocol",
+                        "since": datetime.now(timezone.utc).isoformat(), "where": "runtime/router.py:begin_tick",
                         "error": f"This computer needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}. It will stay a follower, even if no leader remains.",
                     }, f"loom.degraded:{install}:lease-protocol:{required}")
                 return facts
