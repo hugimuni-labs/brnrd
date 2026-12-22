@@ -1699,7 +1699,12 @@ def test_recorded_telegram_inbound_routes_and_answers_through_serve(
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             events = list(inbox.glob("*.md"))
-            if events and protocol.read_response(responses, events[0].stem):
+            # The door writes the response file, then marks the event done, and
+            # the gate sends the terminal reply only for a done event. This gate
+            # makes one pass, so it waits for the second write.
+            event = protocol._read_event(events[0]) if events else None
+            if (event and event.get("status") == "done"
+                    and protocol.read_response(responses, events[0].stem)):
                 telegram._deliver_responses(gate_brr, inbox, responses, "secret")
                 delivered.set()
                 return

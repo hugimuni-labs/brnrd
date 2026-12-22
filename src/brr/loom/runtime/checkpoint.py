@@ -1273,7 +1273,7 @@ def resume_replay(home, *, known_ids=None, stop=None):
                 wstate.found[row["id"]] = wish_from_row(row)
         if ordered_tail:
             wstate.ingest(ordered_tail)
-    except Fallback:
+    except (Fallback, ReplayStopped):
         raise
     except WishFallback as exc:
         raise Fallback(str(exc)) from exc
