@@ -602,3 +602,42 @@ def test_following_identifies_only_the_current_other_lease_holder(tmp_path):
     b.gate.poll()
     assert b.following() is None
     assert Router(Home(tmp_path / 'local', install='cccc')).following() is None
+
+
+def test_following_keeps_complete_lease_during_fetch_but_not_past_its_expiry(tmp_path, monkeypatch):
+    import threading
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    a_home, b_home = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(a_home, 100), _router(b_home, 9000)
+    a.begin_tick(read_facts(a_home))
+    b.begin_tick(read_facts(b_home))
+    expected = b.following()
+    assert expected == ('aaaa', a.gate_lease.gen)
+    a.gate.clock.now += 60
+    assert a.gate.renew(a.gate_lease, a.gate_ttl)
+    entered, finish = threading.Event(), threading.Event()
+    original = b.gate.git
+    errors = []
+    def git(args):
+        if args[0] == 'fetch':
+            entered.set()
+            assert finish.wait(10)
+        return original(args)
+    monkeypatch.setattr(b.gate, 'git', git)
+    def poll():
+        try:
+            b.gate.poll()
+        except BaseException as exc:
+            errors.append(exc)
+    worker = threading.Thread(target=poll)
+    worker.start()
+    try:
+        assert entered.wait(10)
+        assert b.following() == expected
+        b.gate.clock.now += GATE_MIN_TTL + GATE_MARGIN + 1
+        assert b.following() is None
+    finally:
+        finish.set()
+        worker.join(10)
+    assert not worker.is_alive() and not errors

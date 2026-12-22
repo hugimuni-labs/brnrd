@@ -1670,3 +1670,33 @@ def test_follower_ignores_nonholders_receipts_and_never_rolls_back_ahead(world):
     updater._follow(source, ('leader', 7, world.old), following, lambda young: True)
     assert _git(world.source, 'rev-parse', 'HEAD') == world.tip
     assert not _offered(world)
+
+
+def test_follower_at_holders_version_starts_no_thread_and_never_asks_idle(world):
+    from brr.loom.runtime.config import load_config
+    updater, source, following, target, lines = _follower(world)
+    _git(world.source, 'fetch', '-q', 'origin', 'main')
+    _git(world.source, 'merge', '-q', '--ff-only', world.tip)
+    home = Home(world.root)
+    append(home, Fact(kind='loom.started', by=f'loom:{home.install_id()}',
+                      data={'install': home.install_id(), 'commit': world.tip, 'pid': 1, 'loaded': []}))
+    def idle(young):
+        pytest.fail('an up-to-date follower must not ask idle')
+    for _ in range(10):
+        updater.step(load_config(world.root), idle, following=following)
+    assert updater.taker is None and updater.worker is None
+
+
+@pytest.mark.parametrize('released', [False, True])
+def test_stable_follower_never_takes_unreleased_main(world, released):
+    from brr.loom.runtime.config import load_config
+    updater, source, following, target, lines = _follower(world)
+    _git(world.upstream, 'tag', 'v0.9.0', world.tip if released else world.old)
+    _git(world.upstream, 'push', '-q', 'origin', 'v0.9.0')
+    with (world.root / 'loom/config.toml').open('a') as file:
+        file.write('\nupdate = "stable"\n')
+    source = updater._source(load_config(world.root))
+    updater._follow(source, target, following, lambda young: True)
+    assert _git(world.source, 'rev-parse', 'HEAD') == (world.tip if released else world.old)
+    if not released:
+        assert len(lines) == 1 and 'stable' in lines[0]

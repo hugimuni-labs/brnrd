@@ -515,12 +515,14 @@ class Updater:
             # offer left by a previous term as leader. Pinned local bodies use
             # the same idle gate, without the leader's forced-reload ceiling.
             self.offer = self.held = self.failing = None
+            target = self._following_target(following, facts)
+            if target is None or (started and started.data.get("commit") == target[2]):
+                return  # the normal follower tick does no idle scan, git or worker work
             if (config.update_take == "on" and time.monotonic() - self.looked >= LOOK_EVERY
                     and not (self.taker and self.taker.is_alive())):
                 self.looked = time.monotonic()
                 if idle(None):
-                    target = self._following_target(following, facts)
-                    if target is not None and (self.follow_checked is None
+                    if (self.follow_checked is None
                             or self.follow_checked[0] != target
                             or time.monotonic() - self.follow_checked[1] >= EVERY):
                         self.follow_checked = (target, time.monotonic())
@@ -575,7 +577,9 @@ class Updater:
             with checkout_lock(self.root):
                 def authorized():
                     config = load_config(self.home.root)
-                    return (config.update != "off" and config.update_take == "on"
+                    mode = checkout_mode(self.root) if config.update == "auto" else config.update
+                    return (mode == ("stable" if isinstance(source, ReleaseSource) else "dev")
+                            and config.update_take == "on"
                             and self._following_target(following, read_facts(self.home)) == target
                             and idle(None))
 
@@ -591,6 +595,14 @@ class Updater:
                             "+refs/heads/main:refs/remotes/origin/main")
                 if not source._ancestor(tip, "refs/remotes/origin/main"):
                     raise Refused(f"holder {holder} runs {tip[:8]} outside upstream main; staying put")
+                if isinstance(source, ReleaseSource):
+                    released = newest_release(source._git("ls-remote", "--tags", "origin", "refs/tags/v*"))
+                    if released is None:
+                        raise Refused("stable follower has no release to follow; staying put")
+                    tag, _ = released
+                    source._git("fetch", "--quiet", "--no-tags", "origin", f"refs/tags/{tag}")
+                    if not source._ancestor(tip, "FETCH_HEAD^{commit}"):
+                        raise Refused(f"holder {holder} runs outside stable release {tag}; staying put")
                 if source._ancestor(tip, before):
                     raise Refused("checkout is ahead of holder; staying put")
                 if (source._git("status", "--porcelain")
