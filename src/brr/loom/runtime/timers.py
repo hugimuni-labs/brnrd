@@ -53,11 +53,12 @@ def observe_due(home: Home, facts: list, armed: bool) -> list:
     from .project import cached_projection
     now = datetime.now(timezone.utc)
     def schedule(rows):
-        seen = {f.id for f in rows if f.kind == "letter.due"}
-        return [(f.id, due) for f in rows if f.kind == "letter"
-                and f"due:{f.id}" not in seen and (due := parse_instant(f.data.get("at"))) is not None]
-    scheduled = cached_projection(facts, "due-schedule", (), schedule,
-                                  kinds=("letter", "letter.due"))
+        seen = {f.id for f in kind_facts(rows, "letter.due")}
+        handled = fold(rows).handled
+        return [(f.id, due) for f in kind_facts(rows, "letter")
+                if f.id not in handled and f"due:{f.id}" not in seen
+                and (due := parse_instant(f.data.get("at"))) is not None]
+    scheduled = cached_projection(facts, "due-schedule", (), schedule)
     passed = {ident for ident, due in scheduled if due <= now}
     if not passed:
         return facts
