@@ -282,7 +282,7 @@ def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: st
         if reason:
             unavailable[entry["choice"]] = reason
     from .seatmodel import menu_models
-    found = {"default": default, "choices": [entry["choice"] for entry in kept],
+    found = {"default": default, "choices": [entry["choice"] for entry in kept if entry["choice"] not in unavailable],
              "models": {choice: model for choice, model in menu_models(kept, facts).items() if model}}
     if include_unavailable and unavailable:
         found["unavailable"] = unavailable

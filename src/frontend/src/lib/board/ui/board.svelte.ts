@@ -96,12 +96,7 @@ export class Board {
 	// every card, and each tick re-ran them all (the live-path bench)
 	model = $state.raw<Model | null>(null);
 	bodyChoices = $derived(
-		switchChoices(
-			this.model?.bodies?.choices,
-			this.model?.fuel,
-			this.model?.bodies?.models,
-			this.model?.bodies?.unavailable
-		)
+		switchChoices(this.model?.bodies?.choices, this.model?.fuel, this.model?.bodies?.models)
 	);
 	staleVerdicts = $derived(
 		new SvelteSet(
