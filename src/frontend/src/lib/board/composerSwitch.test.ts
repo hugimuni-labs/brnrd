@@ -109,12 +109,25 @@ test('the switch lists only choices it can prove runnable and marks the rest', (
 	deepEqual(
 		choices.map((c) => [c.choice, c.runnable, c.why ?? '']),
 		[
-			['claude/opus', true, ''],
 			['claude/opus@key', true, ''],
-			['codex', false, 'quota unavailable'],
+			['claude/opus', true, ''],
 			['codex/core', false, 'quota unavailable'],
+			['codex', false, 'quota unavailable'],
 			['nobody/x', false, 'unproven']
 		]
 	);
-	equal(choices[1].fuel, '1.20 of 10 USD');
+	equal(choices[0].fuel, '1.20 of 10 USD');
+});
+
+test('models sort newest first within their shared tank', () => {
+	const rows = switchChoices(
+		['codex/gpt-5.6', 'codex/gpt-6.1'],
+		[{ shell: 'codex', state: 'ok' }],
+		{ 'codex/gpt-5.6': 'gpt-5.6', 'codex/gpt-6.1': 'gpt-6.1' }
+	);
+	deepEqual(
+		rows.map((r) => r.choice),
+		['codex/gpt-6.1', 'codex/gpt-5.6']
+	);
+	equal(rows[0].group, rows[1].group);
 });
