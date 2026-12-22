@@ -129,7 +129,7 @@
 			pinned = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 60;
 			const top = scroll.getBoundingClientRect().top;
 			anchor =
-				[...scroll.querySelectorAll('.chat-page, [data-letter]')].find(
+				[...scroll.querySelectorAll('.chat-page, [data-letter], [data-ask-letter]')].find(
 					(row) => row.getBoundingClientRect().bottom > top
 				) ?? null;
 			anchorTop = anchor?.getBoundingClientRect().top ?? 0;
@@ -137,7 +137,10 @@
 		let pressVersion = 0;
 		const press = (event: Event) => {
 			if (event instanceof KeyboardEvent && !['Enter', ' '].includes(event.key)) return;
-			const row = event.target instanceof Element ? event.target.closest('[data-letter]') : null;
+			const row =
+				event.target instanceof Element
+					? event.target.closest('[data-letter], [data-ask-letter]')
+					: null;
 			if (!row || !scroll.contains(row)) return;
 			anchor = row;
 			anchorTop = row.getBoundingClientRect().top;

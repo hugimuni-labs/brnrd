@@ -22,19 +22,59 @@ class RaiseError(ValueError):
     pass
 
 
-def questions(body: str) -> list[str]:
-    """Lines ending in ``?``, skipping quoted (``>``) and code lines."""
-    found, fenced = [], False
+#: How long an ask's line may be: it is shown in lists, notices and the write box, never in place of the letter.
+LINE_CHARS = 160
+_ITEM = re.compile(r"(?:[-*+•]|\d{1,3}[.)])\s+")
+_ASKED = re.compile(r"\?[\"'”’)\]*_`]*(?=\s|$)")
+_SENTENCE = re.compile(r"(?<=[!?])\s+|(?<=\w{3}\.)\s+(?=[^a-z])")
+
+
+def _said(body: str) -> list[str]:
+    """The body's own lines, stripped: no quoted (``>``) and no code lines."""
+    said, fenced = [], False
     for raw in body.splitlines():
         line = raw.strip()
         if line.startswith("```"):
             fenced = not fenced
             continue
-        if fenced or raw.startswith(("    ", "\t")) or line.startswith(">"):
-            continue
+        if not fenced and not raw.startswith(("    ", "\t")) and not line.startswith(">"):
+            said.append(line)
+    return said
+
+
+def questions(body: str) -> list[str]:
+    """Lines ending in ``?``, skipping quoted (``>``) and code lines."""
+    return [line for line in _said(body) if line.endswith("?")]
+
+
+def ask_line(body: str) -> str:
+    """The line an ask made from ``body`` goes by: its first question whole, and how many more it asks.
+
+    A list item counts even when words follow its question ("1. Which one? Pick any."), and loses its number or
+    bullet. One question too long for a line keeps the sentence that asks, cut at a word if that is still too long."""
+    asked = []
+    for line in _said(body):
+        text = _ITEM.sub("", line, count=1) if _ITEM.match(line) else line
         if line.endswith("?"):
-            found.append(line)
-    return found
+            asked.append(text)
+        elif text != line and (ends := list(_ASKED.finditer(text))):
+            asked.append(text[:ends[-1].end()])
+    if not asked:
+        return ""
+    first, more = asked[0], len(asked) - 1
+
+    def tail() -> str:
+        return f" (+{more} more)" if more else ""
+
+    if len(first + tail()) > LINE_CHARS:
+        asking = [s for s in _SENTENCE.split(first) if _ASKED.search(s)]
+        if asking:
+            first, more = asking[0], more + len(asking) - 1
+    if len(first + tail()) > LINE_CHARS:
+        room = LINE_CHARS - len(tail()) - 1
+        cut = first[:room + 1]
+        first = (cut.rsplit(None, 1)[0] if " " in cut else cut[:room]).rstrip(" ,;:") + "…"
+    return first + tail()
 
 
 def _links(data: dict) -> list[str]:
@@ -245,8 +285,7 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
     """
     from .verbs_wishes import wish_fact
     from .wishes import steer_candidates, wishes
-    asked = questions(body)
-    if not asked or thread is None:
+    if not questions(body) or thread is None:
         return None
     found = wishes(facts)
     if linked_asks(found, links):
@@ -261,8 +300,7 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
                 + (f"name one: {named}" if rows else "name it with --for <w-id>")
                 + ", or --chatter if it asks nothing")
         parent = rows[0].id
-    line = " ".join(asked)
-    fact = wish_fact(facts, by=by, ident="new", line=line[:160], thread=thread,
+    fact = wish_fact(facts, by=by, ident="new", line=ask_line(body), thread=thread,
                      sender="resident", parent=parent)
     if choices:
         fact.data["choices"] = list(choices)
