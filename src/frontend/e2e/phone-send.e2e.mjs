@@ -434,3 +434,71 @@ test('T16 outbox rows say their state once', async () => {
 		await B.close();
 	}
 });
+
+test('a refused wish reply stays linked on Retry and lets the next letter send', async () => {
+	const B = await phone();
+	try {
+		const wish = 'w-charlie0000000';
+		const attempts = [];
+		await B.page.route('**/v1/loom/letters', (route) => {
+			const payload = route.request().postDataJSON();
+			if (payload.body !== 'first words') return route.fallback();
+			attempts.push(payload);
+			return attempts.length === 1
+				? route.fulfill({
+						status: 400,
+						json: { error: 'Value error, wish and verdict come together' }
+					})
+				: route.fallback();
+		});
+		await B.page.evaluate((id) => window.__board.startReply({ id, body: 'Earlier ask' }), wish);
+		await press(B, 'first words');
+		const first = B.page.locator('[data-outbox]').filter({ hasText: 'first words' });
+		const status = first.getByRole('status');
+		await status
+			.getByText('not sent: this reply could not be linked. Reload the page, then tap Retry.', {
+				exact: true
+			})
+			.waitFor({ timeout: 5000 });
+		await press(B, 'second words');
+		await eventually(
+			() => B.loom.sent.some((letter) => letter.body === 'second words'),
+			'second letter sends'
+		);
+		ok(await first.isVisible(), 'the refused reply is kept');
+		await first.getByRole('button', { name: 'Retry' }).click();
+		await first.waitFor({ state: 'detached' });
+		deepEqual(
+			attempts.map(({ wish, verdict }) => [wish, verdict]),
+			[
+				[wish, undefined],
+				[wish, undefined]
+			]
+		);
+		ok(attempts[0].from_draft === attempts[1].from_draft, 'Retry keeps the original press ID');
+	} finally {
+		await B.close();
+	}
+});
+
+test('a persistent HTTP 500 leaves the letter available for Retry and lets the next letter send', async () => {
+	const B = await phone();
+	try {
+		await B.page.route('**/v1/loom/letters', (route) =>
+			route.request().postDataJSON().body === 'first words'
+				? route.fulfill({ status: 500, json: {} })
+				: route.fallback()
+		);
+		await press(B, 'first words');
+		await press(B, 'second words');
+		await eventually(
+			() => B.loom.sent.some((letter) => letter.body === 'second words'),
+			'second letter sends despite the first returning HTTP 500'
+		);
+		const first = B.page.locator('[data-outbox]').filter({ hasText: 'first words' });
+		ok(await first.getByRole('button', { name: 'Retry' }).isVisible());
+		ok((await first.getByRole('status').innerText()).includes('brnrd refused this message'));
+	} finally {
+		await B.close();
+	}
+});

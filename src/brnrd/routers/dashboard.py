@@ -1493,7 +1493,9 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
     if payload.ask_action:
         reply_to.update(wish=payload.wish, ask_action=payload.ask_action)
     elif payload.wish:
-        reply_to.update(wish=payload.wish, verdict=payload.verdict)
+        reply_to["wish"] = payload.wish
+        if payload.verdict:
+            reply_to["verdict"] = payload.verdict
     if payload.delivery_id:
         reply_to["delivery_id"] = payload.delivery_id
     if payload.re and not payload.aside and not payload.ask_action:

@@ -473,6 +473,17 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
         letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
         assert letter.data["body"] == "from the board" and letter.data["from"] == "person:ada"
         assert letter.data["to"] == "thread:docs"
+
+        followup = {"body": "following up", "thread": "docs", "wish": "w-abc123"}
+        for invalid in ({"wish": None, "verdict": "agree"}, {"delivery_id": "wish.result:one"},
+                        {"aside": True}):
+            assert post(port, {**followup, **invalid}, **own)[0] == 400
+        status, body = post(port, followup, **own)
+        assert status == 200, body
+        drain(parts.home, "mine", drop, {})
+        reply = next(f for f in read_facts(parts.home) if f.id == json.loads(body)["id"])
+        assert reply.data["wish"] == "w-abc123"
+        assert "verdict" not in reply.data
         assert letter.data["pressed_at"] == "2026-12-13T20:00:00.000Z"
         assert parts.step()
         typed = [r for p, part in parts.parts.items() if p.startswith("thread/") for r in part["letters"]

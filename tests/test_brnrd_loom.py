@@ -237,6 +237,20 @@ def test_composer_verdict_names_its_wish(client, verdict):
     assert (event["reply_to"]["wish"], event["reply_to"]["verdict"]) == ("w-0a9zq3k7m2xp", verdict)
 
 
+def test_composer_wish_reply_reaches_relay_inbox(client):
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    r = client.post("/v1/dashboard/loom/letters",
+                    json={"thread": "inbox", "text": "Following up", "wish": "w-abc123"})
+    assert r.status_code == 202, r.text
+    event, = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
+    assert event["event_id"] == r.json()["event_id"]
+    assert event["body"] == "Following up"
+    assert event["reply_to"]["wish"] == "w-abc123"
+    assert "verdict" not in event["reply_to"]
+
+
 def test_composer_prefers_loom_daemon_repo(client):
     headers, session = _account(client)
     _repo(client, headers, name="older")
@@ -269,7 +283,6 @@ def test_composer_without_repo_is_409(client):
         {"thread": "inbox", "text": "hi", "body": "Claude/opus"},
         {"text": "hi"},
         {"thread": "inbox"},
-        {"thread": "inbox", "text": "yes", "wish": "w-abc123"},
         {"thread": "inbox", "text": "yes", "verdict": "agree"},
         {"thread": "inbox", "text": "yes", "wish": "abc123", "verdict": "agree"},
         {"thread": "inbox", "text": "yes", "wish": "w-" + "a" * 33, "verdict": "agree"},

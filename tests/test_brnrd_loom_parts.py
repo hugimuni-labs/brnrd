@@ -249,6 +249,29 @@ def test_a_board_letter_goes_through_the_relay(client):
     assert client.post("/v1/loom/letters", json={"body": "  "}).status_code == 400
 
 
+def test_a_board_wish_reply_goes_through_the_relay_without_a_verdict(client):
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    body = {"body": "Following up", "wish": "w-abc123", "from_draft": "old-press"}
+    for invalid in ({"wish": None, "verdict": "agree"}, {"delivery_id": "wish.result:one"},
+                    {"aside": True}, {"aside": True, "verdict": "agree"}):
+        assert client.post("/v1/loom/letters", json={**body, **invalid}).status_code == 400
+    too_long = client.post("/v1/loom/letters", json={**body, "body": "x" * 20_001})
+    assert too_long.status_code == 400
+    assert too_long.json()["error"] == "brnrd could not accept this message. Review it and try again."
+    invalid_link = client.post("/v1/loom/letters", json={**body, "wish": "invalid"})
+    assert invalid_link.status_code == 400
+    assert "could not be linked" in invalid_link.json()["error"]
+    reply = client.post("/v1/loom/letters", json=body)
+    assert reply.status_code == 200, reply.text
+    _signed_in(client, None)
+    event, = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
+    assert event["body"] == "Following up"
+    assert event["reply_to"]["wish"] == "w-abc123"
+    assert "verdict" not in event["reply_to"]
+
+
 def test_a_repeat_verdict_on_the_same_wish_is_the_same_letter(client):
     """10099: a slow agree pressed three times queued three; a repeat answers the first one's id and queues nothing."""
     headers, session = _account(client)
