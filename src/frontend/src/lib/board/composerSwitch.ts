@@ -137,13 +137,18 @@ export function switchChoices(
 			return {
 				...row,
 				label,
-				group: choiceTank(row.choice) === 'key' ? 'API key · paid per use' : row.shell
+				group:
+					choiceTank(row.choice) === 'key'
+						? 'API key · paid per use'
+						: `${bodyWords(row.shell)} plan`
 			};
 		})
 		.sort(
 			(a, b) =>
 				Number(b.runnable) - Number(a.runnable) ||
+				Number(a.group.startsWith('API')) - Number(b.group.startsWith('API')) ||
 				a.group.localeCompare(b.group) ||
+				Number(a.label.includes('version unknown')) - Number(b.label.includes('version unknown')) ||
 				(b.label.match(/\d+(?:\.\d+)*/u)?.[0] ?? '').localeCompare(
 					a.label.match(/\d+(?:\.\d+)*/u)?.[0] ?? '',
 					undefined,

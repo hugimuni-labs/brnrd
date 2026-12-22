@@ -109,14 +109,14 @@ test('the switch lists only choices it can prove runnable and marks the rest', (
 	deepEqual(
 		choices.map((c) => [c.choice, c.runnable, c.why ?? '']),
 		[
-			['claude/opus@key', true, ''],
 			['claude/opus', true, ''],
+			['claude/opus@key', true, ''],
 			['codex/core', false, 'quota unavailable'],
 			['codex', false, 'quota unavailable'],
 			['nobody/x', false, 'unproven']
 		]
 	);
-	equal(choices[0].fuel, '1.20 USD spent · 10 USD daily cap');
+	equal(choices[1].fuel, '1.20 USD spent · 10 USD daily cap');
 });
 
 test('models sort newest first within their shared tank', () => {

@@ -1,0 +1,28 @@
+import sys
+import time
+from brr.loom.runtime import modelcatalog
+
+
+def binary(tmp_path, text):
+    path = tmp_path / 'claude'
+    path.write_text(f'#!{sys.executable}\n' + text)
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_initialize_without_prompt(tmp_path):
+    path = binary(tmp_path, '''import json,sys,os
+request=json.loads(sys.stdin.readline())
+assert request['request']['subtype']=='initialize'
+assert not any(k.startswith('BRNRD_') for k in os.environ)
+print(json.dumps({'type':'control_response','response':{'response':{'models':[{'value':'opus','resolvedModel':'claude-opus-5-6'}]}}}),flush=True)
+import time;time.sleep(30)
+''')
+    assert modelcatalog.probe(path) == {'opus':'claude-opus-5-6'}
+
+
+def test_hung_initialize_is_bounded(tmp_path):
+    path = binary(tmp_path, 'import time;time.sleep(30)\n')
+    before = time.monotonic()
+    assert modelcatalog.probe(path, timeout=.1) == {}
+    assert time.monotonic() - before < 2

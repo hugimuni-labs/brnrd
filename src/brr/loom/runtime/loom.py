@@ -4299,6 +4299,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         _migrate_gates(home)
         _converge_forge_token(home)
         _refresh_stand_ins(home)
+        from . import modelcatalog
+        modelcatalog.start()
         from .config import ConfigError, config_path, load_config, tick_config
         from . import usage
         path = config_path(home.root)

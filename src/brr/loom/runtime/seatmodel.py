@@ -189,11 +189,15 @@ def menu_models(entries: list[dict], facts) -> dict:
         if fact.kind == "seat.model":
             data = fact.data
             observed[(data.get("shell"), data.get("core"), data.get("cli_version"))] = data.get("model")
+    from . import modelcatalog
+    catalog = modelcatalog.read()
     versions = {}
     result = {}
     for entry in entries:
         shell, core = entry["shell"], entry["core"]
         model = core if re.search(r"(?:^|[-_])\d+(?:[.-]\d+)", core) else None
+        if model is None and shell == "claude":
+            model = catalog.get(core or "default")
         if model is None:
             if shell not in versions:
                 versions[shell] = shell_version(shell)

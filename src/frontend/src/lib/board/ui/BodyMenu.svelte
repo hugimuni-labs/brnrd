@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { type Snippet, tick } from 'svelte';
 	import { awakeWords } from '../composerSwitch.ts';
 	import { board } from './board.svelte.ts';
 
@@ -15,16 +15,32 @@
 	let pressed = $state(false);
 	let width = $state(300);
 	let height = $state(280);
+	let menu: HTMLDivElement | undefined = $state();
+	let more = $state(false);
+	const current = $derived(b.bodyChoices.find((x) => x.choice === awake.body));
+	const choices = $derived(
+		[...b.bodyChoices].sort(
+			(a, b) =>
+				Number(b.runnable) - Number(a.runnable) ||
+				Number(b.group === current?.group) - Number(a.group === current?.group) ||
+				Number(a.group?.startsWith('API') ?? false) - Number(b.group?.startsWith('API') ?? false)
+		)
+	);
+	function overflow() {
+		more = !!menu && menu.scrollHeight > menu.clientHeight + menu.scrollTop + 2;
+	}
 
 	function fit() {
 		const box = trigger?.getBoundingClientRect();
 		if (!box) return;
 		width = Math.max(0, Math.min(300, window.innerWidth - box.left - 8));
-		height = Math.max(0, Math.min(280, window.innerHeight - box.bottom - 8));
+		height = Math.max(0, window.innerHeight - box.bottom - 12);
 	}
-	function toggle() {
+	async function toggle() {
 		if (!pressed) fit();
 		pressed = !pressed;
+		await tick();
+		overflow();
 	}
 	function outside(event: PointerEvent) {
 		if (pressed && event.target instanceof Node && !anchor?.contains(event.target)) pressed = false;
@@ -53,20 +69,22 @@
 		onclick={toggle}
 	>
 		{#if children}{@render children()}{:else}
-			{awake.body || 'body'}
+			{current?.label || awake.body || 'body'}
 		{/if}
 	</button>
 	{#if pressed}
 		<div
 			class="body-menu"
+			bind:this={menu}
+			onscroll={overflow}
 			role="menu"
 			aria-label={`Switch the body on ${thread}`}
 			style:width={width + 'px'}
 			style:max-height={height + 'px'}
 		>
-			<small class="scroll-hint">Scroll for more models ↓</small>
-			{#each b.bodyChoices as item, i (item.choice)}
-				{#if i === 0 || item.group !== b.bodyChoices[i - 1].group || item.runnable !== b.bodyChoices[i - 1].runnable}
+			{#if more}<small class="scroll-hint">Scroll for more models ↓</small>{/if}
+			{#each choices as item, i (item.choice)}
+				{#if i === 0 || item.group !== choices[i - 1].group || item.runnable !== choices[i - 1].runnable}
 					<div class="tank">
 						<strong>{item.runnable ? item.group : 'Cannot run · ' + item.group}</strong><small
 							>{item.fuel}</small
@@ -86,7 +104,7 @@
 				>
 					<span
 						>{item.label}{#if item.choice === awake.body}
-							· current{/if}</span
+							<strong>✓ current</strong>{/if}</span
 					><small>{item.runnable ? '' : `cannot run: ${item.why ?? 'unproven'}`}</small>
 				</button>
 			{/each}
