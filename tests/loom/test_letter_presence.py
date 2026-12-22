@@ -258,10 +258,18 @@ def test_a_failed_mark_is_logged_once(ledger, monkeypatch):
 
 def test_the_jack_receipts_a_read_at_the_call_after_the_words(ledger, monkeypatch):
     """Shown at a wake, read at the body's next call: the loom derives booted, then read."""
+    from types import SimpleNamespace
+
     from brr.loom.runtime import jack
+    from brr.loom.runtime.home import atomic_write
     from brr.loom.runtime.ledger import append, inject_letter, read_facts
-    from brr.loom.runtime.loom import _ingest
-    from test_attend import _boundary
+    from brr.loom.runtime.loom import _ingest, _render_boundary
+
+    def _boundary(home, room):
+        context = SimpleNamespace(thread="work", fuel="", why=None, shell="fake")
+        text = _render_boundary(home, read_facts(home), room.name, 1, context)
+        atomic_write(room / "port/in/boundary.md", text)
+
     home, room = ledger
     monkeypatch.setenv('BRNRD_ROOM', str(room))
     monkeypatch.setenv('BRNRD_THREAD', 'work')

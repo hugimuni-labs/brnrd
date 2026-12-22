@@ -3,14 +3,30 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
+
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import jack
 from brr.loom.runtime.__main__ import main
+from brr.loom.runtime.home import atomic_write
 from brr.loom.runtime.ledger import append, inject_letter, read_facts
 from brr.loom.runtime.letter_wait import readings
-from brr.loom.runtime.loom import _ingest
-from test_attend import _boundary, body  # noqa: F401
+from brr.loom.runtime.loom import _ingest, _render_boundary
 from test_wishes import ledger  # noqa: F401
+
+
+@pytest.fixture
+def body(ledger, monkeypatch):
+    home, room = ledger
+    monkeypatch.setenv("BRNRD_ROOM", str(room))
+    monkeypatch.setenv("BRNRD_THREAD", "work")
+    return home, room
+
+
+def _boundary(home, room):
+    context = SimpleNamespace(thread="work", fuel="", why=None, shell="fake")
+    text = _render_boundary(home, read_facts(home), room.name, 1, context)
+    atomic_write(room / "port/in/boundary.md", text)
 
 
 def _at(seconds):
