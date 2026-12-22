@@ -179,6 +179,7 @@ class Router:
             self.gate.before_yield = self._fence_local
         self.gate_lease: Lease | None = None
         self._gate_at: float | None = None
+        self._protocol_refusal: tuple[int, str] | None = None
         # A git renew is a network round trip that may stall for tens of
         # seconds; the local 30 s default would fence on one slow push.
         self.gate_ttl = max(float(self.config.router_ttl), GATE_MIN_TTL)
@@ -536,6 +537,7 @@ class Router:
             from .health import open_streaks
             required = self.gate.refusals.get("inbox")
             if required is None:
+                self._protocol_refusal = None
                 for streak in open_streaks(facts, self.home.install_id()):
                     if (streak.data.get("step") == "lease-protocol"
                             and self.gate.protocol >= int(streak.id.rsplit(":", 1)[1])):
@@ -548,11 +550,15 @@ class Router:
                 required = self.gate.refusals.get("inbox")
                 if required is not None:
                     install = self.home.install_id()
-                    facts = self._keep_nowait(facts, "loom.degraded", {
-                        "install": install, "step": "lease-protocol",
-                        "since": datetime.now(timezone.utc).isoformat(), "where": "runtime/router.py:begin_tick",
-                        "error": f"This computer needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}. It will stay a follower, even if no leader remains.",
-                    }, f"loom.degraded:{install}:lease-protocol:{required}")
+                    if self._protocol_refusal is None or self._protocol_refusal[0] != required:
+                        self._protocol_refusal = (required, datetime.now(timezone.utc).isoformat())
+                    if not any(f.data.get("step") == "lease-protocol"
+                               for f in open_streaks(facts, install)):
+                        facts = self._keep_nowait(facts, "loom.degraded", {
+                            "install": install, "step": "lease-protocol",
+                            "since": self._protocol_refusal[1], "where": "runtime/router.py:begin_tick",
+                            "error": f"This computer needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}. It will stay a follower, even if no leader remains.",
+                        }, f"loom.degraded:{install}:lease-protocol:{required}")
                     from .loom import notice
                     notice(self.home, facts, "degraded", f"lease-protocol:{install}:{required}",
                            f"Computer {install} needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}.",

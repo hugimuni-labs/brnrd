@@ -607,3 +607,42 @@ def test_a_loom_that_stops_getting_past_anything_is_replaced_as_before(tmp_path)
     assert row["until"] == 0
     facts = a.begin_tick(read_facts(a_home))
     assert [f for f in facts if f.kind == "lease.fenced"] and a.lease is None
+
+
+def test_protocol_refusal_queues_one_payload_while_writer_is_stalled(tmp_path, monkeypatch):
+    import json
+    import os
+    import threading
+    from brr.loom.runtime import ledger_spool
+
+    remote = tmp_path / "self.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    home = _home(tmp_path, "bbbb", remote)
+    router = _router(home, 100)
+    router.gate.refusals["inbox"] = 2
+    monkeypatch.setattr(router, "_gate_tick", lambda facts: facts)
+    monkeypatch.setattr(router.shuttle, "sync", lambda **kwargs: None)
+    release = threading.Event()
+
+    def hold_lane(self):
+        release.wait(10)
+        os.close(self.fd)
+        self.fd = None
+        if self.lane is not None:
+            os.close(self.lane)
+            self.lane = None
+
+    monkeypatch.setattr(ledger_spool.Writer, "run", hold_lane)
+    writer = ledger_spool.Writer(home).start()
+    try:
+        assert ledger_spool.draining(home)
+        for _ in range(10):
+            router.begin_tick([])
+        rows = [json.loads(p.read_text()) for p in
+                (ledger_spool._root(home) / "pending").glob("*.json")]
+        refusals = [r for r in rows if r["kind"] == "loom.degraded"
+                    and r["data"].get("step") == "lease-protocol"]
+        assert len(refusals) == 1, refusals
+    finally:
+        release.set()
+        writer.close()
