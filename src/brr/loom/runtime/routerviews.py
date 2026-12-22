@@ -1003,6 +1003,27 @@ _WISH_ROW_KINDS = frozenset((
 ))
 
 
+# Within a stable lease these rows only contribute activity maxima and
+# ordered indexes. They do not change another fact's interpretation.
+_LATE_RAW_KINDS = frozenset((
+    "guard.refused", "letter.read", "seat.model", "run", "run.ended",
+    "molt.cost", "branch.published",
+))
+
+
+def _place_late_rows(rows, start, late_ids):
+    """Put late additions back into order without reordering the prefix."""
+    additions = rows[start:]
+    del rows[start:]
+    for fact in additions:
+        index = len(rows)
+        if fact.id in late_ids:
+            order = order_of(fact)
+            while index and order_of(rows[index - 1]) > order:
+                index -= 1
+        rows.insert(index, fact)
+
+
 def _fact_keys(fact: Fact) -> frozenset:
     """Keys whose incremental folds can depend on two facts' arrival order.
 
@@ -1339,6 +1360,8 @@ class SharedFacts:
         # Latest order of a local append per _fact_keys key: a tail fact
         # older than a local append on the same key falls back as late.
         self._local_latest: dict[tuple, tuple] = {}
+        self._late_raw_kinds: set[str] = set()
+        self._local_lease_order = None
         # LedgerView's revision without the router's own heartbeat: a renewal arrives
         # in the tail but the board's inputs do not move, so it does not reassemble.
         self.semantic_revision = 0
@@ -1479,11 +1502,13 @@ class SharedFacts:
         # process committed between this tick's read and this local record
         # read as late on the next advance (every live tick fell back to
         # load_shared). Instead remember the local append's order per key:
-        # advance falls back only for a foreign fact older than a local append
+        # advance checks for a foreign fact older than a local append
         # that touches the same thread/strand/wish/lease/letter. The local id
         # is in raw_by_id/_local and is filtered out by id when its row later
         # arrives in the tail.
         order = _order_tuple(fact)
+        if fact.kind in ("router", "lease", "released"):
+            self._local_lease_order = max(self._local_lease_order or order, order)
         for key in _fact_keys(fact):
             prior = self._local_latest.get(key)
             if prior is None or order > prior:
@@ -1576,7 +1601,7 @@ class SharedFacts:
         self.reads["kind"] += 1
         if len(kinds) == 1:
             return self._rows_one(kinds[0])
-        if all(self._raw_kind(kind) for kind in kinds):
+        if all(self._raw_kind(kind) for kind in kinds) and self._late_raw_kinds.isdisjoint(kinds):
             return self.router.rows_of_kind(*kinds)
         # A mix of raw and kept extra rows is merged here. ("face", "letter",
         # "note") sorted 30,822 rows on every boundary render, 23 ms each
@@ -1695,20 +1720,38 @@ class SharedFacts:
         unread = DROPPED - EXTRA_KINDS
         ordered = []
         late_unread = []
+        late_raw = set()
+        late_ids = set()
+        late_left = set()
         for fact in fresh:
             order = _order_tuple(fact)
-            if best is not None and order <= best:
-                if fact.kind in unread:
-                    late_unread.append(fact)
-                    continue
-                return fell_back(f"late fact {fact.id} (kind {fact.kind})", "late-fact")
+            behind_tail = best is not None and order <= best
+            if behind_tail and fact.kind in unread:
+                late_unread.append(fact)
+                continue
+            conflict = None
             if self._local_latest:
-                for key in _fact_keys(fact):
-                    later = self._local_latest.get(key)
-                    if later is not None and later > order:
-                        return fell_back(
-                            f"late fact {fact.id} (kind {fact.kind}) older than a local "
-                            f"append on {key[0]} {key[1]}", "late-local")
+                conflict = next((key for key in _fact_keys(fact)
+                                 if self._local_latest.get(key, order) > order), None)
+            if behind_tail:
+                return fell_back(f"late fact {fact.id} (kind {fact.kind})", "late-fact")
+            if conflict is not None:
+                # The router admits generation-bearing rows against the active
+                # lease. Their activity maxima commute only within that lease.
+                lease_crossed = (fact.data.get("gen") is not None
+                                 and self._local_lease_order is not None
+                                 and self._local_lease_order > order)
+                if not fact.after and not lease_crossed and fact.kind in _LATE_RAW_KINDS:
+                    late_raw.add(fact.kind)
+                elif (not fact.after and not lease_crossed and fact.kind == "wish.left"
+                      and hasattr(self.wishes, "ingest_late_lefts")
+                      and isinstance(fact.data.get("wish"), str)):
+                    late_left.add(fact.id)
+                else:
+                    return fell_back(
+                        f"late fact {fact.id} (kind {fact.kind}) older than a local "
+                        f"append on {conflict[0]} {conflict[1]}", "late-local")
+                late_ids.add(fact.id)
             if fact.id in self.missing:
                 return fell_back(f"predecessor still missing: {fact.id}",
                                  "resolved-predecessor")
@@ -1737,14 +1780,28 @@ class SharedFacts:
         wish_rows = [f for f in fresh if f.kind in WISH_KINDS]
         if wish_rows and self.wishes is not None and hasattr(self.wishes, "ingest"):
             try:
-                self.wishes.ingest(wish_rows)
+                if late_left:
+                    self.wishes.ingest_late_lefts(wish_rows, late_left)
+                else:
+                    self.wishes.ingest(wish_rows)
                 if hasattr(self.wishes, "validate"):
                     self.wishes.validate()
             except (WishFallback, CkFallback) as exc:
                 return fell_back(f"wishes: {type(exc).__name__}: {exc}", "wishes")
         for fact in fresh:
             self.kind_changes[fact.kind] = self.kind_changes.get(fact.kind, 0) + 1
+        indexes = []
+        if late_ids:
+            indexes.append(self.router.accepted_list)
+            for kind in late_raw | ({"wish.left"} if late_left else set()):
+                by_kind = (self.router.extra_by_kind if kind in EXTRA_KINDS
+                           else self.router.raw_by_kind)
+                indexes.append(by_kind[kind])
+        starts = [len(rows) for rows in indexes]
         self.router.ingest(fresh)
+        for rows, start in zip(indexes, starts):
+            _place_late_rows(rows, start, late_ids)
+        self._late_raw_kinds.update(late_raw)
         self._ingest_views(fresh, wishes_done=bool(wish_rows))
         if self.ownership is not None:
             self._owner_rows.extend(f for f in fresh if f.kind != "router.renewed")

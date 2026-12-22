@@ -43,6 +43,7 @@ by canonical order or a causal edge sorts out of order.
 from __future__ import annotations
 
 import base64
+from copy import deepcopy
 import hashlib
 import heapq
 import io
@@ -1945,6 +1946,29 @@ class CompactWishes(Mapping):
         self._tail_state = None
         return self
 
+    def ingest_late_lefts(self, rows, late_ids):
+        """Place late left rows before newer inputs for their wish only.
+
+        These rows are newer than the scanned frontier. Only the live tail can
+        contain a newer wish creation or a newer left that inherits its steps.
+        """
+        for fact in rows:
+            if fact.id not in late_ids:
+                self.tail.append(fact)
+                continue
+            order = _order_tuple(fact)
+            wish = fact.data["wish"]
+            for index, later in enumerate(self.tail):
+                if (later.kind in ("wish", "wish.left") and later.data.get("wish") == wish
+                        and _order_tuple(later) > order):
+                    self.tail.insert(index, fact)
+                    break
+            else:
+                self.tail.append(fact)
+        self._tail_checked = False
+        self._tail_wishes = {}
+        self._tail_state = None
+
     # -- tail
     def _build_tail(self):
         from .wishviews import WishState, _letter_meta, wish_from_row
@@ -2013,7 +2037,9 @@ class CompactWishes(Mapping):
             if stored is None:
                 continue
             row, undo = stored
-            raw = _reverse_undo(row, undo)
+            # Rebuilding the tail must restart from the checkpoint even when a
+            # prior read mutated lists or nested needs in its working copy.
+            raw = _reverse_undo(deepcopy(row), deepcopy(undo))
             loaded[wid] = raw
             for need in (raw.get("needs") or {}).values():
                 of = need.get("of") if isinstance(need, dict) else None
