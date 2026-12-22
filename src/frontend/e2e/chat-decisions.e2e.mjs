@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import { equal, ok } from 'node:assert/strict';
+import { webkit } from 'playwright';
+import { mkdir } from 'node:fs/promises';
+import { fixture, reindex, at } from './fixture.mjs';
+import { open } from './harness.mjs';
+for (const width of [390, 1440]) {
+	test(`chat decision semantics and markdown preview at ${width}px`, async (t) => {
+		const parts = fixture();
+		const wish = 'w-chatdecision1';
+		parts['thread/inbox'].wishes.push({
+			wish,
+			thread: 'inbox',
+			line: 'The model menu names every version clearly',
+			state: 'accepted',
+			stamps: []
+		});
+		parts['conversation/0'] = ['agree', 'correct', 'drop'].map((verdict, i) => ({
+			id: 'decision-' + i,
+			at: at(600 + i),
+			from: 'person:ada',
+			person: true,
+			threads: ['inbox'],
+			wish,
+			verdict,
+			delivery_id: 'delivery-example',
+			body: verdict + ' &' + wish
+		}));
+		parts['conversation/0'].push({
+			id: 'preview-example',
+			at: at(604),
+			from: 's-test-inbox',
+			threads: ['inbox'],
+			body: '**Do these first.** ' + 'The next step is ready for review. '.repeat(12)
+		});
+		const B = await open({
+			parts: reindex(parts),
+			browserType: webkit,
+			viewport: { width, height: 844 }
+		});
+		t.after(() => B.close());
+		if (width < 800) await B.page.locator('#compose .face').click();
+		const pane = B.page.locator('.conversation-messages');
+		await pane.locator('[data-letter="preview-example"]').waitFor();
+		const decisions = pane.locator('.decision');
+		if (!process.env.CHAT_BEFORE) {
+			equal(await decisions.count(), 3);
+			for (const [i, label] of [
+				'You accepted',
+				'You asked for a change',
+				'You dropped'
+			].entries()) {
+				ok((await decisions.nth(i).innerText()).includes(label));
+				ok((await decisions.nth(i).boundingBox()).height <= 44);
+			}
+			equal(
+				(await pane.locator('[data-letter="preview-example"] .body').innerText()).includes('**'),
+				false
+			);
+		}
+		if (process.env.CHAT_SCREEN_DIR) {
+			await mkdir(process.env.CHAT_SCREEN_DIR, { recursive: true });
+			await B.page.screenshot({
+				path:
+					process.env.CHAT_SCREEN_DIR +
+					'/chat-' +
+					(process.env.CHAT_BEFORE ? 'before-' : 'after-') +
+					width +
+					'.png'
+			});
+		}
+	});
+}

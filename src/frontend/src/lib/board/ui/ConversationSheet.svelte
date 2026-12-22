@@ -115,6 +115,43 @@
 		if (first === null && pages.length) first = pages.length - 1;
 	});
 
+	// Layout can settle after a page arrives (fonts, images, expanded text).
+	// Remember the reader's intent before growth changes the bottom gap.
+	$effect(() => {
+		if (!pane) return;
+		const scroll = pane;
+		let pinned = true;
+		let anchor: Element | null = null;
+		let anchorTop = 0;
+		const remember = () => {
+			pinned = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 60;
+			const top = scroll.getBoundingClientRect().top;
+			anchor =
+				[...scroll.querySelectorAll('[data-letter]')].find(
+					(row) => row.getBoundingClientRect().bottom > top
+				) ?? null;
+			anchorTop = anchor?.getBoundingClientRect().top ?? 0;
+		};
+		const resize = new ResizeObserver(() => {
+			if (pinned) scroll.scrollTop = scroll.scrollHeight;
+			else if (anchor?.isConnected)
+				scroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+			remember();
+		});
+		const observe = () => {
+			for (const child of scroll.children) resize.observe(child);
+		};
+		observe();
+		const changes = new MutationObserver(observe);
+		changes.observe(scroll, { childList: true });
+		scroll.addEventListener('scroll', remember);
+		return () => {
+			resize.disconnect();
+			changes.disconnect();
+			scroll.removeEventListener('scroll', remember);
+		};
+	});
+
 	function previous() {
 		if (earliest <= 0 || older || !landed) return;
 		older = true;

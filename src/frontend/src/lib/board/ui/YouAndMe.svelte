@@ -327,6 +327,11 @@
 		{:else if 'letter' in item && item.letter}
 			{@const letter = item.letter}
 			{@const open = opened.has(item.id)}
+			{@const decision =
+				letter.person && letter.wish && ['agree', 'correct', 'drop'].includes(letter.verdict ?? '')}
+			{@const decisionWish = decision
+				? b.model?.wishes.find((w) => w.wish === letter.wish)
+				: undefined}
 			{@const queued =
 				letter.id === letter.from_draft ? b.outbox.find((q) => q.id === letter.id) : undefined}
 			<article
@@ -349,41 +354,61 @@
 						aria-hidden="true"
 					></span>{/if}
 				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
-				<div
-					class="say"
-					role="button"
-					tabindex="0"
-					aria-expanded={open}
-					onclick={() => String(getSelection() ?? '') || toggle(item.id)}
-					onkeydown={(e) => {
-						if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
-						e.preventDefault();
-						toggle(item.id);
-					}}
-				>
-					<!-- what it answers: its first words on the time's line, after a ↩, never a row of its own (board-lens
-					     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
-					<span class="at"
-						>{#if letter.re && quoted(letter.re)}<span class="when"
-								>{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span
-							><button
-								type="button"
-								class="quote-line"
-								title={'Answers: ' + quoted(letter.re)}
-								onclick={(e) => {
-									e.stopPropagation();
-									goTo(answered(letter.re!)!.id);
-								}}><span class="quote-words">{quoted(letter.re)}</span></button
-							>{:else}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
+				{#if decision}
+					<button
+						type="button"
+						class="decision"
+						onclick={() =>
+							void b.openThing(letter.wish!, decisionWish?.thread ?? 'inbox', letter.delivery_id)}
 					>
-					{#if letter.body}<span class="body" class:clamp={!open}
-							>{#if letter.person}<AskLinked text={letter.body} />{:else}<Linked
-									text={askId(letter) ? letter.body.replace(askHeading, '') : letter.body}
-									markdown={!!askId(letter)}
-								/>{/if}</span
-						>{/if}
-					{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
-				</div>
+						<span class="at">{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span>
+						<span
+							>{letter.verdict === 'agree'
+								? '✓ You accepted'
+								: letter.verdict === 'correct'
+									? 'You asked for a change'
+									: 'You dropped'}: {decisionWish?.line ?? 'this delivery'}</span
+						>
+					</button>
+				{:else}
+					<div
+						class="say"
+						role="button"
+						tabindex="0"
+						aria-expanded={open}
+						onclick={() => String(getSelection() ?? '') || toggle(item.id)}
+						onkeydown={(e) => {
+							if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+							e.preventDefault();
+							toggle(item.id);
+						}}
+					>
+						<!-- what it answers: its first words on the time's line, after a ↩︎, never a row of its own (board-lens
+					     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
+						<span class="at"
+							>{#if letter.re && quoted(letter.re)}<span class="when"
+									>{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span
+								><button
+									type="button"
+									class="quote-line"
+									title={'Answers: ' + quoted(letter.re)}
+									onclick={(e) => {
+										e.stopPropagation();
+										goTo(answered(letter.re!)!.id);
+									}}><span class="quote-words">{quoted(letter.re)}</span></button
+								>{:else}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
+						>
+						{#if letter.body}<span class="body" class:clamp={!open}
+								>{#if letter.person}<AskLinked text={letter.body} />{:else}<Linked
+										text={(askId(letter) ? letter.body.replace(askHeading, '') : letter.body)
+											.replace(/(\*\*|__)(.*?)\1/g, '$2')
+											.replace(/`([^`]+)`/g, '$1')}
+										markdown={true}
+									/>{/if}</span
+							>{/if}
+						{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
+					</div>
+				{/if}
 				{#if about(letter)}{@const thread = about(letter)!}<button
 						type="button"
 						class="thread-dot"
@@ -442,7 +467,7 @@
 						class="reply-to"
 						aria-label="Reply to this message"
 						title="Reply to this message"
-						onclick={() => b.startReply(letter)}>↩</button
+						onclick={() => b.startReply(letter)}>↩︎</button
 					>{/if}
 				{#if open}
 					<div class="details">
@@ -597,6 +622,23 @@
 </div>
 
 <style>
+	.decision {
+		display: flex;
+		gap: 0.5rem;
+		max-width: 100%;
+		font-size: 0.75rem;
+		text-align: left;
+	}
+	.decision .at {
+		flex: none;
+		white-space: nowrap;
+	}
+	.decision > span:last-child {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
 	.chat-queue {
 		contain: inline-size;
 		display: flex;
@@ -829,7 +871,7 @@
 		cursor: pointer;
 	}
 	.quote-line::before {
-		content: '↩';
+		content: '↩︎';
 		flex: none;
 	}
 	.quote-line:hover,

@@ -46,7 +46,7 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
         return {"id": f"letter-{i}", "at": f"{i:04}", "from": sender, "to": to, "body": "text", **fields}
 
     rows = [letter(i, "person:ada", person=True) for i in range(250)]
-    rows.append(letter(250, "person:ada", person=True, body="", from_draft="local-draft-id", blobs=[{"sha": "a" * 64, "mime": "image/png",
+    rows.append(letter(250, "person:ada", person=True, body="", wish="w-testdecision", verdict="agree", delivery_id="delivery-test", from_draft="local-draft-id", blobs=[{"sha": "a" * 64, "mime": "image/png",
                                                                           "size": 9}]))
     rows += [
         letter(251, "s-test/x", "channel:chat/42"),
@@ -70,6 +70,7 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
         assert status == 200
         assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(200, 252)] + ["loom/auth-block-ada"]
         assert json.loads(body)[50]["from_draft"] == "local-draft-id"
+        assert {k: json.loads(body)[50][k] for k in ("wish", "verdict", "delivery_id")} == {"wish": "w-testdecision", "verdict": "agree", "delivery_id": "delivery-test"}
         assert json.loads(body)[50]["blobs"] == [{"sha": "a" * 64, "mime": "image/png", "size": 9}]
         status, _, body = get(port, "/v1/loom/conversation/0")
         assert status == 200

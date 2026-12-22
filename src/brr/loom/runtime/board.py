@@ -1624,7 +1624,7 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict], timi
     direct = {channel for channel in channels if person_dm(home, channel) == sender}
     from .plain import for_person
 
-    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs", "notice", "from_draft", "pressed_at")
+    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs", "notice", "from_draft", "pressed_at", "wish", "verdict", "delivery_id", "delivery_receipt")
     wake_notices = ("loom/auth-block-", "loom/parked-", "loom/failed-message-", "loom/wake-refused-",
                     "loom/welcome-")
     rows = [
