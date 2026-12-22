@@ -68,7 +68,7 @@ test('the inbox heading and slash completion share the body catalog', async () =
 	try {
 		const { page } = board;
 		const pill = page.getByRole('button', { name: 'Change the body on inbox' });
-		assert.match(await pill.innerText(), /opus/);
+		assert.match(await pill.innerText(), /Claude Opus · version unknown/);
 		await pill.click();
 		const menu = page.getByRole('menu', { name: 'Switch the body on inbox' });
 		await expectMenuItemsReachable(menu);
