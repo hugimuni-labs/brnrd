@@ -60,6 +60,7 @@ for (const width of [390, 1440]) {
 		const decisions = pane.locator('.decision');
 		if (!process.env.CHAT_BEFORE) {
 			equal(await decisions.count(), 3);
+			equal(await pane.locator('[data-letter="decision-2"] .say').count(), 0);
 			await pane.getByText('Please keep the model version visible.', { exact: true }).waitFor();
 			await pane.getByText('Thanks, the labels are clear.', { exact: true }).waitFor();
 			for (const [i, label] of [
