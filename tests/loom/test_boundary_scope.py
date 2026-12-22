@@ -59,4 +59,3 @@ def test_foreign_shown_still_rechecks_passive_mail_debt(ledger, monkeypatch):
                       data={'strand': 's-other', 'ids': ['passive']}))
     mail.clear()
     assert loom._boundary_revision(home, facts, room.name, 'work') != before
-
