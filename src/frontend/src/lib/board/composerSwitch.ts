@@ -130,7 +130,8 @@ export function switchChoices(
 			};
 		})
 		.map((row) => {
-			if (unavailable?.[row.choice]) row = { ...row, runnable: false, why: unavailable[row.choice] };
+			if (unavailable?.[row.choice])
+				row = { ...row, runnable: false, why: unavailable[row.choice] };
 			const model = models?.[row.choice];
 			const base = row.choice.replace(/@[^/@]+$/u, '');
 			const label = model

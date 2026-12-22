@@ -173,7 +173,7 @@ def lease_cores(facts, *, proven_only: bool = True) -> dict[str, list[str]]:
 DISCOVERABLE_SHELLS = frozenset({"claude", "codex", "grok", "vibe"})
 
 
-def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
+def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False, include_unavailable=False):
     """Known IDs from the registry, leases and best-effort local discovery."""
     from brr.runner_cores import all_cores, probe_shell_models
     known = set(recorded)
@@ -181,7 +181,7 @@ def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
                  if entry["shell"] == shell and entry.get("model"))
     if shell in DISCOVERABLE_SHELLS:
         known.update(probe_shell_models(shell, allow_help=allow_help))
-    return {core for core in known if (shell, core) not in refused and not core_refusal(shell, core)}
+    return {core for core in known if include_unavailable or ((shell, core) not in refused and not core_refusal(shell, core))}
 
 
 def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None, *, include_unavailable=False) -> list[dict]:
@@ -224,7 +224,7 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
             continue
         entries[shell] = {"choice": shell, "words": shell, "shell": shell, "core": ""}
     for shell in set(body_order(home)) & DISCOVERABLE_SHELLS:
-        for core in selectable_cores(shell, recorded.get(shell, ()), bad):
+        for core in selectable_cores(shell, recorded.get(shell, ()), bad, include_unavailable=include_unavailable):
             choice = body_label(shell, core)
             entries.setdefault(choice, {"choice": choice, "words": choice, "shell": shell, "core": core})
     for choice in [choice for choice, entry in entries.items()
