@@ -1,5 +1,6 @@
 import { open, show } from './harness.mjs';
 import { fixture, reindex } from './fixture.mjs';
+import { equal } from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const out = process.env.BRNRD_VIEWPORT_SHOTS;
 mkdirSync(out, { recursive: true });
@@ -74,6 +75,26 @@ for (const width of [390, 1440]) {
 		await button.click();
 		await b.page.getByRole('menu').waitFor();
 		await b.page.screenshot({ path: `${out}/${process.env.SHOT_PHASE || 'after'}-${width}.png` });
+		if (process.env.SHOT_PHASE !== 'before') {
+			for (const body of ['claude', 'claude/opus@key']) {
+				await b.page.evaluate((body) => {
+					const board = window.__board;
+					const model = structuredClone(board.model);
+					const thread = model.threads.find((t) => t.id === 'alpha');
+					thread.seat = body;
+					thread.strands[thread.strands.length - 1].body = body;
+					if (!model.bodies.choices.includes(body)) model.bodies.choices.push(body);
+					model.bodies.models[body] = 'claude-opus-5-6';
+					board.model = model;
+				}, body);
+				await b.page.waitForFunction(
+					(body) =>
+						document.querySelector(`[data-choice="${body}"]`)?.textContent.includes('✓ current'),
+					body
+				);
+				equal(await b.page.getByRole('menu').getByText('✓ current', { exact: true }).count(), 1);
+			}
+		}
 	} finally {
 		await b.close();
 	}

@@ -47,3 +47,23 @@ def test_failed_refresh_backs_off_until_binary_changes(monkeypatch):
     modelcatalog._attempts[('second',)] -= 3601
     modelcatalog.refresh()
     assert calls == ['first', 'second', 'second']
+
+
+def test_catalog_reads_only_matching_binary_and_reuses_success(monkeypatch):
+    modelcatalog._cache.clear()
+    modelcatalog._attempts.clear()
+    key = ['first']
+    calls = []
+    monkeypatch.setattr(modelcatalog, 'identity', lambda: tuple(key))
+    def answer(binary):
+        calls.append(binary)
+        return {'opus': binary}
+    monkeypatch.setattr(modelcatalog, 'probe', answer)
+    modelcatalog.refresh()
+    modelcatalog.refresh()
+    assert modelcatalog.read() == {'opus': 'first'}
+    assert calls == ['first']
+    key[:] = ['second']
+    assert modelcatalog.read() == {}
+    modelcatalog.refresh()
+    assert modelcatalog.read() == {'opus': 'second'}

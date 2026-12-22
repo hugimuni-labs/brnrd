@@ -131,3 +131,13 @@ test('models sort newest first within their shared tank', () => {
 	);
 	equal(rows[0].group, rows[1].group);
 });
+
+test('single-number GPT versions sort between 6.1 and 5.6', () => {
+	const names = ['gpt-5.6-sol', 'gpt-6-sol', 'gpt-6.1-sol'];
+	const choices = names.map((n) => `codex/${n}`);
+	const models = Object.fromEntries(choices.map((c, i) => [c, names[i]]));
+	deepEqual(
+		switchChoices(choices, [{ shell: 'codex', state: 'ok' }], models).map((r) => r.choice),
+		[choices[2], choices[1], choices[0]]
+	);
+});
