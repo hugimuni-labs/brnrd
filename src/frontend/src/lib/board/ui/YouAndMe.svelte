@@ -142,14 +142,19 @@
 					b.model?.byId.get(node.askLetter))
 				: askLetters.get(node.wish)
 			: undefined;
-	const askMails = $derived(
-		new Set(
-			nodes.flatMap((node) => {
-				const source = sourceFor(node);
-				return source ? [source.id] : [];
-			})
-		)
-	);
+	// The card that shows each letter, by the letter's id: one letter can ask two things, and its text stands once.
+	const askMails = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- temporary index for this derivation
+		const cards = new Map<string, string>();
+		for (const node of nodes) {
+			const source = sourceFor(node);
+			if (source && !cards.has(source.id)) cards.set(source.id, node.id);
+		}
+		return cards;
+	});
+	// my own words in an ask's letter: older ones open with the ask's id and thread
+	const spoken = (letter: Letter) =>
+		askId(letter) ? (letter.body ?? '').replace(askHeading, '') : letter.body;
 	const routed = $derived(routedPairs(letters));
 	function deliveryLink(ref?: string) {
 		if (!ref) return undefined;
@@ -292,6 +297,54 @@
 	const GLINT_B_TILE = tile(N, ...GLINT_B);
 </script>
 
+<!-- a letter's own block: its text whole or folded. An ask's card shows its letter with the same one, under the
+     card's own mark and time (`stamp` off) -->
+{#snippet message(letter: Letter, key: string, words: string | undefined, stamp: boolean)}
+	<div
+		class="say"
+		role="button"
+		tabindex="0"
+		aria-expanded={opened.has(key)}
+		onclick={() => String(getSelection() ?? '') || toggle(key)}
+		onkeydown={(e) => {
+			if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+			e.preventDefault();
+			toggle(key);
+		}}
+	>
+		<!-- what it answers: its first words on the time's line, after a ↩︎, never a row of its own (board-lens
+	     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
+		<span class="at"
+			>{#if letter.re && quoted(letter.re)}{#if stamp}<span class="when"
+						>{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span
+					>{/if}<button
+					type="button"
+					class="quote-line"
+					title={'Answers: ' + quoted(letter.re)}
+					onclick={(e) => {
+						e.stopPropagation();
+						goTo(answered(letter.re!)!.id);
+					}}><span class="quote-words">{quoted(letter.re)}</span></button
+				>{:else if stamp}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
+		>
+		{#if letter.body}<span class="body" class:clamp={!opened.has(key)}
+				>{#if letter.person}<AskLinked text={words} />{:else}<Linked
+						text={words}
+						markdown={true}
+					/>{/if}</span
+			>{/if}
+		{#if long(letter.body)}<span class="more">{opened.has(key) ? 'Less' : 'More'}</span>{/if}
+	</div>
+{/snippet}
+{#snippet facts(letter: Letter)}
+	{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
+	<span>{letter.id}</span>
+	{#if letter.page}
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
+		<a href={letter.page.url} target="_blank" rel="noopener noreferrer">{letter.page.name}</a>
+	{/if}
+{/snippet}
+
 <div
 	class="you"
 	class:traced={phone && trace.hasLinks}
@@ -335,7 +388,7 @@
 			{@const words =
 				decision && ['agree', 'done'].some((act) => letter.body === `${act} &${letter.wish}`)
 					? ''
-					: letter.body}
+					: spoken(letter)}
 			{@const queued =
 				letter.id === letter.from_draft ? b.outbox.find((q) => q.id === letter.id) : undefined}
 			<article
@@ -379,41 +432,7 @@
 					</button>
 				{/if}
 				{#if !decision || words}
-					<div
-						class="say"
-						role="button"
-						tabindex="0"
-						aria-expanded={open}
-						onclick={() => String(getSelection() ?? '') || toggle(item.id)}
-						onkeydown={(e) => {
-							if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
-							e.preventDefault();
-							toggle(item.id);
-						}}
-					>
-						<!-- what it answers: its first words on the time's line, after a ↩︎, never a row of its own (board-lens
-					     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
-						<span class="at"
-							>{#if letter.re && quoted(letter.re)}<span class="when"
-									>{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span
-								><button
-									type="button"
-									class="quote-line"
-									title={'Answers: ' + quoted(letter.re)}
-									onclick={(e) => {
-										e.stopPropagation();
-										goTo(answered(letter.re!)!.id);
-									}}><span class="quote-words">{quoted(letter.re)}</span></button
-								>{:else}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
-						>
-						{#if letter.body}<span class="body" class:clamp={!open}
-								>{#if letter.person}<AskLinked text={words} />{:else}<Linked
-										text={askId(letter) ? letter.body.replace(askHeading, '') : letter.body}
-										markdown={true}
-									/>{/if}</span
-							>{/if}
-						{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
-					</div>
+					{@render message(letter, item.id, words, true)}
 				{/if}
 				{#if about(letter)}{@const thread = about(letter)!}<button
 						type="button"
@@ -477,14 +496,7 @@
 					>{/if}
 				{#if open}
 					<div class="details">
-						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
-						<span>{letter.id}</span>
-						{#if letter.page}
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
-							<a href={letter.page.url} target="_blank" rel="noopener noreferrer"
-								>{letter.page.name}</a
-							>
-						{/if}
+						{@render facts(letter)}
 						{#if mine(letter) && !askId(letter)}<button
 								type="button"
 								class="reply-link"
@@ -497,6 +509,7 @@
 			{@const node = item.node}
 			{@const receipt = receipts.get(node.id)}
 			{@const askSource = sourceFor(node)}
+			{@const asked = askSource && askMails.get(askSource.id) === node.id ? askSource : undefined}
 			{@const ref = node.result?.ref ?? node.call?.ref}
 			{@const link = node.mark.kind === 'delivery' ? deliveryLink(ref) : undefined}
 			{@const summary = node.result?.line ?? node.call?.result}
@@ -547,16 +560,16 @@
 					{#if summary}<span class="delivery-summary">{summary}</span>{/if}
 				</button>
 				{#if node.askStatus}
-					<p class="ask-line">
-						<Linked
-							text={askSource?.body && askId(askSource)
-								? askSource.body.replace(askHeading, '')
-								: node.line}
-							markdown
-						/>
-					</p>
+					{#if asked?.body}
+						{@render message(asked, node.id, spoken(asked), false)}
+						{#if opened.has(node.id)}<div class="details">{@render facts(asked)}</div>{/if}
+					{:else}
+						<p class="ask-line"><Linked text={node.line} markdown /></p>
+					{/if}
+					{#if asked}<Thumbs letter={asked} />{/if}
 					<p class="ask-status">{node.askStatus}</p>
-					{#if node.wish}
+					<!-- an ask that still has its buttons is answered by them: one of those is the reply -->
+					{#if node.wish && !node.call?.actionable}
 						<button
 							type="button"
 							class="reply ask-reply"
@@ -767,7 +780,7 @@
 	.trace-parent .say {
 		background: #f2f4f0;
 	}
-	.trace-selected:not(.delivery) .say,
+	.trace-selected:not(.delivery) > button.say,
 	.delivery.trace-selected {
 		outline: 1px solid #83917e;
 	}

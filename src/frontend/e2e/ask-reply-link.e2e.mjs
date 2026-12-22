@@ -197,13 +197,8 @@ for (const [width, height] of [
 		assert.equal(followUp.verdict, undefined);
 		assert.equal(followUp.re, undefined);
 		assert.equal(await openAsk.getByText('Open', { exact: true }).isVisible(), true);
-		await openAsk.getByRole('button', { name: 'Reply', exact: true }).click();
-		await editor.fill('A reply to the source letter');
-		const sentReply = page.waitForRequest(
-			(req) => req.method() === 'POST' && req.url().endsWith('/v1/loom/letters')
-		);
-		await chat.locator('#compose .send').click();
-		assert.equal((await sentReply).postDataJSON().re, ASK_LETTER);
+		// one control for a reply in one's own words: `other` while the ask is open, Reply once it is answered
+		assert.equal(await openAsk.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
 		const sentChoice = page.waitForRequest(
 			(req) => req.method() === 'POST' && req.url().endsWith('/v1/loom/letters')
 		);
@@ -212,6 +207,13 @@ for (const [width, height] of [
 		assert.equal(posted.body, 'Sasha pressed it &' + WISH);
 		assert.equal(posted.wish, WISH);
 		assert.equal(posted.verdict, 'agree');
+		await openAsk.getByRole('button', { name: 'Reply', exact: true }).click();
+		await editor.fill('A reply to the source letter');
+		const sentReply = page.waitForRequest(
+			(req) => req.method() === 'POST' && req.url().endsWith('/v1/loom/letters')
+		);
+		await chat.locator('#compose .send').click();
+		assert.equal((await sentReply).postDataJSON().re, ASK_LETTER);
 
 		assert.deepEqual(B.errors, []);
 	});
