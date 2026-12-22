@@ -167,7 +167,8 @@ def _rows_after(home, before):
     for fact in read_facts(home):
         if fact.id in before or fact.kind in ("router.renewed", "machines.name"):
             continue
-        rows.append((fact.kind, fact.id, _normalize(fact.data)))
+        ident = MINTED.sub("s-aaaa-MINTED", fact.id)
+        rows.append((fact.kind, ident, _normalize(fact.data)))
     rows.sort()
     return rows
 
@@ -236,26 +237,26 @@ def test_route_outcomes_from_shared_state_equal_full_replay(tmp_path, monkeypatc
     rows, calls = _compare(tmp_path, monkeypatch)
     kinds = {kind for kind, _id, _data in rows}
     ids = {ident for _kind, ident, _data in rows}
-    assert "lease:work:1" in ids and "lease:other:2" in ids
-    assert "lease:retry:1" in ids
+    assert "lease:work:1:s-aaaa-MINTED" in ids and "lease:other:2:s-aaaa-MINTED" in ids
+    assert "lease:retry:1:s-aaaa-MINTED" in ids
     # The silent peer's holder on "old" was released, its attempt ended and drained.
-    assert {"released:old:1", "attempt.ended:s-bbbb-9:1", "port.drained:s-bbbb-9:1"} <= ids
+    assert {"released:old:1:s-bbbb-9", "attempt.ended:s-bbbb-9:1", "port.drained:s-bbbb-9:1"} <= ids
     # The standing wake word put the chosen body on work's lease.
-    work = [json.loads(data) for kind, ident, data in rows if ident == "lease:work:1"][0]
+    work = [json.loads(data) for kind, ident, data in rows if ident == "lease:work:1:s-aaaa-MINTED"][0]
     assert work["body_source"] == "wake word" and work.get("wake_letter") == "loom/wake-old"
     assert not any(ident.startswith("lease:blocked:") or ident.startswith("lease:auth:")
                    for ident in ids)
     assert any(kind == "lease" for kind in kinds)
     assert any(kind == "letter.disposed" for kind in kinds)  # unroutable ghost
-    assert any(kind == "lease" for kind, ident, data in rows if ident == "lease:other:2")
+    assert any(kind == "lease" for kind, ident, data in rows if ident == "lease:other:2:s-aaaa-MINTED")
 
 
 def test_route_outcomes_after_restart_with_tail_equal_full_replay(tmp_path, monkeypatch):
     rows, calls = _compare(tmp_path, monkeypatch, tail=True)
     ids = {ident for _kind, ident, _data in rows}
-    assert "lease:other:2" in ids
+    assert "lease:other:2:s-aaaa-MINTED" in ids
     assert not any(ident.startswith("lease:retry:") for ident in ids)
-    retired = [data for kind, ident, data in rows if ident == "lease:other:2"]
+    retired = [data for kind, ident, data in rows if ident == "lease:other:2:s-aaaa-MINTED"]
     assert retired and "s-aaaa-prev" in json.loads(retired[0]).get("parent", "")
 
 
