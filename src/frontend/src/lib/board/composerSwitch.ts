@@ -144,6 +144,11 @@ export function switchChoices(
 			(a, b) =>
 				Number(b.runnable) - Number(a.runnable) ||
 				a.group.localeCompare(b.group) ||
+				(b.label.match(/\d+(?:\.\d+)*/u)?.[0] ?? '').localeCompare(
+					a.label.match(/\d+(?:\.\d+)*/u)?.[0] ?? '',
+					undefined,
+					{ numeric: true }
+				) ||
 				b.label.localeCompare(a.label, undefined, { numeric: true })
 		);
 }

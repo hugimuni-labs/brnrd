@@ -1,4 +1,4 @@
-import { open } from './harness.mjs';
+import { open, show } from './harness.mjs';
 import { fixture, reindex } from './fixture.mjs';
 import { mkdirSync } from 'node:fs';
 const out = process.env.BRNRD_VIEWPORT_SHOTS;
@@ -30,7 +30,8 @@ for (const width of [390, 1440]) {
 	);
 	const b = await open({ parts: reindex(p), viewport: { width, height: 900 } });
 	try {
-		const button = b.page.getByRole('button', { name: 'Change the body on inbox' });
+		await show(b.page, 'alpha');
+		const button = b.page.getByRole('button', { name: 'Change the body on alpha' });
 		await button.click();
 		await b.page.getByRole('menu').waitFor();
 		await b.page.screenshot({ path: `${out}/${process.env.SHOT_PHASE || 'after'}-${width}.png` });
