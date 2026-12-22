@@ -39,6 +39,7 @@ def test_idle_follower_beats_without_contesting_then_sleeps(tmp_path, monkeypatc
         clock.now += 120
     last = a.seen[ALIVE + "bbbb"].body["at"]
     clock.now += 301
+    a.poll()  # The observer is awake and online; only the follower stopped.
     assert status(a, [], "bbbb", now=clock.now) == ("asleep", last)
     # The same beat on a ledger ref would falsely signal contention.
     sha = b._commit({"at": clock.now})
@@ -76,6 +77,7 @@ def test_alive_failures_leave_lease_and_ledger_working(tmp_path, monkeypatch):
     assert a.view("inbox")["holder"] == "aaaa"
     # Failed alive fetch remains retryable and never inserts an empty body.
     assert ALIVE + "bbbb" not in a.seen
+    assert status(a, [], "bbbb")[0] == "unobserved"
     a.git = original_a
     a.poll()
     assert "at" in a.seen[ALIVE + "bbbb"].body
@@ -86,7 +88,7 @@ def test_old_peer_uses_fact_time_and_case_insensitive_names(tmp_path):
     from types import SimpleNamespace
     facts = [Fact(kind="machines.name", by="loom:bbbb", id="name",
                   at="2026-12-22T20:00:00+00:00", data={"install": "bbbb", "name": "Laptop"})]
-    gate = SimpleNamespace(seen={LEDGERS + "bbbb": None}, view=lambda _: None)
+    gate = SimpleNamespace(seen={LEDGERS + "bbbb": None}, view=lambda _: None, polled=0, clock=lambda: 0)
     assert status(gate, facts, "bbbb")[0] == "unknown"
     assert resolve("LAPTOP", facts, gate, "aaaa") == "bbbb"
     gate.seen = {}
@@ -120,3 +122,69 @@ def test_duplicate_names_refuse_and_latest_name_wins():
         resolve("desk", facts, gate, "aaaa")
     with pytest.raises(ValueError, match="unknown computer"):
         resolve("Old", facts, gate, "aaaa")
+
+
+def test_stale_poll_or_restart_emits_no_notice_and_never_walks_leases():
+    from types import SimpleNamespace
+    from brr.loom.runtime.presence import notify_waiting
+    class Counted:
+        def __init__(self):
+            self.walks = []
+        def has_id(self, ident):
+            return False
+        def rows_of_kind(self, *kinds):
+            self.walks.extend(kinds)
+            return []
+    facts = Counted()
+    inventory = {"work": {"status": "open", "opened-by": "thread:inbox"}}
+    for polled in (None, 0):
+        gate = SimpleNamespace(polled=polled, clock=lambda: 1000)
+        notify_waiting(None, facts, gate, inventory, {"work": "bbbb"}, "aaaa")
+        assert facts.walks == []
+    notify_waiting(None, facts, None, inventory, {"work": None}, "aaaa")
+    assert facts.walks == []
+    facts.has_id = lambda ident: True
+    notify_waiting(None, facts, None, inventory, {"work": "bbbb"}, "aaaa")
+    assert facts.walks == []
+
+
+def test_compact_install_index_overrides_an_old_alive_ref_without_full_walk():
+    from types import SimpleNamespace
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    class Indexed(SharedFacts):
+        def __iter__(self):
+            raise AssertionError("full ledger walk")
+    fact = Fact(kind="note", by="loom:bbbb", at="2026-12-22T21:00:00+00:00", data={})
+    state = RouterState().ingest([fact])
+    facts = Indexed(state)
+    now = state.latest_install["bbbb"] + 60
+    gate = SimpleNamespace(polled=0, clock=lambda: 0, view=lambda _: None,
+                           seen={ALIVE + "bbbb": SimpleNamespace(body={"at": now - 86400})})
+    assert status(gate, facts, "bbbb", now=now) == ("awake", now - 60)
+
+
+def test_lost_lease_fences_before_alive_fetch_even_when_it_raises(tmp_path):
+    remote = _bare(tmp_path / "remote.git")
+    clock = Clock(1000)
+    a = _authority(tmp_path, "a", remote, clock)
+    b = _authority(tmp_path, "b", remote, clock)
+    assert a.acquire("inbox", "aaaa", 90)
+    clock.now += 100
+    b.poll()
+    clock.now += 100
+    assert b.acquire("inbox", "bbbb", 90)
+    sha = b._commit({"at": clock.now})
+    assert b.git(["push", "--force", str(remote), f"{sha}:{ALIVE}bbbb"]).returncode == 0
+    fenced = []
+    a.before_yield = lambda: fenced.append(True)
+    original = a.git
+    def git(args):
+        if args[0] == "fetch" and any(ALIVE in arg for arg in args):
+            assert fenced == [True]
+            assert "inbox" not in a.held
+            raise OSError("alive fetch suspended/failed after fence")
+        return original(args)
+    a.git = git
+    a.poll()
+    assert fenced == [True]
+    assert a.view("inbox")["holder"] == "bbbb"

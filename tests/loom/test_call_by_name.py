@@ -55,7 +55,7 @@ def test_origin_header_survives_pin_changes(ledger):
 
 
 @pytest.mark.parametrize("moment", ["opening", "later", "old-build", "reserved"])
-def test_two_installs_open_route_and_send_once_through_leader(ledger, tmp_path, moment):
+def test_two_installs_open_route_and_send_once_through_leader(ledger, tmp_path, moment, monkeypatch):
     """Real send -> landed main -> shuttle -> route -> send -> speak_out."""
     import json
     import subprocess
@@ -127,6 +127,8 @@ def test_two_installs_open_route_and_send_once_through_leader(ledger, tmp_path, 
         append(a_home, Fact(kind="lease", by="loom:bbbb", data={
             "thread": "named", "strand": "s-bbbb-reserved", "gen": 1, "install": "bbbb",
             "pin": "bbbb", "router_gen": 1, "shell": "fake", "core": "haiku", "repos": []}))
+    from brr.loom.runtime import presence
+    monkeypatch.setattr(presence, "wall_clock", lambda: time.time() + 401)
     at = time.time() - 400
     sha = b.gate._commit({"at": at})
     update = f":{ALIVE}bbbb" if moment == "old-build" else f"{sha}:{ALIVE}bbbb"
@@ -141,7 +143,7 @@ def test_two_installs_open_route_and_send_once_through_leader(ledger, tmp_path, 
     assert ("last heard from at" if moment == "old-build" else "is asleep; last seen at") in wording
     if moment != "old-build":
         from brr.loom.runtime.presence import stamp
-        assert stamp(at) in wording
+        assert stamp(max(at, presence.last_fact(read_facts(a_home), "bbbb"))) in wording
     assert not [f for f in read_facts(a_home) if f.kind == "lease" and f.data.get("thread") == "named"
                 and f.data.get("install") == "aaaa"]
     if moment == "reserved":
