@@ -1739,3 +1739,41 @@ def test_peer_boot_preserves_the_active_routers_wish_delivery(tmp_path, monkeypa
     # A rollback by the active router still changes which merge is loaded.
     _write(home, [row(9, 'loom.started', data={'install': 'aaaa', 'commit': 'old'})])
     assert wishes(load_shared(home))['w-work'].state == 'granting'
+
+
+def test_late_body_rows_keep_the_checkpoint_equal_to_replay(tmp_path):
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    prefix = initial_rows()
+    write_rows(home, prefix)
+    Checkpointer(home).step(force=True)
+    view = load_shared(home)
+
+    earlier = [
+        row(10, "guard.refused", data={"thread": "work", "strand": "s-work", "gen": 2}),
+        row(11, "letter.read", data={"letter": "s-p/one", "strand": "s-work"}),
+        row(12, "seat.model", data={"thread": "work", "strand": "s-work", "gen": 2}),
+        row(13, "run.ended", data={"thread": "work", "run": "r-work"}),
+        row(14, "wish.left", data={"wish": "w-work", "steps": ["publish"], "gen": 2}),
+    ]
+    local = [
+        row(21, "seat.model", data={"thread": "work", "strand": "s-work", "gen": 2}),
+        row(22, "wish.left", data={"wish": "w-work", "same": True, "gen": 2}),
+    ]
+    write_rows(home, local, "local.jsonl")
+    view.extend(local)
+    assert view.told_wishes()["w-work"].left["steps"] == []
+    write_rows(home, earlier, "body.jsonl")
+
+    assert view.advance(home)
+    full = LedgerReader().refresh(home)
+    kinds = tuple(dict.fromkeys(f.kind for f in earlier + local))
+    for kind in kinds:
+        assert view.rows_of_kind(kind) == [f for f in full if f.kind == kind]
+    assert view.rows_of_kind(*kinds) == [f for f in full if f.kind in kinds]
+    from brr.loom.runtime.project import fold
+
+    assert fold(view) == fold(full)
+    same_wishes(view.told_wishes(), wishes(list(full)))
+    assert view.told_wishes()["w-work"].left["steps"] == ["publish"]
