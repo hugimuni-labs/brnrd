@@ -3040,6 +3040,58 @@ def _semantic_revision(facts):
     return None
 
 
+def _boundary_local_counts(rows):
+    shown, runs, unknown = {}, {}, 0
+    for fact in rows:
+        d = fact.data
+        if fact.kind == "shown":
+            target = d.get("strand")
+            if isinstance(target, str) and target:
+                shown[target] = shown.get(target, 0) + 1
+            else:
+                unknown += 1
+        elif fact.kind in {"run", "run.ended"}:
+            target = d.get("thread")
+            if isinstance(target, str) and target:
+                runs[target] = runs.get(target, 0) + 1
+            else:
+                unknown += 1
+    return shown, runs, unknown
+
+
+def _boundary_strands(rows):
+    found = {}
+    for fact in rows:
+        if fact.kind == "lease" and fact.data.get("thread") and fact.data.get("strand"):
+            found.setdefault(fact.data["thread"], set()).add(fact.data["strand"])
+    return found
+
+
+def _boundary_revision(home, facts, strand, thread):
+    from .project import revision_excluding
+    from .owners import mail_by_thread
+    excluded = {"shown", "run", "run.ended", "router.renewed"}
+    revision = revision_excluding(facts, excluded)
+    if revision is None:
+        return _semantic_revision(facts)
+    main = main_snapshot(home)
+    threads = {thread, *(name for name, row in main.items()
+                         if row.get("opened-by") == f"thread:{thread}")}
+    strands = cached_projection(facts, "boundary-strands", (), _boundary_strands, kinds=("lease",))
+    visible_strands = {strand}
+    for name in threads:
+        visible_strands.update(strands.get(name, ()))
+    shown, runs, unknown = cached_projection(facts, "boundary-local-counts", (), _boundary_local_counts,
+                                            kinds=("shown", "run", "run.ended"))
+    # Any body's receipt can settle a passive notice. Retain the observable
+    # mail result as well as local receipt counts, including opened children.
+    mail = mail_by_thread(facts, main)
+    return (revision, unknown,
+            tuple((name, shown.get(name, 0)) for name in sorted(visible_strands)),
+            tuple((name, runs.get(name, 0), tuple(f.id for f in mail.get(name, ())))
+                  for name in sorted(threads)))
+
+
 def _boundary(home, facts, strand, gen, context):
     room = home.room(strand)
     budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
@@ -3047,7 +3099,7 @@ def _boundary(home, facts, strand, gen, context):
     def render():
         return _render_boundary(home, facts, strand, gen, context, defer_budget=True)
 
-    revision = _semantic_revision(facts)
+    revision = _boundary_revision(home, facts, strand, context.thread)
     if revision is not None:
         # The view (a LedgerView or the tick's compact SharedFacts) is replaced
         # on repair or fallback and only appended to otherwise; a renewal is
@@ -3952,30 +4004,42 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         # max_skew + margin before its end, and no other holder can take it sooner,
         # so asking again per observer only reopens the lease file (seven times a
         # tick, each a lock-file open that waits behind the board thread).
+        observe_lap = laps("observe")
         armed = router.armed()
+        observe_lap("armed")
         presence = getattr(router, "presence", None)
         if presence is not None:
             presence.update(facts, armed=armed)
+        observe_lap("presence")
         _displace(home, facts)
+        observe_lap("displace")
         _release_warm(home, facts)
+        observe_lap("release-warm")
         # Time enters the owner table once, using only the facts already held.
         facts = observe_due(home, facts, armed)
+        observe_lap("due")
         # A park's condition is checked the same way; the forge is read off the loop.
         watcher = getattr(router, "watcher", None)
         facts = observe_waits(home, facts, armed, watcher.states if watcher else None,
                               pace=_turn_pace(home, facts, router.config))
+        observe_lap("waits")
         # A run that ended is recorded, and wakes its thread with a notice when the body is gone.
         from .runs import observe as observe_runs
         facts = observe_runs(home, facts, armed)
+        observe_lap("runs")
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
         facts = observe_conditions(home, facts, armed)
+        observe_lap("conditions")
         # A fresh local page gets one welcome and an onboarding first wake, read from the ledger.
         facts = observe_welcome(home, facts, armed)
+        observe_lap("welcome")
         # A fuel collector's error is an ask to the person, with the act that fixes it.
         facts = observe_collectors(home, facts, armed)
+        observe_lap("collectors")
         # What a sense heard reaches the body that is present (stream.py); it wakes nobody.
         from .senses import observe as observe_senses
         observe_senses(home, facts)
+        observe_lap("senses")
         lap("observe")
         if watcher is not None:
             from .comments import claims, observe_comments

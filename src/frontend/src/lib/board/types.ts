@@ -296,6 +296,7 @@ export type Presence = {
 };
 // The bodies this install can run (snapshot.bodies): `shell` or `shell/core`, the default first.
 export type Bodies = {
+	unavailable?: Record<string, string>;
 	models?: Record<string, string | null>;
 	default?: string;
 	choices?: string[];

@@ -173,7 +173,7 @@ def lease_cores(facts, *, proven_only: bool = True) -> dict[str, list[str]]:
 DISCOVERABLE_SHELLS = frozenset({"claude", "codex", "grok", "vibe"})
 
 
-def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
+def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False, include_unavailable=False):
     """Known IDs from the registry, leases and best-effort local discovery."""
     from brr.runner_cores import all_cores, probe_shell_models
     known = set(recorded)
@@ -181,10 +181,10 @@ def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
                  if entry["shell"] == shell and entry.get("model"))
     if shell in DISCOVERABLE_SHELLS:
         known.update(probe_shell_models(shell, allow_help=allow_help))
-    return {core for core in known if (shell, core) not in refused and not core_refusal(shell, core)}
+    return {core for core in known if include_unavailable or ((shell, core) not in refused and not core_refusal(shell, core))}
 
 
-def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None) -> list[dict]:
+def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None, *, include_unavailable=False) -> list[dict]:
     """Every body the loom can seat now, as records in menu order.
 
     Harness bodies come from the cores on record and the home's default. Every
@@ -224,12 +224,13 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
             continue
         entries[shell] = {"choice": shell, "words": shell, "shell": shell, "core": ""}
     for shell in set(body_order(home)) & DISCOVERABLE_SHELLS:
-        for core in selectable_cores(shell, recorded.get(shell, ()), bad):
+        for core in selectable_cores(shell, recorded.get(shell, ()), bad, include_unavailable=include_unavailable):
             choice = body_label(shell, core)
             entries.setdefault(choice, {"choice": choice, "words": choice, "shell": shell, "core": core})
     for choice in [choice for choice, entry in entries.items()
                    if (entry["shell"], entry["core"]) in bad or core_refusal(entry["shell"], entry["core"])]:
-        del entries[choice]
+        if not include_unavailable:
+            del entries[choice]
     config = load_config(home.root)
     for entry in list(entries.values()):
         shell = entry["shell"]
@@ -255,7 +256,7 @@ def format_menu(found: dict) -> str:
         for choice in choices)
 
 
-def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "", facts=None) -> dict:
+def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "", facts=None, *, include_unavailable=False) -> dict:
     """The ``bodies`` document: default, choices, and words where they differ.
 
     One source for ``runtime body``, the board snapshot, help and errors.
@@ -265,15 +266,26 @@ def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: st
     except ValueError:
         default = fallback
     kept = []
-    for entry in body_menu(home, cores, default, facts=facts):
+    unavailable = {}
+    bad = unproven_cores(facts or ())
+    for entry in body_menu(home, cores, default, facts=facts, include_unavailable=include_unavailable):
+        reason = "not available on this login" if core_refusal(entry["shell"], entry["core"]) else ""
+        if (entry["shell"], entry["core"]) in bad:
+            reason = "failed when last tried"
         try:
             if resolve(home, entry["shell"]):
                 kept.append(entry)
-        except ValueError:
-            continue
+        except ValueError as exc:
+            reason = "not set up on this computer"
+            if include_unavailable:
+                kept.append(entry)
+        if reason:
+            unavailable[entry["choice"]] = reason
     from .seatmodel import menu_models
-    found = {"default": default, "choices": [entry["choice"] for entry in kept],
+    found = {"default": default, "choices": [entry["choice"] for entry in kept if entry["choice"] not in unavailable],
              "models": {choice: model for choice, model in menu_models(kept, facts).items() if model}}
+    if include_unavailable and unavailable:
+        found["unavailable"] = unavailable
     words = {entry["choice"]: entry["words"] for entry in kept if entry["words"] != entry["choice"]}
     if words:
         found["words"] = words

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { type Snippet, tick } from 'svelte';
-	import { awakeWords } from '../composerSwitch.ts';
+	import { awakeWords, switchChoices } from '../composerSwitch.ts';
 	import { board } from './board.svelte.ts';
 
 	let { thread, title, children }: { thread: string; title?: string; children?: Snippet } =
@@ -15,15 +15,23 @@
 	let pressed = $state(false);
 	let width = $state(300);
 	let height = $state(280);
+	let shift = $state(0);
 	let menu: HTMLDivElement | undefined = $state();
 	let more = $state(false);
 	const current = $derived(b.bodyChoices.find((x) => x.choice === awake.body));
 	const choices = $derived(
-		[...b.bodyChoices].sort(
+		switchChoices(
+			[...(b.model?.bodies?.choices ?? []), ...Object.keys(b.model?.bodies?.unavailable ?? {})],
+			b.model?.fuel,
+			b.model?.bodies?.models,
+			b.model?.bodies?.unavailable
+		).sort(
 			(a, b) =>
 				Number(b.runnable) - Number(a.runnable) ||
 				Number(b.group === current?.group) - Number(a.group === current?.group) ||
-				Number(a.group?.startsWith('API') ?? false) - Number(b.group?.startsWith('API') ?? false)
+				Number(a.group?.startsWith('API') ?? false) - Number(b.group?.startsWith('API') ?? false) ||
+				(a.group ?? '').localeCompare(b.group ?? '') ||
+				(a.why ?? '').localeCompare(b.why ?? '')
 		)
 	);
 	function overflow() {
@@ -33,7 +41,9 @@
 	function fit() {
 		const box = trigger?.getBoundingClientRect();
 		if (!box) return;
-		width = Math.max(0, Math.min(300, window.innerWidth - box.left - 8));
+		// A trigger near the right edge keeps the menu's full width: the menu moves left instead.
+		width = Math.max(0, Math.min(300, window.innerWidth - 16));
+		shift = Math.min(0, window.innerWidth - 8 - width - box.left);
 		height = Math.max(0, window.innerHeight - box.bottom - 12);
 	}
 	async function toggle() {
@@ -80,11 +90,12 @@
 			role="menu"
 			aria-label={`Switch the body on ${thread}`}
 			style:width={width + 'px'}
+			style:left={shift + 'px'}
 			style:max-height={height + 'px'}
 		>
 			{#if more}<small class="scroll-hint">Scroll for more models</small>{/if}
 			{#each choices as item, i (item.choice)}
-				{#if i === 0 || item.group !== choices[i - 1].group || item.runnable !== choices[i - 1].runnable}
+				{#if i === 0 || item.group !== choices[i - 1].group || item.runnable !== choices[i - 1].runnable || item.why !== choices[i - 1].why}
 					<div class="tank">
 						<strong>{item.runnable ? item.group : 'Cannot run · ' + item.group}</strong><small
 							>{item.runnable

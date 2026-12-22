@@ -902,3 +902,156 @@ def test_joined_rig_reminder(ledger, monkeypatch, same_revision):
     assert (key in state.handled) == same_revision
     assert (key in {row.key for row in signal_unread(replay, state, now + timedelta(days=2))}) != same_revision
     assert key in replay.by_id
+
+
+def test_indexed_observer_skips_unchanged_and_resolved_parks_compact(ledger, monkeypatch):
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    from brr.loom.runtime.wishviews import WishState
+    def LedgerView(rows):
+        rows = list(rows)
+        return SharedFacts(RouterState.from_facts(rows), wishes=WishState().ingest(rows).found)
+    home, seat = ledger
+    ident = heard(home, seat, "Wait for the forge")
+    read = park(home, seat, ident, "--wait", f"pr:{REPO}#7")
+    facts = LedgerView(read_facts(home))
+    calls, real = [], waits.outcome
+
+    def outcome(*args):
+        calls.append(args[0].id)
+        return real(*args)
+
+    monkeypatch.setattr(waits, "outcome", outcome)
+    now = datetime.now(timezone.utc)
+    waits.observe_waits(home, facts, True, now=now)
+    assert calls == [ident]
+    calls.clear()
+    waits.observe_waits(home, facts, True, now=now + timedelta(seconds=1))
+    assert calls == []
+    forge = {f"pr:{REPO}#7": {"state": "open"}}
+    waits.observe_waits(home, facts, True, forge, now)
+    assert calls == [ident]
+    calls.clear()
+    forge[f"pr:{REPO}#7"]["state"] = "closed"
+    waits.observe_waits(home, facts, True, forge, now)
+    assert calls == [ident]
+    # A repair replaces the view: the already written notice is still sufficient.
+    facts = LedgerView(read_facts(home))
+    calls.clear()
+    waits.observe_waits(home, facts, True, forge, now + timedelta(days=8))
+    assert calls == []
+    assert notice_id("wait", waits.subject(view(home, ident), read)) in {f.id for f in facts}
+
+
+
+def test_indexed_observer_checks_files_and_deadlines_at_the_next_tick_compact(ledger, tmp_path):
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    from brr.loom.runtime.wishviews import WishState
+    def LedgerView(rows):
+        rows = list(rows)
+        return SharedFacts(RouterState.from_facts(rows), wishes=WishState().ingest(rows).found)
+    home, seat = ledger
+    clock, file = heard(home, seat, "Clock"), heard(home, seat, "File")
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    due = now + timedelta(minutes=10)
+    path = tmp_path / "finished"
+    park(home, seat, clock, "--wait", "at:" + waits._iso(due))
+    park(home, seat, file, "--wait", f"file:{path}")
+    facts = LedgerView(read_facts(home))
+    waits.observe_waits(home, facts, True, now=now)
+    before = {f.id for f in read_facts(home)}
+    path.write_text("")
+    waits.observe_waits(home, facts, True, now=due - timedelta(seconds=1))
+    assert {f.id for f in read_facts(home)} == before
+    path.write_text("0\n")
+    waits.observe_waits(home, facts, True, now=due)
+    letters = [f for f in read_facts(home) if f.id not in before and f.kind == "letter"]
+    assert len(letters) == 2
+
+
+
+def test_indexed_observer_retries_a_failed_notice_on_the_next_tick_compact(ledger, monkeypatch):
+    from brr.loom.runtime import loom
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    from brr.loom.runtime.wishviews import WishState
+    def LedgerView(rows):
+        rows = list(rows)
+        return SharedFacts(RouterState.from_facts(rows), wishes=WishState().ingest(rows).found)
+    home, seat = ledger
+    ident = heard(home, seat, "Await the merge")
+    park(home, seat, ident, "--wait", f"pr:{REPO}#7")
+    facts = LedgerView(read_facts(home))
+    real = loom.notice
+
+    def broken(*args, **kwargs):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(loom, "notice", broken)
+    forge = {f"pr:{REPO}#7": {"state": "closed"}}
+    with pytest.raises(OSError):
+        waits.observe_waits(home, facts, True, forge)
+    monkeypatch.setattr(loom, "notice", real)
+    waits.observe_waits(home, facts, True, forge)
+    assert any("wait on " + ident in f.data.get("body", "") for f in read_facts(home))
+
+
+def later(**span):
+    return datetime.now(timezone.utc) + timedelta(**span)
+
+
+def told(home, now=None, forge=None):
+    """One tick's observation; the notices it wrote, by subject."""
+    facts = read_facts(home)
+    before = {f.id for f in facts}
+    waits.observe_waits(home, facts, True, forge or {}, now)
+    return [f for f in read_facts(home) if f.kind == "letter" and f.id not in before]
+
+
+def park(home, seat, ident, *args):
+    command(home, seat, "wish", ident, "--read", "waiting: the merge", *args)
+    return view(home, ident).reads[-1]
+
+
+
+def test_live_join_is_shared_but_expires_on_the_clock(monkeypatch):
+    from brr.loom.runtime import wishes as wishmod
+    from brr.loom.runtime.ledger import LedgerView
+    from brr.loom.runtime.wishes import Wish
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    class Clock(datetime):
+        instant = at
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant
+    monkeypatch.setattr(waits, 'datetime', Clock)
+    monkeypatch.setattr(wishmod, 'datetime', Clock)
+    wish = Wish('w-clock', thread='one', results=[{'at': at.isoformat(), 'delivered': True}],
+                reads=[{'at': at.isoformat(), 'thread': 'one', 'reading': 'waiting: later',
+                        'wait': {'on': 'at:2027-01-01T00:00:00Z'}}])
+    found, facts = {wish.id: wish}, LedgerView([])
+    calls, original = [], waits.live
+    monkeypatch.setattr(waits, 'live', lambda rows: (calls.append(True), original(rows))[1])
+    assert waits.unresolved(found, facts) == original(found)
+    waits.unresolved(found, facts)
+    assert len(calls) == 1
+    Clock.instant = at + wishmod.EXPIRES + timedelta(microseconds=1)
+    assert waits.unresolved(found, facts) == original(found) == []
+    assert len(calls) == 2
+
+
+def test_compact_pending_index_rebuilds_when_held_wishes_mutate(ledger, monkeypatch):
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    from brr.loom.runtime.wishviews import WishState
+    home, seat = ledger
+    ident = heard(home, seat, 'Await reply')
+    park(home, seat, ident, '--wait', 'letter:reply-target')
+    rows = read_facts(home)
+    found = WishState().ingest(rows).found
+    facts = SharedFacts(RouterState.from_facts(rows), wishes=found)
+    waits.observe_waits(home, facts, True)
+    first = facts._pending_waits
+    # The checkpoint's wishes mapping keeps its identity while a tail moves.
+    extra = Fact(kind='letter', by='person:ada', id='reply-event',
+                 data={'from': 'person:ada', 'to': 'thread:inbox', 'body': 'reply', 're': 'reply-target'})
+    facts.append(extra)
+    waits.observe_waits(home, facts, True)
+    assert facts._pending_waits is not first

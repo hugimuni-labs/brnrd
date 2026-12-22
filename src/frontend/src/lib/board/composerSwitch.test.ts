@@ -141,3 +141,24 @@ test('single-number GPT versions sort between 6.1 and 5.6', () => {
 		[choices[2], choices[1], choices[0]]
 	);
 });
+
+test('unavailable inventory stays out of slash choices and retains distinct reasons', async () => {
+	const { slashChoices } = await import('./slash.ts');
+	const unavailable = {
+		'claude/failed': 'failed when last tried',
+		'claude/refused': 'not signed in'
+	};
+	const bodies = { choices: ['claude/opus'], unavailable, commands: ['/body'] };
+	deepEqual(slashChoices('/body ', bodies), ['/body claude/opus']);
+	const rows = switchChoices(
+		Object.keys(unavailable),
+		[{ shell: 'claude', state: 'ok' }],
+		{},
+		unavailable
+	);
+	equal(
+		rows.every((row) => !row.runnable),
+		true
+	);
+	deepEqual(new Set(rows.map((row) => row.why)), new Set(Object.values(unavailable)));
+});
