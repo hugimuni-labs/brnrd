@@ -596,6 +596,9 @@ def test_reexec_promises_followers_time_without_extending_local_authority(tmp_pa
     monkeypatch.setattr(loom, '_shutdown', lambda bodies: None)
     assert loom._reexec({}, SimpleNamespace(close=lambda: None), router=a)
     assert a.gate.held['inbox'][2] == deadline
+    from brr.loom.runtime import config
+    monkeypatch.setattr(config, 'loom_clock', lambda: a.gate.clock.now)
+    assert not loom._fenced(ah, read_facts(ah))
     b.gate.poll()
     b.gate.clock.now += 191
     b.begin_tick(read_facts(bh))
@@ -651,4 +654,4 @@ def test_failed_restart_promise_does_not_prevent_exec(tmp_path, monkeypatch):
     monkeypatch.setattr(loom.os, 'execv', lambda *args: execs.append(args))
     assert loom._reexec({}, SimpleNamespace(close=lambda: None), router=a)
     assert len(execs) == 1
-    assert not a.armed()
+    assert a.armed()

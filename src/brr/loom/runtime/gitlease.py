@@ -270,10 +270,7 @@ class GitLeaseAuthority:
         if not current or current.get("released") or current.get("holder") != lease.holder:
             return False
         body = dict(self.seen[LEASES + lease.what].body, ttl=ttl)
-        try:
-            sha, _ = self._push(lease.what, body, held[1])
-        except Unreachable:
-            return False
+        sha, _ = self._push(lease.what, body, held[1])
         if sha:
             self.held[lease.what] = (held[0], sha, held[2])
         return bool(sha)

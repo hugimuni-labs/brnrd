@@ -68,10 +68,14 @@ class LeaseLane:
                 self.inflight = False
             yield kind, value
 
-    def finish(self, callback):
-        """After the loop fences, serialize one final job behind existing I/O."""
+    def finish(self, callback, *, before_yield=None):
+        """Serialize a final job; fence before acknowledging a pending yield."""
+        if before_yield is not None:
+            self.gate.before_yield = before_yield
         self.closed = True
         if self.yield_ack is not None:
+            if before_yield is not None:
+                before_yield()
             self.yield_ack.set()
         self.jobs.put(callback)
 
