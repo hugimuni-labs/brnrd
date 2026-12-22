@@ -79,7 +79,7 @@ REMOVED: dict[str, str] = {
     "expect": "brnrd runtime expect was removed: park with `brnrd runtime wish <w-id> --read \"waiting: <what>\" --wait <condition>` (expect -> wish --read --wait)",
     "sense": "brnrd runtime sense was removed: start the command with `brnrd runtime run -- <cmd>` and park with `brnrd runtime wish <w-id> --read \"waiting: <what>\" --wait <condition>` (sense -> run or wish --wait)",
     "job": "brnrd runtime job was removed: start the command with `brnrd runtime run -- <cmd>` (job -> run)",
-    "attend": "brnrd runtime attend was removed: stay warm with `brnrd runtime run -- sleep 110` (attend -> run)",
+    "attend": "brnrd runtime attend was removed: stay warm with `brnrd runtime run -- sleep 110`, then end the turn (attend -> run)",
 }
 
 VERB: dict[str, str] = {

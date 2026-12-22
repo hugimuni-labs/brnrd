@@ -6,6 +6,8 @@ from the sense facts in the ledger.
 """
 
 from datetime import datetime, timezone
+import subprocess
+import sys
 
 import pytest
 
@@ -14,7 +16,8 @@ from brr.loom.runtime import senses, waits
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.registry import admit, UndeclaredFact
 
-from test_wishes import ledger  # noqa: F401 (fixture)
+from test_waits import told
+from test_wishes import command, heard, ledger  # noqa: F401 (fixture)
 
 NOW = datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc)
 
@@ -117,3 +120,18 @@ def test_an_existing_sense_regex_park_reads_the_said_line(ledger):
                           "sense": "work/api", "run": "sense:old-2", "line": "200", "code": 0}))
     said, hoped = senses.judge(read_facts(home), "sense:work/api~/^200$/", "2026-12-11T19:00:00Z", home)
     assert hoped and said == "sense api said: 200"
+
+
+def test_a_sense_runner_that_died_without_an_exit_still_wakes_its_park(ledger):
+    """The kept sense: leaf: a runner that died with no sense.exited still wakes its park."""
+    home, seat = ledger
+    wish = heard(home, seat, "Watch the logs")
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    append(home, Fact(kind="sense", by="strand:s-aaaa-test", id="sense:died-1",
+                      at="2026-12-11T18:00:00Z", data={
+                          "sense": "work/tail", "thread": "work", "command": "true", "every": 0,
+                          "for": 0, "lines": None, "pid": dead.pid, "install": home.install_id(), "log": ""}))
+    command(home, seat, "wish", wish, "--read", "waiting: the tail", "--wait", "sense:work/tail")
+    [letter] = told(home)
+    assert "sense tail died without an exit" in letter.data["body"]
