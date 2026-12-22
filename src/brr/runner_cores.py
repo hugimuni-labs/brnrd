@@ -1084,13 +1084,21 @@ def shell_version(shell_name: str, *, timeout: float = _VERSION_PROBE_TIMEOUT_S)
     shell = shell_name.strip()
     if not shell:
         return None
-    on_path = shutil.which(shell) is not None
-    return _shell_version_cached(shell, on_path, timeout=timeout)
+    binary = shutil.which(shell)
+    identity = None
+    if binary:
+        try:
+            resolved = Path(binary).resolve()
+            stat = resolved.stat()
+            identity = (str(resolved), stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        except OSError:
+            pass
+    return _shell_version_cached(shell, binary is not None, identity, timeout=timeout)
 
 
 @lru_cache(maxsize=32)
 def _shell_version_cached(
-    shell_name: str, on_path: bool, *, timeout: float = _VERSION_PROBE_TIMEOUT_S
+    shell_name: str, on_path: bool, identity=None, *, timeout: float = _VERSION_PROBE_TIMEOUT_S
 ) -> str | None:
     if not on_path:
         return None

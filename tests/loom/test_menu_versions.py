@@ -28,3 +28,19 @@ def test_menu_uses_version_matched_evidence_and_keeps_selection(tmp_path, monkey
 def test_menu_unknown_alias_has_no_invented_version(tmp_path):
     menu = adapters.home_body_menu(Home(tmp_path), {'claude': ['opus']}, facts=[])
     assert menu['models']['claude/opus'] is None
+
+
+def test_menu_detects_cli_replaced_at_same_path(tmp_path, monkeypatch):
+    from brr import runner_cores
+    binary = tmp_path / 'claude'
+    binary.write_text('#!/bin/sh\necho 2.1.353\n')
+    binary.chmod(0o755)
+    monkeypatch.setattr(runner_cores.shutil, 'which', lambda _: str(binary))
+    runner_cores.shell_version.cache_clear()
+    facts = [Fact(kind='seat.model', by='test', id='model', data={
+        'shell': 'claude', 'core': 'opus', 'model': 'claude-opus-5-5',
+        'cli_version': '2.1.353'})]
+    home = Home(tmp_path / 'home')
+    assert adapters.home_body_menu(home, {'claude': ['opus']}, facts=facts)['models']['claude/opus'] == 'claude-opus-5-5'
+    binary.write_text('#!/bin/sh\necho 2.1.355\n# upgraded\n')
+    assert adapters.home_body_menu(home, {'claude': ['opus']}, facts=facts)['models']['claude/opus'] is None
