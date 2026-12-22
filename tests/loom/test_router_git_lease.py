@@ -322,6 +322,16 @@ def test_a_pinned_thread_is_granted_only_by_its_install_whoever_holds_inbox(tmp_
                if f.kind == "loom.degraded" and f.data.get("step") == "lease-protocol"]
     assert len(notices) == 1
     assert "update" in notices[0].data["error"]
+    from brr.loom.runtime.health import Health, open_streaks
+    health = Health(b_home, read_facts(b_home), lambda *args: None)
+    assert "lease-protocol" in health.streaks
+    from brr.loom.runtime.home import notice_id
+    notice_key = notice_id("degraded", "lease-protocol:bbbb:2")
+    _carry(a, b)
+    letters = [f for f in read_facts(a_home) if f.id == notice_key]
+    assert len(letters) == 1
+    assert letters[0].data["to"] == "thread:" + b_home.main_thread()
+
     _carry(a, b)
     started = _routing(monkeypatch, ["deck", "work"])
     (a_home.root / "ledger" / "facts" / "bbbb").mkdir(parents=True, exist_ok=True)
@@ -348,6 +358,14 @@ def test_a_pinned_thread_is_granted_only_by_its_install_whoever_holds_inbox(tmp_
     started.clear()
     b.route(read_facts(b_home), {}, ("fake", "echo"))
     assert started == []
+
+    b.gate.protocol = 2
+    b.begin_tick(read_facts(b_home))
+    b.begin_tick(read_facts(b_home))
+    assert not [f for f in open_streaks(read_facts(b_home), "bbbb")
+                if f.data["step"] == "lease-protocol"]
+    assert len([f for f in read_facts(b_home) if f.kind == "loom.recovered"
+                and f.data.get("step") == "lease-protocol"]) == 1
 
 
 def test_a_body_seated_away_from_its_pinned_install_leaves_and_a_park_there_ends(tmp_path, monkeypatch):

@@ -533,6 +533,16 @@ class Router:
             facts = self._gate_tick(facts)
             if self.lease_lane is None:
                 self.shuttle.sync(holding=self.gate_lease is not None)
+            from .health import open_streaks
+            required = self.gate.refusals.get("inbox")
+            if required is None:
+                for streak in open_streaks(facts, self.home.install_id()):
+                    if streak.data.get("step") == "lease-protocol":
+                        facts = self._keep_nowait(facts, "loom.recovered", {
+                            "install": self.home.install_id(), "step": "lease-protocol",
+                            "since": streak.data["since"], "count": 1,
+                            "last": streak.data.get("error", ""),
+                        }, streak.id.replace("loom.degraded:", "loom.recovered:", 1))
             if self.gate_lease is None:
                 required = self.gate.refusals.get("inbox")
                 if required is not None:
@@ -542,6 +552,11 @@ class Router:
                         "since": datetime.now(timezone.utc).isoformat(), "where": "runtime/router.py:begin_tick",
                         "error": f"This computer needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}. It will stay a follower, even if no leader remains.",
                     }, f"loom.degraded:{install}:lease-protocol:{required}")
+                    from .loom import notice
+                    notice(self.home, facts, "degraded", f"lease-protocol:{install}:{required}",
+                           f"Computer {install} needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}.",
+                           "Update this computer. It stays a follower even if no leader remains.",
+                           thread=self.home.main_thread())
                 return facts
             if self._gate_authorized():
                 # A recovered row dropped under contention is re-derived every

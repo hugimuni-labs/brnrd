@@ -390,6 +390,8 @@ def test_newer_follower_preserves_existing_holder(pair):
     floor = a.protocol
     b.protocol = 2
     assert b.set_priority("inbox", "bbbb")
+    assert b.acquire("inbox", "bbbb", 90) is None
+    assert b.view("inbox")["request"] == "bbbb"
     a.poll()
     assert a.authorize(lease)
     assert a.view("inbox")["protocol_floor"] == floor
