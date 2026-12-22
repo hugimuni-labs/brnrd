@@ -1993,10 +1993,8 @@ class CompactWishes(Mapping):
                         seeds.add(link)
             elif kind == "lease":
                 seeds.update(writer_sensitive)
-            elif kind == "loom.started":
+            elif kind in {"loom.started", "router"}:
                 seeds.update(undelivered)
-            elif kind == "router":
-                pass
             else:
                 wid = data.get("wish")
                 if wid is not None:

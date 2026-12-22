@@ -1692,3 +1692,50 @@ def test_a_mixed_kind_read_sorts_once_until_one_of_its_kinds_grows(tmp_path, mon
         _write(home, [row(30, "note", data={"re": "s-p/one", "why": "again"})])
     assert shared.advance(home)
     assert [f.id for f in shared.rows_of_kind("lease", "note")] == first + ["event:30"]
+
+
+def test_peer_boot_preserves_the_active_routers_wish_delivery(tmp_path, monkeypatch):
+    from brr.loom.runtime import receipts
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install='aaaa')
+    (tmp_path / '.git').mkdir()
+    monkeypatch.setattr(receipts, 'source_root', lambda: tmp_path)
+    monkeypatch.setattr(receipts, '_merge_log', lambda root, commit:
+                        [('merged', 'head', 7)] if commit == 'loaded' else [])
+    result = 'wish.result:work'
+    write_rows(home, [
+        row(1, 'router', data={'gen': 10, 'install': 'aaaa'}),
+        row(2, 'wish', by='person:p-person', ident='w-work', data={
+            'wish': 'w-work', 'says': [], 'from': 'person',
+            'line': 'ship the change', 'thread': 'inbox'}),
+        row(3, 'wish.result', ident=result, data={
+            'wish': 'w-work', 'kind': 'pr', 'ref': '7', 'line': 'merged', 'delivered': False}),
+        row(4, 'loom.started', data={'install': 'aaaa', 'commit': 'loaded'}),
+        row(5, 'wish.verdict', by='person:p-person', data={
+            'wish': 'w-work', 'as': 'accepted', 'delivery_id': result}),
+    ])
+    checkpointer = Checkpointer(home)
+    checkpointer.step(force=True)
+    view = load_shared(home)
+    assert wishes(view)['w-work'].state == 'accepted'
+
+    peer = Home(home.root, install='bbbb')
+    write_rows(peer, [row(6, 'loom.started', by='loom:bbbb', install='bbbb',
+                          data={'install': 'bbbb', 'commit': 'old'})])
+    assert view.advance(home)
+    assert wishes(view)['w-work'].state == 'accepted'
+    assert full_views(home)['w-work'].state == 'accepted'
+    checkpointer.step(force=True)
+    assert wishes(load_shared(home))['w-work'].state == 'accepted'
+
+    # A peer's stored boot becomes authoritative when it takes the router lease.
+    _write(home, [row(7, 'router', by='loom:bbbb', install='bbbb',
+                      data={'gen': 11, 'install': 'bbbb'})], directory='bbbb')
+    assert wishes(load_shared(home))['w-work'].state == 'granting'
+    _write(home, [row(8, 'router', data={'gen': 12, 'install': 'aaaa'})])
+    assert wishes(load_shared(home))['w-work'].state == 'accepted'
+
+    # A rollback by the active router still changes which merge is loaded.
+    _write(home, [row(9, 'loom.started', data={'install': 'aaaa', 'commit': 'old'})])
+    assert wishes(load_shared(home))['w-work'].state == 'granting'
