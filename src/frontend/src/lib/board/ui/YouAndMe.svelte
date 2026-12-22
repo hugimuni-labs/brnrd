@@ -369,7 +369,7 @@
 						<span class="at">{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span>
 						<span
 							>{letter.verdict === 'agree'
-								? '✓ You accepted'
+								? 'You accepted'
 								: letter.verdict === 'correct'
 									? 'You asked for a change'
 									: 'You dropped'}: {decisionWish?.line ??
