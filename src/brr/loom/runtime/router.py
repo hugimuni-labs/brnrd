@@ -783,28 +783,14 @@ class Router:
         install = home.install_id()
         ours = (None, install) if holding else (install,)
         inventory = main_snapshot(home)
-        # Only the leader reports presence. The notice has one durable identity
-        # across opening-time and later-before-start observations.
+        pins = {thread: row.get("opening-install") or None for thread, row in inventory.items()}
+        for fact in kind_facts(facts, "machines.pin"):
+            if fact.by.startswith("person:"):
+                pins[fact.data.get("thread")] = fact.data.get("install") or None
         if holding:
-            from .presence import names, status, stamp
-            known_names = names(facts)
-            grants = {f.data.get("strand"): f.data.get("thread") for f in kind_facts(facts, "lease")}
-            started = {grants.get(f.data.get("strand")) for f in kind_facts(facts, "body.started")}
-            for thread, readme in inventory.items():
-                pin = pinned_to(facts, thread, home)
-                if (readme.get("status") in {"settled", "closed"} or not pin
-                        or pin == install or thread in started):
-                    continue
-                condition, at = status(self.gate, facts, pin)
-                if condition == "awake":
-                    continue
-                computer = known_names.get(pin, pin)
-                wording = (f"{computer} is asleep; last seen at {stamp(at)}."
-                           if condition == "asleep" else f"{computer}: last heard from at {stamp(at)}.")
-                opener = str(readme.get("opened-by", "")).removeprefix("thread:")
-                notice(home, facts, "computer-waiting", thread, wording,
-                       "The work waits for that computer; it will not move elsewhere.", thread=opener)
-        threads = [t for t in _routable(home, facts) if pinned_to(facts, t, home) in ours]
+            from .presence import notify_waiting
+            notify_waiting(home, facts, self.gate, inventory, pins, install)
+        threads = [t for t in _routable(home, facts) if pins.get(t) in ours]
         if not threads and not holding:
             return facts
         armed = self.armed if holding else (lambda: True)
@@ -928,7 +914,7 @@ class Router:
                     if command:
                         data["wake_letter"] = command
                         break
-            if pinned_to(facts, thread, self.home) == install:
+            if pins.get(thread) == install:
                 # Counts whatever router leads: only the pinned install grants it.
                 data["pin"] = install
             parent = heir_of(home, facts, letters, thread, gen)

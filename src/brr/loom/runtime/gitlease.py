@@ -95,6 +95,7 @@ class GitLeaseAuthority:
         self.riders = riders
         self.seen: dict[str, _Seen] = {}
         self.polled: float | None = None
+        self.alive_pending: set[str] = set()
         self.held: dict[str, tuple[Lease, str, float]] = {}  # what -> (lease, sha, valid_until)
         self.graced: set[str] = set()
         self.before_yield: Callable[[], None] = lambda: None
@@ -130,6 +131,7 @@ class GitLeaseAuthority:
                 refs[ref] = sha
         moved = [ref for ref, sha in refs.items()
                  if ref not in self.seen or self.seen[ref].sha != sha]
+        self.alive_pending = {ref for ref in moved if ref.startswith(ALIVE)}
         for ref in list(self.seen):
             if ref not in refs:
                 del self.seen[ref]
@@ -147,14 +149,6 @@ class GitLeaseAuthority:
                 # complete answer, with its original expiry, until the new
                 # commit body is present; never publish an empty renewal.
                 self.seen[ref] = _Seen(refs[ref], now, self._body(refs[ref]))
-        # Presence is advisory. Failure must not discard this poll's lease answer.
-        alive = [ref for ref in moved if ref.startswith(ALIVE)]
-        if alive:
-            fetch = self.git(["fetch", "--no-tags", "--quiet", self.remote,
-                              *(f"+{ref}:refs/seen/{ref[5:]}" for ref in alive)])
-            if fetch.returncode == 0:
-                for ref in alive:
-                    self.seen[ref] = _Seen(refs[ref], now, self._body(refs[ref]))
         self.polled = now
         # A shuttle poll can observe loss between renewals. Fence the local
         # hands at that observation, not at the next scheduled renew.
@@ -166,7 +160,22 @@ class GitLeaseAuthority:
                 self.before_yield()
                 self.held.pop(what, None)
                 self.graced.discard(what)
+        # Presence is advisory. Failure must not discard this poll's lease answer.
+        alive = [ref for ref in moved if ref.startswith(ALIVE)]
+        try:
+            self._read_alive(alive, refs, now)
+        except Exception:
+            pass  # Advisory I/O must never escape or postpone fencing.
         return refs
+
+    def _read_alive(self, alive, refs, now):
+        if alive:
+            fetch = self.git(["fetch", "--no-tags", "--quiet", self.remote,
+                              *(f"+{ref}:refs/seen/{ref[5:]}" for ref in alive)])
+            if fetch.returncode == 0:
+                for ref in alive:
+                    self.seen[ref] = _Seen(refs[ref], now, self._body(refs[ref]))
+                    self.alive_pending.discard(ref)
 
     def _body(self, sha: str) -> dict:
         try:

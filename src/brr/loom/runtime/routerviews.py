@@ -243,6 +243,10 @@ class RouterState:
             for fact in renewals:
                 self._see_install(fact)
 
+    def latest_install_at(self, install: str) -> float | None:
+        with self.lock:
+            return self.latest_install.get(install)
+
     def is_install_silent(self, install: str, ttl: float, now: float | None = None) -> bool:
         with self.lock:
             latest = self.latest_install.get(install)
@@ -1634,6 +1638,9 @@ class SharedFacts:
     @property
     def body_outcomes(self):
         return self.router.body_outcomes
+
+    def latest_install_at(self, install: str) -> float | None:
+        return self.router.latest_install_at(install)
 
     def is_install_silent(self, install: str, ttl: float) -> bool:
         return self.router.is_install_silent(install, ttl)
