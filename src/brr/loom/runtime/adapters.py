@@ -184,7 +184,7 @@ def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
     return {core for core in known if (shell, core) not in refused and not core_refusal(shell, core)}
 
 
-def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None) -> list[dict]:
+def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None, *, include_unavailable=False) -> list[dict]:
     """Every body the loom can seat now, as records in menu order.
 
     Harness bodies come from the cores on record and the home's default. Every
@@ -229,7 +229,8 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
             entries.setdefault(choice, {"choice": choice, "words": choice, "shell": shell, "core": core})
     for choice in [choice for choice, entry in entries.items()
                    if (entry["shell"], entry["core"]) in bad or core_refusal(entry["shell"], entry["core"])]:
-        del entries[choice]
+        if not include_unavailable:
+            del entries[choice]
     config = load_config(home.root)
     for entry in list(entries.values()):
         shell = entry["shell"]
@@ -255,7 +256,7 @@ def format_menu(found: dict) -> str:
         for choice in choices)
 
 
-def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "", facts=None) -> dict:
+def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "", facts=None, *, include_unavailable=False) -> dict:
     """The ``bodies`` document: default, choices, and words where they differ.
 
     One source for ``runtime body``, the board snapshot, help and errors.
@@ -265,15 +266,26 @@ def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: st
     except ValueError:
         default = fallback
     kept = []
-    for entry in body_menu(home, cores, default, facts=facts):
+    unavailable = {}
+    bad = unproven_cores(facts or ())
+    for entry in body_menu(home, cores, default, facts=facts, include_unavailable=include_unavailable):
+        reason = core_refusal(entry["shell"], entry["core"])
+        if (entry["shell"], entry["core"]) in bad:
+            reason = "failed when last tried"
         try:
             if resolve(home, entry["shell"]):
                 kept.append(entry)
-        except ValueError:
-            continue
+        except ValueError as exc:
+            reason = str(exc)
+            if include_unavailable:
+                kept.append(entry)
+        if reason:
+            unavailable[entry["choice"]] = reason
     from .seatmodel import menu_models
     found = {"default": default, "choices": [entry["choice"] for entry in kept],
              "models": {choice: model for choice, model in menu_models(kept, facts).items() if model}}
+    if include_unavailable and unavailable:
+        found["unavailable"] = unavailable
     words = {entry["choice"]: entry["words"] for entry in kept if entry["words"] != entry["choice"]}
     if words:
         found["words"] = words
