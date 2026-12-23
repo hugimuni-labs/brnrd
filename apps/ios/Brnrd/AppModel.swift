@@ -67,9 +67,11 @@ final class AppModel {
             agreed = true
         }
         #endif
-        if token != nil { start() }
     }
 
+    /// Makes the board for a signed-in phone. Never from `init`: SwiftUI makes the model before UIKit has launched,
+    /// and a web view made that early closes the app at the first tap (NSAssertion in UIGestureGraphEdge, TestFlight
+    /// 2026-12-23). RootView calls it once it is on screen.
     func start() {
         guard agreed else { return }
         if let token, board == nil { board = BoardHost(token: token, model: self) }
@@ -361,6 +363,7 @@ final class AppModel {
         }
         let delivered = response.notification.request.content.categoryIdentifier == "brnrd.open"
         guard let thing = (delivered ? ref : nil) ?? letter else { return }
+        start()
         board?.show(thing: thing)
     }
 
