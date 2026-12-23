@@ -18,7 +18,14 @@ export function cut(part, q, most = 200) {
 	return { ...part, letters: part.letters.slice(start, end), more: start > 0 };
 }
 
-export function partsServer(dir, port = 0, consent = null, site = null, lag = null) {
+export function partsServer(
+	dir,
+	port = 0,
+	consent = null,
+	site = null,
+	lag = null,
+	respond = null
+) {
 	const drafts = [],
 		sent = [],
 		uploads = [],
@@ -88,6 +95,7 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 	};
 	const server = createServer(async (req, res) => {
 		const url = new URL(req.url, 'http://x');
+		if (respond && (await respond(req, res, url, set))) return;
 		if (url.pathname === '/v1/site' && site) {
 			res.writeHead(200, { 'content-type': 'application/json' });
 			res.end(JSON.stringify(site));

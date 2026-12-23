@@ -235,8 +235,9 @@
 		const up = s.y - p.clientY,
 			side = Math.abs(p.clientX - s.x);
 		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) {
-			if (text.trim()) stash();
-			else onPull?.();
+			if (text.trim()) {
+				if (!b.firstAskDraft) stash();
+			} else onPull?.();
 		}
 	};
 	// The box grows with the text up to six lines, then scrolls inside itself. A pane above it that was at its end
@@ -619,7 +620,7 @@
 				aria-expanded="false"
 				onclick={() => (expanded = true)}>{count} {count === 1 ? 'draft' : 'drafts'}</button
 			>{/if}
-		{#if text.trim()}<button
+		{#if text.trim() && !b.firstAskDraft}<button
 				type="button"
 				class="keep-draft"
 				aria-label="Stash this message"
@@ -731,7 +732,7 @@
 					<button
 						type="button"
 						class="wp-keep"
-						disabled={b.enqueuing || !text.trim()}
+						disabled={b.enqueuing || b.firstAskDraft || !text.trim()}
 						onclick={pageKeep}>keep</button
 					>
 				</div>
