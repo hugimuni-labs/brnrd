@@ -167,3 +167,41 @@ test('the public sign-in goes through the GitHub explanation first', async () =>
 		await B.close();
 	}
 });
+
+test('the iPhone shell displays account access without a purchase prompt', async () => {
+	const B = await open({ site, viewport: { width: 390, height: 844 } });
+	try {
+		await B.page.addInitScript(() => {
+			window.brnrdApp = { settings() {} };
+		});
+		let subscribed = false;
+		await B.page.route('**/v1/accounts/home-trial', (r) =>
+			r.fulfill({
+				json: {
+					status: 'active',
+					enforcement_enabled: true,
+					ends_at: new Date(Date.now() + 8.5 * 86400000).toISOString(),
+					subscribed
+				}
+			})
+		);
+		for (const text of ['Home trial · 9 days left', 'Subscribed']) {
+			await B.page.reload();
+			const status = B.page.getByText(text, { exact: true });
+			await status.waitFor();
+			assert.equal(await status.getAttribute('title'), null);
+			assert.equal(await B.page.getByRole('link', { name: 'Subscribe', exact: true }).count(), 0);
+			subscribed = true;
+		}
+		await B.page.route('**/v1/loom/index', (r) =>
+			r.fulfill({ status: 402, json: { detail: { reason: 'home_subscription_required' } } })
+		);
+		await B.page.reload();
+		const panel = B.page.getByRole('region', { name: 'Home access' });
+		await panel.getByRole('heading', { name: 'This account has no access right now' }).waitFor();
+		assert.equal(await panel.getByRole('link').count(), 0);
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});

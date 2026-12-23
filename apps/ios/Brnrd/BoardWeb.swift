@@ -116,8 +116,13 @@ final class BoardHost: NSObject {
         if web.url == nil { web.load(URLRequest(url: Thing.page(nil, on: API.host))) } else { web.reload() }
     }
 
+    static func isPricing(_ url: URL) -> Bool {
+        url.host() == API.host.host() && (url.path == "/pricing" || url.path.hasPrefix("/pricing/"))
+    }
+
     static func onBoard(_ url: URL) -> Bool {
         url.scheme == "https" && url.host() == API.host.host()
+            && !isPricing(url)
             && !webOnly.contains { url.path == $0 || url.path.hasPrefix($0 + "/") }
     }
 
@@ -128,16 +133,20 @@ final class BoardHost: NSObject {
       window.brnrdApp = {
         settings: function () { window.webkit.messageHandlers.brnrd.postMessage({ settings: true }); }
       };
+      const pricing = /^\\/pricing(\\/|$)/;
       const webOnly = /^\\/(account|login|connect|dashboard|logout|auth)(\\/|$)/;
       addEventListener("click", function (e) {
         const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
         if (!a) return;
         const url = new URL(a.getAttribute("href"), location.href);
         if (url.protocol !== "https:" && url.protocol !== "http:") return;
-        if (url.origin === location.origin && !webOnly.test(url.pathname)) return;
+        const inApp = url.origin === location.origin;
+        if (inApp && !pricing.test(url.pathname) && !webOnly.test(url.pathname)) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        window.webkit.messageHandlers.brnrd.postMessage({ open: url.href });
+        if (!inApp || !pricing.test(url.pathname)) {
+          window.webkit.messageHandlers.brnrd.postMessage({ open: url.href });
+        }
       }, true);
     })();
     """
