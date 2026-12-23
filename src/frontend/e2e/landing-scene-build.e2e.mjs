@@ -5,9 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-const sceneModule = 'src/lib/landingScene/attachScene.ts';
-
-test('production prerenders the hero and loads the scene only on demand', (t) => {
+test('production prerenders the weaver without loading the scene playground', (t) => {
 	const output = mkdtempSync(join(tmpdir(), 'landing-scene-build-'));
 	t.after(() => rmSync(output, { recursive: true, force: true }));
 	execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build'], {
@@ -41,33 +39,15 @@ test('production prerenders the hero and loads the scene only on demand', (t) =>
 	}
 	for (const [, file] of entryFiles) visit(keys.find((key) => manifest[key].file === file));
 	for (const id of nodeIds) visit(keys.find((key) => key.endsWith(`/nodes/${id}.js`)));
-	const scene = manifest[sceneModule];
-	assert.ok(scene?.isDynamicEntry);
-	assert.ok([...initial].some((key) => manifest[key].dynamicImports?.includes(sceneModule)));
-	assert.ok(!initial.has(sceneModule));
-	assert.ok(!html.includes(scene.file), `prerendered HTML references scene script ${scene.file}`);
-	const sceneGraph = new Set();
-	function collectScene(key) {
-		if (sceneGraph.has(key)) return;
-		sceneGraph.add(key);
-		for (const imported of manifest[key].imports ?? []) collectScene(imported);
-	}
-	collectScene(sceneModule);
-	const renderer = /THREE\.WebGLRenderer/;
-	const renderedSource = (key) => readFileSync(join(output, manifest[key].file), 'utf8');
-	assert.ok([...sceneGraph].some((key) => renderer.test(renderedSource(key))));
-	for (const key of initial) assert.doesNotMatch(renderedSource(key), renderer);
-
 	const playgroundModule = 'src/routes/landing-playground/playground.ts';
 	assert.ok(manifest[playgroundModule]?.isDynamicEntry);
-	for (const key of [...initial, ...sceneGraph]) {
+	for (const key of initial) {
 		assert.ok(!manifest[key].dynamicImports?.includes(playgroundModule));
-		assert.doesNotMatch(renderedSource(key), /lil-gui/);
+		assert.doesNotMatch(
+			readFileSync(join(output, manifest[key].file), 'utf8'),
+			/lil-gui|THREE\.WebGLRenderer/
+		);
 	}
 	const playgroundHtml = readFileSync(join(output, 'landing-playground.html'), 'utf8');
 	assert.match(playgroundHtml, /<meta name="robots" content="noindex,nofollow"/);
-
-	for (const css of scene.css ?? []) {
-		assert.ok(!html.includes(css), `prerendered HTML references scene stylesheet ${css}`);
-	}
 });

@@ -100,7 +100,7 @@ for (const browserType of [chromium, webkit]) {
 				parts: {},
 				consent: { state: 'none' },
 				site,
-				path: '/?scene=0',
+				path: '/?wait=600',
 				respond: setupBackend(scenario),
 				ready: 'h1',
 				browserType
@@ -115,11 +115,15 @@ for (const browserType of [chromium, webkit]) {
 				await page.waitForFunction(
 					() => performance.getEntriesByName(location.origin + '/v1/loom/index').length > 0
 				);
-				// The production landing stays unwired while its design is in review.
+				await page.getByRole('textbox', { name: 'Your ask' }).fill(ask);
+				await page.getByRole('button', { name: 'Ask', exact: true }).click({ force: true });
+				await page.getByText('It is awake. One limb is on it.').waitFor();
+				assert.equal(
+					await page.evaluate((key) => JSON.parse(localStorage.getItem(key))?.body, key),
+					ask
+				);
 				await page.evaluate(
-					async ({ ask, scenario, key, existing }) => {
-						const { rememberFirstAsk } = await import('/src/lib/firstAsk.ts');
-						rememberFirstAsk(ask);
+					({ scenario, key, existing }) => {
 						if (scenario === 'expired') {
 							const raw = JSON.parse(localStorage.getItem(key));
 							localStorage.setItem(key, JSON.stringify({ ...raw, expiresAt: Date.now() - 1 }));
@@ -135,7 +139,7 @@ for (const browserType of [chromium, webkit]) {
 							);
 						}
 					},
-					{ ask, scenario, key, existing }
+					{ scenario, key, existing }
 				);
 
 				await page
