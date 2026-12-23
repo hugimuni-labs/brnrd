@@ -500,6 +500,12 @@
 					Stripe keeps its own copy of your invoice history under its own retention, not ours. If you
 					would rather we did it by hand, email us and we will, within the statutory month.
 				</p>
+				<p>
+					If you use Sign in with Apple, brnrd stores an encrypted Apple refresh token. After
+					account deletion, we keep that encrypted token with a random queue ID solely to revoke
+					Apple access. We remove it when Apple confirms revocation or after 30 days, whichever
+					comes first.
+				</p>
 				<p class="mt-2">
 					You can also complain to the French supervisory authority, the
 					<a class="text-sky-400 underline" href="https://www.cnil.fr" rel="external">CNIL</a>, or

@@ -564,6 +564,8 @@ _SWEEP_ANSWERS = {
     "loom_parts": "deleted",
     "view_seen": "deleted",
     "account_identities": "deleted",
+    "apple_credentials": "deleted",
+    "apple_signins": "deleted",
     "daemon_repos": "deleted",
     "activity_records": "deleted",
     "events": "deleted",

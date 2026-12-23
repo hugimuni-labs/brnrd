@@ -91,6 +91,7 @@ const TYPING_QUIET_MS = 1200;
 export const WINDOW = 100;
 
 export class Board {
+	readonly demo: boolean;
 	store: Store;
 	// raw: a sync replaces the model whole and nothing writes into it; a deep proxy put a trap under every read of
 	// every card, and each tick re-ran them all (the live-path bench)
@@ -121,12 +122,18 @@ export class Board {
 	sentFiles = new SvelteMap<string, Thumb[]>();
 	// The ask that arrived after the first whole model: its position bulges, and the card opens over the write box.
 	fresh = $state<string | null>(null);
-	lists = $derived(
-		yoursLists(
+	lists = $derived.by(() => {
+		const lists = yoursLists(
 			focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending),
 			this.model?.yours
-		)
-	);
+		);
+		return this.demo
+			? {
+					...lists,
+					asks: lists.asks.filter(({ call }) => this.askReceipts.get(call.wish)?.action !== 'later')
+				}
+			: lists;
+	});
 	#yoursCalls = $derived(
 		new SvelteSet([...this.lists.judge, ...this.lists.asks].map(({ call }) => callKey(call)))
 	);
@@ -324,11 +331,13 @@ export class Board {
 	constructor(
 		get: (path: string) => Promise<unknown> = getJSON,
 		held: Held | null = null,
-		onRefused?: () => void
+		onRefused?: () => void,
+		demo = false
 	) {
+		this.demo = demo;
 		this.onRefused = onRefused;
-		this.store = new Store(remembering(get), rememberIndex);
-		if (typeof window !== 'undefined') {
+		this.store = demo ? new Store(get) : new Store(remembering(get), rememberIndex);
+		if (!demo && typeof window !== 'undefined') {
 			try {
 				for (const [wish, receipt] of JSON.parse(sessionStorage.getItem(ASK_RECEIPTS) || '[]'))
 					this.askReceipts.set(wish, receipt);
@@ -405,8 +414,10 @@ export class Board {
 				if (this.store.beads) this.beads = this.store.beads;
 				else if (this.beads && !this.store.beads) this.beads = await this.store.loadBeads();
 			}
-			this.reconcileDrafts();
-			void this.resumeOutbox();
+			if (!this.demo) {
+				this.reconcileDrafts();
+				void this.resumeOutbox();
+			}
 			this.#reconcileAsks();
 			this.land();
 			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a temporary, not state
@@ -454,6 +465,7 @@ export class Board {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a guard against a second POST, never rendered
 	#seeing = new Set<string>();
 	async seen(view: string) {
+		if (this.demo) return;
 		if (!this.counts[view] || !this.visible || this.#seeing.has(view)) return;
 		this.#seeing.add(view);
 		try {
@@ -473,6 +485,10 @@ export class Board {
 
 	// SSE first; a tunnel may hold the stream back, so a silent stream falls back to polling the index.
 	connect(): () => void {
+		if (this.demo) {
+			this.live = 'live';
+			return () => {};
+		}
 		let heard = 0;
 		const es = new EventSource(`${BASE}/events`);
 		es.addEventListener('index', () => {
@@ -517,6 +533,7 @@ export class Board {
 	// Written as the page hides and after a scroll or a press, so the next page (this phone drops the tab on every
 	// app switch) lands here. Column scrolls are read off the DOM.
 	savePlace() {
+		if (this.demo) return;
 		if (typeof document === 'undefined' || !this.model) return;
 		const y: Place['y'] = {};
 		for (const c of document.querySelectorAll<HTMLElement>('.brd .column[data-column]')) {
@@ -551,6 +568,7 @@ export class Board {
 		else set.add(k);
 	}
 	persist() {
+		if (this.demo) return;
 		localStorage.setItem('board.settledOpen', JSON.stringify([...this.settledOpen]));
 		localStorage.setItem('board.showInternal', this.showAll ? '1' : '0');
 	}
@@ -577,6 +595,14 @@ export class Board {
 			thread === 'inbox' ? undefined : thread,
 			call.kind === 'ask' ? call.wish + ':ask' : (call.delivery_id ?? call.wish + ':delivery')
 		);
+	}
+	// The bar's ask, where its message stands in the chat: its buttons at the foot of the screen, the message above them.
+	showAsk(call: Call, thread: string) {
+		const card = document.querySelector(
+			`.conversation-messages [data-item="${CSS.escape(call.wish)}:ask"]`
+		);
+		if (!card) return void this.openCall(call, thread);
+		card.scrollIntoView({ block: 'end', behavior: 'instant' });
 	}
 	async openThing(
 		raw: string,
@@ -734,6 +760,7 @@ export class Board {
 	);
 	// Keystrokes update browser storage. The connector sees one revision at a pause or a deliberate save.
 	keep() {
+		if (this.demo) return;
 		try {
 			localStorage.setItem(
 				DRAFTS_KEY,
@@ -778,6 +805,10 @@ export class Board {
 		this.keep();
 	}
 	async #queueDraft(row: LocalDraft) {
+		if (this.demo) {
+			this.#putDraft({ ...row, queued: true });
+			return;
+		}
 		const key = row.id + ':' + row.rev;
 		if (row.queued || this.#draftPosts.has(key)) return;
 		this.#draftPosts.add(key);
@@ -888,7 +919,7 @@ export class Board {
 	async dropDraft(id: string) {
 		if (this.enqueuing) return;
 		try {
-			await postDraft({ id, drop: true });
+			if (!this.demo) await postDraft({ id, drop: true });
 			this.closeDraft(id);
 			if (this.draftId === id) this.clearDraft();
 		} catch (error) {
@@ -931,6 +962,7 @@ export class Board {
 	// One press on a body choice: send the loom's own wake word to that thread. The loom acts on it
 	// whether a body is live, parked or none is awake, so a stuck body moves without needing to speak.
 	async switchBody(thread: string, choice: string) {
+		if (this.demo) return;
 		this.sendError = '';
 		this.enqueuing = true;
 		try {
@@ -998,6 +1030,7 @@ export class Board {
 			document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
 	}
 	attach(files: Iterable<File>, pasted = false) {
+		if (this.demo) return;
 		const next = [...this.attached];
 		this.fileNote = '';
 		for (const picked of files) {
@@ -1021,6 +1054,102 @@ export class Board {
 		this.fileNote = '';
 		this.attached = this.attached.filter((a) => a.id !== id);
 	}
+	demoResult = $state<string | null>(null);
+
+	#postDemo(
+		body: string,
+		extra: {
+			wish?: string;
+			verdict?: string;
+			delivery_id?: string;
+			thread?: string;
+			re?: string;
+			ask_action?: AskAction;
+		}
+	) {
+		const call = allCalls(this.model?.threads ?? []).find(
+			(row) => row.wish === extra.wish && !row.closed
+		);
+		const ask = call?.kind === 'ask';
+		if (extra.ask_action === 'later') return {};
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable send timestamp
+		const at = new Date().toISOString();
+		const id = 'letter:demo:' + crypto.randomUUID();
+		const thread =
+			extra.thread ?? this.model?.wishes.find((w) => w.wish === extra.wish)?.thread ?? 'inbox';
+		const threads = thread === 'inbox' ? ['inbox'] : ['inbox', thread];
+		const verdict = ask ? 'answered' : extra.verdict;
+		const re = extra.re ?? (ask ? call.letter : undefined);
+		if (extra.wish && verdict) {
+			const state = ask ? 'answered' : verdict === 'correct' ? 'granting' : 'accepted';
+			const home = this.model?.wishes.find((wish) => wish.wish === extra.wish)?.thread;
+			const close = (row: Call) =>
+				row.wish === extra.wish && !row.closed
+					? { ...row, closed: { verdict, letter: id, at } }
+					: row;
+			for (const [key, part] of this.store.threads) {
+				const changedWish = part.wishes.some((wish) => wish.wish === extra.wish);
+				const changedCall = part.board?.calls?.some(
+					(row) => row.wish === extra.wish && !row.closed
+				);
+				if (!changedWish && !changedCall) continue;
+				this.store.threads.set(key, {
+					...part,
+					...(!ask &&
+						key === home && {
+							status: state === 'accepted' ? 'settled' : 'open',
+							row: part.row?.map(([wish, mark]) => [wish, wish === extra.wish ? 'agreed' : mark]),
+							strands: state === 'granting' ? [{ id: 's-demo-revision', state: 'working' }] : []
+						}),
+					wishes: part.wishes.map((wish) =>
+						wish.wish === extra.wish
+							? {
+									...wish,
+									state,
+									verdict: { as: verdict, at, delivery_id: extra.delivery_id, id },
+									stamps: [...wish.stamps, { stamp: state, at }]
+								}
+							: wish
+					),
+					board: part.board && {
+						...part.board,
+						...(changedWish &&
+							!ask && {
+								state: verdict === 'correct' ? ('seated' as const) : ('settled' as const)
+							}),
+						calls: part.board.calls?.map(close)
+					}
+				});
+			}
+			this.model = this.store.model();
+		}
+		this.pending = [
+			...this.pending,
+			{
+				id,
+				at,
+				from: 'person:demo',
+				person: true,
+				body,
+				re,
+				threads,
+				wish: extra.wish,
+				verdict,
+				delivery_id: extra.delivery_id
+			},
+			{
+				id: id + '/reply',
+				at,
+				from: 'demo-resident',
+				re: id,
+				threads,
+				body: 'This is a demo. Your message stayed on this device.'
+			}
+		];
+		if (this.fresh === extra.wish) this.fresh = null;
+		return { id, thread };
+	}
+
 	async post(
 		body: string,
 		extra: {
@@ -1039,6 +1168,7 @@ export class Board {
 		owner?: string,
 		typedBy = this.typedBy
 	) {
+		if (this.demo) return this.#postDemo(body, extra);
 		let r: Response;
 		const { pressed_at, ...fields } = extra;
 		try {
@@ -1416,6 +1546,25 @@ export class Board {
 		const body = this.draft,
 			files = this.attached;
 		if ((!body.trim() && !files.length) || this.enqueuing) return;
+		if (this.demo) {
+			const on = this.draftThread ?? screen;
+			const ask = allCalls(this.model?.threads ?? []).find(
+				(call) =>
+					call.kind === 'ask' &&
+					(call.wish === this.answering || (!!call.letter && call.letter === this.replying?.id))
+			);
+			const verdict = ask ? { wish: ask.wish, verdict: 'answered' } : armedVerdict(this.armed);
+			const sent = await this.post(body, {
+				...verdict,
+				delivery_id: this.armedDelivery,
+				thread: on,
+				re: this.replying?.id ?? ask?.letter
+			});
+			if (this.draftId) this.closeDraft(this.draftId);
+			this.clearDraft();
+			await this.#showSent('inbox', sent.id);
+			return;
+		}
 		const previous = this.outbox.find((q) => q.id === this.draftId);
 		if (previous && !previous.held) return;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable press timestamp
@@ -1525,6 +1674,7 @@ export class Board {
 			?.scrollIntoView({ block: 'end', behavior: 'instant' });
 	}
 	#keepAskReceipts() {
+		if (this.demo) return;
 		try {
 			sessionStorage.setItem(ASK_RECEIPTS, JSON.stringify([...this.askReceipts]));
 		} catch {
@@ -1610,7 +1760,11 @@ export class Board {
 		this.askErrors.delete(wish);
 		try {
 			const on = thread && thread !== 'inbox' ? thread : undefined;
-			await this.post(`${words} &${wish}`, { wish, verdict: 'agree', thread: on });
+			await this.post(this.demo ? words : `${words} &${wish}`, {
+				wish,
+				verdict: 'agree',
+				thread: on
+			});
 			if (this.fresh === wish) this.fresh = null;
 			if (this.answering === wish) this.dropAbout();
 		} catch (e) {

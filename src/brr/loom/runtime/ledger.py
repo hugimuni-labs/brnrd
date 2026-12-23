@@ -523,17 +523,87 @@ FULL_EVERY = 2.0
 TAIL = 256
 
 
-def mark_changed(facts_root) -> None:
-    """Stamp the folder for readers, and poke the home's loop (``wake.py``)."""
-    path = os.path.join(str(facts_root), MARKER)
-    try:
-        os.utime(path, ns=(time.time_ns(), time.time_ns()))
-    except FileNotFoundError:
-        with open(path, "a"):
-            pass
+def mark_changed(facts_root, stream=None) -> None:
+    """Publish a stream name; serialize rotation with all journal appends."""
+    root = Path(facts_root)
+    with open(root / ".changed.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = root / MARKER
+        if stream is None:
+            path.touch()
+        else:
+            name = Path(stream).relative_to(root).as_posix()
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                if os.fstat(fd).st_size > 65536:
+                    replacement = root / ".changed.next"
+                    replacement.write_bytes(b"")
+                    os.replace(replacement, path)
+                    os.close(fd)
+                    fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+                os.write(fd, (name + "\n").encode())
+            finally:
+                os.close(fd)
     from .wake import poke
-    # ``<home>/ledger/facts``: the loop's pipe is ``<home>/loom/wake``.
-    poke(Path(facts_root).parent.parent)
+    poke(root.parent.parent)
+
+
+class ChangeJournal:
+    """A cursor advances only over complete names, never over a partial line."""
+    def __init__(self):
+        self.key = None
+        self.offset = 0
+        self.stamp = None
+        self.full_at = 0.0
+        self.named = False
+
+    def read(self, root):
+        now = time.monotonic()
+        try:
+            with open(Path(root) / MARKER, "rb") as handle:
+                stat = os.fstat(handle.fileno())
+                key = (str(root), stat.st_ino)
+                stamp = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+                reset = key != self.key or stat.st_size < self.offset
+                handle.seek(0 if reset else self.offset)
+                raw = handle.read()
+        except FileNotFoundError:
+            return None
+        complete = raw[:raw.rfind(b"\n") + 1]
+        try:
+            names = complete.decode().splitlines()
+        except UnicodeDecodeError:
+            names = []
+            reset = True
+        if any(len(name.split("/")) != 2 or name.startswith(".") or
+               any(part in ("", ".", "..") for part in name.split("/")) for name in names):
+            reset = True
+            names = []
+        if stamp != self.stamp:
+            self.named = bool(complete and names)
+        full = (reset or (stamp != self.stamp and not complete) or
+                now - self.full_at >= (30.0 if self.named else FULL_EVERY))
+        self.key, self.stamp = key, stamp
+        self.offset = (0 if reset else self.offset) + len(complete)
+        if full:
+            self.full_at = now
+            return None
+        return set(names)
+
+
+def _directory_stamps(directory):
+    """List and stat relative names without allocating a Path for each call."""
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        result = {}
+        for name in os.listdir(fd):
+            if name.endswith(".jsonl"):
+                stat = os.stat(name, dir_fd=fd)
+                result[name] = (stat.st_dev, stat.st_ino, stat.st_size,
+                                stat.st_mtime_ns, stat.st_ctime_ns)
+        return result
+    finally:
+        os.close(fd)
 
 
 def _marker(root: str):
@@ -577,6 +647,7 @@ class LedgerReader:
         self.ordered = LedgerView()
         self.revision = 0
         self.seen = (None, None, 0.0)
+        self.journal = ChangeJournal()
         # One scan at a time: the loop, the board and every read_facts share a reader.
         self.lock = threading.Lock()
 
@@ -586,12 +657,15 @@ class LedgerReader:
     def refresh(self, home: Home) -> LedgerView:
         root = str(home.root / "ledger" / "facts")
         with self.lock:
-            # Read before the scan: a write landing during it moves the marker again.
             marker, now = _marker(root), time.monotonic()
-            if (marker is not None and self.seen[:2] == (root, marker)
-                    and now - self.seen[2] < FULL_EVERY):
+            names = self.journal.read(root)
+            if names == set():
                 return self.ordered
-            view = self._scan(root)
+            try:
+                view = self._scan(root, names)
+            except BaseException:
+                self.journal.key = None
+                raise
             self.seen = (root, marker, now)
             return view
 
@@ -605,16 +679,21 @@ class LedgerReader:
             return view
 
     @counted("scan")
-    def _scan(self, root: str) -> LedgerView:
+    def _scan(self, root: str, selected=None) -> LedgerView:
         # Path.glob plus a Path sort costs more than the stats below; keep the parts order.
-        names = sorted((directory, name) for directory in _names(root, dirs=True)
-                       for name in _names(f"{root}/{directory}") if name.endswith(".jsonl"))
-        if self.listing[0] != (root, names):
-            self.listing = ((root, names), [Path(root, *parts) for parts in names])
-        paths = self.listing[1]
-        streams = {}
-        changed = set(paths) != set(self.streams)
-        repair = bool(set(self.streams) - set(paths))
+        if selected is None:
+            names = sorted((directory, name) for directory in _names(root, dirs=True)
+                           for name in _names(f"{root}/{directory}") if name.endswith(".jsonl"))
+            if self.listing[0] != (root, names):
+                self.listing = ((root, names), [Path(root, *parts) for parts in names])
+            paths = self.listing[1]
+            streams = {}
+            changed = set(paths) != set(self.streams)
+            repair = bool(set(self.streams) - set(paths))
+        else:
+            paths = [Path(root, name) for name in sorted(selected) if name.endswith(".jsonl")]
+            streams = dict(self.streams)
+            changed = repair = False
         additions = []
         renewals = {}
         for path in paths:
@@ -627,11 +706,21 @@ class LedgerReader:
                     stat = os.stat(prior[2])
                 except FileNotFoundError:
                     stat = None
-                if stat is not None and prior[0] == (stat.st_dev, stat.st_ino, stat.st_size,
+                if stat is None:
+                    repair = changed = True
+                    streams.pop(path, None)
+                    continue
+                if prior[0] == (stat.st_dev, stat.st_ino, stat.st_size,
                                                      stat.st_mtime_ns, stat.st_ctime_ns):
                     streams[path] = prior
                     continue
-            with path.open("rb") as handle:
+            try:
+                handle = path.open("rb")
+            except FileNotFoundError:
+                repair = changed = True
+                streams.pop(path, None)
+                continue
+            with handle:
                 stat = os.fstat(handle.fileno())
                 stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
                          stat.st_ctime_ns)
@@ -703,7 +792,7 @@ class LedgerReader:
         if changed:
             if repair:
                 duplicates = []
-                self.ordered = LedgerView(union(*(read_file(path, self.select) for path in paths),
+                self.ordered = LedgerView(union(*(read_file(path, self.select) for path in sorted(streams)),
                                                 duplicates=duplicates))
                 self.ordered.duplicates = duplicates
             else:
@@ -756,20 +845,34 @@ class WriterIndex:
         self.clocks = {}
         self.files = []
         self.file_numbers = {}
+        self.names = {}
+        self.journal = ChangeJournal()
 
     def refresh(self, directory):
-        paths = sorted(directory.glob('*.jsonl'))
-        stamps = {}
+        selected = self.journal.read(directory.parent)
+        full = selected is None
+        metadata = _directory_stamps(directory) if full else {}
+        if full:
+            paths = [self.names.get(name) or directory / name for name in sorted(metadata)]
+        else:
+            paths = [self.names.get(name.split("/")[1]) or directory / name.split("/")[1]
+                     for name in sorted(selected) if name.split("/")[0] == directory.name
+                     and name.endswith(".jsonl")]
+        stamps = {} if full else dict(self.stamps)
         changed = []
-        repair = bool(set(self.stamps) - set(paths))
+        repair = full and bool(set(self.stamps) - set(paths))
         for path in paths:
+            prior = self.stamps.get(path)
             try:
-                stat = path.stat()
+                if full:
+                    stamp = metadata[path.name]
+                else:
+                    stat = path.stat()
+                    stamp = (stat.st_dev, stat.st_ino, stat.st_size,
+                             stat.st_mtime_ns, stat.st_ctime_ns)
             except OSError:
                 repair = True
                 continue
-            stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-            prior = self.stamps.get(path)
             if prior and prior[0] == stamp:
                 stamps[path] = prior
                 continue
@@ -777,6 +880,9 @@ class WriterIndex:
             if prior and not grows:
                 repair = True
             changed.append((path, stamp, prior[1] if grows else 0))
+        if repair and not full:
+            self.journal.key = None
+            return self.refresh(directory)
         if repair:
             existing, clocks = {}, {}
             files, file_numbers = [], {}
@@ -838,6 +944,7 @@ class WriterIndex:
             stamps[path] = (stamp, offset + len(complete))
         self.existing, self.clocks, self.stamps = existing, clocks, stamps
         self.files, self.file_numbers = files, file_numbers
+        self.names = {path.name: path for path in stamps}
 
     def next_hlc(self, install):
         ms = int(time.time() * 1000)
@@ -858,7 +965,11 @@ def _writer_index(directory):
         _writer_indexes[key] = index
         while len(_writer_indexes) > 32:
             _writer_indexes.popitem(last=False)
-        index.refresh(directory)
+        try:
+            index.refresh(directory)
+        except BaseException:
+            _writer_indexes.pop(key, None)
+            raise
         return index
 
 
@@ -1008,15 +1119,13 @@ def _append_direct(home: Home, fact: Fact, *, blocking: bool = True) -> Fact:
 
 def _index_current(index, directory):
     """Metadata-only validation against a legacy writer that bypasses the spool."""
-    paths = set(directory.glob("*.jsonl"))
-    if paths != set(index.stamps):
+    try:
+        stamps = _directory_stamps(directory)
+    except OSError:
         return False
-    for path in paths:
-        stat = path.stat()
-        if index.stamps[path][0] != (stat.st_dev, stat.st_ino, stat.st_size,
-                                      stat.st_mtime_ns, stat.st_ctime_ns):
-            return False
-    return True
+    return (stamps.keys() == index.names.keys() and
+            all(index.stamps[index.names[name]][0] == stamp
+                for name, stamp in stamps.items()))
 
 
 def _append_batch(home: Home, facts: list[Fact], *, blocking: bool = True) -> list[Fact | LedgerConflict]:
@@ -1092,6 +1201,9 @@ def _append_batch_locked(home, facts, *, blocking=True):
                     current_renewal_stamp = None
                 if (not _index_current(index, directory) or
                         current_renewal_stamp != renewal_stamp):
+                    # A legacy writer may bypass the journal entirely. Retry
+                    # with a whole refresh, outside the exclusive lock.
+                    index.journal.key = None
                     continue
                 results, rows, staged = [], defaultdict(list), {}
                 if renewal is not None:
@@ -1145,8 +1257,7 @@ def _append_batch_locked(home, facts, *, blocking=True):
                         from .home import atomic_write
                         atomic_write(renewal_path, json.dumps(next_renewal.row()) + "\n",
                                      sync_directory=True)
-                        if not rows:
-                            mark_changed(directory.parent)
+                        mark_changed(directory.parent, renewal_path)
                     for path, lines in rows.items():
                         _heal_tail(path)
                         with path.open("a") as handle:
@@ -1160,7 +1271,8 @@ def _append_batch_locked(home, facts, *, blocking=True):
                             os.fsync(fd)
                         finally:
                             os.close(fd)
-                        mark_changed(directory.parent)
+                        for path in rows:
+                            mark_changed(directory.parent, path)
                 except BaseException:
                     _writer_indexes.pop(directory.resolve(), None)
                     raise

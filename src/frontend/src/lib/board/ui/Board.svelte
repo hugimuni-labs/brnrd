@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { iosApp } from '$lib/iosApp';
 	import type { Letter } from '../types.ts';
 	import { timelineWishes, withWishAncestors } from '../timeline.ts';
 	import { allCalls, callsForThread } from '../calls.ts';
@@ -55,14 +56,23 @@
 		get,
 		held = null,
 		view = 'board',
+		demo = false,
+		demoArtifacts,
 		onRefused
 	}: {
 		get?: (path: string) => Promise<unknown>;
 		held?: Held | null;
 		view?: 'board' | 'topics';
+		demo?: boolean;
+		demoArtifacts?: Record<string, { title: string; text: string }>;
 		onRefused?: () => void;
 	} = $props();
-	const b = provide(untrack(() => new Board(get, held, onRefused)));
+	const b = provide(untrack(() => new Board(get, held, onRefused, demo)));
+	let demoDialog: HTMLDialogElement | undefined = $state();
+	const demoArtifact = $derived(b.demoResult ? demoArtifacts?.[b.demoResult] : undefined);
+	$effect(() => {
+		if (demoArtifact && demoDialog && !demoDialog.open) demoDialog.showModal();
+	});
 	// Three columns from 1200 px (slice 5). Read once here, kept by a listener below.
 	const WIDE = '(min-width: 1200px)';
 	b.wide = typeof matchMedia === 'function' && matchMedia(WIDE).matches;
@@ -224,7 +234,7 @@
 	const cloud = $derived($site?.deployment === 'cloud');
 	// Inside the iPhone app (apps/ios BoardWeb.swift) the account page opens in a Safari sheet, which cannot reach the
 	// app. There the top row's account opens the app's own settings (quiet hours, the account page, sign-out).
-	const app = (globalThis as unknown as { brnrdApp?: { settings: () => void } }).brnrdApp;
+	const app = iosApp();
 	const loomLine = $derived(
 		`loom ${b.heard.slice(11, 19)}Z · ${b.letters.length} letters · as ${
 			personLabel('person:' + (b.model?.person || ''), b.model?.person_names) || '?'
@@ -232,7 +242,7 @@
 	);
 	// the account page shows the last loom line it can read (LOOM_LINE in cache.ts)
 	$effect(() => {
-		if (b.heard) rememberLoomLine(loomLine);
+		if (!demo && b.heard) rememberLoomLine(loomLine);
 	});
 	// A board that is not live shows the last state it holds, and says how old that is (the ios-app split): the
 	// time of the last sync, or of the index the cache held. The raw error stays in the title.
@@ -663,6 +673,21 @@
 	});
 </script>
 
+{#if demoArtifact}
+	<dialog
+		bind:this={demoDialog}
+		aria-labelledby="demo-result-title"
+		onclose={() => (b.demoResult = null)}
+		class="demo-result"
+	>
+		<button type="button" class="demo-result-close" onclick={() => demoDialog?.close()}
+			>Close result</button
+		>
+		<h2 id="demo-result-title">{demoArtifact.title}</h2>
+		<p>{demoArtifact.text}</p>
+	</dialog>
+{/if}
+
 <svelte:window ononline={() => (online = true)} onoffline={() => (online = false)} />
 
 {#snippet seatLabel()}
@@ -707,104 +732,111 @@
 
 <div
 	class="brd"
+	class:demo
 	bind:this={boardElement}
 	class:sheet-open={conversationOpen || (!!b.sheet && !workView)}
 	data-partial={b.model?.partial ? '1' : undefined}
 >
 	<header>
-		{#if view === 'board'}
-			<a class="topics-link" href={resolve('/topics')}>topics</a>
+		{#if demo}
+			<b>Demo</b>
+			<span>Bicycle repair shop</span>
+			<a class="topics-link ml-auto" href={resolve('/login')} data-sveltekit-reload>Exit demo</a>
 		{:else}
-			<a class="topics-link" href={resolve('/')}>‹ board</a>
-		{/if}
-		<b>fuel</b>
-		<span id="fuel" title={headerFuel(b.model?.fuel)}>
-			{#each b.model?.fuel ?? [] as shell (shell.shell)}
-				{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
-				{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
-				<span
-					class="shell"
-					data-shell={shell.shell}
-					data-bar={bar?.window ?? ''}
-					title={narrow
-						? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
-						: fuelEntryTitle(shell, fuelNow)}
-				>
-					<span class="name">{shell.shell}</span>
-					{#if shell.state === 'credits'}
-						<span class="dim">on credits</span>
-					{/if}
-					{#if shell.tank === 'key'}
-						<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
-					{:else if shell.gauges?.length}
-						<FuelMarks
-							gauges={shell.gauges}
-							now={fuelNow}
-							share={shell.initiative_share}
-							compact={!narrow}
-							gauge={bar}
-						/>
-						{#if shell.state === 'stale'}
-							<span class="dim">stale</span>
-						{/if}
-					{:else if narrow && shell.state === 'unmetered' && !shell.error}
-						<span class="dim">no usage readout</span>
-					{:else if shell.error}
-						<span class="fail">{shell.error}</span>
-					{/if}
-					{#if age}
-						<span class="dim">{age}</span>
-					{/if}
-				</span>
-			{/each}
-		</span>
-		{#if b.model?.update_offer}
-			<span class="dim" title={b.model.update_offer.new}
-				>{offerAge(b.model.update_offer, fuelNow)}</span
-			>
-		{/if}
-		{#if leadName(b.model?.machines)}
-			<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
-				>leads <b>{leadName(b.model?.machines)}</b></span
-			>
-		{/if}
-		<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
-		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
-		<span id="me">
-			<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
-			{#if app}
-				<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
-					>account</button
-				>
-			{:else if cloud}
-				<a id="account" class="topics-link" href={resolve('/account')}>account</a>
-			{/if}
-			{#if cloud}
-				<HomeAccess compact />
+			{#if view === 'board'}
+				<a class="topics-link" href={resolve('/topics')}>topics</a>
 			{:else}
-				<span class="dim" id="at">{loomLine}</span>
-				{#if roomLine(b.model?.rooms)}
-					<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
-				{/if}
+				<a class="topics-link" href={resolve('/')}>‹ board</a>
 			{/if}
-		</span>
-		<!-- only a board that is not live says so -->
-		<span
-			id="live"
-			class="dim"
-			class:off={b.live === 'offline' || !!b.error}
-			title={b.error || undefined}
-			hidden={!b.error && b.live === 'live'}>{liveWords}</span
-		>
-		{#if b.newer}<button
-				id="update"
-				class:loud={!!b.error}
-				title="load the newer page (your message stays)"
-				onclick={update}>update</button
-			>{/if}
-		{#if !cloud}<label id="internal" class="dim"
-				><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
-			>{/if}
+			<b>fuel</b>
+			<span id="fuel" title={headerFuel(b.model?.fuel)}>
+				{#each b.model?.fuel ?? [] as shell (shell.shell)}
+					{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
+					{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
+					<span
+						class="shell"
+						data-shell={shell.shell}
+						data-bar={bar?.window ?? ''}
+						title={narrow
+							? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
+							: fuelEntryTitle(shell, fuelNow)}
+					>
+						<span class="name">{shell.shell}</span>
+						{#if shell.state === 'credits'}
+							<span class="dim">on credits</span>
+						{/if}
+						{#if shell.tank === 'key'}
+							<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
+						{:else if shell.gauges?.length}
+							<FuelMarks
+								gauges={shell.gauges}
+								now={fuelNow}
+								share={shell.initiative_share}
+								compact={!narrow}
+								gauge={bar}
+							/>
+							{#if shell.state === 'stale'}
+								<span class="dim">stale</span>
+							{/if}
+						{:else if narrow && shell.state === 'unmetered' && !shell.error}
+							<span class="dim">no usage readout</span>
+						{:else if shell.error}
+							<span class="fail">{shell.error}</span>
+						{/if}
+						{#if age}
+							<span class="dim">{age}</span>
+						{/if}
+					</span>
+				{/each}
+			</span>
+			{#if b.model?.update_offer}
+				<span class="dim" title={b.model.update_offer.new}
+					>{offerAge(b.model.update_offer, fuelNow)}</span
+				>
+			{/if}
+			{#if leadName(b.model?.machines)}
+				<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
+					>leads <b>{leadName(b.model?.machines)}</b></span
+				>
+			{/if}
+			<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
+		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
+			<span id="me">
+				<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
+				{#if app}
+					<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
+						>account</button
+					>
+				{:else if cloud}
+					<a id="account" class="topics-link" href={resolve('/account')}>account</a>
+				{/if}
+				{#if cloud}
+					<HomeAccess compact />
+				{:else}
+					<span class="dim" id="at">{loomLine}</span>
+					{#if roomLine(b.model?.rooms)}
+						<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
+					{/if}
+				{/if}
+			</span>
+			<!-- only a board that is not live says so -->
+			<span
+				id="live"
+				class="dim"
+				class:off={b.live === 'offline' || !!b.error}
+				title={b.error || undefined}
+				hidden={!b.error && b.live === 'live'}>{liveWords}</span
+			>
+			{#if b.newer}<button
+					id="update"
+					class:loud={!!b.error}
+					title="load the newer page (your message stays)"
+					onclick={update}>update</button
+				>{/if}
+			{#if !cloud}<label id="internal" class="dim"
+					><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
+				>{/if}
+		{/if}
 	</header>
 	{#if view === 'board' && narrow}
 		<!-- the phone's seat line; a desktop has the chat's own column instead (desk-flow §4) -->
@@ -821,7 +853,7 @@
 					>{b.model?.presence?.now || closed.who || 'brnrd'}</span
 				>
 			</button>
-			{#if resident.length}<button
+			{#if !demo && resident.length}<button
 					type="button"
 					class="closed"
 					aria-expanded={residentOpen}
@@ -905,7 +937,7 @@
 						<div class="chat-head">
 							<Face onclick={face} />
 							<h2>brnrd</h2>
-							{@render seatLine()}
+							{#if !demo}{@render seatLine()}{/if}
 						</div>
 						<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
 						{#if desk && !conversationOpen}{@render composer(undefined, undefined, true)}{/if}
@@ -922,7 +954,7 @@
 			<div class="chat-head">
 				<button type="button" class="home" aria-label="Back" onclick={() => b.home()}>‹</button>
 				<h2>brnrd</h2>
-				{@render seatLine()}
+				{#if !demo}{@render seatLine()}{/if}
 				<Face onclick={() => void openChat()} />
 			</div>
 			<ConversationSheet />
@@ -932,25 +964,55 @@
 		{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}
 	{/if}
 	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
-	<footer>
-		{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
-		<span data-page-version>{version.slice(0, 8)}</span>
-		{#if $site?.tree && $site.tree !== version}
-			/
-			<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->
-			<a
-				href={page.url.href}
-				onclick={(e) => {
-					e.preventDefault();
-					window.location.reload();
-				}}>newer page on the server, reload</a
-			>
-			<!-- eslint-enable svelte/no-navigation-without-resolve -->
-		{/if}
-	</footer>
+	{#if !demo}<footer>
+			{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
+			<span data-page-version>{version.slice(0, 8)}</span>
+			{#if $site?.tree && $site.tree !== version}
+				/
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->
+				<a
+					href={page.url.href}
+					onclick={(e) => {
+						e.preventDefault();
+						window.location.reload();
+					}}>newer page on the server, reload</a
+				>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			{/if}
+		</footer>{/if}
 </div>
 
 <style>
+	.demo-result {
+		position: fixed;
+		inset: 0;
+		margin: auto;
+		height: fit-content;
+		width: min(38rem, calc(100% - 32px));
+		max-height: 80dvh;
+		padding: 24px;
+		border: 1px solid #222;
+		background: white;
+		color: #171717;
+		font:
+			16px/1.5 system-ui,
+			sans-serif;
+	}
+	.demo-result::backdrop {
+		background: rgb(0 0 0 / 40%);
+	}
+	.demo-result h2 {
+		margin: 18px 0 12px;
+		font-size: 22px;
+	}
+	.demo-result p {
+		white-space: pre-wrap;
+	}
+	.demo-result-close {
+		border: 1px solid #222;
+		padding: 6px 12px;
+	}
+
 	.board-columns:not([hidden]) {
 		display: contents;
 	}

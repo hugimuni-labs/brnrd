@@ -127,7 +127,7 @@
 			}}
 		>
 			<span class="row-head">
-				<b>{t.id === 'inbox' ? 'Main conversation' : t.id}</b>
+				<b>{t.id === 'inbox' ? 'Main conversation' : b.demo ? (t.title ?? t.id) : t.id}</b>
 				{#if group === 'waiting'}<span class="wait-word" title={wait}>{wait}</span
 					>{@render beadTrail(marks)}{:else if at}<time datetime={at}>{hm(at)}</time>{/if}
 			</span>

@@ -9,8 +9,12 @@
 	const href = $derived(forgeHref(ref));
 </script>
 
-<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external link -->
-{#if href}<a {href} target="_blank" rel="noopener">{ref}</a>{:else if ledger}<button
+{#if b.demo && ref?.startsWith('demo/')}
+	<button class="ref" type="button" onclick={() => (b.demoResult = ref ?? null)}>Open result</button
+	>
+{:else if href && !b.demo}
+	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external link -->
+	<a {href} target="_blank" rel="noopener">{ref}</a>{:else if ledger}<button
 		class="ref"
 		type="button"
 		onclick={(event) => {

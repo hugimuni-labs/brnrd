@@ -5,11 +5,12 @@
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { firstWords, routedLine, routedPairs } from '../routed.ts';
+	import { deliveries } from '../item.ts';
 	import { byAt, dated, stepText, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import Fold from './Fold.svelte';
 	import { replyGesture } from './reply.ts';
-	import type { Activity, Letter } from '../types.ts';
+	import type { Activity, Letter, Result } from '../types.ts';
 	import { allCalls, callKey, resultStrip } from '../calls.ts';
 	import { provenanceGraph } from '../provenance.ts';
 	import { timeline, timelineWishes, type TimelineNode } from '../timeline.ts';
@@ -31,14 +32,22 @@
 	let list = $state<HTMLDivElement>();
 	const phone = $derived(b.phone);
 	const callTrace = $derived(b.inspected ? null : b.activeCallTrace);
-	const receiptHeading = /^delivered &(w-[a-z0-9]+): ([^\r\n]*)\r?\n/i;
-	function receiptDetail(body: string, summary?: string, ref?: string) {
+	// The chat's own page has a letter's words without the ledger's ids (plain.py for_person), so the same heading
+	// reads `Delivered: ` there and carries no wish.
+	const receiptHeading = /^(?:delivered &(w-[a-z0-9]+)|Delivered): ([^\r\n]*)\r?\n/i;
+	// `stamped`: the loom named the delivery on the letter, so its first line is the result the card already shows
+	function receiptDetail(body: string, summary?: string, ref?: string, stamped = false) {
 		const heading = receiptHeading.exec(body);
 		if (!heading) return { title: '', tail: body, matched: false };
 		const text = body.slice(heading[0].length);
+		const first = text.split('\n', 1)[0];
 		const prefix = summary && ref ? `${summary}: ${ref}` : '';
 		const matched = !!prefix && (text === prefix || text.startsWith(prefix + '\n'));
-		const tail = matched ? text.slice(prefix.length) : text;
+		const tail = matched
+			? text.slice(prefix.length)
+			: stamped && !text.startsWith('Reply ok to accept')
+				? text.slice(first.length)
+				: text;
 		return {
 			title: heading[2],
 			tail: tail.replace(/(?:^|\n)Reply ok to accept, or say what is off\.(?=\n|$)/, '').trim(),
@@ -48,16 +57,16 @@
 	// Older receipts lack an ID. Only fold when the generated receipt
 	// identifies exactly one historical result.
 	function receiptId(letter: Letter) {
-		if (letter.person || letter.re) return undefined;
+		if (letter.person) return undefined;
+		if (letter.delivery_receipt) return letter.delivery_receipt;
+		if (letter.re) return undefined;
 		const body = letter.body ?? '';
 		const heading = receiptHeading.exec(body);
 		if (!heading) return undefined;
-		if (letter.delivery_receipt) return letter.delivery_receipt;
-		const wish = b.model?.wishes.find((w) => w.wish === heading[1]);
-		if (!Array.isArray(wish?.results)) return undefined;
-		const matches = wish.results.filter(
-			(r) => r.delivery_id && receiptDetail(body, r.line, r.ref).matched
-		);
+		const matches = (b.model?.wishes ?? [])
+			.filter((w) => (heading[1] ? w.wish === heading[1] : w.line === heading[2]))
+			.flatMap((w) => deliveries(w, []).map((d) => d.result))
+			.filter((r) => r.delivery_id && receiptDetail(body, r.line, r.ref).matched);
 		return matches.length === 1 ? matches[0].delivery_id : undefined;
 	}
 	const receipts = $derived(
@@ -95,19 +104,23 @@
 			all
 		);
 	});
+	// A step noted on the way was never handed to the person: under the wish's own line it read as the finished thing.
+	// It stays a step when its merge later makes it count as delivered (`held`).
+	const handedOver = (r: Result) =>
+		r.audience
+			? r.audience === 'person' && r.delivered !== false
+			: r.delivered !== false && !r.held;
 	const nodes = $derived.by(() => {
 		const internalDeliveries = new Set(
 			(b.model?.wishes ?? []).flatMap(({ results }) =>
 				Array.isArray(results)
-					? results.filter((r) => r.audience && r.audience !== 'person').map((r) => r.delivery_id)
+					? results.filter((r) => !handedOver(r)).map((r) => r.delivery_id)
 					: []
 			)
 		);
 		const chatWishes = wishes.map((wish) => ({
 			...wish,
-			results: Array.isArray(wish.results)
-				? wish.results.filter((r) => !r.audience || r.audience === 'person')
-				: wish.results
+			results: Array.isArray(wish.results) ? wish.results.filter(handedOver) : wish.results
 		}));
 		const ids = new Set(wishes.map((wish) => wish.wish));
 		const mail = new Set(letters.map((letter) => letter.id));
@@ -142,14 +155,19 @@
 					b.model?.byId.get(node.askLetter))
 				: askLetters.get(node.wish)
 			: undefined;
-	const askMails = $derived(
-		new Set(
-			nodes.flatMap((node) => {
-				const source = sourceFor(node);
-				return source ? [source.id] : [];
-			})
-		)
-	);
+	// The card that shows each letter, by the letter's id: one letter can ask two things, and its text stands once.
+	const askMails = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- temporary index for this derivation
+		const cards = new Map<string, string>();
+		for (const node of nodes) {
+			const source = sourceFor(node);
+			if (source && !cards.has(source.id)) cards.set(source.id, node.id);
+		}
+		return cards;
+	});
+	// my own words in an ask's letter: older ones open with the ask's id and thread
+	const spoken = (letter: Letter) =>
+		askId(letter) ? (letter.body ?? '').replace(askHeading, '') : letter.body;
 	const routed = $derived(routedPairs(letters));
 	function deliveryLink(ref?: string) {
 		if (!ref) return undefined;
@@ -223,6 +241,10 @@
 	const hidden = $derived(foldAt >= 0 ? items.length - foldAt - 1 : 0);
 	const rows = $derived(hidden ? items.slice(0, foldAt + 1) : items);
 	const opened = new SvelteSet<string>();
+	// An ask that waits for him shows its whole message: folded, "my three picks?" stood without the picks (his letter,
+	// 2026-12-23). `shut` holds the ones he folded himself.
+	const shut = new SvelteSet<string>();
+	const whole = (id: string, waiting = false) => opened.has(id) || (waiting && !shut.has(id));
 	// the loom sends no `body` for a letter with no words (a picture alone): nothing to clamp
 	const long = (body = '') => body.split('\n').length > CLAMP_LINES || body.length > 200;
 	function openItem(node: TimelineNode) {
@@ -235,10 +257,31 @@
 		else trace.toggle(node.id);
 	}
 	// a letter grows in place on every screen; only a wish or a call on the phone selects a trace
-	function toggle(id: string) {
-		if (opened.has(id)) opened.delete(id);
-		else opened.add(id);
+	function toggle(id: string, open = opened.has(id)) {
+		if (open) {
+			opened.delete(id);
+			shut.add(id);
+		} else {
+			opened.add(id);
+			shut.delete(id);
+		}
 	}
+	// The bar over the write box says a new ask is there. Once the ask's own buttons are on the screen it says the same
+	// thing twice, so it goes.
+	$effect(() => {
+		const wish = b.fresh;
+		if (!wish || !list || !nodes.some((node) => node.item === wish + ':ask')) return;
+		const buttons = list.querySelector(`[data-item="${CSS.escape(wish)}:ask"] .ask-buttons`);
+		if (!buttons) return;
+		const seen = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting) && b.fresh === wish) b.fresh = null;
+			},
+			{ threshold: 1 }
+		);
+		seen.observe(buttons);
+		return () => seen.disconnect();
+	});
 	const eventLabel: Record<Activity['kind'], string> = {
 		delivered: 'Result sent',
 		ask: 'Asked you',
@@ -292,6 +335,60 @@
 	const GLINT_B_TILE = tile(N, ...GLINT_B);
 </script>
 
+<!-- a letter's own block: its text whole or folded. An ask's card shows its letter with the same one, under the
+     card's own mark and time (`stamp` off) -->
+{#snippet message(
+	letter: Letter,
+	key: string,
+	words: string | undefined,
+	stamp: boolean,
+	open: boolean
+)}
+	<div
+		class="say"
+		role="button"
+		tabindex="0"
+		aria-expanded={open}
+		onclick={() => String(getSelection() ?? '') || toggle(key, open)}
+		onkeydown={(e) => {
+			if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+			e.preventDefault();
+			toggle(key, open);
+		}}
+	>
+		<!-- what it answers: its first words on the time's line, after a ↩︎, never a row of its own (board-lens
+	     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
+		<span class="at"
+			>{#if letter.re && quoted(letter.re)}{#if stamp}<span class="when"
+						>{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span
+					>{/if}<button
+					type="button"
+					class="quote-line"
+					title={'Answers: ' + quoted(letter.re)}
+					onclick={(e) => {
+						e.stopPropagation();
+						goTo(answered(letter.re!)!.id);
+					}}><span class="quote-words">{quoted(letter.re)}</span></button
+				>{:else if stamp}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
+		>
+		{#if letter.body}<span class="body" class:clamp={!open}
+				>{#if letter.person}<AskLinked text={words} />{:else}<Linked
+						text={words}
+						markdown={true}
+					/>{/if}</span
+			>{/if}
+		{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
+	</div>
+{/snippet}
+{#snippet facts(letter: Letter)}
+	{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
+	<span>{letter.id}</span>
+	{#if letter.page}
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
+		<a href={letter.page.url} target="_blank" rel="noopener noreferrer">{letter.page.name}</a>
+	{/if}
+{/snippet}
+
 <div
 	class="you"
 	class:traced={phone && trace.hasLinks}
@@ -327,10 +424,20 @@
 		{:else if 'letter' in item && item.letter}
 			{@const letter = item.letter}
 			{@const open = opened.has(item.id)}
+			{@const decision =
+				letter.person && letter.wish && ['agree', 'correct', 'drop'].includes(letter.verdict ?? '')}
+			{@const decisionWish = decision
+				? b.model?.wishes.find((w) => w.wish === letter.wish)
+				: undefined}
+			{@const words =
+				decision && ['agree', 'done'].some((act) => letter.body === `${act} &${letter.wish}`)
+					? ''
+					: spoken(letter)}
 			{@const queued =
 				letter.id === letter.from_draft ? b.outbox.find((q) => q.id === letter.id) : undefined}
 			<article
 				class:his={letter.person}
+				class:decision-row={!!decision}
 				class:open
 				class:trace-parent={trail?.parents.has(letter.id)}
 				class:trace-dim={trail && !trail.visible.has(letter.id)}
@@ -349,41 +456,28 @@
 						aria-hidden="true"
 					></span>{/if}
 				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
-				<div
-					class="say"
-					role="button"
-					tabindex="0"
-					aria-expanded={open}
-					onclick={() => String(getSelection() ?? '') || toggle(item.id)}
-					onkeydown={(e) => {
-						if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
-						e.preventDefault();
-						toggle(item.id);
-					}}
-				>
-					<!-- what it answers: its first words on the time's line, after a ↩, never a row of its own (board-lens
-					     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
-					<span class="at"
-						>{#if letter.re && quoted(letter.re)}<span class="when"
-								>{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span
-							><button
-								type="button"
-								class="quote-line"
-								title={'Answers: ' + quoted(letter.re)}
-								onclick={(e) => {
-									e.stopPropagation();
-									goTo(answered(letter.re!)!.id);
-								}}><span class="quote-words">{quoted(letter.re)}</span></button
-							>{:else}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
+				{#if decision}
+					<button
+						type="button"
+						class="decision"
+						onclick={() =>
+							void b.openThing(letter.wish!, decisionWish?.thread ?? 'inbox', letter.delivery_id)}
 					>
-					{#if letter.body}<span class="body" class:clamp={!open}
-							>{#if letter.person}<AskLinked text={letter.body} />{:else}<Linked
-									text={askId(letter) ? letter.body.replace(askHeading, '') : letter.body}
-									markdown={!!askId(letter)}
-								/>{/if}</span
-						>{/if}
-					{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
-				</div>
+						<span class="at">{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span>
+						<span
+							>{letter.verdict === 'agree'
+								? 'You accepted'
+								: letter.verdict === 'correct'
+									? 'You asked for a change'
+									: 'You dropped'}: {decisionWish?.line ??
+								receiptHeading.exec(letter.body ?? '')?.[2] ??
+								'this delivery'}</span
+						>
+					</button>
+				{/if}
+				{#if !decision || words}
+					{@render message(letter, item.id, words, true, open)}
+				{/if}
 				{#if about(letter)}{@const thread = about(letter)!}<button
 						type="button"
 						class="thread-dot"
@@ -442,18 +536,11 @@
 						class="reply-to"
 						aria-label="Reply to this message"
 						title="Reply to this message"
-						onclick={() => b.startReply(letter)}>↩</button
+						onclick={() => b.startReply(letter)}>↩︎</button
 					>{/if}
 				{#if open}
 					<div class="details">
-						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
-						<span>{letter.id}</span>
-						{#if letter.page}
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
-							<a href={letter.page.url} target="_blank" rel="noopener noreferrer"
-								>{letter.page.name}</a
-							>
-						{/if}
+						{@render facts(letter)}
 						{#if mine(letter) && !askId(letter)}<button
 								type="button"
 								class="reply-link"
@@ -466,12 +553,13 @@
 			{@const node = item.node}
 			{@const receipt = receipts.get(node.id)}
 			{@const askSource = sourceFor(node)}
+			{@const asked = askSource && askMails.get(askSource.id) === node.id ? askSource : undefined}
 			{@const ref = node.result?.ref ?? node.call?.ref}
 			{@const link = node.mark.kind === 'delivery' ? deliveryLink(ref) : undefined}
 			{@const summary = node.result?.line ?? node.call?.result}
 			{@const receiptExtra =
 				receipt && represented.has(node.id)
-					? receiptDetail(receipt.body ?? '', summary, ref)
+					? receiptDetail(receipt.body ?? '', summary, ref, !!receipt.delivery_receipt)
 					: undefined}
 			{@const result = resultStrip(
 				node.result,
@@ -516,16 +604,23 @@
 					{#if summary}<span class="delivery-summary">{summary}</span>{/if}
 				</button>
 				{#if node.askStatus}
-					<p class="ask-line">
-						<Linked
-							text={askSource?.body && askId(askSource)
-								? askSource.body.replace(askHeading, '')
-								: node.line}
-							markdown
-						/>
-					</p>
-					<p class="ask-status">{node.askStatus}</p>
-					{#if node.wish}
+					{#if asked?.body}
+						{@render message(
+							asked,
+							node.id,
+							spoken(asked),
+							false,
+							whole(node.id, node.askStatus === 'Open')
+						)}
+						{#if opened.has(node.id)}<div class="details">{@render facts(asked)}</div>{/if}
+					{:else}
+						<p class="ask-line"><Linked text={node.line} markdown /></p>
+					{/if}
+					{#if asked}<Thumbs letter={asked} />{/if}
+					<!-- its buttons say it is open; the word alone read as one more button -->
+					{#if node.askStatus !== 'Open'}<p class="ask-status">{node.askStatus}</p>{/if}
+					<!-- an ask that still has its buttons is answered by them: one of those is the reply -->
+					{#if node.wish && !node.call?.actionable}
 						<button
 							type="button"
 							class="reply ask-reply"
@@ -597,6 +692,48 @@
 </div>
 
 <style>
+	.decision-row .say {
+		width: fit-content;
+		max-width: 100%;
+		margin-inline-start: auto;
+	}
+	.decision + .say {
+		margin-block-start: 4px;
+	}
+	.decision-row .say > .at {
+		display: none;
+	}
+	.decision-row {
+		width: 100%;
+	}
+	.decision {
+		border: 0;
+		background: transparent;
+		padding: 0;
+		min-height: 0;
+		width: 100%;
+		flex-direction: column;
+		align-items: flex-end;
+		display: flex;
+		gap: 0;
+		max-width: 100%;
+		font-size: 0.75rem;
+		line-height: 1.15;
+		text-align: right;
+	}
+	.decision .at {
+		flex: none;
+		white-space: nowrap;
+	}
+	.decision > span:last-child {
+		min-width: 0;
+		overflow: hidden;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		text-overflow: ellipsis;
+	}
 	.chat-queue {
 		contain: inline-size;
 		display: flex;
@@ -694,7 +831,7 @@
 	.trace-parent .say {
 		background: #f2f4f0;
 	}
-	.trace-selected:not(.delivery) .say,
+	.trace-selected:not(.delivery) > button.say,
 	.delivery.trace-selected {
 		outline: 1px solid #83917e;
 	}
@@ -829,7 +966,7 @@
 		cursor: pointer;
 	}
 	.quote-line::before {
-		content: '↩';
+		content: '↩︎';
 		flex: none;
 	}
 	.quote-line:hover,

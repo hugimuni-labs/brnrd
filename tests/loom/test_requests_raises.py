@@ -13,7 +13,7 @@ from brr.loom.runtime.loom import _prepare
 from brr.loom.runtime.project import sender_threads
 from brr.loom.runtime.selfrepo import room
 from brr.loom.runtime.port import fact_from_port, parse_frontmatter
-from brr.loom.runtime.raises import questions
+from brr.loom.runtime.raises import ask_line, questions
 from brr.loom.runtime.wishes import wishes
 from test_wake import cli
 from test_wishes import command, ledger  # noqa: F401  (ledger is a fixture)
@@ -42,6 +42,33 @@ def channel(home):
 def test_questions_skip_quoted_and_code_lines():
     body = "Done.\nMerge it?\n> did you mean?\n```\nwhy?\n```\n    also?\nok"
     assert questions(body) == ["Merge it?"]
+
+
+def test_an_asks_line_is_its_first_question_whole_and_counts_the_rest():
+    # A clean single question keeps its words.
+    assert ask_line("Parser is green.\nMerge it now?") == "Merge it now?"
+    assert ask_line("It needs Ada once. Can you sign in tonight?") == "It needs Ada once. Can you sign in tonight?"
+    # Numbered: the first is whole though words follow its question; the number goes; prose around it is not asked.
+    numbered = ("**Why it stalls**\nThe form is long.\n\n"
+                "1. When did the kiln stop at the right heat, or run past it? Tell one story.\n"
+                "2. You fire it every day. What did that teach you?\n"
+                "3. Where does it still crack? What would you fix?\n"
+                "4. Why clay, and not glass?\n\nSend me the four.")
+    assert ask_line(numbered) == "When did the kiln stop at the right heat, or run past it? (+3 more)"
+    assert ask_line("Pick:\n- Keep the old glaze?\n* Buy the new one?") == "Keep the old glaze? (+1 more)"
+    # Quoted and code lines are someone else's questions.
+    assert ask_line("> 1. did you mean this?\n```\nwhy?\n```\n1) Ship it?") == "Ship it?"
+
+
+def test_an_asks_line_too_long_keeps_the_question_and_cuts_at_a_word():
+    context = "The kiln was fired nine times this week and every shelf held. " * 3
+    assert ask_line(context + "Shall I fire it again, e.g. Monday?") == "Shall I fire it again, e.g. Monday?"
+    long = "Shall I fire the kiln again " + "with another shelf of small bowls " * 8 + "tonight?"
+    for body, tail in ((long, ""), (f"1. {long}\n2. Or wait?", " (+1 more)")):
+        line = ask_line(body)
+        assert len(line) <= 160 and line.endswith("…" + tail)
+        kept = line.removesuffix("…" + tail)
+        assert long.startswith(kept + " "), "cut between words"
 
 
 def test_a_question_to_a_person_files_an_ask_under_the_threads_one_wish(ledger):

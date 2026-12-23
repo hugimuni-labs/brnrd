@@ -16,6 +16,7 @@
 		B10000000000000000000005 /* Thing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* Thing.swift */; };
 		B10000000000000000000006 /* Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* Notifications.swift */; };
 		B10000000000000000000007 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* RootView.swift */; };
+		B10000000000000000000021 /* AppleSignInViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000021 /* AppleSignInViews.swift */; };
 		B10000000000000000000008 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* Session.swift */; };
 		B20000000000000000000001 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* ShareViewController.swift */; };
 		B30000000000000000000001 /* Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000005 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -54,6 +55,7 @@
 		A10000000000000000000005 /* Thing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thing.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		A10000000000000000000021 /* AppleSignInViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSignInViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		A10000000000000000000020 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A10000000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -102,6 +104,7 @@
 				A10000000000000000000005 /* Thing.swift */,
 				A10000000000000000000006 /* Notifications.swift */,
 				A10000000000000000000007 /* RootView.swift */,
+				A10000000000000000000021 /* AppleSignInViews.swift */,
 				A10000000000000000000008 /* Session.swift */,
 				A10000000000000000000020 /* PrivacyInfo.xcprivacy */,
 				A10000000000000000000009 /* Info.plist */,
@@ -236,6 +239,7 @@
 				B10000000000000000000005 /* Thing.swift in Sources */,
 				B10000000000000000000006 /* Notifications.swift in Sources */,
 				B10000000000000000000007 /* RootView.swift in Sources */,
+				B10000000000000000000021 /* AppleSignInViews.swift in Sources */,
 				B10000000000000000000008 /* Session.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

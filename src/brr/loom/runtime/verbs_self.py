@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from brr.loom.runtime.selfrepo import SelfError, init_self, run_wake
-from .home import resolve_home
+from .home import home_for
 from .refusals import Parser, refuse
 
 
@@ -16,7 +16,7 @@ def cmd_init(argv: list[str]) -> int:
     parser.add_argument("--person", default=None)
     parser.add_argument("--remote", default=None)
     args = parser.parse_args(argv)
-    home, _ = resolve_home(args.home)
+    home = home_for(args.home).root
     try:
         print(init_self(home, person=args.person, remote=args.remote))
     except SelfError as exc:
@@ -68,9 +68,8 @@ def cmd_lib(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         if args.verb == "list":
-            from .home import Home
             from . import own_code
-            home = Home(resolve_home(args.home)[0])
+            home = home_for(args.home)
             found, bad = library.entries(home)
             for text in own_code.lines(found, covers=own_code.app_check(home)):
                 print(text)
@@ -81,8 +80,7 @@ def cmd_lib(argv: list[str]) -> int:
                 print(f"library page unreadable: {why}")
             return 0
         if args.verb == "commit":
-            from .home import Home
-            found = {e.name: e for e in library.entries(Home(resolve_home(args.home)[0]))[0]}
+            found = {e.name: e for e in library.entries(home_for(args.home))[0]}
             entry = found.get(args.name)
             if entry is None or entry.kind != "kept" or not entry.here(library.machine()):
                 raise library.LibraryError(f"{args.name}: no kept folder of that name on this machine")

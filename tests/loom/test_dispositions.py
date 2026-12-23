@@ -175,6 +175,13 @@ def test_a_pr_result_the_running_commit_merged_reads_delivered(ledger, tmp_path,
     assert states == {"Seven": "delivered", "Url": "delivered",
                       "Other": "granting", "Eight": "granting"}
     assert by_line(home, "Seven").results[0]["held"] == git(src, "rev-parse", "HEAD").stdout.strip()
+    # The page tells a merge from a handover by this field.
+    from brr.loom.runtime.board import _letters_of
+    from brr.loom.runtime.wishes import wishes
+    facts = read_facts(home)
+    shown = {w["line"]: w["results"][0] for w in _letters_of(facts, told=wishes(facts))[1]}
+    assert shown["Seven"]["held"] == by_line(home, "Seven").results[0]["held"]
+    assert "held" not in shown["Eight"]
     # Rolled back before the merge: the latest start no longer holds it.
     git(src, "checkout", "-q", "--detach", "HEAD^1")
     receipts.record_start(home, read_facts(home))

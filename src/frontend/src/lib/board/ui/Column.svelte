@@ -182,7 +182,7 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -- the forge url -->
 <section
 	class="column"
-	aria-label={inbox ? 'Main conversation' : t.id}
+	aria-label={inbox ? 'Main conversation' : b.demo ? (t.title ?? t.id) : t.id}
 	class:inbox
 	class:threadcol={!inbox}
 	class:red={B.red || (!inbox && (t.work?.red || t.work?.owner === 'nobody'))}
@@ -271,7 +271,7 @@
 							.plan.cap}">{t.plan.bytes}/{t.plan.cap} B</span
 					>{/if}
 			</div>
-			<BodyMenu thread={t.id} />
+			{#if !b.demo}<BodyMenu thread={t.id} />{/if}
 		</div>
 		{#if B.why && !folded}<div class="why {B.state === 'waiting' ? 'waiting' : 'mine'}">
 				{B.why}

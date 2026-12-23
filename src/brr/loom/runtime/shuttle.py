@@ -253,13 +253,13 @@ class Shuttle:
                 with facts_lock(folder, shared=False):
                     bump_generation(folder, path)
                     os.replace(tmp, path)
-            mark_changed(folder.parent)
+            mark_changed(folder.parent, path)
         # Compaction can remove sealed segments. Keeping a prior tree's files
         # would resurrect its archived renewals at every peer cold start.
         for path in folder.glob("*.jsonl"):
             if path.name not in names:
                 path.unlink()
-                mark_changed(folder.parent)
+                mark_changed(folder.parent, path)
 
     def caught_up(self, holder: str, sha: str) -> bool:
         """The previous holder's ledger at ``sha`` is in our folder for it."""

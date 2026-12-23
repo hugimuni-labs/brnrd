@@ -3,7 +3,7 @@ import { deepEqual, equal, ok } from 'node:assert/strict';
 import { answeredInLetter, deliveries, residentClose, verdictMark, wishMark } from './item.ts';
 import { timeline, type TimelineNode } from './timeline.ts';
 import type { MarkRef } from '../marks.ts';
-import type { Letter, Wish } from './types.ts';
+import type { Letter, Result, Wish } from './types.ts';
 
 const ref = (m: MarkRef) => `${m.kind} ${m.state}`;
 const at = (m: number) =>
@@ -194,6 +194,25 @@ test('deliveries come newest first, each with its own verdict or what he said ab
 		['verdict agree', 'verdict correct']
 	);
 	equal(ref(verdictMark({ result: {}, said: [] })), 'delivery open');
+});
+
+test('a result noted first and delivered after shows as one delivery', () => {
+	const refs = (results: Result[]) =>
+		deliveries(wish('w', { results }), []).map((d) => d.result.delivery_id);
+	const noted = { delivery_id: 'd1', ref: 'a.md', at: at(1), delivered: false };
+	deepEqual(refs([noted, { delivery_id: 'd2', ref: 'a.md', at: at(2), delivered: true }]), ['d2']);
+	// another thing noted, or the same one noted again later, is its own row
+	deepEqual(refs([noted, { delivery_id: 'd2', ref: 'b.md', at: at(2), delivered: true }]), [
+		'd2',
+		'd1'
+	]);
+	deepEqual(
+		refs([
+			{ ...noted, at: at(3) },
+			{ delivery_id: 'd2', ref: 'a.md', at: at(2), delivered: true }
+		]),
+		['d1', 'd2']
+	);
 });
 
 test("an ask answered in the person's letter is undoable, apart from a resident close", () => {
