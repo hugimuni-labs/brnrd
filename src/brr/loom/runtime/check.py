@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 
 from brr.daemon2.facts import union
-from .home import Home, is_channel, resolve_home
+from .home import home_for, is_channel
 from .ledger import read_facts
 from .project import fold
 
@@ -74,7 +74,7 @@ def run(argv):
     parser.add_argument('--quiet-end', action='store_true',
                         help='require no loom or channel debts at the final prefix')
     args = parser.parse_args(argv)
-    home = Home(resolve_home(args.home)[0])
+    home = home_for(args.home)
     from .lifecycle import main_snapshot
     facts, main = read_facts(home), main_snapshot(home)
     problems = violations(facts, main, quiet_end=args.quiet_end)
