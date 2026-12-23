@@ -91,6 +91,7 @@ const TYPING_QUIET_MS = 1200;
 export const WINDOW = 100;
 
 export class Board {
+	readonly demo: boolean;
 	store: Store;
 	// raw: a sync replaces the model whole and nothing writes into it; a deep proxy put a trap under every read of
 	// every card, and each tick re-ran them all (the live-path bench)
@@ -325,8 +326,9 @@ export class Board {
 		get: (path: string) => Promise<unknown> = getJSON,
 		held: Held | null = null,
 		onRefused?: () => void,
-		readonly demo = false
+		demo = false
 	) {
+		this.demo = demo;
 		this.onRefused = onRefused;
 		this.store = demo ? new Store(get) : new Store(remembering(get), rememberIndex);
 		if (!demo && typeof window !== 'undefined') {
