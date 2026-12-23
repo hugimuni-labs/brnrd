@@ -196,7 +196,12 @@ for (const [width, height] of [
 		assert.equal(followUp.wish, closedWish);
 		assert.equal(followUp.verdict, undefined);
 		assert.equal(followUp.re, undefined);
-		assert.equal(await openAsk.getByText('Open', { exact: true }).isVisible(), true);
+		// its buttons say it is open; the word is not drawn beside them
+		assert.equal(
+			await openAsk.getByRole('button', { name: 'other', exact: true }).isVisible(),
+			true
+		);
+		assert.equal(await openAsk.getByText('Open', { exact: true }).count(), 0);
 		// one control for a reply in one's own words: `other` while the ask is open, Reply once it is answered
 		assert.equal(await openAsk.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
 		const sentChoice = page.waitForRequest(

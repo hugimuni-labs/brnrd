@@ -100,9 +100,13 @@ for (const width of [390, 1440]) {
 		};
 		if (process.env.ASK_BEFORE) return void (await shot('before'));
 
-		// folded, as a plain message of that length is: its first lines, and More
+		// it waits for him, so it stands whole (his letter, 2026-12-23: the question was there, what it asked about
+		// was not); Less folds it as a plain message of that length is, to its first lines and More
 		const say = four.locator('[aria-expanded]');
 		const body = four.locator('.body');
+		equal(await say.getAttribute('aria-expanded'), 'true');
+		ok(await body.evaluate((el) => el.scrollHeight <= el.clientHeight + 1), 'whole unasked');
+		await four.locator('.more').click();
 		equal(await say.getAttribute('aria-expanded'), 'false');
 		equal(await four.locator('.more').textContent(), 'More');
 		ok(await body.evaluate((el) => el.scrollHeight > el.clientHeight + 1), 'folded');
@@ -128,9 +132,9 @@ for (const width of [390, 1440]) {
 		equal(await pane.locator('[data-letter="ask-four"]').count(), 0, 'no plain copy of it');
 		await shot('open');
 
-		// its mark, its state, and one control to reply
+		// its mark, and one control to reply
 		ok(/^ask · /i.test(await four.locator('.at').first().innerText()));
-		equal(await four.getByText('Open', { exact: true }).count(), 1);
+		equal(await four.getByText('Open', { exact: true }).count(), 0, 'its buttons say it is open');
 		equal(await four.getByRole('button', { name: /^reply$/i }).count(), 1);
 		await four.getByRole('button', { name: /^reply$/i }).click();
 		await B.page.locator('#say').fill('The story is about Tuesday.');
@@ -140,10 +144,9 @@ for (const width of [390, 1440]) {
 		await pane.page().locator('#compose .send').click();
 		equal((await post).postDataJSON().re, 'ask-four');
 
-		// one question: its words once, nothing to unfold; a long one unfolds whole
+		// one question: its words once, nothing to unfold; a long one stands whole
 		equal(await card('w-askletterone1').locator('.more').count(), 0);
 		equal(times(flat(await pane.innerText()), 'Merge the glaze chart?'), 1);
-		await card('w-askletterlong').locator('.more').click();
 		equal(flat(await card('w-askletterlong').locator('.body').innerText()), LONG);
 		// no letter on this screen, or one another ask's card already shows: the ask's own line
 		equal(await card('w-asklettergone').locator('.ask-line').innerText(), 'Keep the old shelf?');
@@ -154,3 +157,39 @@ for (const width of [390, 1440]) {
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	});
 }
+
+test('the bar over the box goes once the ask itself is on the screen', async (t) => {
+	const parts = talk();
+	const calls = parts['thread/inbox'].board.calls;
+	const late = calls.find((c) => c.wish === 'w-askletterone1');
+	parts['thread/inbox'].board.calls = calls.filter((c) => c !== late);
+	const B = await open({
+		parts: reindex(parts),
+		browserType: webkit,
+		viewport: { width: 1440, height: 844 }
+	});
+	t.after(() => B.close());
+	const pane = B.page.locator('.conversation-messages');
+	const bar = B.page.locator(`[data-fresh="${late.wish}"]`);
+	const card = pane.locator(`[data-item="${late.wish}:ask"]`);
+	await pane.locator('[data-item="w-askletterfour:ask"]').waitFor();
+	// the ask lands above what he reads: only the bar says so
+	equal(await card.count(), 0);
+	const next = talk();
+	B.loom.set(next);
+	await bar.waitFor();
+	await card.waitFor({ state: 'attached' });
+	equal(await bar.count(), 1);
+	// a tap on it goes to the message, and the ask's buttons there replace the bar's
+	await bar.locator('.sentence').click();
+	await bar.waitFor({ state: 'detached' });
+	ok(
+		await card.locator('.ask-buttons').evaluate((el) => {
+			const box = el.getBoundingClientRect();
+			const view = el.closest('.messages').getBoundingClientRect();
+			return box.top >= view.top && box.bottom <= view.bottom;
+		}),
+		'the ask is on the screen'
+	);
+	equal(B.errors.length, 0, B.errors.join('\n'));
+});

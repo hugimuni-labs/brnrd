@@ -590,6 +590,14 @@ export class Board {
 			call.kind === 'ask' ? call.wish + ':ask' : (call.delivery_id ?? call.wish + ':delivery')
 		);
 	}
+	// The bar's ask, where its message stands in the chat: its buttons at the foot of the screen, the message above them.
+	showAsk(call: Call, thread: string) {
+		const card = document.querySelector(
+			`.conversation-messages [data-item="${CSS.escape(call.wish)}:ask"]`
+		);
+		if (!card) return void this.openCall(call, thread);
+		card.scrollIntoView({ block: 'end', behavior: 'instant' });
+	}
 	async openThing(
 		raw: string,
 		column?: string,

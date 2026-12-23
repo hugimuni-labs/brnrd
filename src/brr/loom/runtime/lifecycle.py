@@ -14,6 +14,7 @@ from .merge import _continue, _rebase, _rebasing, _send_locked, room_git_lock
 from .port import PortError
 from .project import sender_threads
 from .selfrepo import ReadmeError, _env_without_pin, git, parse_readme, resolve_clone
+from .tally import measured_run
 
 CLOSED = {"settled", "retired"}
 
@@ -708,7 +709,7 @@ def _bulk_readmes(home: Home, repo: Path, ref: str, items) -> dict:
     """
     input_text = "".join(blob + "\n" for _thread, blob in items)
     try:
-        proc = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, env=_env_without_pin(),
+        proc = measured_run(["git", "cat-file", "--batch"], cwd=repo, env=_env_without_pin(),
                               input=input_text.encode(), stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, check=False)
     except OSError:

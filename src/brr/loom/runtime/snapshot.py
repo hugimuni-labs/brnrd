@@ -20,6 +20,7 @@ from .adapters import body_label
 from .home import Home, thread_of
 from .project import cached_projection, fold, is_notice, projection_cache, sender_threads
 from .wishes import progress, wish_plans
+from .tally import partitioned, stage, stage_counted
 
 STATES = {"working", "holding", "idle", "parked", "failed", "molted", "settled", "stopped"}
 # The threads table's words for a start waiting on fuel; the board says parked.
@@ -365,6 +366,7 @@ def _wish_rows(told, facts) -> list[dict]:
 class View:
     """The projections every section reads, each read once per assemble."""
 
+    @stage_counted("view")
     def __init__(self, home: Home, facts: list, config, told: dict | None = None, full: bool = False):
         from .lifecycle import main_snapshot
         from .receipts import receipts
@@ -731,6 +733,7 @@ def _thread_rows(v: View) -> list[dict]:
     return [row for row in rows if row.get("status") not in CLOSED or row["id"] in kept]
 
 
+@stage_counted("assemble")
 def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = None,
              skip: tuple[str, ...] = (), full: bool = False) -> dict:
     """The snapshot document, ``at`` included; pure reads of what is held.
@@ -748,10 +751,12 @@ def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = 
     for name, section in sections.items():
         if name in skip:
             continue
-        guard(f"publisher.{name}", lambda name=name, section=section: doc.__setitem__(name, section(v)))
+        with stage(name):
+            guard(f"publisher.{name}", lambda name=name, section=section: doc.__setitem__(name, section(v)))
     return {k: val for k, val in doc.items() if val not in (None, [], {})}
 
 
+@stage_counted("hash")
 def digest(doc: dict) -> str:
     return hashlib.sha256(json.dumps({k: v for k, v in doc.items() if k != "at"},
                                      sort_keys=True).encode()).hexdigest()
@@ -774,6 +779,8 @@ class Publisher:
         self.worker: threading.Thread | None = None
         self.failing: tuple[Exception, object] | None = None
 
+    @partitioned("pubcpu", ("read", "view", "assemble", "presence", "fuel", "bodies", "threads",
+                             "log", "wishes", "hash", "dispatch", "git", "subprocess"))
     def step(self, config, router) -> None:
         from .gates import state_dir
         gate = state_dir(self.home.root, config)
@@ -788,15 +795,16 @@ class Publisher:
             # the tail; else the reader's own view. Both expose semantic_revision,
             # which the loom's router.renewed heartbeat (6 a minute) never moves.
             from .routerviews import retained_shared
-            try:
-                facts = retained_shared(self.home)
-            except LockContended:
-                # A writer holds the ledger folder lock and there is no retained
-                # view yet: leave this assembly for the next loop step.
-                return
-            self.assembled = now
-            if facts is None:
-                facts = router.reader.refresh(self.home)
+            with stage("read"):
+                try:
+                    facts = retained_shared(self.home)
+                except LockContended:
+                    # A writer holds the ledger folder lock and there is no retained
+                    # view yet: leave this assembly for the next loop step.
+                    return
+                self.assembled = now
+                if facts is None:
+                    facts = router.reader.refresh(self.home)
             try:
                 tip = main_tip(self.home.root / "self")
             except (SelfError, OSError):
@@ -811,6 +819,7 @@ class Publisher:
                 self.doc, self.sum, self.changed = doc, digest(doc), now
         self._after(gate, now)
 
+    @stage_counted("dispatch")
     def _after(self, gate: Path, now) -> None:
         if self.doc is not None and not (self.worker and self.worker.is_alive()):
             self._push(gate, now)

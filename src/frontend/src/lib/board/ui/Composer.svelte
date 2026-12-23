@@ -391,6 +391,7 @@
 				onPick={() => takeFresh('pick')}
 				onWrite={() => takeFresh('write')}
 				onTag={() => b.go(freshCard.thread)}
+				onOpen={() => b.showAsk(freshCard.call, freshCard.thread)}
 			/>
 		</div>
 	{/if}
