@@ -52,8 +52,8 @@ jobs:
           plutil -p "$RUNNER_TEMP/app.plist"
           plutil -p "$RUNNER_TEMP/share.plist"
           grep -q aps-environment "$RUNNER_TEMP/app.plist"
-          grep -q group.fr.hugimuni.brnrd "$RUNNER_TEMP/app.plist"
-          grep -q group.fr.hugimuni.brnrd "$RUNNER_TEMP/share.plist"
+          grep -q "<string>group.fr.hugimuni</string>" "$RUNNER_TEMP/app.plist"
+          grep -q "<string>group.fr.hugimuni</string>" "$RUNNER_TEMP/share.plist"
           test -f "$app/PrivacyInfo.xcprivacy"
       # The store build itself, so an upload goes out from exactly what CI built from that commit (README, Upload a
       # build). tar keeps the executable bit and the ad-hoc signature, which an artifact's zip would not.
