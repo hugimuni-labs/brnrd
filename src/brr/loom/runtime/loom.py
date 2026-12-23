@@ -2263,7 +2263,9 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     woken="/".join(woken) if woken else "", fenced=fenced, held=held, away=away,
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
-    if row.next == "parked" and not (fenced or target) and (
+    # A pending sample can clear the refusal or enable fallback. Wait for
+    # it before announcing that work is parked on this core's reset.
+    if row.next == "parked" and not (fenced or target or (limit and gauge is None)) and (
             state.name == "parked" or not _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, empty)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
