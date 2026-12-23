@@ -57,15 +57,22 @@
 		held = null,
 		view = 'board',
 		demo = false,
+		demoArtifacts,
 		onRefused
 	}: {
 		get?: (path: string) => Promise<unknown>;
 		held?: Held | null;
 		view?: 'board' | 'topics';
 		demo?: boolean;
+		demoArtifacts?: Record<string, { title: string; text: string }>;
 		onRefused?: () => void;
 	} = $props();
 	const b = provide(untrack(() => new Board(get, held, onRefused, demo)));
+	let demoDialog: HTMLDialogElement | undefined = $state();
+	const demoArtifact = $derived(b.demoResult ? demoArtifacts?.[b.demoResult] : undefined);
+	$effect(() => {
+		if (demoArtifact && demoDialog && !demoDialog.open) demoDialog.showModal();
+	});
 	// Three columns from 1200 px (slice 5). Read once here, kept by a listener below.
 	const WIDE = '(min-width: 1200px)';
 	b.wide = typeof matchMedia === 'function' && matchMedia(WIDE).matches;
@@ -666,6 +673,21 @@
 	});
 </script>
 
+{#if demoArtifact}
+	<dialog
+		bind:this={demoDialog}
+		aria-labelledby="demo-result-title"
+		onclose={() => (b.demoResult = null)}
+		class="demo-result"
+	>
+		<button type="button" class="demo-result-close" onclick={() => demoDialog?.close()}
+			>Close result</button
+		>
+		<h2 id="demo-result-title">{demoArtifact.title}</h2>
+		<p>{demoArtifact.text}</p>
+	</dialog>
+{/if}
+
 <svelte:window ononline={() => (online = true)} onoffline={() => (online = false)} />
 
 {#snippet seatLabel()}
@@ -831,7 +853,7 @@
 					>{b.model?.presence?.now || closed.who || 'brnrd'}</span
 				>
 			</button>
-			{#if resident.length}<button
+			{#if !demo && resident.length}<button
 					type="button"
 					class="closed"
 					aria-expanded={residentOpen}
@@ -915,7 +937,7 @@
 						<div class="chat-head">
 							<Face onclick={face} />
 							<h2>brnrd</h2>
-							{@render seatLine()}
+							{#if !demo}{@render seatLine()}{/if}
 						</div>
 						<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
 						{#if desk && !conversationOpen}{@render composer(undefined, undefined, true)}{/if}
@@ -932,7 +954,7 @@
 			<div class="chat-head">
 				<button type="button" class="home" aria-label="Back" onclick={() => b.home()}>‹</button>
 				<h2>brnrd</h2>
-				{@render seatLine()}
+				{#if !demo}{@render seatLine()}{/if}
 				<Face onclick={() => void openChat()} />
 			</div>
 			<ConversationSheet />
@@ -942,25 +964,55 @@
 		{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}
 	{/if}
 	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
-	<footer>
-		{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
-		<span data-page-version>{version.slice(0, 8)}</span>
-		{#if $site?.tree && $site.tree !== version}
-			/
-			<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->
-			<a
-				href={page.url.href}
-				onclick={(e) => {
-					e.preventDefault();
-					window.location.reload();
-				}}>newer page on the server, reload</a
-			>
-			<!-- eslint-enable svelte/no-navigation-without-resolve -->
-		{/if}
-	</footer>
+	{#if !demo}<footer>
+			{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
+			<span data-page-version>{version.slice(0, 8)}</span>
+			{#if $site?.tree && $site.tree !== version}
+				/
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->
+				<a
+					href={page.url.href}
+					onclick={(e) => {
+						e.preventDefault();
+						window.location.reload();
+					}}>newer page on the server, reload</a
+				>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			{/if}
+		</footer>{/if}
 </div>
 
 <style>
+	.demo-result {
+		position: fixed;
+		inset: 0;
+		margin: auto;
+		height: fit-content;
+		width: min(38rem, calc(100% - 32px));
+		max-height: 80dvh;
+		padding: 24px;
+		border: 1px solid #222;
+		background: white;
+		color: #171717;
+		font:
+			16px/1.5 system-ui,
+			sans-serif;
+	}
+	.demo-result::backdrop {
+		background: rgb(0 0 0 / 40%);
+	}
+	.demo-result h2 {
+		margin: 18px 0 12px;
+		font-size: 22px;
+	}
+	.demo-result p {
+		white-space: pre-wrap;
+	}
+	.demo-result-close {
+		border: 1px solid #222;
+		padding: 6px 12px;
+	}
+
 	.board-columns:not([hidden]) {
 		display: contents;
 	}

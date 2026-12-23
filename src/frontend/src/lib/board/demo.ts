@@ -3,7 +3,7 @@ import type { Index, Letter, Thread, ThreadPart, Wish } from './types';
 
 // Same index and thread parts as the board fixture, with fictional shop work.
 const start = Date.now() - 3_600_000;
-const askAt = new Date(start + 480_000).toISOString();
+const askAt = new Date(start + 720_000).toISOString();
 const askLine = 'Should we keep the last slot for walk-ins?';
 const askId = 'w-demoshopslot';
 const askLetterId = 'letter:demo:walk-ins';
@@ -17,7 +17,6 @@ const inbox: Thread = {
 			{
 				kind: 'ask',
 				actionable: true,
-				ask_type: 'choice',
 				wish: askId,
 				line: askLine,
 				at: askAt,
@@ -27,32 +26,80 @@ const inbox: Thread = {
 		]
 	}
 };
+const goal = 'Saturday clinic';
+const booking = 'Add Saturday slots to the booking page';
+export const demoArtifacts = {
+	'demo/booking-pr': {
+		title: booking,
+		text: 'Pull request · Booking page\n\nAdds five Saturday appointments from 9:00 to 11:00. Keeps 11:30 off the booking form for a walk-in.\n\nChecked: the weekday schedule is unchanged, booked slots disappear, and the form fits a phone screen.'
+	},
+	'demo/parts-checklist.md': {
+		title: 'Parts checklist',
+		text: 'Saturday tune-up clinic\n\n- 4 × 700c inner tubes\n- 2 × 26-inch inner tubes\n- 3 × brake cable sets\n- 2 × pairs of brake pads\n- Chain lubricant and rags'
+	},
+	'demo/confirmation.txt': {
+		title: 'Booking confirmation copy',
+		text: 'You’re booked for a Saturday tune-up. Bring your bike five minutes early and tell us what you’d like us to check.'
+	}
+};
 const tasks = [
 	{
-		id: 'saturday-tune-ups',
-		title: 'Saturday tune-up clinic',
-		line: 'Draft a plan for six tune-ups on Saturday',
-		message: 'Could you put together a schedule for our Saturday tune-up clinic?',
+		id: 'booking-page',
+		title: 'Booking page',
+		line: booking,
+		message: 'Could you add our Saturday clinic to the booking page?',
 		reply:
-			'I can fit six bikes into the morning. I left fifteen minutes between bookings for repairs that run long.',
-		state: 'delivered'
+			'Five Saturday slots are ready to review. I checked the booking flow and the mobile layout.',
+		state: 'delivered',
+		kind: 'pr',
+		ref: 'demo/booking-pr',
+		result: booking
 	},
 	{
 		id: 'workshop-supplies',
 		title: 'Workshop supplies',
 		line: 'Make a checklist of parts for the clinic',
 		message: 'Can you make a list of parts to have ready?',
-		reply:
-			'I started with tubes, brake pads and cables. I’ll group the list by the repairs we expect.',
-		state: 'granting'
+		reply: 'The checklist covers tubes, brake pads and cables for the five tune-ups.',
+		state: 'accepted',
+		kind: 'file',
+		ref: 'demo/parts-checklist.md',
+		result: 'Parts checklist'
 	},
 	{
-		id: 'shop-window-sign',
-		title: 'Shop window sign',
-		line: 'Write a short sign for the clinic',
-		message: 'Write a sign that lets people know what to bring.',
-		reply: 'The sign asks people to bring their bike and tell us about any issues when they book.',
-		state: 'accepted'
+		id: 'confirmation-copy',
+		title: 'Confirmation copy',
+		line: 'Write the confirmation for a clinic booking',
+		message: 'What should the booking confirmation say?',
+		reply: demoArtifacts['demo/confirmation.txt'].text,
+		state: 'accepted',
+		kind: 'file',
+		ref: 'demo/confirmation.txt',
+		result: 'Booking confirmation copy'
+	},
+	{
+		id: 'walk-in-policy',
+		title: 'Walk-in policy',
+		line: 'Explain what we can fix during a walk-in',
+		message: 'What can we promise for someone who drops by without a booking?',
+		reply:
+			'Offer a quick safety check and flat-tire repairs. Book a later slot for a full tune-up.',
+		state: 'accepted',
+		kind: 'letter',
+		ref: '',
+		result: 'Walk-in policy'
+	},
+	{
+		id: 'booking-reminders',
+		title: 'Booking reminders',
+		line: 'Check Saturday reminder messages',
+		message: 'Make sure the booking reminders show the right time.',
+		reply:
+			'I’m checking the reminder for the first Saturday slot and the reminder after a reschedule.',
+		state: 'granting',
+		kind: '',
+		ref: '',
+		result: ''
 	}
 ] as const;
 
@@ -66,20 +113,35 @@ for (const [i, task] of tasks.entries()) {
 	const replied = new Date(start + i * 120_000 + 60_000).toISOString();
 	const wishId = 'w-' + task.id.replaceAll('-', '') + '000';
 	const messageId = 'letter:demo:' + task.id;
-	const replyId = 'demo-reply/' + task.id;
+	const replyId = 'letter:demo:reply-' + task.id;
+	const delivery = 'demo-delivery-' + task.id;
 	const work: Thread = {
 		id: task.id,
 		title: task.title,
 		status: task.state === 'accepted' ? 'settled' : 'open',
 		last_at: replied,
+		...(task.state === 'granting' && { strands: [{ id: 's-demo-reminders', state: 'working' }] }),
 		board: {
 			state:
-				task.state === 'delivered' ? 'your-call' : task.state === 'accepted' ? 'settled' : 'mine',
+				task.state === 'delivered' ? 'your-call' : task.state === 'accepted' ? 'settled' : 'seated',
 			...(task.state === 'delivered'
-				? { calls: [{ kind: 'verdict', wish: wishId, at: replied, line: task.line }] }
+				? {
+						calls: [
+							{
+								kind: 'verdict',
+								wish: wishId,
+								at: replied,
+								line: task.line,
+								result: task.reply,
+								delivery_id: delivery
+							}
+						]
+					}
 				: {})
 		},
-		row: [[wishId, task.state === 'delivered' ? 'asked' : 'open']],
+		row: [
+			[wishId, task.state === 'delivered' ? 'due' : task.state === 'accepted' ? 'agreed' : 'open']
+		],
 		counts: { [task.state]: 1 }
 	};
 	const exchange: Letter[] = [
@@ -106,17 +168,28 @@ for (const [i, task] of tasks.entries()) {
 	const wish: Wish = {
 		wish: wishId,
 		thread: task.id,
+		goal,
 		line: task.line,
 		state: task.state,
 		origin: 'derived',
 		at: opened,
 		stamps: [{ stamp: task.state, at: replied }],
 		letters: [messageId, replyId],
-		verdict: task.state === 'accepted' ? { as: 'accepted', at: replied } : null,
+		verdict:
+			task.state === 'accepted' ? { as: 'accepted', at: replied, delivery_id: delivery } : null,
 		results:
 			task.state === 'granting'
 				? []
-				: [{ kind: 'letter', ref: replyId, line: task.reply, at: replied, delivered: true }]
+				: [
+						{
+							kind: task.kind,
+							ref: task.ref || replyId,
+							line: task.result,
+							at: replied,
+							delivered: true,
+							delivery_id: delivery
+						}
+					]
 	};
 	threads.push(work);
 	wishes[task.id] = work.counts!;
@@ -148,6 +221,7 @@ parts['thread/inbox'] = {
 		{
 			wish: askId,
 			thread: 'inbox',
+			goal,
 			line: askLine,
 			state: 'heard',
 			yours: true,
@@ -165,7 +239,17 @@ parts.index = {
 	v: 1,
 	person: 'demo',
 	person_names: { demo: 'You' },
-	threads,
+	goals: [
+		{
+			id: goal,
+			stands: 'Take bookings for the Saturday tune-up clinic',
+			next: 'Review the booking page and reminders',
+			now: 'Check the reminder copy',
+			stake: 'Know when each bike is coming in'
+		}
+	],
+	presence: { state: 'working', now: 'Checking booking reminders' },
+	threads: threads.map(({ id }) => ({ id })),
 	wishes,
 	parts: Object.fromEntries(Object.keys(parts).map((key) => [key, 'demo'])),
 	faces: { idle: ['b-_-d'] }

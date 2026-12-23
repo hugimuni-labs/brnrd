@@ -103,6 +103,13 @@
 {#if place === 'yours'}
 	<div class="messages phone-feed" aria-label="Yours">
 		{@render decision()}
+		{#if b.demo}
+			{#each [...b.askReceipts.keys()] as wish (wish)}
+				{#if b.askReceipts.get(wish)?.action === 'later'}<p role="status">
+						{b.askReceipt(wish)}
+					</p>{/if}
+			{/each}
+		{/if}
 		{#if copyStatus}<p role="status">{copyStatus}</p>{/if}
 		{#if picked}
 			<button

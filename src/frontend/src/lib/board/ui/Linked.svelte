@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { board } from './board.svelte.ts';
 	import { links, formattedRuns, type FormattedRun } from '../text.ts';
 	let { text = '', markdown = false }: { text?: string; markdown?: boolean } = $props();
+	const b = board();
 </script>
 
 {#snippet words(run: FormattedRun)}
@@ -10,7 +12,7 @@
 {/snippet}
 <!-- eslint-disable svelte/no-navigation-without-resolve -- validated external message links -->
 {#each markdown ? formattedRuns(text) : links(text).map( (r) => ({ ...r, kind: 'text' as const }) ) as run, i (i)}
-	{#if run.href}<a
+	{#if run.href && !b?.demo}<a
 			class="msg-link"
 			href={run.href}
 			target="_blank"

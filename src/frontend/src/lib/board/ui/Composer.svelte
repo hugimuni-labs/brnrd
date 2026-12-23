@@ -632,10 +632,10 @@
 				class="send"
 				aria-label="send"
 				disabled={b.enqueuing}
-				aria-haspopup="menu"
+				aria-haspopup={b.demo ? undefined : 'menu'}
 				aria-expanded={menu}
-				title="send; hold for aside"
-				onpointerdown={holdStart}
+				title={b.demo ? 'send' : 'send; hold for aside'}
+				onpointerdown={b.demo ? undefined : holdStart}
 				onpointerup={holdEnd}
 				onpointerleave={holdEnd}
 				onpointercancel={holdEnd}
@@ -649,11 +649,12 @@
 					held = false;
 				}}
 				oncontextmenu={(e) => {
+					if (b.demo) return;
 					e.preventDefault();
 					openMenu(true);
 				}}
 				onkeydown={(e) => {
-					if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+					if (!b.demo && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
 						e.preventDefault();
 						openMenu(true);
 					}

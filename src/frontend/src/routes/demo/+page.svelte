@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Board from '$lib/board/ui/Board.svelte';
-	import { demoParts } from '$lib/board/demo';
+	import { demoArtifacts, demoParts } from '$lib/board/demo';
 
 	let mounted = $state(false);
 	onMount(() => {
@@ -20,5 +20,5 @@
 </svelte:head>
 
 {#if mounted}
-	<Board get={demoParts} demo />
+	<Board get={demoParts} demo {demoArtifacts} />
 {/if}

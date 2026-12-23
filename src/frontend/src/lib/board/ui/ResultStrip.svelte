@@ -1,9 +1,22 @@
 <script lang="ts">
+	import { board } from './board.svelte.ts';
 	import type { Strip } from '../calls.ts';
 	let { strip, onOpen }: { strip: Strip; onOpen?: () => void } = $props();
+	const b = board();
 </script>
 
-{#if strip.kind === 'link'}
+{#if b?.demo && strip.ref.startsWith('demo/')}
+	<button
+		type="button"
+		class="result-strip"
+		data-strip={strip.kind}
+		onclick={() => (b.demoResult = strip.ref)}
+	>
+		<span class="rs-kind">{strip.kind === 'change' ? 'Pull request' : strip.label}</span>
+		<span class="rs-line">{strip.detail || strip.label}</span>
+		<span class="rs-go">open ▸</span>
+	</button>
+{:else if strip.kind === 'link' && !b?.demo}
 	<!-- an outbound link opens in the browser, so there is no sheet to roll up -->
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external link -->
 	<a class="result-strip" data-strip="link" href={strip.ref} target="_blank" rel="noopener"

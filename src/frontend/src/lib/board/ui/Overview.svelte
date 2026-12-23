@@ -34,7 +34,7 @@
 </script>
 
 {#snippet decision()}
-	{#if b.lists.asks.length}
+	{#if !b.demo && b.lists.asks.length}
 		<button type="button" class="current-decision" onclick={onDecision}>Current decision</button>
 	{/if}
 {/snippet}
