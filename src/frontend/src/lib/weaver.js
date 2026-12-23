@@ -101,9 +101,9 @@ export function mountWeaver(root) {
 		});
 		const scene =
 			S.beat === 3
-				? 'The story shows an enabled switch from Claude to Codex.'
+				? 'A crescent moon rises as the story shows an enabled switch from Claude to Codex.'
 				: S.beat >= 5
-					? 'The weaver remembers the jobs and their results.'
+					? 'The sun rises. The weaver remembers the jobs and their results.'
 					: jobs.length
 						? 'The weaver reaches a limb to each job.'
 						: 'The weaver is asleep. No jobs yet.';
@@ -755,7 +755,7 @@ export function mountWeaver(root) {
 		to('m3', b >= 5 ? 1 : 0, 0.5);
 		to('two', S.asked2 ? 1 : 0, 1.1);
 		to('night', b === 3 ? 1 : 0, 0.8);
-		to('morn', b === 4 ? 1 : 0, 1.4);
+		to('morn', b >= 5 ? 1 : 0, 1.4);
 		S.flash = RM ? 0 : Math.max(0, S.flash - dt / 1.3);
 		to('sw', b >= 3 ? 1 : 0, 2.1);
 		to('cl', b >= 6 ? 1 : 0, 1.2);
@@ -786,10 +786,10 @@ export function mountWeaver(root) {
 					[74, 16, 54],
 					[22, 10, 44],
 					[104, 38, 30],
-					[58, 18, 70],
+					[104, 38, 30],
 					[14, 52, 58]
 				][b],
-				HL = ['#7a1a52', '#7a1a52', '#7a1a52', '#3a2a7a', '#d0662a', '#8a2a9a', '#1f8a86'][b];
+				HL = ['#7a1a52', '#7a1a52', '#7a1a52', '#3a2a7a', '#d0662a', '#d0662a', '#1f8a86'][b];
 			for (let i = 0; i < 3; i++)
 				S.dc[i] = RM ? DC[i] : S.dc[i] + (DC[i] - S.dc[i]) * Math.min(1, dt * 3);
 			ctx.beginPath();
@@ -812,18 +812,45 @@ export function mountWeaver(root) {
 				3
 			);
 			dither(cx + (14 - 176) * s, cy + (-78 + 10) * s, 352 * s, 166 * s, C.SHADE, 0, 0.72, 1, 3);
-			/* the sun of the morning screen */
-			if (S.morn > 0.01) {
-				const sy = 120 - 150 * sm(S.morn);
+			/* the moon of the night screen: it comes up with the night and sets as the sun rises */
+			if (S.night > 0.01) {
+				const mn = sm(S.night),
+					mx = 104,
+					my = 135 - 130 * mn;
 				ctx.save();
 				ctx.beginPath();
-				ctx.arc(-96, sy, 58, 0, 7);
+				ctx.arc(mx, my, 36, 0, 7);
+				ctx.clip();
+				ctx.globalAlpha = mn;
+				ctx.fillStyle = C.BONE;
+				ctx.fillRect(mx - 40, my - 40, 80, 80);
+				ctx.fillStyle = '#b9b2e8';
+				for (const [dx, dy, z] of [
+					[-20, -8, 6],
+					[-12, 12, 4],
+					[-24, 8, 3],
+					[-8, -22, 3]
+				])
+					ctx.fillRect(mx + dx, my + dy, z, z);
+				ctx.fillStyle = 'rgb(' + S.dc.map(Math.round).join(',') + ')';
+				ctx.beginPath();
+				ctx.arc(mx + 17, my - 9, 33, 0, 7);
+				ctx.fill();
+				ctx.globalAlpha = 1;
+				ctx.restore();
+			}
+			/* the sun of the morning screen */
+			if (S.morn > 0.01) {
+				const sy = 140 - 140 * sm(S.morn);
+				ctx.save();
+				ctx.beginPath();
+				ctx.arc(104, sy, 50, 0, 7);
 				ctx.clip();
 				ctx.fillStyle = '#ff7a1c';
 				ctx.globalAlpha = 0.5 * S.morn;
-				ctx.fillRect(-160, sy - 60, 130, 120);
+				ctx.fillRect(50, sy - 55, 110, 110);
 				ctx.globalAlpha = 1;
-				dither(cx - 154 * s, cy + (sy - 58) * s, 116 * s, 116 * s, C.AMB, 0.9, 0.2, S.morn, 3);
+				dither(cx + 54 * s, cy + (sy - 50) * s, 100 * s, 100 * s, C.AMB, 0.9, 0.2, S.morn, 3);
 				ctx.restore();
 			}
 			/* a field of characters: the asks, woven into the dark */
