@@ -22,6 +22,7 @@ async function renderLanding(): Promise<string> {
 	const source = readFileSync(componentPath, 'utf8');
 	const compiled = compile(source, { generate: 'server', runes: true, name: 'Landing' });
 	const runnable = compiled.js.code
+		.replace(/'\$lib\/iosApp'/g, "'./iosApp.ts'")
 		.replace(
 			/import WinkWordmark from '\$lib\/WinkWordmark\.svelte';/,
 			'const WinkWordmark = () => {};'

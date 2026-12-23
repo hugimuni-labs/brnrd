@@ -1,13 +1,14 @@
 <script lang="ts">
-	import { onMount as detectHost } from 'svelte';
-	let inApp = $state(false);
-	detectHost(() => {
-		inApp = !!iosApp();
-	});
+	import { onMount } from 'svelte';
 	import { iosApp } from '$lib/iosApp';
 	import { resolve } from '$app/paths';
 	import { SEARCH_TOPICS } from '$lib/searchTopics';
 	import { SOCIAL_IMAGE } from '$lib/seo';
+
+	let inApp = $state(false);
+	onMount(() => {
+		inApp = !!iosApp();
+	});
 
 	const title = 'Learn · brnrd';
 	const description =

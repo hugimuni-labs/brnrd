@@ -1,15 +1,11 @@
 <script lang="ts">
-	import { onMount as detectHost } from 'svelte';
-	let inApp = $state(false);
-	detectHost(() => {
-		inApp = !!iosApp();
-	});
 	import { iosApp } from '$lib/iosApp';
 	import { searchMetadata } from '$lib/searchMetadata';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { FAQ } from '$lib/faq';
 
+	let inApp = $state(false);
 	const description =
 		searchMetadata('/faq')?.description ??
 		'What brnrd is, what you need to run it, where your data lives, what it costs and how far it acts on its own.';
@@ -25,6 +21,7 @@
 	}
 
 	onMount(() => {
+		inApp = !!iosApp();
 		openLinked();
 		window.addEventListener('hashchange', openLinked);
 		return () => window.removeEventListener('hashchange', openLinked);
@@ -62,7 +59,7 @@
 
 		<section aria-label="questions and answers">
 			<ul class="questions" data-faq-list>
-				{#each FAQ as entry (entry.id)}
+				{#each FAQ.filter((entry) => !inApp || entry.id !== 'what-does-it-cost') as entry (entry.id)}
 					<li>
 						{#if entry.alias}<span id={entry.alias}></span>{/if}
 						<details id={entry.id} data-faq-item>
