@@ -6,10 +6,12 @@ import fcntl
 import hashlib
 import io
 import json
+import marshal
 import os
 import re
 import threading
 import time
+import weakref
 from collections import defaultdict, OrderedDict
 from contextlib import contextmanager
 from datetime import datetime
@@ -627,6 +629,35 @@ class ScanStopped(Exception):
     """A stop Event set during a ledger scan (shutdown); the view is not used."""
 
 
+class FactPool:
+    """Share historical rows without extending their lifetime.
+
+    The writer resumes a router checkpoint, the tick loads it independently,
+    and the board decodes the ledger. Only reuse after each reader has done
+    its own validation. Letters can gain a body in place during hydration.
+    """
+
+    def __init__(self):
+        self.rows = weakref.WeakValueDictionary()
+        self.lock = threading.Lock()
+
+    def share(self, fact):
+        if fact.kind == "letter" or not isinstance(fact.id, str):
+            return fact
+        with self.lock:
+            prior = self.rows.get(fact.id)
+            if prior is None:
+                self.rows[fact.id] = fact
+                return fact
+        # Plain decoded rows only. Equality alone conflates True, 1 and
+        # 1.0, signed zero, and dictionaries with different insertion order.
+        # Marshal v2 preserves these distinctions without reference tags
+        # depending on which strings a decoder happened to intern.
+        if prior == fact and marshal.dumps(prior.row(), 2) == marshal.dumps(fact.row(), 2):
+            return prior
+        return fact
+
+
 class LedgerReader:
     """Process-local incremental view; the files remain authoritative.
 
@@ -637,7 +668,8 @@ class LedgerReader:
     new view, so a walker on another thread never sees one half-rebuilt.
     """
 
-    def __init__(self, *, select=None, stop=None):
+    def __init__(self, *, select=None, stop=None, pool=None):
+        self.pool = pool
         # A read-only projection can discard unrelated JSONL rows before decoding.
         self.select = select
         # Optional threading.Event checked during a scan (shutdown).
@@ -758,7 +790,8 @@ class LedgerReader:
                         row = _fact_row(body)
                         if row is None:
                             continue
-                        additions.append(Fact.from_row(renamed(row)))
+                        fact = Fact.from_row(renamed(row))
+                        additions.append(self.pool.share(fact) if self.pool else fact)
                     streams[path] = (stamp, offset, str(path), tail)
                     continue
                 raw = None
@@ -815,7 +848,8 @@ _SHARED_LOCK = threading.Lock()
 def shared_reader(home: Home) -> LedgerReader:
     """The process's one reader of a home's ledger."""
     with _SHARED_LOCK:
-        return _SHARED.setdefault(str(home.root / "ledger" / "facts"), LedgerReader())
+        return _SHARED.setdefault(str(home.root / "ledger" / "facts"),
+                                  LedgerReader(pool=getattr(home, "fact_pool", None)))
 
 
 def _content_key(fact: Fact) -> bytes:
