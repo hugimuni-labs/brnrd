@@ -120,7 +120,31 @@ jobs:
           echo "$line" | grep -q '"sw":true'
           if echo "$line" | grep -qi 'app-bound'; then echo "WebKit refused the worker: not app-bound"; exit 1; fi
           echo "$line" | sed 's/^BRNRD_PROBE //' > "$RUNNER_TEMP/shots/service-worker.json"
+      # A phone that is already signed in opens and takes a tap. The build of 2026-12-21 closed at every tap but on the
+      # open that signed in: its web view was made before UIKit had launched. On iOS 18, where it was reported.
+      - name: Taps on iOS 18 with a held session
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          TAP=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices, reverse=True):
+              if ".iOS-18" not in runtime:
+                  continue
+              for d in devices[runtime]:
+                  if d["isAvailable"] and d["name"].startswith("iPhone"):
+                      print(d["udid"])
+                      sys.exit(0)
+          sys.exit("no iOS 18 iPhone simulator")
+          ')
+          xcrun simctl shutdown "$UDID" || true
+          xcrun simctl bootstatus "$TAP" -b
+          xcrun simctl install "$TAP" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Brnrd.app"
+          xcodebuild -project Brnrd.xcodeproj -scheme TapTest -destination "id=$TAP" \
+            -derivedDataPath "$RUNNER_TEMP/tap" test | tail -n 60
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ios-screenshots
           path: ${{ runner.temp }}/shots
