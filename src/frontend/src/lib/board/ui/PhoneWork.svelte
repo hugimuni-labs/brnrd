@@ -368,6 +368,7 @@
 		min-width: 0;
 	}
 	.row-head {
+		flex-wrap: wrap;
 		color: #555;
 		font-size: 11px;
 	}

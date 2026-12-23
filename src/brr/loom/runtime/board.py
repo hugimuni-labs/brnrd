@@ -2042,12 +2042,9 @@ class Parts:
         revision = (id(facts), facts.semantic_revision,
                     main_tip(repo) if (repo / ".git").exists() else "")
         from .presence import names, status
-        from .ledger import kind_facts
+        from .router import computer_pins
         inventory = main_snapshot(self.home)
-        pins = {thread: row.get("opening-install") for thread, row in inventory.items()}
-        for fact in kind_facts(facts, "machines.pin"):
-            if fact.by.startswith("person:"):
-                pins[fact.data.get("thread")] = fact.data.get("install")
+        pins = computer_pins(facts, inventory)
         known = names(facts)
         conditions = {}
         computers = {}
