@@ -142,5 +142,6 @@ def compact(home):
                     os.fsync(fd)
                 finally:
                     os.close(fd)
-            mark_changed(directory.parent)
+            mark_changed(directory.parent, path)
+            mark_changed(directory.parent, directory / NAME)
             break
