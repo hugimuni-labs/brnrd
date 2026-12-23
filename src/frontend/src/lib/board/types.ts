@@ -21,6 +21,8 @@ export type Result = {
 	line?: string;
 	at?: string;
 	delivered?: boolean;
+	// the merge that made a noted result count as delivered (wishes.py): nobody handed it over
+	held?: string;
 	// the waiting rows a delivery named as left for later (--not-yet)
 	not_yet?: number[];
 	// what the wish cost, counted at delivery from the engines' records (cost.py stored())
