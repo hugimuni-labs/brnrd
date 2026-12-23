@@ -680,3 +680,82 @@ def test_fresh_pin_retries_and_a_later_molt_recovers_the_original_letter(tmp_pat
         loom.halt()
         kill_bodies(loom)
     assert not loom.errors
+
+
+@pytest.mark.parametrize("route", ["wake", "legacy refill", "measured refill", "reset advanced"])
+def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
+    import sys
+    from pathlib import Path
+    from datetime import datetime, timezone
+    from brr.loom.runtime import usage
+    from brr.loom.runtime.ledger import append
+
+    home = _home(tmp_path, monkeypatch)
+    loom = Loom(home.root)
+    seat = home.root / "self/threads/second/seat"
+    seat.write_text("body: claude/fable\n")
+    git(home.root / "self", "add", "threads")
+    git(home.root / "self", "commit", "-m", "Seat Fable")
+    starts = tmp_path / "starts"
+    fake = Path(usage.__file__).parent / "bodies/fake/run"
+    (home.root / "loom/bodies/claude/run").write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\nfrom pathlib import Path\n"
+        "if os.environ['BRNRD_THREAD'] == 'second':\n"
+        f"    with Path({str(starts)!r}).open('a') as out: out.write(sys.argv[2] + '\\n')\n"
+        f"if {route == 'wake'!r} and sys.argv[2] == 'fable': raise SystemExit(\"You've reached your Fable limit\")\n"
+        f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
+    )
+    now = time.time()
+    old_reset = now + 86400
+    limit = {"shell": "claude", "core": "fable", "until": now + 3600, "count": 8}
+    if route in {"measured refill", "reset advanced", "wake"}:
+        limit.update(refused_at=now - 60, week_left=28, reset_cap=old_reset)
+    append(loom.home, Fact(kind="attempt.ended", by="loom:test",
+                           at=datetime.fromtimestamp(now - 60, timezone.utc).isoformat(),
+                           data={"strand": "s-prev", "gen": 1, "evidence": {"core_limit": limit}}))
+    fresh = {"at": now, "windows": [{
+        "name": "week", "left_pct": {"legacy refill": 100, "measured refill": 80}.get(route, 28),
+        "resets_at": datetime.fromtimestamp(old_reset + (86400 if route == "reset advanced" else 0),
+                                           timezone.utc).isoformat(),
+    }]}
+    original = usage.reading
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *args, **kwargs:
+                        fresh if shell == "claude" else original(home, shell, *args, **kwargs))
+    composer = _Composer(loom.home)
+    composer.says("request", "second", "please help")
+    if route == "wake":
+        composer.says("wake", "second", "/wake claude/fable")
+    loom.start()
+    try:
+        # Stop waiting once a successor was leased too, so the baseline fails
+        # on the wrong seat instead of timing out.
+        wait_until(lambda: starts.exists() or len(_leases(loom, "second")) > 1, 10, loom.dump)
+        assert (starts.read_text().splitlines() if starts.exists() else [])[:1] == ["fable"]
+        if route == "wake":
+            wait_until(lambda: ("claude", "opus") in _leases(loom, "second"), 10, loom.dump)
+            wait_until(lambda: not mail(home.root, loom.facts(), "second"), 10, loom.dump)
+            assert starts.read_text().splitlines() == ["fable", "opus"]
+            assert sum(f.kind == "attempt.ended" and
+                       f.data.get("evidence", {}).get("core_limit", {}).get("core") == "fable"
+                       for f in loom.facts()) == 2
+        else:
+            assert any(f.kind == "core.refilled" for f in loom.facts())
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+def test_dated_core_limit_reads_provider_timezone(monkeypatch):
+    from datetime import datetime
+
+    now = datetime.fromisoformat("2026-12-23T02:33:41+00:00").timestamp()
+    monkeypatch.setattr(body_limits.time, "time", lambda: now)
+    lease = Fact(by="loom:test", kind="lease",
+                 data={"strand": "s", "gen": 1, "shell": "claude", "core": "fable"})
+    limit = body_limits.limit_evidence(
+        [lease], "s", 1, "You've reached your Fable limit · resets Dec 26 at 1pm (Europe/Paris)"
+    )["core_limit"]
+    assert limit["known_reset"]
+    assert limit["until"] == datetime.fromisoformat("2026-12-26T12:00:00+00:00").timestamp()

@@ -911,10 +911,12 @@ class Router:
                 for fact in reversed(kind_facts(facts, "lease", "letter.disposed")):
                     if fact.kind == "lease" and fact.data.get("thread") == thread:
                         break
-                    command = next((d["id"].removesuffix("#wake") for d in fact.data.get("dispositions", ())
-                                    if d.get("thread") == thread and d.get("body") == body_label(*choice)), None)
+                    command = next((d for d in fact.data.get("dispositions", ())
+                                    if d.get("thread") == thread and d.get("body") == body_label(*choice, tank)), None)
                     if command:
-                        data["wake_letter"] = command
+                        data["wake_letter"] = command["id"].removesuffix("#wake")
+                        if command.get("probe_core"):
+                            data["probe_core"] = True
                         break
             if pins.get(thread) == install:
                 # Counts whatever router leads: only the pinned install grants it.
