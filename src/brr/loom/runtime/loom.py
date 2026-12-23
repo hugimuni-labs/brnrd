@@ -2588,7 +2588,10 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         named = _wake_body(home, facts, thread, leased, said)
     disposition = {"id": ident, "outcome": "done"}
     molt = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
-    restart = molt
+    probe = not isinstance(named, str) and not (chosen or continuation or molt) and bool(said[2])
+    # Renew a parked seat for a named retry so the authorization survives
+    # preparation delays and belongs to the new attempt.
+    restart = molt or (probe and parked and named[:2] == leased)
     # A named tank that differs from the tank paying now is a switch even on the
     # same shell and core (plan to key, key back to plan).
     if (not isinstance(named, str) and named[:2] == leased and named[2]
@@ -2610,7 +2613,7 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         disposition.update(reason=f"wake: on {label}", thread=thread, body=label)
         if restart:
             disposition["restart"] = True
-        if not (chosen or continuation or molt) and said[2]:
+        if probe:
             disposition["probe_core"] = True
     if not isinstance(named, str) and (continuation or said[1]):
         # A named molt continues on that body. A named wake selects one lease

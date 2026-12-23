@@ -759,3 +759,28 @@ def test_dated_core_limit_reads_provider_timezone(monkeypatch):
     )["core_limit"]
     assert limit["known_reset"]
     assert limit["until"] == datetime.fromisoformat("2026-12-26T12:00:00+00:00").timestamp()
+
+
+def test_named_wake_retries_the_same_parked_core_once(tmp_path, monkeypatch):
+    from brr.loom.runtime.ledger import append
+    from test_lifecycle import _parked_home
+
+    home = _parked_home(tmp_path, monkeypatch, run='raise SystemExit("You\'ve reached your Fable limit")')
+    loom = Loom(home.root)
+    append(loom.home, Fact(kind="attempt.ended", by="loom:test",
+                           data={"strand": "s-prev", "gen": 1, "evidence": {"core_limit": {
+                               "shell": "claude", "core": "echo", "until": time.time() + 3600,
+                           }}}))
+    loom.start()
+    try:
+        wait_until(lambda: any(f.kind == "body.parked" for f in loom.facts()), 10, loom.dump)
+        home.person.says("wake", "/wake claude/echo")
+        wait_until(lambda: len([f for f in loom.facts() if f.kind == "body.parked"]) == 2, 15, loom.dump)
+        facts = loom.facts()
+        assert [(f.data["shell"], f.data["core"]) for f in facts if f.kind == "body.started"] == [("claude", "echo")]
+        assert sum(f.kind == "attempt.ended" and
+                   f.data.get("evidence", {}).get("core_limit", {}).get("core") == "echo" for f in facts) == 2
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
