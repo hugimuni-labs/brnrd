@@ -26,8 +26,6 @@ struct RootView: View {
     @Bindable var model: AppModel
     @Environment(\.scenePhase) private var scene
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-    @State private var confirmDeletion = false
-    @State private var deleteText = ""
 
     var body: some View {
         ZStack {
@@ -114,6 +112,7 @@ struct RootView: View {
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(Color.void)
             Button("Not now, sign out") { Task { await model.signOut() } }
+            if model.appleLinked { AppleAccountDeletion(model: model) }
             Spacer()
         }
         .padding(24)
@@ -193,19 +192,17 @@ struct RootView: View {
                         model.openOutside(API.host.appendingPathComponent("privacy"))
                     }
                     Button("Withdraw AI consent") { model.withdraw() }
-                    Button("Delete account", role: .destructive) {
-                        if model.appleLinked {
-                            deleteText = ""
-                            confirmDeletion = true
-                        } else {
+                    if model.appleLinked {
+                        AppleAccountDeletion(model: model)
+                    } else {
+                        Button("Delete account", role: .destructive) {
                             model.settings = false
                             if let url = URL(string: "/account#delete-account", relativeTo: API.host) {
                                 model.openOutside(url.absoluteURL)
                             }
                         }
+                        .foregroundStyle(.red)
                     }
-                    .foregroundStyle(.red)
-                    if let note = model.accountNote { Text(note).foregroundStyle(Color.amber) }
                 }
                 Section {
                     Button("Sign out", role: .destructive) {
@@ -214,16 +211,6 @@ struct RootView: View {
                     }
                     .foregroundStyle(.red)
                 }
-            }
-            .alert("Delete your account?", isPresented: $confirmDeletion) {
-                TextField("Type DELETE", text: $deleteText)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                Button("Delete account", role: .destructive) { Task { await model.deleteAccount() } }
-                    .disabled(deleteText != "DELETE")
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This permanently removes your brnrd account and disconnects its computers.")
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

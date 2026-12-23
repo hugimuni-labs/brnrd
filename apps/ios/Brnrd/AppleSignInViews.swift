@@ -87,3 +87,29 @@ struct AppleComputerSetup: View {
         .background(Color.void)
     }
 }
+
+
+struct AppleAccountDeletion: View {
+    @Bindable var model: AppModel
+    @State private var asking = false
+    @State private var confirmation = ""
+
+    var body: some View {
+        Button("Delete account", role: .destructive) {
+            confirmation = ""
+            asking = true
+        }
+        .foregroundStyle(.red)
+        .alert("Delete your account?", isPresented: $asking) {
+            TextField("Type DELETE", text: $confirmation)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+            Button("Delete account", role: .destructive) { Task { await model.deleteAccount() } }
+                .disabled(confirmation != "DELETE")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently removes your brnrd account and disconnects its computers.")
+        }
+        if let note = model.accountNote { Text(note).foregroundStyle(Color.amber) }
+    }
+}

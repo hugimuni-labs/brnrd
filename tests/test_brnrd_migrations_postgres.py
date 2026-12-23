@@ -304,6 +304,8 @@ def test_identities_backfill_lands_on_the_old_schema_and_rolls_back(db):
     names must run: drop the table, set the columns NOT NULL again.
     """
     with db.begin() as conn:
+        # Reproduce the older schema without the later Apple identity tables.
+        conn.execute(text("DROP TABLE apple_credentials, apple_signins, apple_revocations"))
         conn.execute(text("DROP TABLE account_identities"))
         conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_id SET NOT NULL"))
         conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_login SET NOT NULL"))
@@ -329,6 +331,8 @@ def test_identities_backfill_lands_on_the_old_schema_and_rolls_back(db):
         assert [tuple(r) for r in rows] == [("acc_live", "github", "11")]
 
     with db.begin() as conn:
+        # Reproduce the older schema without the later Apple identity tables.
+        conn.execute(text("DROP TABLE apple_credentials, apple_signins, apple_revocations"))
         conn.execute(text("DROP TABLE account_identities"))
         conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_id SET NOT NULL"))
         conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_login SET NOT NULL"))

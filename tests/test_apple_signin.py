@@ -2,6 +2,7 @@
 
 import base64
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -20,7 +21,7 @@ from sqlalchemy import select
 
 from brnrd import create_app, oauth, terms
 from brnrd.config import Settings
-from brnrd.models import Account, AccountIdentity, AppleCredential, AppleRevocation
+from brnrd.models import Account, AccountIdentity, AppleCredential, AppleRevocation, TermsAcceptance
 from brnrd.platforms import apple
 from brnrd.routers.accounts import account_for_github_identity
 
@@ -111,6 +112,9 @@ def test_good_token_replay_and_second_signin(provider):
     with client.app.state.SessionLocal() as db:
         assert len(db.scalars(select(Account)).all()) == 1
         assert len(db.scalars(select(AccountIdentity)).all()) == 1
+        acceptance = db.scalar(select(TermsAcceptance))
+        assert acceptance.version == TERMS_VERSION
+        assert acceptance.sha256 == terms.current(terms.DOC_TOS).sha256
     assert client.get("/v1/ios/computer", headers=first).json() == {"connected": False, "apple_only": True, "apple_linked": True}
 
 
@@ -120,6 +124,15 @@ def test_bad_claims(provider, claims):
     assert client.post(BASE + "/verify", json=signed(**claims)).status_code == 401
     with client.app.state.SessionLocal() as db:
         assert db.scalar(select(Account)) is None
+
+
+def test_wrong_signing_key(provider):
+    client, signed, _ = provider
+    payload = signed()
+    claims = jwt.decode(payload["token"], options={"verify_signature": False})
+    wrong_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    re_signed = jwt.encode(claims, wrong_key, algorithm="RS256", headers={"kid": "local-apple"})
+    assert client.post(BASE + "/verify", json={**payload, "token": re_signed}).status_code == 401
 
 
 def test_replay_before_finish(provider):
@@ -179,11 +192,28 @@ def test_delete_queues_revocation_and_retry_without_account_data(provider):
     assert revocations == [True, True]
 
 
+def test_revocation_expires_even_when_apple_configuration_is_missing(provider):
+    client, signed, revocations = provider
+    headers = start_new(client, signed())
+    assert client.post("/v1/ios/account/delete", json={"confirmation": "DELETE"}, headers=headers).status_code == 204
+    factory = client.app.state.SessionLocal
+    with factory() as db:
+        queued = db.scalar(select(AppleRevocation))
+        expected_expiry = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=30)
+        assert abs(queued.expires_at - expected_expiry) < timedelta(seconds=5)
+        queued.expires_at = expected_expiry - timedelta(days=31)
+        db.commit()
+    apple.retry_revocations(factory, None)
+    with factory() as db:
+        assert db.scalar(select(AppleRevocation)) is None
+    assert revocations == []
+
+
 def test_apple_only_computer_pairing(provider):
     client, signed, _ = provider
     headers = start_new(client, signed())
     started = client.post("/v1/accounts/pair", json={
-        "kind": "loom", "repo_full_name": "local/work", "forge": "local", "hostname": "computer",
+        "repo_full_name": "local/work", "forge": "local", "hostname": "computer",
     }).json()
     code = started["pair_code"]
     assert client.post("/v1/ios/computer", json={"code": code}).status_code == 401
