@@ -83,6 +83,7 @@
 			{#if !iosApp()}<a href={resolve('/pricing')}>pricing</a>{/if}
 			<a href={resolve('/faq')}>faq</a>
 			<a href="#install">install</a>
+			<a href={resolve('/demo')} data-sveltekit-reload>See a demo</a>
 			<a href={signinHref} rel="external" class="solid">sign in</a>
 		</nav>
 	</header>

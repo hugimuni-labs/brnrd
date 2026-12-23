@@ -103,7 +103,8 @@
 		{#if name !== 'inbox'}<button
 				type="button"
 				class="thread-name"
-				onclick={() => b.choose(key, name, call.wish, !pane)}>{name}</button
+				onclick={() => b.choose(key, name, call.wish, !pane)}
+				>{b.demo ? (b.model?.threads.find((t) => t.id === name)?.title ?? name) : name}</button
 			>{/if}
 	</div>
 	{@render trail(w, ask ? 'ask' : 'delivery', () => {
@@ -119,7 +120,7 @@
 	{#if artifact}
 		<div class="phone-result">
 			<ResultStrip
-				strip={{ ...artifact, detail: '' }}
+				strip={{ ...artifact, detail: b.demo ? (own?.results?.[0]?.line ?? call.line) : '' }}
 				onOpen={() => b.choose(key, name, call.wish, !pane)}
 			/>
 		</div>
@@ -136,7 +137,7 @@
 			{/each}
 		</ol>
 	{:else if call.ask_type === 'choice'}
-		<p class="support">brnrd recommends {call.rec}</p>
+		{#if call.rec || !b.demo}<p class="support">brnrd recommends {call.rec}</p>{/if}
 	{/if}
 	<div class="actions">
 		{#if receipt}
