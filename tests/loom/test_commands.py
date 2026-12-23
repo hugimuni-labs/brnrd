@@ -814,14 +814,20 @@ def test_named_wake_retries_the_same_parked_core_once(tmp_path, monkeypatch):
 
 
 def test_composer_pick_changes_once_across_released_seats(tmp_path, monkeypatch):
-    from pathlib import Path
+    import sys
     from brr.loom.runtime import usage
 
     home = _home(tmp_path, monkeypatch)
     loom = Loom(home.root)
-    fake = Path(usage.__file__).parent / "bodies/fake/run"
     for shell in ("spare", "claude"):
-        (home.root / f"loom/bodies/{shell}/run").write_bytes(fake.read_bytes())
+        (home.root / f"loom/bodies/{shell}/run").write_text(
+            f"#!{sys.executable}\n"
+            "import sys\nfrom pathlib import Path\n"
+            "from brr.loom.runtime.fakebody import Ctx\n"
+            "ctx = Ctx(Path(sys.argv[1]))\n"
+            "for letter in ctx.owed():\n"
+            "    ctx.send('thread:' + ctx.thread, note='ok', re=letter.id)\n"
+        )
     original = usage.reading
     monkeypatch.setattr(usage, "reading", lambda home, shell, *args, **kwargs:
                         {"windows": []} if shell == "claude" else original(home, shell, *args, **kwargs))
