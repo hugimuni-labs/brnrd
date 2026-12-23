@@ -141,6 +141,8 @@ def test_an_unchanged_ledger_costs_one_stat_and_an_unmarked_write_waits_for_the_
     home = Home(tmp_path)
     reader = LedgerReader()
     append(home, f('router', 1, {'gen': 1}))
+    # Exercise the legacy touch-only marker: named journals sweep at 30s.
+    (home.facts_dir().parent / ledger.MARKER).write_bytes(b'')
     reader.refresh(home)
     stats = []
     real = ledger.os.stat
