@@ -2,7 +2,8 @@ import { BASE } from './parts';
 import type { Index, Letter, Thread, ThreadPart, Wish } from './types';
 
 // Same index and thread parts as the board fixture, with fictional shop work.
-const at = new Date(Date.now() - 3_600_000).toISOString();
+const start = Date.now() - 3_600_000;
+const at = new Date(start).toISOString();
 const inbox: Thread = { id: 'inbox', title: 'Main conversation', status: 'open', last_at: at };
 const tasks = [
 	{
@@ -33,12 +34,14 @@ const tasks = [
 	}
 ] as const;
 
-const parts: Record<string, Index | ThreadPart> = {};
+const parts: Record<string, Index | ThreadPart | Letter[]> = {};
 const threads = [inbox];
 const letters: Letter[] = [];
 const wishes: Index['wishes'] = {};
 
-for (const task of tasks) {
+for (const [i, task] of tasks.entries()) {
+	const opened = new Date(start + i * 120_000).toISOString();
+	const replied = new Date(start + i * 120_000 + 60_000).toISOString();
 	const wishId = 'w-' + task.id.replaceAll('-', '') + '000';
 	const messageId = 'letter:demo:' + task.id;
 	const replyId = 'demo-reply/' + task.id;
@@ -46,12 +49,12 @@ for (const task of tasks) {
 		id: task.id,
 		title: task.title,
 		status: task.state === 'accepted' ? 'settled' : 'open',
-		last_at: at,
+		last_at: replied,
 		board: {
 			state:
 				task.state === 'delivered' ? 'your-call' : task.state === 'accepted' ? 'settled' : 'mine',
 			...(task.state === 'delivered'
-				? { calls: [{ kind: 'verdict', wish: wishId, at, line: task.line }] }
+				? { calls: [{ kind: 'verdict', wish: wishId, at: replied, line: task.line }] }
 				: {})
 		},
 		row: [[wishId, task.state === 'delivered' ? 'asked' : 'open']],
@@ -60,7 +63,7 @@ for (const task of tasks) {
 	const exchange: Letter[] = [
 		{
 			id: messageId,
-			at,
+			at: opened,
 			from: 'person:demo',
 			person: true,
 			body: task.message,
@@ -70,7 +73,7 @@ for (const task of tasks) {
 		},
 		{
 			id: replyId,
-			at,
+			at: replied,
 			from: 'demo-resident',
 			to: 'thread:inbox',
 			body: task.reply,
@@ -84,14 +87,14 @@ for (const task of tasks) {
 		line: task.line,
 		state: task.state,
 		origin: 'derived',
-		at,
-		stamps: [{ stamp: task.state, at }],
+		at: opened,
+		stamps: [{ stamp: task.state, at: replied }],
 		letters: [messageId, replyId],
-		verdict: task.state === 'accepted' ? { as: 'accepted', at } : null,
+		verdict: task.state === 'accepted' ? { as: 'accepted', at: replied } : null,
 		results:
 			task.state === 'granting'
 				? []
-				: [{ kind: 'letter', ref: replyId, line: task.reply, at, delivered: true }]
+				: [{ kind: 'letter', ref: replyId, line: task.reply, at: replied, delivered: true }]
 	};
 	threads.push(work);
 	wishes[task.id] = work.counts!;
@@ -113,6 +116,7 @@ parts['thread/inbox'] = {
 	tools: {},
 	live: {}
 };
+parts['conversation/0'] = letters;
 parts.index = {
 	v: 1,
 	person: 'demo',

@@ -14,11 +14,18 @@ test('a guest can browse and send in the demo without reaching an API', async ()
 			if (shots) await page.screenshot({ path: `${shots}/demo-${place}.png` });
 		}
 		await page.getByRole('button', { name: 'Open brnrd', exact: true }).click();
+		await page
+			.locator('.conversation-sheet')
+			.getByText('The sign asks people to bring their bike', { exact: false })
+			.waitFor();
 		const form = page.locator('#compose:visible');
 		await form.locator('textarea').fill('Can we add one more bike?');
 		await form.locator('.send').click();
-		await page.getByText('This is a demo. Your message stayed on this device.').waitFor();
-		await page.locator('.body').getByText('Can we add one more bike?', { exact: true }).waitFor();
+		const message = page.locator('.body').getByText('Can we add one more bike?', { exact: true });
+		const reply = page.getByText('This is a demo. Your message stayed on this device.');
+		await message.waitFor();
+		await reply.waitFor();
+		assert.ok((await message.boundingBox()).y < (await reply.boundingBox()).y);
 		await exit.click({ trial: true });
 		if (shots) await page.screenshot({ path: `${shots}/demo-message.png` });
 		assert.deepEqual(

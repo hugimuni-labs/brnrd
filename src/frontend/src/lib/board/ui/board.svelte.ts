@@ -1447,7 +1447,7 @@ export class Board {
 				...this.pending,
 				{ id, at, from: 'person:demo', person: true, body, threads },
 				{
-					id: 'demo-reply/' + crypto.randomUUID(),
+					id: id + '/reply',
 					at,
 					from: 'demo-resident',
 					re: id,
