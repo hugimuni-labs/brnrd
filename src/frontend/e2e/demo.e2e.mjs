@@ -19,7 +19,11 @@ test('a guest can browse and send in the demo without reaching an API', async ()
 			.getByText('The sign asks people to bring their bike', { exact: false })
 			.waitFor();
 		const ask = page.locator('.conversation-sheet [data-item="w-demoshopslot:ask"]');
-		await ask.getByText('Open', { exact: true }).waitFor();
+		await ask.locator('.body').waitFor();
+		assert.match(
+			await ask.locator('.body').innerText(),
+			/Should we keep the last slot for walk-ins\?/
+		);
 		const form = page.locator('#compose:visible');
 		await form.locator('textarea').fill('Can we add one more bike?');
 		await form.locator('.send').click();
