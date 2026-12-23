@@ -3,6 +3,7 @@ import gc
 import os
 import sys
 import threading
+import time
 import subprocess
 
 import pytest
@@ -20,17 +21,22 @@ def test_loom_cli_ticks_with_a_larger_gc_budget(tmp_path, monkeypatch, initial, 
     write_thread(tmp_path, 'brnrd', 'Brnrd', 'quit-now')
     monkeypatch.setattr(usage, 'shells', lambda home: ())
     seen = []
+    deadline = time.monotonic() + 30
 
     def after_tick(*args):
         seen.append(gc.get_threshold())
-        return True
+        # The router row never waits on a busy ledger lock: it may land on a later tick.
+        if any(f.kind == "router" for f in read_facts(Home(tmp_path))) or time.monotonic() > deadline:
+            return True
+        time.sleep(.01)
+        return False
 
     monkeypatch.setattr(loom, '_pause', after_tick)
     thresholds = gc.get_threshold()
     gc.set_threshold(initial, 11, 12)
     try:
         assert verbs_loom._loom(['--home', str(tmp_path), '--adapter', 'fake']) == 0
-        assert seen == [(during, 11, 12)]
+        assert set(seen) == {(during, 11, 12)}
         assert any(f.kind == "router" for f in read_facts(Home(tmp_path)))
         assert gc.get_threshold() == (initial, 11, 12)
     finally:
