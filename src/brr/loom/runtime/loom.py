@@ -1837,7 +1837,11 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
     from brr.runner_failures import AUTH_ERROR, classify_failure
     failure_kind = classify_failure(detail=tail) if cause == "failed" else ""
     from .body_limits import limit_evidence
-    limit = limit_evidence(facts, strand, gen, tail, home=home) if cause == "failed" and failure_origin != "home" else {}
+    lease = fact_for(facts, "lease", strand, gen)
+    probe_refused = (lease and lease.data.get("probe_core") and code not in (0, None)
+                     and cause in {"idle", "paced"})
+    limit = (limit_evidence(facts, strand, gen, tail, home=home)
+             if (cause == "failed" or probe_refused) and failure_origin != "home" else {})
     shown = fold(facts).shown.get(strand, set())
     # Failed preparation is an attempted start even if no wake reached a body.
     ids = sorted(shown | {f.id for f in letters})
@@ -1896,7 +1900,6 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                f"repair the home's wake recipe or context; its letters remain owed on {thread}",
                thread=repair_thread)
     auth_block = None
-    lease = fact_for(facts, "lease", strand, gen)
     if (failure_kind == AUTH_ERROR and failure_origin != "home" and lease
             and lease.data["shell"] == "claude"
             and re.search(r"oauth|not (?:logged in|authenticated)|login required|failed to authenticate", tail, re.I)):
@@ -2172,13 +2175,16 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         closed = True
     # A parked body reads the gauge like any other: a refill is seen when it
     # happens, and the park's `until` only guards a gauge that reads nothing.
-    gauge = {"windows": []} if force else reading(home, shell, 0 if alive else after)
+    probe = state.name == "wanted" and lease.get("probe_core")
+    quota_override = force or probe
+    gauge = {"windows": []} if quota_override else reading(home, shell, 0 if alive else after)
     if gauge:
         tanks.note_usage(home, shell, gauge, now)
     named = requested if requested in {"key", "native"} else ""
     tank_problem = (tanks.tank_problem(home, shell, named, gauge, config, now)
-                    if named and not force else None)
-    empty = tanks.binding_window(home, shell, gauge, config, on_key=on_key, tank=named, now=now)
+                    if named and not quota_override else None)
+    empty = (None if quota_override else
+             tanks.binding_window(home, shell, gauge, config, on_key=on_key, tank=named, now=now))
     if tank_problem and empty is None:
         empty = {"name": named, "left_pct": 0}
     if held and not on_key and empty and not force and tanks.key_needed(home, shell, gauge, config, now):
@@ -2197,9 +2203,11 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         else:
             until = dry_until_for(home, shell, on_key=on_key, tank=named) or now + 900
     shell_empty = empty is not None
-    from .body_limits import dry_core
-    limit = dry_core(facts, shell, core)
-    if limit and not force:
+    from .body_limits import reconcile_limit
+    limit = reconcile_limit(home, facts, shell, core, gauge, now)
+    # An earlier refusal gates admission. It must not classify the exit of
+    # a process that did start as shell pacing or mask its new refusal.
+    if limit and state.name in {"wanted", "parked"} and gauge is not None and not quota_override:
         empty = {"name": core or shell, "left_pct": 0}
         until = limit["until"]
         gauge = {"windows": [empty]}
@@ -2255,7 +2263,9 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     woken="/".join(woken) if woken else "", fenced=fenced, held=held, away=away,
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
-    if row.next == "parked" and not (fenced or target) and (
+    # A pending sample can clear the refusal or enable fallback. Wait for
+    # it before announcing that work is parked on this core's reset.
+    if row.next == "parked" and not (fenced or target or (limit and gauge is None)) and (
             state.name == "parked" or not _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, empty)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
@@ -2357,7 +2367,7 @@ def _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, w
             window=window)
         if found:
             return found[0], found[1], found[2], ""
-    alt = ((next_core(facts, shell, core) if limit and not shell_empty else None)
+    alt = ((next_core(facts, shell, core, home=home) if limit and not shell_empty else None)
            or quota_target(home, thread, shell))
     if not alt:
         return None
@@ -2578,7 +2588,10 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         named = _wake_body(home, facts, thread, leased, said)
     disposition = {"id": ident, "outcome": "done"}
     molt = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
-    restart = molt
+    probe = not isinstance(named, str) and not (chosen or continuation or molt) and bool(said[2])
+    # Renew a parked seat for a named retry so the authorization survives
+    # preparation delays and belongs to the new attempt.
+    restart = molt or (probe and parked and named[:2] == leased)
     # A named tank that differs from the tank paying now is a switch even on the
     # same shell and core (plan to key, key back to plan).
     if (not isinstance(named, str) and named[:2] == leased and named[2]
@@ -2600,6 +2613,8 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         disposition.update(reason=f"wake: on {label}", thread=thread, body=label)
         if restart:
             disposition["restart"] = True
+        if probe:
+            disposition["probe_core"] = True
     if not isinstance(named, str) and (continuation or said[1]):
         # A named molt continues on that body. A named wake selects one lease
         # and clears the standing continuation.
@@ -2615,7 +2630,8 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
 
 def _continue_body(home, facts, thread, leased, said):
     from brr.runner_cores import CLAUDE_ALIASES
-    from .body_limits import dry_core
+    from .body_limits import reconcile_limit
+    from .usage import reading
 
     shell, core = said[1].lower(), said[2]
     if core is None and shell in CLAUDE_ALIASES:
@@ -2629,9 +2645,11 @@ def _continue_body(home, facts, thread, leased, said):
     if shell == "claude" and _auth_block(facts, thread, home.install_id()):
         # Keep the requested body while login recovery already owns the wake.
         return body
-    if ((shell == leased[0] and not (core and dry_core(facts, body[0], body[1])))
-            or (not dry_core(facts, body[0], body[1]) and any(
-                target[0] == shell for target in _continue_targets(home, facts, thread, leased)))):
+    if shell == leased[0] and core is None:
+        return body
+    gauge = reading(home, shell, cached_only=True)
+    if not reconcile_limit(home, facts, *body[:2], gauge, time.time()) and (
+            shell == leased[0] or any(target[0] == shell for target in _continue_targets(home, facts, thread, leased))):
         return body
     return (f"{_subscription_name(shell)} isn't available with a healthy limit right now. "
             f"Reply wake {body_label(body[0], body[1], body[2]) if core else shell} to start it anyway.")

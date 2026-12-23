@@ -67,6 +67,7 @@ REGISTRY = (
     _kind("letter.read", "letter", "letter strand", "strand", "global"),
     _kind("letter.routed", "letter", "letter to strand how read shown gen", "strand", "global"),
     #     kind                resource   fields                                              writer         scope
+    _kind("core.refilled",     "usage",   "shell core refusal", "loom", "global", once=True),
     _kind("body.pending",      "body",    "strand gen shell core why?",                       "loom",        "machine", once=True),
     _kind("body.parked",       "body",    "strand gen shell core window left_pct until",      "loom",        "machine"),
     _kind("body.started",      "body",    "strand gen pid shell core readme lstart",          "loom",        "machine", once=True),
@@ -103,7 +104,7 @@ REGISTRY = (
     _kind("pr.opened",         "pr",      "thread repo number url head",                       "strand",        "global"),
     _kind("pr.merged",         "pr",      "thread repo number head merge_commit",              "strand",        "global"),
     # Read by the body's table, owned elsewhere, not enforced here.
-    _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source? tank?", "loom", "global", once=True),
+    _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source? tank? wake_letter? probe_core?", "loom", "global", once=True),
     _kind("released",          "thread",  "thread strand gen why install router_gen?",        "loom",        "global",  once=True),
     _kind("shown",             "letter",  "strand gen ids wait? read?",                             "loom strand", "global"),
     _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction? body? body_reason? continuation?", "strand",      "global"),
