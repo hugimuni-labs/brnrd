@@ -231,6 +231,9 @@ def delete_account(db: Session, settings: Settings, account: Account) -> Deletio
     db.execute(delete(ViewSeen).where(ViewSeen.account_id == account_id))
     # Every way in goes, so the same GitHub id (or, later, address) signs up
     # to a fresh account rather than reaching the tombstone.
+    from brnrd.platforms.apple import queue_revocations
+
+    queue_revocations(db, account_id)
     db.execute(delete(AccountIdentity).where(AccountIdentity.account_id == account_id))
     # No foreign key (see LivePage): the bytes still go with the account.
     db.execute(delete(LivePage).where(LivePage.account_id == account_id))

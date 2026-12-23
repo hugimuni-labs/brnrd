@@ -364,6 +364,16 @@ def github_login_callback(request: Request, code: str | None = None, state: str 
             severity="error",
             status_code=502,
         )
+    from . import apple_signin
+
+    if next_url.startswith(apple_signin.LINK_PREFIX):
+        linked = request.app.state.apple_client is not None and apple_signin.accept_github_proof(
+            db, next_url.removeprefix(apple_signin.LINK_PREFIX), identity.github_id,
+        )
+        result = RedirectResponse("brnrd://apple-link/" + ("ready" if linked else "failed"), status_code=303)
+        for cookie in (s.oauth_state_cookie, s.oauth_pkce_cookie, s.oauth_next_cookie, s.oauth_switch_cookie):
+            result.delete_cookie(cookie, samesite="lax", secure=_cookie_secure(request))
+        return result
     t_oauth = time.monotonic()
     account = account_for_github_identity(db, identity)
     t_account = time.monotonic()
@@ -502,6 +512,13 @@ def connect_approve_api(
     account_id = _account_id(request, db)
     if account_id is None:
         return JSONResponse({"detail": "unauthenticated"}, status_code=401)
+    return approve_computer(request, db, account_id, code, payload)
+
+
+def approve_computer(
+    request: Request, db: Session, account_id: str, code: str,
+    payload: dict[str, object] | None, *, phone: bool = False,
+) -> JSONResponse:
     attempt_key = _pair_attempt_key(request, account_id)
     if not _pair_attempt_allowed(attempt_key):
         return JSONResponse({"ok": False, "notice": "too many pairing attempts — wait a minute"}, status_code=429)
@@ -513,6 +530,8 @@ def connect_approve_api(
     from fastapi import HTTPException
 
     if pair_for_attempt is not None and pair_kind(pair_for_attempt) == "ios":
+        if phone:
+            return JSONResponse({"ok": False, "notice": "Enter a computer’s pairing code."}, status_code=404)
         try:
             approve_ios(db, account_id, code, approve_secret)
         except HTTPException as exc:

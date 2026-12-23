@@ -100,7 +100,7 @@ jobs:
             xcrun simctl launch "$UDID" fr.hugimuni.brnrd
             sleep 6
             xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/first-screen-$look.png"
-            for screen in consent settings; do
+            for screen in consent settings apple-first apple-choice apple-board; do
               xcrun simctl terminate "$UDID" fr.hugimuni.brnrd || true
               xcrun simctl launch "$UDID" fr.hugimuni.brnrd -look "$screen"
               sleep 4

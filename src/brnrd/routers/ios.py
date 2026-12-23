@@ -151,3 +151,56 @@ def notify_ios(letter: OutboundLetter, request: Request, background: BackgroundT
         background.add_task(apns.send_letter, request.app.state.SessionLocal,
                             request.app.state.settings, account_id, letter)
     return JSONResponse({"devices": devices}, status_code=202, background=background)
+
+
+class ComputerPair(BaseModel):
+    code: str = Field(min_length=1, max_length=16)
+
+
+@router.post("/v1/ios/computer")
+def pair_computer(payload: ComputerPair, request: Request,
+                  principal: Principal = Depends(require_ios), db: Session = Depends(get_db)):
+    from .web_auth import approve_computer
+
+    if request.app.state.apple_client is None:
+        raise HTTPException(404, "Computer pairing unavailable")
+    home_access.refuse_session(db, request.app.state.settings, principal.account_id)
+    code = payload.code.strip().upper()
+    return approve_computer(request, db, principal.account_id, code, {"approve_secret": code}, phone=True)
+
+
+class DeleteFromPhone(BaseModel):
+    confirmation: str = Field(max_length=32)
+
+
+@router.post("/v1/ios/account/delete", status_code=204)
+def delete_from_phone(payload: DeleteFromPhone, request: Request,
+                      principal: Principal = Depends(require_ios), db: Session = Depends(get_db)):
+    from brnrd import account_deletion
+    from brnrd.models import Account
+    from brnrd import stripe_api
+
+    account = db.get(Account, principal.account_id)
+    if account is None or account.deleted_at is not None:
+        raise HTTPException(404, "Account not found")
+    if payload.confirmation != "DELETE":
+        raise HTTPException(400, "Type DELETE to confirm")
+    try:
+        account_deletion.delete_account(db, request.app.state.settings, account)
+    except stripe_api.StripeError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+    return Response(status_code=204)
+
+
+@router.get("/v1/ios/computer")
+def computer_status(principal: Principal = Depends(require_ios), db: Session = Depends(get_db)):
+    from brnrd.models import Account, AccountIdentity, Daemon
+
+    account = db.get(Account, principal.account_id)
+    if account is None or account.deleted_at is not None:
+        raise HTTPException(404, "Account not found")
+    connected = db.scalar(select(Daemon.id).where(Daemon.account_id == account.id).limit(1)) is not None
+    apple_linked = db.scalar(select(AccountIdentity.id).where(
+        AccountIdentity.account_id == account.id, AccountIdentity.provider == "apple",
+    )) is not None
+    return {"connected": connected, "apple_only": not bool(account.github_id), "apple_linked": apple_linked}

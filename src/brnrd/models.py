@@ -206,6 +206,30 @@ class AccountIdentity(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 
+class AppleSignIn(Base):
+    __tablename__ = "apple_signins"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    nonce: Mapped[str | None] = mapped_column(String(128))
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    subject: Mapped[str | None] = mapped_column(String(320))
+    encrypted_token: Mapped[str | None] = mapped_column(Text)
+    github_account_id: Mapped[str | None] = mapped_column(ForeignKey("accounts.id"))
+    link_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+
+
+class AppleCredential(Base):
+    __tablename__ = "apple_credentials"
+    identity_id: Mapped[int] = mapped_column(ForeignKey("account_identities.id", ondelete="CASCADE"), primary_key=True)
+    encrypted_token: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AppleRevocation(Base):
+    __tablename__ = "apple_revocations"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    encrypted_token: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
 class Token(Base):
     __tablename__ = "tokens"
     KIND_API_KEY = "account_api_key"

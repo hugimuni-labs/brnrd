@@ -154,6 +154,11 @@ def _member_github_logins() -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Settings:
+    apple_team_id: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_TEAM_ID", ""), repr=False)
+    apple_key_id: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_KEY_ID", ""), repr=False)
+    apple_client_id: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_CLIENT_ID", ""), repr=False)
+    apple_private_key_b64: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_PRIVATE_KEY_B64", ""), repr=False)
+    apple_token_encryption_key: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_TOKEN_ENCRYPTION_KEY", ""), repr=False)
     apns_team_id: str = os.environ.get("BRNRD_APNS_TEAM_ID", "")
     apns_key_id: str = os.environ.get("BRNRD_APNS_KEY_ID", "")
     apns_private_key_b64: str = os.environ.get("BRNRD_APNS_PRIVATE_KEY_B64", "")
