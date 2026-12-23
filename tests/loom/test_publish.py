@@ -570,7 +570,7 @@ def test_resolver_failure_becomes_publish_error_without_secret_value(tmp_path):
     assert "do-not-log-this-token" not in str(err.value)
 
 
-@pytest.mark.parametrize("remote", ["moved", "unreachable"])
+@pytest.mark.parametrize("remote", ["moved", "unreachable", "lagging"])
 def test_pinned_publish_rechecks_remote_before_any_push(tmp_path, monkeypatch, remote):
     from brr.loom.runtime import publish as module
     from brr.loom.runtime.gitlease import Unreachable
@@ -600,10 +600,13 @@ def test_pinned_publish_rechecks_remote_before_any_push(tmp_path, monkeypatch, r
             def poll(self):
                 if remote == "unreachable":
                     raise Unreachable("offline")
-                return {}
+                return {"refs/ledger/peer": "abc"} if remote == "lagging" else {}
+        original_wait = module._remote_caught_up
+        monkeypatch.setattr(module, "_remote_caught_up", lambda gate, shuttle: original_wait(gate, shuttle, timeout=0))
+        monkeypatch.setattr("brr.loom.runtime.shuttle.Shuttle.caught_up", lambda *a: False)
         monkeypatch.setattr("brr.loom.runtime.router.gate_for", lambda *a: Gate())
         monkeypatch.setattr("brr.loom.runtime.shuttle.Shuttle.__init__", lambda *a: None)
-        monkeypatch.setattr("brr.loom.runtime.shuttle.Shuttle.sync", lambda *a, **k: [])
+        monkeypatch.setattr("brr.loom.runtime.shuttle.Shuttle.sync", lambda *a, **k: pytest.fail("publish must not sync"))
         # The local ownership predicate was true before the fresh read. The
         # fetched ledger now carries no valid pin for this install.
         pushes = []
@@ -615,3 +618,57 @@ def test_pinned_publish_rechecks_remote_before_any_push(tmp_path, monkeypatch, r
         assert _published(root) == []
     finally:
         _kill(read_facts(Home(root)))
+
+
+def test_remote_catchup_wait_is_bounded_and_read_only():
+    from brr.loom.runtime.publish import _remote_caught_up
+    class Gate:
+        def poll(self):
+            return {"refs/ledger/peer": "abc"}
+    class Shuttle:
+        def caught_up(self, *args):
+            return False
+    ticks = [0.0]
+    def sleep(seconds):
+        ticks[0] += seconds
+    assert not _remote_caught_up(Gate(), Shuttle(), clock=lambda: ticks[0], sleep=sleep, timeout=2)
+    assert ticks == [2.0]
+
+
+def test_real_follower_lease_permits_one_publish(tmp_path, monkeypatch):
+    from brr.loom.runtime import publish as module
+    root = _home(tmp_path)
+    bare, _ = _source(tmp_path)
+    _seat(root, "work", [str(bare)])
+    home = Home(root)
+    append(home, Fact(kind="machines.pin", by="person:test", data={"thread": "work", "install": home.install_id(), "from": "test"}))
+    router = Router(home)
+    router.gate = object()
+    monkeypatch.setattr(router, "armed", lambda: False)
+    running = {}
+    try:
+        router.route(read_facts(home), running, ("fake", "haiku"))
+        room = _room(root)
+        lease = next(f for f in reversed(read_facts(home)) if f.kind == "lease" and f.data.get("thread") == "work")
+        assert lease.data["pin"] == lease.data["install"] == home.install_id()
+        checkout = room / "widget"
+        _note(checkout, room, "fix.txt", "fixed\n")
+        monkeypatch.setattr("brr.loom.runtime.loom._fenced", lambda *a: True)
+        class Gate:
+            def poll(self):
+                return {"refs/ledger/peer": "abc"}
+        monkeypatch.setattr("brr.loom.runtime.router.gate_for", lambda *a: Gate())
+        monkeypatch.setattr("brr.loom.runtime.shuttle.Shuttle.caught_up", lambda *a: True)
+        monkeypatch.setattr("brr.loom.runtime.shuttle.Shuttle.sync", lambda *a, **k: pytest.fail("must not sync"))
+        original = module.push_command
+        pushes = []
+        def push(*a, **k):
+            pushes.append(a)
+            return original(*a, **k)
+        monkeypatch.setattr(module, "push_command", push)
+        publish(room, "widget")
+        assert len(pushes) == 1
+        assert _tip(bare, "refs/heads/loom/work") == _tip(checkout, "HEAD")
+        assert len(_published(root)) == 1
+    finally:
+        _kill(read_facts(home))

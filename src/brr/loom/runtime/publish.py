@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -389,6 +390,22 @@ def fetch_from(room: Path | str, name: str, worker: str) -> Fetched:
     return Fetched(worker, name, branch, commit, int(ahead or 0), who.checkout)
 
 
+def _remote_caught_up(gate, shuttle, *, clock=time.monotonic, sleep=time.sleep,
+                      timeout=None) -> bool:
+    from .gitlease import LEDGERS
+    from .shuttle import HEARTBEAT
+    deadline = clock() + (2 * HEARTBEAT if timeout is None else timeout)
+    while True:
+        refs = gate.poll()
+        if all(shuttle.caught_up(ref[len(LEDGERS):], sha)
+               for ref, sha in refs.items() if ref.startswith(LEDGERS)):
+            return True
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        sleep(min(1.0, remaining))
+
+
 def _own_pinned_writer(who: _Caller, *, fresh: bool = False) -> bool:
     """Use the follower's pin and body fence; fresh reads must fail closed."""
     from .project import fold
@@ -398,16 +415,12 @@ def _own_pinned_writer(who: _Caller, *, fresh: bool = False) -> bool:
     facts = who.facts
     if fresh:
         from .shuttle import Shuttle
-        from .gitlease import LEDGERS
         try:
             gate = gate_for(who.home, load_config(who.home.root))
             if gate is None:
                 return False
             shuttle = Shuttle(who.home, gate)
-            shuttle.sync(holding=True)
-            refs = gate.poll()
-            if any(not shuttle.caught_up(ref[len(LEDGERS):], sha)
-                   for ref, sha in refs.items() if ref.startswith(LEDGERS)):
+            if not _remote_caught_up(gate, shuttle):
                 return False
             facts = shared_reader(who.home).now(who.home)
         except Exception as exc:
