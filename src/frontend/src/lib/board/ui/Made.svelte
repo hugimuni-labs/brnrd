@@ -155,7 +155,11 @@
 									type="button"
 									class="thread-name"
 									onclick={() => b.choose(key, thread, w.wish)}
-									>{thread === 'inbox' ? 'conversation' : thread}</button
+									>{thread === 'inbox'
+										? 'conversation'
+										: b.demo
+											? (b.model?.threads.find((t) => t.id === thread)?.title ?? thread)
+											: thread}</button
 								>
 								<span aria-hidden="true">·</span>
 							{/if}
@@ -194,6 +198,13 @@
 										title={w.line}
 										onclick={() => b.openThing(w.wish)}>wish “{w.line}”</button
 									>
+									{#if b.demo && result.ref?.startsWith('demo/')}
+										<button
+											type="button"
+											class="demo-open-result"
+											onclick={() => (b.demoResult = result.ref ?? null)}>Open result</button
+										>
+									{/if}
 									{#if result.kind}
 										<span aria-hidden="true">·</span>
 										<button type="button" data-trail="this" onclick={open}>{kind}</button>

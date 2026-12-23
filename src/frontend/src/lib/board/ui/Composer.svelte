@@ -533,24 +533,26 @@
 		<span class="to-row">
 			<label for="say">to brnrd</label>
 		</span>
-		<input
-			type="file"
-			multiple
-			hidden
-			bind:this={picker}
-			onchange={(e) => {
-				const input = e.currentTarget;
-				if (input.files?.length) b.attach(input.files);
-				input.value = '';
-			}}
-		/><button
-			type="button"
-			class="attach"
-			aria-label="Attach a file"
-			title="Attach a picture or a file, up to 10 MB"
-			disabled={b.enqueuing}
-			onclick={() => picker?.click()}>+</button
-		>
+		{#if !b.demo}
+			<input
+				type="file"
+				multiple
+				hidden
+				bind:this={picker}
+				onchange={(e) => {
+					const input = e.currentTarget;
+					if (input.files?.length) b.attach(input.files);
+					input.value = '';
+				}}
+			/><button
+				type="button"
+				class="attach"
+				aria-label="Attach a file"
+				title="Attach a picture or a file, up to 10 MB"
+				disabled={b.enqueuing}
+				onclick={() => picker?.click()}>+</button
+			>
+		{/if}
 		<span class="say-wrap"
 			><!-- what the box answers, on its top edge (a legend, never a row of its own); the line from the chat meets
 			     the box's left edge at the stub -->{#if about}{#if pointed}<span
@@ -630,10 +632,10 @@
 				class="send"
 				aria-label="send"
 				disabled={b.enqueuing}
-				aria-haspopup="menu"
+				aria-haspopup={b.demo ? undefined : 'menu'}
 				aria-expanded={menu}
-				title="send; hold for aside"
-				onpointerdown={holdStart}
+				title={b.demo ? 'send' : 'send; hold for aside'}
+				onpointerdown={b.demo ? undefined : holdStart}
 				onpointerup={holdEnd}
 				onpointerleave={holdEnd}
 				onpointercancel={holdEnd}
@@ -647,11 +649,12 @@
 					held = false;
 				}}
 				oncontextmenu={(e) => {
+					if (b.demo) return;
 					e.preventDefault();
 					openMenu(true);
 				}}
 				onkeydown={(e) => {
-					if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+					if (!b.demo && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
 						e.preventDefault();
 						openMenu(true);
 					}

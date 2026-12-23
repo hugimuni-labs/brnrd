@@ -3786,3 +3786,16 @@ html.phone-board body {
 		transform: translate(-50%, -50%);
 	}
 }
+
+/* The demo label and exit stay above the full-screen phone sheets. */
+@media (max-width: 799px) {
+	.brd.demo {
+		--demo-header: 40px;
+	}
+	.brd.demo .conversation-sheet,
+	.brd.demo.sheet-open #board > .slot.as-sheet,
+	.brd.demo #board > .desk-lens.as-sheet {
+		top: calc(var(--visible-top, 0px) + var(--demo-header));
+		height: calc(var(--visible-height, 100dvh) - var(--demo-header));
+	}
+}
