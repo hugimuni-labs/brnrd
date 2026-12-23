@@ -228,6 +228,10 @@
 	const hidden = $derived(foldAt >= 0 ? items.length - foldAt - 1 : 0);
 	const rows = $derived(hidden ? items.slice(0, foldAt + 1) : items);
 	const opened = new SvelteSet<string>();
+	// An ask that waits for him shows its whole message: folded, "my three picks?" stood without the picks (his letter,
+	// 2026-12-23). `shut` holds the ones he folded himself.
+	const shut = new SvelteSet<string>();
+	const whole = (id: string, waiting = false) => opened.has(id) || (waiting && !shut.has(id));
 	// the loom sends no `body` for a letter with no words (a picture alone): nothing to clamp
 	const long = (body = '') => body.split('\n').length > CLAMP_LINES || body.length > 200;
 	function openItem(node: TimelineNode) {
@@ -240,10 +244,31 @@
 		else trace.toggle(node.id);
 	}
 	// a letter grows in place on every screen; only a wish or a call on the phone selects a trace
-	function toggle(id: string) {
-		if (opened.has(id)) opened.delete(id);
-		else opened.add(id);
+	function toggle(id: string, open = opened.has(id)) {
+		if (open) {
+			opened.delete(id);
+			shut.add(id);
+		} else {
+			opened.add(id);
+			shut.delete(id);
+		}
 	}
+	// The bar over the write box says a new ask is there. Once the ask's own buttons are on the screen it says the same
+	// thing twice, so it goes.
+	$effect(() => {
+		const wish = b.fresh;
+		if (!wish || !list || !nodes.some((node) => node.item === wish + ':ask')) return;
+		const buttons = list.querySelector(`[data-item="${CSS.escape(wish)}:ask"] .ask-buttons`);
+		if (!buttons) return;
+		const seen = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting) && b.fresh === wish) b.fresh = null;
+			},
+			{ threshold: 1 }
+		);
+		seen.observe(buttons);
+		return () => seen.disconnect();
+	});
 	const eventLabel: Record<Activity['kind'], string> = {
 		delivered: 'Result sent',
 		ask: 'Asked you',
@@ -299,17 +324,23 @@
 
 <!-- a letter's own block: its text whole or folded. An ask's card shows its letter with the same one, under the
      card's own mark and time (`stamp` off) -->
-{#snippet message(letter: Letter, key: string, words: string | undefined, stamp: boolean)}
+{#snippet message(
+	letter: Letter,
+	key: string,
+	words: string | undefined,
+	stamp: boolean,
+	open: boolean
+)}
 	<div
 		class="say"
 		role="button"
 		tabindex="0"
-		aria-expanded={opened.has(key)}
-		onclick={() => String(getSelection() ?? '') || toggle(key)}
+		aria-expanded={open}
+		onclick={() => String(getSelection() ?? '') || toggle(key, open)}
 		onkeydown={(e) => {
 			if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
 			e.preventDefault();
-			toggle(key);
+			toggle(key, open);
 		}}
 	>
 		<!-- what it answers: its first words on the time's line, after a ↩︎, never a row of its own (board-lens
@@ -327,13 +358,13 @@
 					}}><span class="quote-words">{quoted(letter.re)}</span></button
 				>{:else if stamp}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
 		>
-		{#if letter.body}<span class="body" class:clamp={!opened.has(key)}
+		{#if letter.body}<span class="body" class:clamp={!open}
 				>{#if letter.person}<AskLinked text={words} />{:else}<Linked
 						text={words}
 						markdown={true}
 					/>{/if}</span
 			>{/if}
-		{#if long(letter.body)}<span class="more">{opened.has(key) ? 'Less' : 'More'}</span>{/if}
+		{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
 	</div>
 {/snippet}
 {#snippet facts(letter: Letter)}
@@ -432,7 +463,7 @@
 					</button>
 				{/if}
 				{#if !decision || words}
-					{@render message(letter, item.id, words, true)}
+					{@render message(letter, item.id, words, true, open)}
 				{/if}
 				{#if about(letter)}{@const thread = about(letter)!}<button
 						type="button"
@@ -561,13 +592,20 @@
 				</button>
 				{#if node.askStatus}
 					{#if asked?.body}
-						{@render message(asked, node.id, spoken(asked), false)}
+						{@render message(
+							asked,
+							node.id,
+							spoken(asked),
+							false,
+							whole(node.id, node.askStatus === 'Open')
+						)}
 						{#if opened.has(node.id)}<div class="details">{@render facts(asked)}</div>{/if}
 					{:else}
 						<p class="ask-line"><Linked text={node.line} markdown /></p>
 					{/if}
 					{#if asked}<Thumbs letter={asked} />{/if}
-					<p class="ask-status">{node.askStatus}</p>
+					<!-- its buttons say it is open; the word alone read as one more button -->
+					{#if node.askStatus !== 'Open'}<p class="ask-status">{node.askStatus}</p>{/if}
 					<!-- an ask that still has its buttons is answered by them: one of those is the reply -->
 					{#if node.wish && !node.call?.actionable}
 						<button
