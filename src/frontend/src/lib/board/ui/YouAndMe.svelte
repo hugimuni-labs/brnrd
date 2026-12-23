@@ -10,7 +10,7 @@
 	import Thumbs from './Thumbs.svelte';
 	import Fold from './Fold.svelte';
 	import { replyGesture } from './reply.ts';
-	import type { Activity, Letter } from '../types.ts';
+	import type { Activity, Letter, Result } from '../types.ts';
 	import { allCalls, callKey, resultStrip } from '../calls.ts';
 	import { provenanceGraph } from '../provenance.ts';
 	import { timeline, timelineWishes, type TimelineNode } from '../timeline.ts';
@@ -104,23 +104,23 @@
 			all
 		);
 	});
+	// A step noted on the way was never handed to the person: under the wish's own line it read as the finished thing.
+	// It stays a step when its merge later makes it count as delivered (`held`).
+	const handedOver = (r: Result) =>
+		r.audience
+			? r.audience === 'person' && r.delivered !== false
+			: r.delivered !== false && !r.held;
 	const nodes = $derived.by(() => {
 		const internalDeliveries = new Set(
 			(b.model?.wishes ?? []).flatMap(({ results }) =>
 				Array.isArray(results)
-					? results.filter((r) => r.audience && r.audience !== 'person').map((r) => r.delivery_id)
+					? results.filter((r) => !handedOver(r)).map((r) => r.delivery_id)
 					: []
 			)
 		);
 		const chatWishes = wishes.map((wish) => ({
 			...wish,
-			results: Array.isArray(wish.results)
-				? // a step noted on the way (`delivered: false`) was never handed to the person: under the wish's own line it
-					// read as the finished thing
-					wish.results.filter(
-						(r) => r.delivered !== false && (!r.audience || r.audience === 'person')
-					)
-				: wish.results
+			results: Array.isArray(wish.results) ? wish.results.filter(handedOver) : wish.results
 		}));
 		const ids = new Set(wishes.map((wish) => wish.wish));
 		const mail = new Set(letters.map((letter) => letter.id));

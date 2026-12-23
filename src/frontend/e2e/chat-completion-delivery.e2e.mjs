@@ -217,7 +217,22 @@ test('phone chat shows the person’s delivery and keeps legacy results visible'
 		delivered: false,
 		delivery_id: 'wish.result:noted'
 	};
-	inbox.wishes[0].results.push(worker, noted);
+	// the same kind of note once its pull request is merged and loaded: the loom counts it delivered, nobody handed it over
+	const merged = {
+		...worker,
+		audience: undefined,
+		line: 'PR #7 opened',
+		at: at(578),
+		held: 'f'.repeat(40),
+		delivery_id: 'wish.result:landed-merged'
+	};
+	inbox.wishes[0].results.push(worker, noted, merged);
+	inbox.board.calls.push({
+		...inbox.board.calls.at(-1),
+		delivery_id: merged.delivery_id,
+		at: merged.at,
+		result: merged.line
+	});
 	inbox.board.calls.push({
 		...inbox.board.calls.at(-1),
 		delivery_id: worker.delivery_id,
@@ -236,6 +251,7 @@ test('phone chat shows the person’s delivery and keeps legacy results visible'
 	await personCard.waitFor();
 	equal(await workerCard.count(), 0);
 	equal(await chat.getByText(noted.line).count(), 0, 'a step on the way is not a delivery');
+	equal(await chat.getByText(merged.line).count(), 0, 'nor is it once its pull request is merged');
 	delete worker.audience;
 	B.loom.set(reindex(fixtureParts));
 	await workerCard.waitFor();
