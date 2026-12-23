@@ -49,6 +49,9 @@ final class AppModel {
     /// CI's look at the screens behind sign-in (ios.yml, launch argument `-look consent` or `-look settings`).
     /// There is no key behind them, so nothing is read or sent.
     static let look = UserDefaults.standard.string(forKey: "look")
+    /// CI's tap test (TapTest, launch argument `-held-session`): opens as a phone that is already signed in does,
+    /// with a key that opens nothing.
+    static let held = ProcessInfo.processInfo.arguments.contains("-held-session")
     #endif
 
     private(set) var board: BoardHost?
@@ -58,9 +61,17 @@ final class AppModel {
     init() {
         Self.shared = self
         token = Session.load()
-        if token != nil { start() }
+        #if DEBUG
+        if Self.held {
+            token = "held-session"
+            agreed = true
+        }
+        #endif
     }
 
+    /// Makes the board for a signed-in phone. Never from `init`: SwiftUI makes the model before UIKit has launched,
+    /// and a web view made that early closes the app at the first tap (NSAssertion in UIGestureGraphEdge, TestFlight
+    /// 2026-12-23). RootView calls it once it is on screen.
     func start() {
         guard agreed else { return }
         if let token, board == nil { board = BoardHost(token: token, model: self) }
@@ -71,6 +82,9 @@ final class AppModel {
     /// no network leaves the held board as it is.
     func checkKey() async {
         guard let token else { return }
+        #if DEBUG
+        if Self.held { return }
+        #endif
         do {
             try await API(token: token).check()
         } catch let failure as API.Failure where failure.unauthorized {
@@ -349,6 +363,7 @@ final class AppModel {
         }
         let delivered = response.notification.request.content.categoryIdentifier == "brnrd.open"
         guard let thing = (delivered ? ref : nil) ?? letter else { return }
+        start()
         board?.show(thing: thing)
     }
 

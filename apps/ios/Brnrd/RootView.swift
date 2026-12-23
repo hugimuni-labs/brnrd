@@ -65,8 +65,10 @@ struct RootView: View {
             }
             .background(Color.void)
         }
+        .onAppear { model.start() }
         .onChange(of: scene) { _, phase in
             guard phase == .active else { return }
+            model.start()
             model.collectShares()
             Task {
                 await model.checkKey()
