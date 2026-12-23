@@ -8,8 +8,17 @@ const site = { deployment: 'cloud', tree: null, features: ['account', 'consent',
 const key = 'brnrd.firstAsk';
 const ask = 'FirstAskPrivateSentinel <strong>write a migration plan</strong>';
 const existing = 'Already writing a letter';
+const resident = {
+	id: 'letter:resident:first',
+	at: '2026-10-27T09:01:00Z',
+	from: 'resident',
+	to: 'channel:relay/ada',
+	threads: ['inbox'],
+	body: 'The resident wrote first.'
+};
+const regressions = ['resident-arrives', 'resident-first', 'expires-in-editor'];
 
-function board(history) {
+function board(scenario) {
 	const parts = fixture();
 	const inbox = parts['thread/inbox'];
 	const welcome = {
@@ -24,7 +33,12 @@ function board(history) {
 	return reindex(
 		{
 			'thread/inbox': { ...inbox, letters: [welcome], wishes: [], ask_sources: [] },
-			'conversation/0': history ? [...inbox.letters, welcome] : [welcome],
+			'conversation/0':
+				scenario === 'history'
+					? [...inbox.letters, welcome]
+					: scenario === 'resident-first'
+						? [welcome, resident]
+						: [welcome],
 			beads: {}
 		},
 		{ ...parts.index, threads: parts.index.threads.filter((t) => t.id === 'inbox') }
@@ -62,7 +76,7 @@ function setupBackend(scenario) {
 					for await (const chunk of req) chunks.push(chunk);
 					if (JSON.parse(Buffer.concat(chunks).toString()).board !== true)
 						return json({ ok: false, notice: 'Board sharing is required in this fixture' }, 400);
-					publish(board(scenario === 'history'));
+					publish(board(scenario));
 					return json({ ok: true, notice: 'Computer connected' });
 				}
 				return json({
@@ -80,7 +94,7 @@ function setupBackend(scenario) {
 }
 
 for (const browserType of [chromium, webkit]) {
-	for (const scenario of ['send', 'clear', 'expired', 'draft', 'history']) {
+	for (const scenario of ['send', 'clear', 'expired', 'draft', 'history', ...regressions]) {
 		test(`first ask · ${browserType.name()} · ${scenario}`, async () => {
 			const B = await open({
 				parts: {},
@@ -138,18 +152,33 @@ for (const browserType of [chromium, webkit]) {
 				await page.goto(B.base);
 				await page.locator('.brd:not([data-partial]) #overview').waitFor({ state: 'attached' });
 				const box = page.locator('.desk-chat textarea').first();
-				if (scenario === 'send' || scenario === 'clear') {
+				const regression = regressions.includes(scenario);
+				if (scenario === 'send' || scenario === 'clear' || regression) {
 					await page.waitForFunction(
 						(ask) => document.querySelector('.desk-chat textarea')?.value === ask,
-						ask
+						ask,
+						{ timeout: 5000 }
 					);
 					await box.fill(ask + ' with edits');
-					await box.blur(); // Ordinary board drafts sync on blur.
-					await page.reload();
-					await page.waitForFunction(
-						(ask) => document.querySelector('.desk-chat textarea')?.value === ask,
-						ask + ' with edits'
-					);
+					if (scenario === 'resident-arrives') {
+						B.loom.set(board('resident-first'));
+						await page.getByText(resident.body, { exact: true }).waitFor();
+						// Wait for the board load's outbox reconciliation, which also checks the ask.
+						await page.evaluate(() => window.__board.resumeOutbox());
+						assert.equal(await box.inputValue(), ask + ' with edits');
+					} else if (scenario === 'expires-in-editor') {
+						await page.evaluate((key) => {
+							const { expiresAt } = JSON.parse(localStorage.getItem(key));
+							Date.now = () => expiresAt + 1;
+						}, key);
+					} else if (!regression) {
+						await box.blur(); // Ordinary board drafts sync on blur.
+						await page.reload();
+						await page.waitForFunction(
+							(ask) => document.querySelector('.desk-chat textarea')?.value === ask,
+							ask + ' with edits'
+						);
+					}
 				} else {
 					await page.waitForFunction((key) => localStorage.getItem(key) === null, key);
 					assert.equal(await box.inputValue(), scenario === 'draft' ? existing : '');
@@ -158,15 +187,17 @@ for (const browserType of [chromium, webkit]) {
 				assert.deepEqual(B.loom.sent, []);
 				for (const value of [...beforeSend, ...logs, page.url()])
 					assert.ok(!value.includes('FirstAskPrivateSentinel'));
-				if (scenario === 'send') {
-					const sent = page.waitForResponse(
-						(r) =>
-							new URL(r.url()).pathname === '/v1/loom/letters' &&
-							r.request().method() === 'POST' &&
-							r.ok()
-					);
-					await page.locator('.desk-chat button.send').click();
-					await sent;
+				if (scenario === 'send' || regression) {
+					await Promise.all([
+						page.waitForResponse(
+							(r) =>
+								new URL(r.url()).pathname === '/v1/loom/letters' &&
+								r.request().method() === 'POST' &&
+								r.ok(),
+							{ timeout: 5000 }
+						),
+						page.locator('.desk-chat button.send').click()
+					]);
 					await page.waitForFunction((key) => localStorage.getItem(key) === null, key);
 					await page
 						.getByText(ask + ' with edits', { exact: true })

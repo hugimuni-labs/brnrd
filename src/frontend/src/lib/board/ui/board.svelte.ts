@@ -433,36 +433,34 @@ export class Board {
 		}
 	}
 
-	// Setup can publish a welcome notice before the person writes their first letter.
+	// A resident can write first. Only the person's own letters block the
+	// offer, and once the text is in the editor it belongs to the composer.
 	async #offerFirstAsk() {
 		const model = this.model;
 		const owner = this.#owner;
-		if (!owner || !model || model.partial) return;
-		if (this.#firstAsk && this.#firstAsk.expiresAt <= Date.now()) this.clearDraft();
+		if (this.#firstAsk || !owner || !model || model.partial) return;
 		const ask = readFirstAsk();
 		if (!ask) return;
-		const isWelcome = (letter: Letter) =>
-			letter.notice &&
-			letter.from === 'loom' &&
-			(letter.id.startsWith('loom/welcome-') || letter.id.startsWith('loom/first-wake-'));
-		const pages = model.conversation ?? [];
-		let hasConversation =
-			pages.length > 1 || [...model.byId.values()].some((letter) => !isWelcome(letter));
-		if (!hasConversation && pages.length) {
-			try {
-				const letters = await this.store.conversationPage(pages[0][0]);
-				hasConversation = letters.some((letter) => !isWelcome(letter));
-			} catch {
-				return;
+		const sender = model.person ? 'person:' + model.person : null;
+		let hasWritten = [...model.byId.values()].some(
+			(letter) => letter.person && (!sender || letter.from === sender)
+		);
+		try {
+			// A person's older letters can be outside the thread windows.
+			for (const [page] of (model.conversation ?? []).toReversed()) {
+				if (hasWritten) break;
+				const letters = await this.store.conversationPage(page);
+				if (this.#firstAsk || this.model !== model || this.#owner !== owner) return;
+				hasWritten = letters.some((letter) => letter.person);
 			}
-			if (this.model !== model || this.#owner !== owner || readFirstAsk()?.raw !== ask.raw) return;
+		} catch {
+			return; // Wait for a complete read before offering the ask.
 		}
-		if (hasConversation) {
-			if (this.#firstAsk) this.clearDraft();
+		if (readFirstAsk()?.raw !== ask.raw) return;
+		if (hasWritten) {
 			updateFirstAsk(ask, '');
 			return;
 		}
-		if (this.#firstAsk) return;
 		const saved = readDrafts();
 		if (
 			saved.editor ||
@@ -1608,10 +1606,6 @@ export class Board {
 	}
 	async send(screen?: string, o?: { aside?: boolean; chatBubble?: boolean }) {
 		const firstAsk = this.#firstAsk;
-		if (firstAsk && firstAsk.expiresAt <= Date.now()) {
-			this.clearDraft();
-			return;
-		}
 		const body = this.draft,
 			files = this.attached;
 		if ((!body.trim() && !files.length) || this.enqueuing) return;
