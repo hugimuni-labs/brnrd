@@ -682,7 +682,8 @@ def test_fresh_pin_retries_and_a_later_molt_recovers_the_original_letter(tmp_pat
     assert not loom.errors
 
 
-@pytest.mark.parametrize("route", ["wake", "legacy refill", "measured refill", "reset advanced", "reset drift"])
+@pytest.mark.parametrize("route", ["wake", "wake fable", "molt fable", "reincarnate claude/fable", "composer",
+                                    "legacy refill", "measured refill", "reset advanced", "reset drift", "continue refill"])
 def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
     import sys
     from pathlib import Path
@@ -690,6 +691,7 @@ def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
     from brr.loom.runtime import usage
     from brr.loom.runtime.ledger import append
 
+    explicit = route in {"wake", "wake fable", "molt fable", "reincarnate claude/fable", "composer"}
     home = _home(tmp_path, monkeypatch)
     loom = Loom(home.root)
     seat = home.root / "self/threads/second/seat"
@@ -703,7 +705,7 @@ def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
         "import os, sys\nfrom pathlib import Path\n"
         "if os.environ['BRNRD_THREAD'] == 'second':\n"
         f"    with Path({str(starts)!r}).open('a') as out: out.write(sys.argv[2] + '\\n')\n"
-        f"if {route == 'wake'!r} and sys.argv[2] == 'fable': raise SystemExit(\"You've reached your Fable limit\")\n"
+        f"if {explicit!r} and sys.argv[2] == 'fable': raise SystemExit(\"You've reached your Fable limit\")\n"
         f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
     )
     now = time.time()
@@ -721,12 +723,25 @@ def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
                                            timezone.utc).isoformat(),
     }]}
     original = usage.reading
-    monkeypatch.setattr(usage, "reading", lambda home, shell, *args, **kwargs:
-                        fresh if shell == "claude" else original(home, shell, *args, **kwargs))
+    def read(home, shell, *args, **kwargs):
+        if shell != "claude":
+            return original(home, shell, *args, **kwargs)
+        if route == "continue refill":
+            if kwargs.get("fresh"):
+                fresh["windows"][0]["left_pct"] = 100
+            elif fresh["windows"][0]["left_pct"] != 100:
+                return None
+        return fresh
+
+    monkeypatch.setattr(usage, "reading", read)
     composer = _Composer(loom.home)
     composer.says("request", "second", "please help")
-    if route == "wake":
-        composer.says("wake", "second", "/wake claude/fable")
+    if route == "composer":
+        composer.says("pick", "second", "try this body", body="fable")
+    elif explicit:
+        composer.says("wake", "second", "/wake claude/fable" if route == "wake" else route)
+    elif route == "continue refill":
+        composer.says("continue", "second", "continue on fable")
     loom.start()
     try:
         # Stop waiting once a successor was leased too, so the baseline fails
@@ -738,15 +753,21 @@ def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
             assert not any(f.kind == "core.refilled" for f in loom.facts())
         else:
             assert (starts.read_text().splitlines() if starts.exists() else [])[:1] == ["fable"]
-        if route == "wake":
+        if explicit:
             wait_until(lambda: ("claude", "opus") in _leases(loom, "second"), 10, loom.dump)
             wait_until(lambda: not mail(home.root, loom.facts(), "second"), 10, loom.dump)
             assert starts.read_text().splitlines() == ["fable", "opus"]
+            wait_until(lambda: any(m["to"] == "loom:ada" and "limit" in m["body"]
+                                   and "claude/fable" in m["body"] for m in home.sent), 10, loom.dump)
             assert sum(f.kind == "attempt.ended" and
                        f.data.get("evidence", {}).get("core_limit", {}).get("core") == "fable"
                        for f in loom.facts()) == 2
         elif route != "reset drift":
             assert any(f.kind == "core.refilled" for f in loom.facts())
+            if route == "continue refill":
+                assert any(f.kind == "lease" and f.data.get("thread") == "second"
+                           and f.data["body_source"] == "continue command"
+                           and not f.data.get("probe_core") for f in loom.facts())
     finally:
         loom.halt()
         kill_bodies(loom)
@@ -786,6 +807,61 @@ def test_named_wake_retries_the_same_parked_core_once(tmp_path, monkeypatch):
         assert [(f.data["shell"], f.data["core"]) for f in facts if f.kind == "body.started"] == [("claude", "echo")]
         assert sum(f.kind == "attempt.ended" and
                    f.data.get("evidence", {}).get("core_limit", {}).get("core") == "echo" for f in facts) == 2
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+def test_composer_pick_changes_once_across_released_seats(tmp_path, monkeypatch):
+    from pathlib import Path
+    from brr.loom.runtime import usage
+
+    home = _home(tmp_path, monkeypatch)
+    loom = Loom(home.root)
+    fake = Path(usage.__file__).parent / "bodies/fake/run"
+    for shell in ("spare", "claude"):
+        (home.root / f"loom/bodies/{shell}/run").write_bytes(fake.read_bytes())
+    original = usage.reading
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *args, **kwargs:
+                        {"windows": []} if shell == "claude" else original(home, shell, *args, **kwargs))
+    composer = _Composer(loom.home)
+
+    def releases():
+        return sum(f.kind == "released" and f.data.get("thread") == "second" for f in loom.facts())
+
+    loom.start()
+    try:
+        for index, pick in enumerate(("claude/opus", "claude/opus", "claude/sonnet", "claude/opus"), 1):
+            ident = composer.says(f"pick-{index}", "second", "please help", body=pick)
+            wait_until(lambda: releases() >= index, 15, loom.dump)
+            dispositions = {f.id for f in loom.facts() if f.kind == "letter.disposed"}
+            assert (f"letter.disposed:{ident}#wake" in dispositions) == (index != 2)
+        assert _leases(loom, "second") == [
+            ("claude", "opus"), ("spare", "y"), ("claude", "sonnet"), ("claude", "opus")
+        ]
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+def test_named_wake_reports_an_active_login_block(tmp_path, monkeypatch):
+    from test_lifecycle import _parked_home
+
+    home = _parked_home(tmp_path, monkeypatch, left="100",
+                        run="raise SystemExit('Failed to authenticate: OAuth session expired')")
+    loom = Loom(home.root)
+    loom.start()
+    try:
+        wait_until(lambda: any(f.kind == "attempt.ended" and
+                               f.data.get("evidence", {}).get("auth_block") for f in loom.facts()),
+                   15, loom.dump)
+        home.person.says("retry", "wake claude/echo")
+        wait_until(lambda: any("logged out" in m["body"] and "Nothing was started" in m["body"]
+                               for m in home.sent), 10, loom.dump)
+        assert _leases(loom, "inbox") == [("claude", "echo")]
+        assert any("please help" in f.data["body"] for f in mail(home.root, loom.facts(), "inbox"))
     finally:
         loom.halt()
         kill_bodies(loom)

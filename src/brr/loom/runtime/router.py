@@ -796,9 +796,9 @@ class Router:
         if not threads and not holding:
             return facts
         armed = self.armed if holding else (lambda: True)
-        from .loom import _commands
-        for thread in threads:
-            _commands(home, facts, thread, default, authorize=armed)
+        from .loom import CONTINUE_REFRESHING, _commands
+        refreshing = {thread for thread in threads
+                      if CONTINUE_REFRESHING in _commands(home, facts, thread, default, authorize=armed)}
         facts = _closures(home, facts, threads)
         from .lifecycle import CLOSED, landed_reader
         pending = []
@@ -811,7 +811,7 @@ class Router:
                 self.keep()
                 if self.lease is None:
                     break
-            if read_thread(thread).get("status") in CLOSED:
+            if thread in refreshing or read_thread(thread).get("status") in CLOSED:
                 continue
             # armed() takes the lease's lock: asked before each write, not for every thread a tick passes over.
             if thread in state.holder:
