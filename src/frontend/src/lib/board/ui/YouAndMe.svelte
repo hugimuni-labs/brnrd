@@ -115,7 +115,11 @@
 		const chatWishes = wishes.map((wish) => ({
 			...wish,
 			results: Array.isArray(wish.results)
-				? wish.results.filter((r) => !r.audience || r.audience === 'person')
+				? // a step noted on the way (`delivered: false`) was never handed to the person: under the wish's own line it
+					// read as the finished thing
+					wish.results.filter(
+						(r) => r.delivered !== false && (!r.audience || r.audience === 'person')
+					)
 				: wish.results
 		}));
 		const ids = new Set(wishes.map((wish) => wish.wish));

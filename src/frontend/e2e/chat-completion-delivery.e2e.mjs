@@ -209,7 +209,15 @@ test('phone chat shows the person’s delivery and keeps legacy results visible'
 		line: 'Delivered to the opener',
 		at: at(574)
 	};
-	inbox.wishes[0].results.push(worker);
+	const noted = {
+		kind: 'pr',
+		ref: prRef,
+		line: 'Draft is green',
+		at: at(577),
+		delivered: false,
+		delivery_id: 'wish.result:noted'
+	};
+	inbox.wishes[0].results.push(worker, noted);
 	inbox.board.calls.push({
 		...inbox.board.calls.at(-1),
 		delivery_id: worker.delivery_id,
@@ -227,6 +235,7 @@ test('phone chat shows the person’s delivery and keeps legacy results visible'
 	const workerCard = chat.locator(`[data-item="${worker.delivery_id}"]`);
 	await personCard.waitFor();
 	equal(await workerCard.count(), 0);
+	equal(await chat.getByText(noted.line).count(), 0, 'a step on the way is not a delivery');
 	delete worker.audience;
 	B.loom.set(reindex(fixtureParts));
 	await workerCard.waitFor();
