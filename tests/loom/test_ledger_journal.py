@@ -127,3 +127,20 @@ def test_3000_cold_streams_stat_only_the_changed_stream(tmp_path, monkeypatch):
     calls.clear()
     assert ledger._index_current(index, directory)
     assert len(calls) == 3000  # full legacy validation remains mandatory
+
+
+def test_named_journal_repairs_unmarked_writes_at_30_seconds(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    path = home.facts_dir() / 'old.jsonl'
+    path.write_bytes(row('first'))
+    ledger.mark_changed(path.parent.parent, path)
+    clock = [100.0]
+    monkeypatch.setattr(ledger.time, 'monotonic', lambda: clock[0])
+    reader = ledger.LedgerReader()
+    reader.read(home)
+    with path.open('ab') as handle:
+        handle.write(row('unmarked'))
+    clock[0] += 2
+    assert [f.id for f in reader.read(home)] == ['first']
+    clock[0] += 28
+    assert {f.id for f in reader.read(home)} == {'first', 'unmarked'}
