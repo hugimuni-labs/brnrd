@@ -20,6 +20,7 @@
 		B10000000000000000000008 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* Session.swift */; };
 		B20000000000000000000001 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* ShareViewController.swift */; };
 		B30000000000000000000001 /* Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000005 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B40000000000000000000001 /* TapTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000001 /* TapTest.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -65,6 +66,8 @@
 		A20000000000000000000003 /* Share.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Share.entitlements; sourceTree = "<group>"; };
 		C00000000000000000000004 /* Brnrd.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Brnrd.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C00000000000000000000005 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A40000000000000000000001 /* TapTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapTest.swift; sourceTree = "<group>"; };
+		C00000000000000000000006 /* TapTest.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TapTest.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -90,6 +93,7 @@
 			children = (
 				G00000000000000000000011 /* Brnrd */,
 				G00000000000000000000012 /* Share */,
+				G00000000000000000000014 /* TapTest */,
 				G00000000000000000000013 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -129,8 +133,17 @@
 			children = (
 				C00000000000000000000004 /* Brnrd.app */,
 				C00000000000000000000005 /* Share.appex */,
+				C00000000000000000000006 /* TapTest.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		G00000000000000000000014 /* TapTest */ = {
+			isa = PBXGroup;
+			children = (
+				A40000000000000000000001 /* TapTest.swift */,
+			);
+			path = TapTest;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -172,6 +185,21 @@
 			productReference = C00000000000000000000005 /* Share.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		E00000000000000000000004 /* TapTest */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = H00000000000000000000053 /* Build configuration list for PBXNativeTarget "TapTest" */;
+			buildPhases = (
+				F00000000000000000000040 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TapTest;
+			productName = TapTest;
+			productReference = C00000000000000000000006 /* TapTest.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -204,6 +232,7 @@
 			targets = (
 				E00000000000000000000002 /* Brnrd */,
 				E00000000000000000000003 /* Share */,
+				E00000000000000000000004 /* TapTest */,
 			);
 		};
 /* End PBXProject section */
@@ -249,6 +278,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				B20000000000000000000001 /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F00000000000000000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B40000000000000000000001 /* TapTest.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -406,6 +443,34 @@
 			};
 			name = Release;
 		};
+		H00000000000000000000066 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 4T53KHM395;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = fr.hugimuni.brnrd.taptest;
+				PRODUCT_NAME = TapTest;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		H00000000000000000000067 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 4T53KHM395;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = fr.hugimuni.brnrd.taptest;
+				PRODUCT_NAME = TapTest;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -432,6 +497,15 @@
 			buildConfigurations = (
 				H00000000000000000000064 /* Debug */,
 				H00000000000000000000065 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		H00000000000000000000053 /* Build configuration list for PBXNativeTarget "TapTest" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				H00000000000000000000066 /* Debug */,
+				H00000000000000000000067 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

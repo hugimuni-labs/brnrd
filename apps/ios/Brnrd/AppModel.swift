@@ -49,6 +49,9 @@ final class AppModel {
     /// CI's look at the screens behind sign-in (ios.yml, launch argument `-look consent` or `-look settings`).
     /// There is no key behind them, so nothing is read or sent.
     static let look = UserDefaults.standard.string(forKey: "look")
+    /// CI's tap test (TapTest, launch argument `-held-session`): opens as a phone that is already signed in does,
+    /// with a key that opens nothing.
+    static let held = ProcessInfo.processInfo.arguments.contains("-held-session")
     #endif
 
     private(set) var board: BoardHost?
@@ -58,6 +61,12 @@ final class AppModel {
     init() {
         Self.shared = self
         token = Session.load()
+        #if DEBUG
+        if Self.held {
+            token = "held-session"
+            agreed = true
+        }
+        #endif
         if token != nil { start() }
     }
 
@@ -71,6 +80,9 @@ final class AppModel {
     /// no network leaves the held board as it is.
     func checkKey() async {
         guard let token else { return }
+        #if DEBUG
+        if Self.held { return }
+        #endif
         do {
             try await API(token: token).check()
         } catch let failure as API.Failure where failure.unauthorized {
