@@ -6,7 +6,7 @@ import { fixture, reindex } from './fixture.mjs';
 
 const site = { deployment: 'cloud', tree: null, features: ['account', 'consent', 'dashboard'] };
 const key = 'brnrd.firstAsk';
-const ask = 'Unique landing ask <strong>write a migration plan</strong>';
+const ask = 'FirstAskPrivateSentinel <strong>write a migration plan</strong>';
 const existing = 'Already writing a letter';
 
 function board(history) {
@@ -31,6 +31,54 @@ function board(history) {
 	);
 }
 
+// Stand in for GitHub OAuth and the computer's publication, behind the same
+// HTTP paths the sign-in, setup, approval and chat screens use.
+function setupBackend(scenario) {
+	let signedIn = false;
+	return async (req, res, url, publish) => {
+		const json = (body, status = 200) => {
+			res.writeHead(status, { 'content-type': 'application/json' });
+			res.end(JSON.stringify(body));
+			return true;
+		};
+		switch (url.pathname) {
+			case '/v1/loom/index':
+				return signedIn ? false : json({}, 401);
+			case '/v1/dashboard/login-context':
+				return json({
+					authenticated: false,
+					oauth_ready: true,
+					signin_url: '/auth/github/start?next=/',
+					next: '/'
+				});
+			case '/auth/github/start':
+				signedIn = true;
+				res.writeHead(302, { location: '/' });
+				res.end();
+				return true;
+			case '/v1/connect/BR-TEST': {
+				if (req.method === 'POST') {
+					const chunks = [];
+					for await (const chunk of req) chunks.push(chunk);
+					if (JSON.parse(Buffer.concat(chunks).toString()).board !== true)
+						return json({ ok: false, notice: 'Board sharing is required in this fixture' }, 400);
+					publish(board(scenario === 'history'));
+					return json({ ok: true, notice: 'Computer connected' });
+				}
+				return json({
+					status: 'pending',
+					repos: [],
+					suggested_repo_full_name: 'ada/self',
+					suggested_forge: 'github',
+					kind: 'loom'
+				});
+			}
+			default:
+				return false;
+		}
+	};
+}
+
 for (const browserType of [chromium, webkit]) {
 	for (const scenario of ['send', 'clear', 'expired', 'draft', 'history']) {
 		test(`first ask · ${browserType.name()} · ${scenario}`, async () => {
@@ -38,7 +86,8 @@ for (const browserType of [chromium, webkit]) {
 				parts: {},
 				consent: { state: 'none' },
 				site,
-				path: '/landing?scene=0',
+				path: '/?scene=0',
+				respond: setupBackend(scenario),
 				ready: 'h1',
 				browserType
 			});
@@ -48,46 +97,10 @@ for (const browserType of [chromium, webkit]) {
 			page.on('request', (r) => beforeSend.push(r.url() + (r.postData() ?? '')));
 			page.on('console', (m) => logs.push(m.text()));
 			try {
-				let signedIn = false;
-				await page.route('**/v1/loom/index', (r) =>
-					signedIn ? r.continue() : r.fulfill({ status: 401, json: {} })
+				// Wait for the anonymous landing to hydrate before clicking its prerendered link.
+				await page.waitForFunction(
+					() => performance.getEntriesByName(location.origin + '/v1/loom/index').length > 0
 				);
-				await page.route('**/v1/dashboard/login-context*', (r) =>
-					r.fulfill({
-						json: {
-							authenticated: false,
-							oauth_ready: true,
-							signin_url: '/auth/github/start?next=/',
-							next: '/'
-						}
-					})
-				);
-				// Replace GitHub and the external installer at their boundaries. The browser
-				// follows the app's sign-in link, setup screen and computer approval itself.
-				await page.route('**/auth/github/start?next=/', (r) => {
-					signedIn = true;
-					return r.fulfill({
-						contentType: 'text/html',
-						body: '<script>location.replace("/")</script>'
-					});
-				});
-				await page.route('**/v1/connect/BR-TEST', async (r) => {
-					if (r.request().method() === 'POST') {
-						assert.equal(r.request().postDataJSON().board, true);
-						B.loom.set(board(scenario === 'history'));
-						return r.fulfill({ json: { ok: true, notice: 'Computer connected' } });
-					}
-					return r.fulfill({
-						json: {
-							status: 'pending',
-							repos: [],
-							suggested_repo_full_name: 'ada/self',
-							suggested_forge: 'github',
-							kind: 'loom'
-						}
-					});
-				});
-
 				// The production landing stays unwired while its design is in review.
 				await page.evaluate(
 					async ({ ask, scenario, key, existing }) => {
@@ -111,7 +124,6 @@ for (const browserType of [chromium, webkit]) {
 					{ ask, scenario, key, existing }
 				);
 
-				await page.goto(new URL('/?scene=0', B.base).href);
 				await page
 					.locator('[data-landing]')
 					.getByRole('link', { name: 'sign in', exact: true })
@@ -145,9 +157,7 @@ for (const browserType of [chromium, webkit]) {
 				assert.deepEqual(B.loom.drafts, []);
 				assert.deepEqual(B.loom.sent, []);
 				for (const value of [...beforeSend, ...logs, page.url()])
-					assert.ok(
-						!value.includes('Unique landing ask') && !value.includes('Unique%20landing%20ask')
-					);
+					assert.ok(!value.includes('FirstAskPrivateSentinel'));
 				if (scenario === 'send') {
 					const sent = page.waitForResponse(
 						(r) =>
