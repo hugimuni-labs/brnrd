@@ -17,6 +17,9 @@ final class AppModel {
     var pairing: String?
     var pairCode: String?
     var appleChallenge: API.AppleChallenge?
+    private var appleSheetOpen = false
+    private var applePreparing = false
+    private var appleLinkProof: String?
     var appleChoice = false
     private var appleTermsVersion: String?
     var appleLink: API.LinkStatus?
@@ -112,17 +115,27 @@ final class AppModel {
 
     func prepareApple() async {
         #if APPLE_SIGN_IN
-        guard token == nil, !appleChoice, !appleBusy else { return }
+        guard canRefreshApple, !applePreparing else { return }
+        applePreparing = true
+        defer { applePreparing = false }
         let api = API(token: "")
-        guard (try? await api.appleAvailable()) == true else {
-            appleChallenge = nil
-            return
-        }
-        appleChallenge = try? await api.appleBegin()
+        let challenge = (try? await api.appleAvailable()) == true ? try? await api.appleBegin() : nil
+        guard canRefreshApple else { return }
+        appleChallenge = challenge
         #endif
     }
 
+    private var canRefreshApple: Bool {
+        token == nil && pairing == nil && !appleChoice && !appleBusy && !appleSheetOpen
+    }
+
+    func requestApple(_ request: ASAuthorizationAppleIDRequest) {
+        appleSheetOpen = true
+        request.nonce = appleChallenge?.nonce
+    }
+
     func receiveApple(_ result: Result<ASAuthorization, Error>) async {
+        appleSheetOpen = false
         guard let challenge = appleChallenge, !appleBusy else { return }
         appleBusy = true
         note = nil
@@ -159,18 +172,26 @@ final class AppModel {
         let api = API(token: "")
         note = nil
         appleLink = nil
+        appleLinkProof = nil
         do {
             let link = try await api.appleLink(secret: challenge.secret)
             guard let url = URL(string: link.url, relativeTo: API.host) else {
                 throw API.Failure(unauthorized: false, text: "The server sent no GitHub sign-in page.")
             }
-            _ = try await session.authenticate(using: url.absoluteURL, callbackURLScheme: "brnrd",
-                                               preferredBrowserSession: .shared)
-            let status = try await api.appleLinkStatus(secret: challenge.secret)
+            let callback = try await session.authenticate(using: url.absoluteURL, callbackURLScheme: "brnrd",
+                                                          preferredBrowserSession: .shared)
+            guard callback.host == "apple-link", callback.path == "/ready",
+                  let proof = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+                      .queryItems?.first(where: { $0.name == "proof" })?.value else {
+                note = "Sign in with the GitHub account you already use on brnrd."
+                return
+            }
+            let status = try await api.appleLinkStatus(secret: challenge.secret, proof: proof)
             if status.ready, status.accountID != nil, status.githubLogin != nil {
                 appleLink = status
+                appleLinkProof = proof
             } else {
-                note = "Sign in with the GitHub account you already use on brnrd."
+                note = "GitHub linking did not finish. Try again."
             }
         } catch {
             note = (error as? API.Failure)?.text ?? "GitHub linking did not finish."
@@ -180,6 +201,7 @@ final class AppModel {
     func cancelAppleChoice() {
         appleChoice = false
         appleLink = nil
+        appleLinkProof = nil
         appleChallenge = nil
         appleTermsVersion = nil
         note = nil
@@ -191,8 +213,10 @@ final class AppModel {
         appleBusy = true
         defer { appleBusy = false }
         do {
-            let answer = try await API(token: "").appleFinish(secret: challenge.secret, accountID: accountID, termsVersion: termsVersion)
+            let answer = try await API(token: "").appleFinish(secret: challenge.secret, accountID: accountID,
+                                                              proof: appleLinkProof, termsVersion: termsVersion)
             if let raw = answer.appToken { await installAppleSession(raw) }
+            else { note = "GitHub linking did not finish. Try again." }
         } catch {
             note = (error as? API.Failure)?.text ?? "Apple sign-in could not finish."
         }
@@ -205,6 +229,7 @@ final class AppModel {
         appleTermsVersion = nil
         appleChallenge = nil
         appleLink = nil
+        appleLinkProof = nil
         note = nil
         await loadComputerStatus()
         start()

@@ -1,5 +1,6 @@
 """Native Apple sign-in. A verified identity remains provisional until chosen."""
 
+import hmac
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -122,6 +123,7 @@ def verify(payload: Verify, request: Request, response: Response, db: Session = 
     else:
         row.subject = claims["sub"]
         row.encrypted_token = encrypted
+        row.expires_at = now() + timedelta(minutes=15)
         result = {"status": "choose", "terms_version": terms.current(terms.DOC_TOS).version}
     db.commit()
     return result
@@ -131,6 +133,7 @@ class Finish(BaseModel):
     secret: str = Field(max_length=128)
     choice: str
     github_account_id: str | None = None
+    proof: str = Field(default="", max_length=128)
     terms_version: str = Field(max_length=32)
 
 
@@ -145,6 +148,8 @@ def finish(payload: Finish, request: Request, response: Response, db: Session = 
     if not row.subject or not row.encrypted_token:
         raise HTTPException(409, "Apple sign-in needs verification")
     if payload.choice == "link":
+        if not proof_matches(row, payload.proof):
+            return {"status": "not_ready"}
         account = db.get(Account, row.github_account_id) if row.github_account_id else None
         if account is None or account.deleted_at is not None or not account.github_id or account.id != payload.github_account_id:
             raise HTTPException(409, "Sign in with GitHub first")
@@ -164,7 +169,8 @@ def finish(payload: Finish, request: Request, response: Response, db: Session = 
         AppleSignIn.id == row.id, AppleSignIn.subject == subject, AppleSignIn.expires_at > now(),
     )
     if payload.choice == "link":
-        claim = claim.where(AppleSignIn.github_account_id == account.id)
+        claim = claim.where(AppleSignIn.github_account_id == account.id,
+                            AppleSignIn.link_proof_hash == hash_token(payload.proof))
     used = db.execute(claim).rowcount
     if used != 1:
         raise HTTPException(409, "Apple sign-in already used")
@@ -205,31 +211,43 @@ def link(payload: Link, request: Request, response: Response, db: Session = Depe
         raise HTTPException(409, "Apple sign-in needs verification")
     row.link_id = uuid4().hex
     row.github_account_id = None
+    row.link_proof_hash = None
     url = "/auth/github/start?" + urlencode({"next": LINK_PREFIX + row.link_id, "switch": "1"})
     db.commit()
     return {"url": url}
 
 
+class LinkStatus(Link):
+    proof: str = Field(default="", max_length=128)
+
+
+def proof_matches(row: AppleSignIn, proof: str) -> bool:
+    return bool(proof and row.link_proof_hash and hmac.compare_digest(row.link_proof_hash, hash_token(proof)))
+
+
 @router.post("/link-status")
-def link_status(payload: Link, request: Request, response: Response, db: Session = Depends(get_db)):
+def link_status(payload: LinkStatus, request: Request, response: Response, db: Session = Depends(get_db)):
     client_for(request)
     response.headers["Cache-Control"] = "no-store"
     row = flow(db, payload.secret)
+    if not proof_matches(row, payload.proof):
+        return {"ready": False}
     account = db.get(Account, row.github_account_id) if row.github_account_id else None
     if account is None or account.deleted_at is not None:
         return {"ready": False}
     return {"ready": True, "account_id": account.id, "github_login": account.github_login}
 
 
-def accept_github_proof(db: Session, link_id: str, github_id: str) -> bool:
+def accept_github_proof(db: Session, link_id: str, github_id: str) -> str | None:
     account = db.scalar(select(Account).where(
         Account.github_id == github_id, Account.deleted_at.is_(None),
     ))
     if account is None:
-        return False
+        return None
+    proof = ids.poll_secret()
     claimed = db.execute(update(AppleSignIn).where(
         AppleSignIn.link_id == link_id, AppleSignIn.subject.is_not(None),
         AppleSignIn.github_account_id.is_(None), AppleSignIn.expires_at > now(),
-    ).values(link_id=None, github_account_id=account.id)).rowcount
+    ).values(link_id=None, github_account_id=account.id, link_proof_hash=hash_token(proof))).rowcount
     db.commit()
-    return claimed == 1
+    return proof if claimed == 1 else None

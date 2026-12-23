@@ -367,10 +367,13 @@ def github_login_callback(request: Request, code: str | None = None, state: str 
     from . import apple_signin
 
     if next_url.startswith(apple_signin.LINK_PREFIX):
-        linked = request.app.state.apple_client is not None and apple_signin.accept_github_proof(
+        proof = request.app.state.apple_client is not None and apple_signin.accept_github_proof(
             db, next_url.removeprefix(apple_signin.LINK_PREFIX), identity.github_id,
         )
-        result = RedirectResponse("brnrd://apple-link/" + ("ready" if linked else "failed"), status_code=303)
+        destination = "brnrd://apple-link/failed"
+        if proof:
+            destination = "brnrd://apple-link/ready?" + urlencode({"proof": proof})
+        result = RedirectResponse(destination, status_code=303, headers={"Cache-Control": "no-store"})
         for cookie in (s.oauth_state_cookie, s.oauth_pkce_cookie, s.oauth_next_cookie, s.oauth_switch_cookie):
             result.delete_cookie(cookie, samesite="lax", secure=_cookie_secure(request))
         return result

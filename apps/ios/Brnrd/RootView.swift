@@ -51,9 +51,20 @@ struct RootView: View {
         .onChange(of: scene) { _, phase in
             guard phase == .active else { return }
             model.collectShares()
-            Task { await model.checkKey() }
+            Task {
+                await model.checkKey()
+                await model.prepareApple()
+            }
         }
         .onOpenURL { _ in model.collectShares() }
+        .onChange(of: model.pairing) { _, pairing in
+            if pairing == nil { Task { await model.prepareApple() } }
+        }
+        .task(id: model.appleChallenge?.nonce) {
+            guard model.appleChallenge != nil else { return }
+            do { try await Task.sleep(for: .seconds(240)) } catch { return }
+            await model.prepareApple()
+        }
         .task(id: model.token) {
             if model.token == nil { await model.prepareApple() }
             else { await model.loadComputerStatus() }

@@ -215,6 +215,7 @@ class AppleSignIn(Base):
     encrypted_token: Mapped[str | None] = mapped_column(Text)
     github_account_id: Mapped[str | None] = mapped_column(ForeignKey("accounts.id"))
     link_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    link_proof_hash: Mapped[str | None] = mapped_column(String(64))
 
 
 class AppleCredential(Base):

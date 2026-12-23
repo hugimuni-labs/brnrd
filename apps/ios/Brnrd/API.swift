@@ -100,13 +100,14 @@ struct API {
         try await send("POST", "/v1/ios/apple/link", json: ["secret": secret], authorized: false)
     }
 
-    func appleLinkStatus(secret: String) async throws -> LinkStatus {
-        try await send("POST", "/v1/ios/apple/link-status", json: ["secret": secret], authorized: false)
+    func appleLinkStatus(secret: String, proof: String) async throws -> LinkStatus {
+        try await send("POST", "/v1/ios/apple/link-status", json: ["secret": secret, "proof": proof], authorized: false)
     }
 
-    func appleFinish(secret: String, accountID: String?, termsVersion: String) async throws -> Poll {
+    func appleFinish(secret: String, accountID: String?, proof: String?, termsVersion: String) async throws -> Poll {
         var payload = ["secret": secret, "choice": accountID == nil ? "new" : "link", "terms_version": termsVersion]
         if let accountID { payload["github_account_id"] = accountID }
+        if let proof { payload["proof"] = proof }
         return try await send("POST", "/v1/ios/apple/finish", json: payload, authorized: false)
     }
 

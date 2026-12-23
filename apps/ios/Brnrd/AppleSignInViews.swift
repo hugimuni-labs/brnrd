@@ -14,7 +14,7 @@ struct AppleSignInControl: View {
 
     var body: some View {
         SignInWithAppleButton(.signIn) { request in
-            request.nonce = model.appleChallenge?.nonce
+            model.requestApple(request)
         } onCompletion: { result in
             Task { await model.receiveApple(result) }
         }

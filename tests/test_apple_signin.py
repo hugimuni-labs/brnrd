@@ -21,9 +21,11 @@ from sqlalchemy import select
 
 from brnrd import create_app, oauth, terms
 from brnrd.config import Settings
-from brnrd.models import Account, AccountIdentity, AppleCredential, AppleRevocation, TermsAcceptance
+from brnrd.models import Account, AccountIdentity, AppleCredential, AppleRevocation, AppleSignIn, TermsAcceptance
 from brnrd.platforms import apple
+from brnrd.routers import apple_signin
 from brnrd.routers.accounts import account_for_github_identity
+from brnrd.security import hash_token
 
 BASE = "/v1/ios/apple"
 BUNDLE = "fr.hugimuni.brnrd"
@@ -150,23 +152,66 @@ def test_link_requires_fresh_github_proof_and_explicit_target(provider, monkeypa
         account_id = account.id
     monkeypatch.setattr(oauth, "resolve_identity", lambda *args, **kwargs: github)
 
+    started = apple_signin.now()
+    monkeypatch.setattr(apple_signin, "now", lambda: started)
     payload = signed(email="same-address@example.test", email_verified=True)
+    monkeypatch.setattr(apple_signin, "now", lambda: started + timedelta(minutes=4))
     assert client.post(BASE + "/verify", json=payload).json() == {"status": "choose", "terms_version": TERMS_VERSION}
     request = {"secret": payload["secret"], "choice": "link", "github_account_id": account_id, "terms_version": TERMS_VERSION}
-    assert client.post(BASE + "/finish", json=request).status_code == 409
-    link = client.post(BASE + "/link", json={"secret": payload["secret"]}).json()["url"]
-    start = client.get(link)
+    status_request = {"secret": payload["secret"]}
+    not_ready = client.post(BASE + "/link-status", json=status_request).json()
+    finish_not_ready = client.post(BASE + "/finish", json=request).json()
+    assert not_ready == {"ready": False}
+    assert finish_not_ready == {"status": "not_ready"}
+
+    monkeypatch.setattr(apple_signin, "now", lambda: started + timedelta(minutes=12))
+    link = client.post(BASE + "/link", json=status_request).json()["url"]
+    browser = TestClient(client.app, base_url="https://brnrd.example", follow_redirects=False)
+    start = browser.get(link)
     assert start.status_code == 303
     state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
-    callback = client.get("/auth/github/callback", params={"state": state, "code": "local-github-proof"})
-    assert callback.headers["location"] == "brnrd://apple-link/ready"
-    status = client.post(BASE + "/link-status", json={"secret": payload["secret"]}).json()
+    callback = browser.get("/auth/github/callback", params={"state": state, "code": "local-github-proof"})
+    location = urlparse(callback.headers["location"])
+    assert (location.scheme, location.netloc, location.path) == ("brnrd", "apple-link", "/ready")
+    proof = parse_qs(location.query)["proof"][0]
+
+    assert client.post(BASE + "/link-status", json=status_request).json() == not_ready
+    assert client.post(BASE + "/link-status", json={**status_request, "proof": "wrong"}).json() == not_ready
+    assert client.post(BASE + "/finish", json=request).json() == finish_not_ready
+    assert client.post(BASE + "/finish", json={**request, "proof": "wrong"}).json() == finish_not_ready
+    with client.app.state.SessionLocal() as db:
+        assert {row.provider for row in db.scalars(select(AccountIdentity))} == {"github"}
+        pending = db.scalar(select(AppleSignIn))
+        assert pending.link_proof_hash == hash_token(proof)
+        assert pending.link_proof_hash != proof
+
+    status = client.post(BASE + "/link-status", json={**status_request, "proof": proof}).json()
     assert status == {"ready": True, "account_id": account_id, "github_login": "existing"}
-    assert client.post(BASE + "/finish", json={**request, "github_account_id": "other"}).status_code == 409
-    assert client.post(BASE + "/finish", json=request).status_code == 200
+    assert client.post(BASE + "/finish", json={**request, "proof": proof, "github_account_id": "other"}).status_code == 409
+    assert client.post(BASE + "/finish", json={**request, "proof": proof}).status_code == 200
+    assert client.post(BASE + "/finish", json={**request, "proof": proof}).status_code == 410
     with client.app.state.SessionLocal() as db:
         assert {row.account_id for row in db.scalars(select(AccountIdentity))} == {account_id}
         assert len(db.scalars(select(Account)).all()) == 1
+
+
+def test_choice_has_a_new_window_after_verification(provider, monkeypatch):
+    client, signed, _ = provider
+    started = apple_signin.now()
+    monkeypatch.setattr(apple_signin, "now", lambda: started)
+    payload = signed()
+    monkeypatch.setattr(apple_signin, "now", lambda: started + timedelta(minutes=4))
+    verified = client.post(BASE + "/verify", json=payload)
+    assert verified.json() == {"status": "choose", "terms_version": TERMS_VERSION}
+    with client.app.state.SessionLocal() as db:
+        assert db.scalar(select(AppleSignIn)).expires_at == started + timedelta(minutes=19)
+
+    monkeypatch.setattr(apple_signin, "now", lambda: started + timedelta(minutes=12))
+    finished = client.post(BASE + "/finish", json={
+        "secret": payload["secret"], "choice": "new", "terms_version": TERMS_VERSION,
+    })
+    assert finished.status_code == 200
+    assert finished.json()["status"] == "paired"
 
 
 def test_delete_queues_revocation_and_retry_without_account_data(provider):
