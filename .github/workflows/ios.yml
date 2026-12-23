@@ -90,6 +90,29 @@ jobs:
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Brnrd.app"
           xcrun simctl launch "$UDID" fr.hugimuni.brnrd
           echo "UDID=$UDID" >> "$GITHUB_ENV"
+      # A phone that is already signed in opens and takes a tap. The build of 2026-12-21 closed at every tap but on the
+      # open that signed in: its web view was made before UIKit had launched. On iOS 18, where it was reported.
+      - name: Taps on iOS 18 with a held session
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          TAP=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices, reverse=True):
+              if ".iOS-18" not in runtime:
+                  continue
+              for d in devices[runtime]:
+                  if d["isAvailable"] and d["name"].startswith("iPhone"):
+                      print(d["udid"])
+                      sys.exit(0)
+          sys.exit("no iOS 18 iPhone simulator")
+          ')
+          xcrun simctl bootstatus "$TAP" -b
+          xcrun simctl install "$TAP" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Brnrd.app"
+          xcodebuild -project Brnrd.xcodeproj -scheme TapTest -destination "id=$TAP" \
+            -derivedDataPath "$RUNNER_TEMP/tap" test | tail -n 60
+          xcrun simctl shutdown "$TAP"
       # What a person sees first, light and dark: a receipt for a change nobody here can open on a phone.
       - name: Screenshots
         run: |
@@ -112,37 +135,17 @@ jobs:
       # /service-worker.js on brnrd.dev and prints what WebKit said. "Job rejected for non app-bound domain" fails.
       - name: Service worker in the app's web view
         run: |
-          xcrun simctl terminate "$UDID" fr.hugimuni.brnrd || true
-          xcrun simctl launch --stdout="$RUNNER_TEMP/probe.txt" "$UDID" fr.hugimuni.brnrd -probe-service-worker
-          for i in $(seq 1 45); do grep -q BRNRD_PROBE "$RUNNER_TEMP/probe.txt" 2>/dev/null && break; sleep 2; done
+          # Opened a second time when the first says nothing: on 2026-12-23 a slow runner printed no line in 90 s.
+          for open in 1 2; do
+            xcrun simctl terminate "$UDID" fr.hugimuni.brnrd || true
+            xcrun simctl launch --stdout="$RUNNER_TEMP/probe.txt" "$UDID" fr.hugimuni.brnrd -probe-service-worker
+            for i in $(seq 1 45); do grep -q BRNRD_PROBE "$RUNNER_TEMP/probe.txt" 2>/dev/null && break 2; sleep 2; done
+          done
           cat "$RUNNER_TEMP/probe.txt"
           line=$(grep BRNRD_PROBE "$RUNNER_TEMP/probe.txt")
           echo "$line" | grep -q '"sw":true'
           if echo "$line" | grep -qi 'app-bound'; then echo "WebKit refused the worker: not app-bound"; exit 1; fi
           echo "$line" | sed 's/^BRNRD_PROBE //' > "$RUNNER_TEMP/shots/service-worker.json"
-      # A phone that is already signed in opens and takes a tap. The build of 2026-12-21 closed at every tap but on the
-      # open that signed in: its web view was made before UIKit had launched. On iOS 18, where it was reported.
-      - name: Taps on iOS 18 with a held session
-        working-directory: apps/ios
-        run: |
-          set -o pipefail
-          TAP=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          for runtime in sorted(devices, reverse=True):
-              if ".iOS-18" not in runtime:
-                  continue
-              for d in devices[runtime]:
-                  if d["isAvailable"] and d["name"].startswith("iPhone"):
-                      print(d["udid"])
-                      sys.exit(0)
-          sys.exit("no iOS 18 iPhone simulator")
-          ')
-          xcrun simctl shutdown "$UDID" || true
-          xcrun simctl bootstatus "$TAP" -b
-          xcrun simctl install "$TAP" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Brnrd.app"
-          xcodebuild -project Brnrd.xcodeproj -scheme TapTest -destination "id=$TAP" \
-            -derivedDataPath "$RUNNER_TEMP/tap" test | tail -n 60
       - uses: actions/upload-artifact@v4
         if: always()
         with:
