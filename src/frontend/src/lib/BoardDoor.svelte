@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { iosApp } from '$lib/iosApp';
 	import RenderScope from './board/ui/RenderScope.svelte';
 	import HomeAccess from '$lib/HomeAccess.svelte';
 	import { goto } from '$app/navigation';
@@ -24,7 +25,7 @@
 	let mode = $state<'?' | 'anon' | 'board' | 'refused' | 'error' | 'account' | 'bare'>('?');
 	// Inside the iPhone app (apps/ios BoardWeb.swift) the key opens /v1/loom only: the account page has no sign-in
 	// there and sends the person, who has just signed in, back to the sign-in page.
-	const app = (globalThis as unknown as { brnrdApp?: { settings: () => void } }).brnrdApp;
+	const app = iosApp();
 	let holding = $state(cached());
 	let held = $state<Held | null>(null);
 	let pending: ReturnType<typeof probeBoard> | null = null;

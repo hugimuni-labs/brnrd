@@ -1,4 +1,10 @@
 <script lang="ts">
+	import { onMount as detectHost } from 'svelte';
+	let inApp = $state(false);
+	detectHost(() => {
+		inApp = !!iosApp();
+	});
+	import { iosApp } from '$lib/iosApp';
 	import { resolve } from '$app/paths';
 	import { SEARCH_TOPICS } from '$lib/searchTopics';
 	import { SOCIAL_IMAGE } from '$lib/seo';
@@ -32,11 +38,11 @@
 				class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase hover:text-stone-300"
 				>home</a
 			>
-			<a
-				href={resolve('/pricing')}
-				class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase hover:text-stone-300"
-				>pricing</a
-			>
+			{#if !inApp}<a
+					href={resolve('/pricing')}
+					class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase hover:text-stone-300"
+					>pricing</a
+				>{/if}
 		</nav>
 	</header>
 

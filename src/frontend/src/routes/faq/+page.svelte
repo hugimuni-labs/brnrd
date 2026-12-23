@@ -1,4 +1,10 @@
 <script lang="ts">
+	import { onMount as detectHost } from 'svelte';
+	let inApp = $state(false);
+	detectHost(() => {
+		inApp = !!iosApp();
+	});
+	import { iosApp } from '$lib/iosApp';
 	import { searchMetadata } from '$lib/searchMetadata';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
@@ -41,7 +47,7 @@
 		<nav aria-label="site">
 			<a href="https://hugimuni-labs.github.io/brnrd/">docs</a>
 			<a href="https://github.com/hugimuni-labs/brnrd">github</a>
-			<a href={resolve('/pricing')}>pricing</a>
+			{#if !inApp}<a href={resolve('/pricing')}>pricing</a>{/if}
 			<a href={resolve('/faq')} aria-current="page">faq</a>
 			<a href={resolve('/#install')}>install</a>
 			<a class="solid" href={resolve('/login')}>sign in</a>
@@ -79,7 +85,7 @@
 		</section>
 
 		<footer>
-			<a href={resolve('/pricing')}>pricing</a>
+			{#if !inApp}<a href={resolve('/pricing')}>pricing</a>{/if}
 			<a href={resolve('/terms')}>terms</a>
 			<a href={resolve('/privacy')}>privacy</a>
 		</footer>
