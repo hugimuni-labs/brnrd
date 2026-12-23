@@ -28,7 +28,7 @@ for (const [engine, browserType] of [
 			});
 			t.after(() => page.context().close());
 			await page.goto(new URL('/landing?wait=600', harness.base).href);
-			await page.locator('#cv').waitFor();
+			await page.locator('.pips .on').waitFor({ state: 'attached' });
 			const fit = async () => {
 				const overflow = await page
 					.locator('#b1')
@@ -66,7 +66,7 @@ for (const [engine, browserType] of [
 				'/pricing'
 			);
 			await page.getByRole('link', { name: 'install', exact: true }).click();
-			assert.match(page.url(), /#b6$/);
+			assert.match(page.url(), /#install$/);
 			const code = page.locator('#cmd');
 			assert.equal(await code.textContent(), 'curl -fsSL https://brnrd.dev/install | sh');
 			assert.ok(await code.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));

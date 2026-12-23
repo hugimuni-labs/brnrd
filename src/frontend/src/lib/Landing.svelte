@@ -5,7 +5,12 @@
 	import './weaver.css';
 
 	let root: HTMLDivElement;
-	onMount(() => mountWeaver(root));
+	let ready = $state(false);
+	onMount(() => {
+		const unmount = mountWeaver(root);
+		ready = true;
+		return unmount;
+	});
 </script>
 
 <div class="weaver" bind:this={root}>
@@ -13,7 +18,7 @@
 		<span class="mark">brnrd<i>.</i></span>
 		<span class="pips" aria-hidden="true"><b></b><b></b><b></b><b></b></span>
 		<nav class="nav" aria-label="Site">
-			<a class="go" href="#b6">install</a><a href={resolve('/pricing')}>pricing</a><a
+			<a class="go" href="#install">install</a><a href={resolve('/pricing')}>pricing</a><a
 				href={resolve('/login')}>sign in</a
 			>
 		</nav>
@@ -63,12 +68,12 @@
 				<input
 					class="cut"
 					id="i1"
-					name="ask"
+					disabled={!ready}
 					maxlength="90"
 					value="find Sunday trains, book nothing"
 					enterkeyhint="send"
 				/>
-				<button class="btn cut call" type="submit">Ask</button>
+				<button class="btn cut call" type="submit" disabled={!ready}>Ask</button>
 			</form>
 			<div class="chips" id="chips">
 				<button class="chip" type="button">fill my Amazon basket, don't pay</button>
@@ -111,7 +116,7 @@
 			</p>
 		</section>
 
-		<section class="beat" id="b6" data-b="6">
+		<section class="beat" id="install" data-b="6">
 			<p class="k">let it in</p>
 			<h2 class="h">It lives on <em>your computer.</em></h2>
 			<p class="lede">
