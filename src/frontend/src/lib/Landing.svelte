@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { iosApp } from '$lib/iosApp';
 	import { INSTALL_LINE } from '$lib/install';
 	import { resolve } from '$app/paths';
 	import { DOCS_URL, GITHUB_REPO } from '$lib/publicStats';
@@ -79,7 +80,7 @@
 		<nav aria-label="site">
 			<a href={DOCS_URL} rel="external">docs</a>
 			<a href={github} rel="external">github</a>
-			<a href={resolve('/pricing')}>pricing</a>
+			{#if !iosApp()}<a href={resolve('/pricing')}>pricing</a>{/if}
 			<a href={resolve('/faq')}>faq</a>
 			<a href="#install">install</a>
 			<a href={resolve('/demo')} data-sveltekit-reload>See a demo</a>
@@ -184,7 +185,7 @@
 			</div>
 			<div class="actions">
 				<a class="button primary" href={signinHref} rel="external">Sign in</a>
-				<a class="button" href={resolve('/pricing')}>Pricing</a>
+				{#if !iosApp()}<a class="button" href={resolve('/pricing')}>Pricing</a>{/if}
 				<a class="button" href={`${DOCS_URL}getting-started/install/`} rel="external">Docs</a>
 				<a class="button" href={github} rel="external">GitHub</a>
 			</div>

@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { iosApp } from '$lib/iosApp';
 	import { searchMetadata } from '$lib/searchMetadata';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { FAQ } from '$lib/faq';
 
+	let inApp = $state(false);
 	const description =
 		searchMetadata('/faq')?.description ??
 		'What brnrd is, what you need to run it, where your data lives, what it costs and how far it acts on its own.';
@@ -19,6 +21,7 @@
 	}
 
 	onMount(() => {
+		inApp = !!iosApp();
 		openLinked();
 		window.addEventListener('hashchange', openLinked);
 		return () => window.removeEventListener('hashchange', openLinked);
@@ -41,7 +44,7 @@
 		<nav aria-label="site">
 			<a href="https://hugimuni-labs.github.io/brnrd/">docs</a>
 			<a href="https://github.com/hugimuni-labs/brnrd">github</a>
-			<a href={resolve('/pricing')}>pricing</a>
+			{#if !inApp}<a href={resolve('/pricing')}>pricing</a>{/if}
 			<a href={resolve('/faq')} aria-current="page">faq</a>
 			<a href={resolve('/#install')}>install</a>
 			<a class="solid" href={resolve('/login')}>sign in</a>
@@ -56,7 +59,7 @@
 
 		<section aria-label="questions and answers">
 			<ul class="questions" data-faq-list>
-				{#each FAQ as entry (entry.id)}
+				{#each FAQ.filter((entry) => !inApp || entry.id !== 'what-does-it-cost') as entry (entry.id)}
 					<li>
 						{#if entry.alias}<span id={entry.alias}></span>{/if}
 						<details id={entry.id} data-faq-item>
@@ -79,7 +82,7 @@
 		</section>
 
 		<footer>
-			<a href={resolve('/pricing')}>pricing</a>
+			{#if !inApp}<a href={resolve('/pricing')}>pricing</a>{/if}
 			<a href={resolve('/terms')}>terms</a>
 			<a href={resolve('/privacy')}>privacy</a>
 		</footer>

@@ -57,6 +57,21 @@ elif mode == "orphan":
         ["/bin/sh", "-c", "sleep 600 >/dev/null 2>&1 & echo $!"],
         start_new_session=True, env=env, cwd=str(room), capture_output=True, text=True, timeout=20)
     (out.parent / "sleep.pid").write_text(started.stdout.strip())
+elif mode == "probe":
+    # A hook of this body starts the loom's fuel probe and exits before it answers.
+    script, pid_file = out.parent / "usage", out.parent / "sleep.pid"
+    script.write_text(f"#!/bin/sh\necho $$ > '{pid_file}.new'\nmv '{pid_file}.new' '{pid_file}'\nexec sleep 600\n")
+    script.chmod(0o755)
+    subprocess.run([sys.executable, "-c", f"""
+import os, threading, time
+from pathlib import Path
+from brr.loom.runtime import usage
+gauge = Path({str(home.root)!r}) / "loom/usage/fake.json"
+threading.Thread(target=usage._refresh, args=(gauge, Path({str(script)!r})), daemon=True).start()
+while not Path({str(pid_file)!r}).exists():
+    time.sleep(0.02)
+os._exit(0)
+"""], env=env, cwd=str(room), timeout=20)
 elif mode == "sense":
     runner = subprocess.Popen(["sleep", "600"], start_new_session=True, env=env, cwd=str(room))
     (out.parent / "sleep.pid").write_text(str(runner.pid))
@@ -204,6 +219,19 @@ def test_a_stop_is_refused_for_an_orphan_left_by_a_tool_shell_of_its_own_session
                 os.kill(orphan, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_the_looms_fuel_probe_left_by_a_hook_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F811
+    # It carried the room in its environment, so the stop was held on it now and then with nothing to clear.
+    home, seat, wish = _setup(ledger)
+    text = _run(tmp_path, home, seat, "probe", wish)
+    probe = int((tmp_path / "sleep.pid").read_text())
+    try:
+        row = next(p for p in list_all_processes() if p.pid == probe)
+        assert row.ppid == 1, "the hook that started it is gone"
+        assert "still running" not in text, text
+    finally:
+        os.kill(probe, signal.SIGKILL)
 
 
 def test_a_recorded_sense_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F811

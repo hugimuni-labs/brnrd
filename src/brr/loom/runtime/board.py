@@ -1072,26 +1072,45 @@ class _LetterRows:
         return self.rows
 
 
-def letters_of(facts, typed: dict | None = None, told: dict | None = None,
-               root: Path | None = None) -> tuple[list[dict], list[dict]]:
-    # The ledger join is shared; live typing and attachment bytes remain reads
-    # of this call. Public callers own the returned dictionaries.
-    import copy
+def _letter_base(facts, told=None):
+    """Internal shared rows. Callers must copy a row before adding fields."""
     if told is not None and told is not told_of(facts):
-        return _letters_of(facts, typed, told, root)
+        return _letters_of(facts, told=told)
     found = told if told is not None else cached_projection(
         facts, "board-letter-wishes", (),
         lambda rows: wishes([f for f in rows if f.kind.startswith("wish") or f.kind == "letter"]))
     core = cached_projection(facts, "board-letter-rows", (), lambda _: _LetterRows())
-    rows, every = copy.deepcopy(core.get(facts, found))
+    return core.get(facts, found)
+
+
+def _letter_overlays(facts, rows, typed, root):
     files = letter_files(facts, root)
+    out = []
     for row in rows:
         ident = row["id"]
+        extra = {}
         if (typed or {}).get(ident):
-            row["typed_by"] = typed[ident]
+            extra["typed_by"] = typed[ident]
         if files.get(ident):
-            row["blobs"] = files[ident]
-    return rows, every
+            extra["blobs"] = files[ident]
+        out.append(dict(row, **extra) if extra else row)
+    return out
+
+
+def _board_letters(facts, typed=None, told=None, root=None):
+    """Borrow unchanged base rows; only the outer lists and written rows are owned."""
+    rows, every = _letter_base(facts, told)
+    return _letter_overlays(facts, rows, typed, root), list(every)
+
+
+def letters_of(facts, typed: dict | None = None, told: dict | None = None,
+               root: Path | None = None) -> tuple[list[dict], list[dict]]:
+    # Public callers keep owned dictionaries, including every nested value.
+    import copy
+    if told is not None and told is not told_of(facts):
+        return _letters_of(facts, typed, told, root)
+    rows, every = copy.deepcopy(_letter_base(facts, told))
+    return _letter_overlays(facts, rows, typed, root), every
 
 
 def _asked(index: dict, ident: str) -> bool:
@@ -1162,7 +1181,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         if t.get("plan") and (size := plan_bytes(root, t["id"])) is not None:
             t["plan"] = dict(t["plan"], bytes=size, **({"cap": PLAN_CAP} if t["id"] == main_name else {}))
     lap("steps")
-    letters, told = letters_of(facts, typed, raw, home.root)
+    letters, told = _board_letters(facts, typed, raw, home.root)
     lap("letters")
     calls = calls_of(snap.get("threads") or [], raw, facts)
     lap("calls")
@@ -1200,10 +1219,14 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     row_parks = {}
     row_asks = waits_on(raw, main_snapshot(home))
     wish_rows_by_id = {row["wish"]: row for row in told if row.get("yours") and row["state"] != "delivered"}
+    wish_overlays = {}
     for wish, read in unresolved(raw, facts):
         if read.get("by") == "person" or wish.deferred(now):
             continue
         if row := wish_rows_by_id.get(wish.id):
+            row = dict(row)
+            wish_overlays[wish.id] = row
+            wish_rows_by_id[wish.id] = row
             on = (read.get("wait") or {}).get("on")
             row["park"] = "person" if on and _bucket(on, raw, row_asks) == "on you" else "stuck"
             if row["park"] == "stuck" and on:
@@ -1221,6 +1244,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         at = _iso(read["at"])
         if at > parked.get(thread, ("",))[0]:
             parked[thread] = (at, read["reading"], wish.id)
+    told = [wish_overlays.get(row["wish"], row) for row in told]
     lap("waits")
     from .owners import unanswered_by_thread
     marks = thread_marks(snap.get("threads") or [], raw, unanswered_by_thread(facts, main_snapshot(home)))
@@ -1756,7 +1780,8 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     }
     for ident in opened_for - person_asks:
         if (row := by_wish.get(ident)) and row.get("sender") == "resident" and row.get("parent"):
-            row["internal_assignment"] = True
+            by_wish[ident] = dict(row, internal_assignment=True)
+    told = [by_wish[row["wish"]] for row in told]
     for row in letters:
         for name in row.get("threads") or ():
             by_thread.setdefault(name, []).append(row)

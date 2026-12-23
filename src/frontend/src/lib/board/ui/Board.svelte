@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { iosApp } from '$lib/iosApp';
 	import type { Letter } from '../types.ts';
 	import { timelineWishes, withWishAncestors } from '../timeline.ts';
 	import { allCalls, callsForThread } from '../calls.ts';
@@ -226,7 +227,7 @@
 	const cloud = $derived($site?.deployment === 'cloud');
 	// Inside the iPhone app (apps/ios BoardWeb.swift) the account page opens in a Safari sheet, which cannot reach the
 	// app. There the top row's account opens the app's own settings (quiet hours, the account page, sign-out).
-	const app = (globalThis as unknown as { brnrdApp?: { settings: () => void } }).brnrdApp;
+	const app = iosApp();
 	const loomLine = $derived(
 		`loom ${b.heard.slice(11, 19)}Z · ${b.letters.length} letters · as ${
 			personLabel('person:' + (b.model?.person || ''), b.model?.person_names) || '?'

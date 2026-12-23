@@ -136,6 +136,7 @@ final class AppModel {
     /// browser sign-in opens in Safari. Of the other schemes only mail and phone go to the system: letters carry
     /// links other people wrote, and a link must not open an arbitrary app.
     func openOutside(_ url: URL) {
+        guard !BoardHost.isPricing(url) else { return }
         switch url.scheme?.lowercased() {
         case "https", "http":
             if url.host() == API.host.host() { UIApplication.shared.open(url) } else { outside = Outside(url: url) }
