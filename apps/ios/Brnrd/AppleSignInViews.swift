@@ -36,11 +36,13 @@ struct AppleAccountChoice: View {
             if let link = model.appleLink, let login = link.githubLogin, let accountID = link.accountID {
                 Button("Link to @\(login)") { Task { await model.finishApple(accountID: accountID) } }
                     .buttonStyle(.borderedProminent)
+                    .foregroundStyle(Color.void)
             } else {
                 Button("Link my GitHub account") {
                     Task { await model.linkApple(with: webAuthenticationSession) }
                 }
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(Color.void)
             }
             Button("Start new") { Task { await model.finishApple(accountID: nil) } }
             HStack(spacing: 0) {
@@ -79,6 +81,7 @@ struct AppleComputerSetup: View {
                 .textFieldStyle(.roundedBorder)
             Button("Connect computer") { Task { await model.connectComputer() } }
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(Color.void)
                 .disabled(model.computerCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if let note = model.computerNote { Text(note).foregroundStyle(Color.amber) }
             Spacer()
