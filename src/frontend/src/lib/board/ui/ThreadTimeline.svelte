@@ -269,6 +269,7 @@
 			</li>
 		{:else}
 			{@const n = piece.item}
+			{@const letter = n.letter}
 			{@const result = resultStrip(n.result, n.call?.kind === 'verdict' ? n.call : undefined)}
 			<li
 				class="thread-node"
@@ -383,6 +384,11 @@
 								<Ref ref={result.ref} />
 							</div>
 						{/if}
+					{/if}
+					{#if letter && !letter.person && !letter.notice && letter.from !== 'loom' && !letter.pendingNote}
+						<button type="button" class="letter-change" onclick={() => b.startReply(letter, t.id)}
+							>Reply</button
+						>
 					{/if}
 					{#if n.call && !b.actionsInYours(n.call, t.id)}<TimelineActions
 							call={n.call}

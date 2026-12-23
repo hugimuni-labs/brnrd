@@ -33,6 +33,12 @@
 	const answering = $derived(b.answering);
 	// Only an explicit target routes the draft away from the conversation.
 	const target = $derived(b.draftThread ?? 'inbox');
+	const replyOpener = $derived(b.replying ? b.replyOpener(target) : undefined);
+	const replyDestination = $derived(
+		replyOpener
+			? 'Reply goes to ' + (replyOpener === 'inbox' ? 'the main conversation' : replyOpener)
+			: ''
+	);
 	const threadTarget = $derived(target !== 'inbox' ? target : null);
 	const callLine = (wish: string | null) =>
 		wish ? b.lists.asks.find(({ call }) => call.wish === wish)?.call.line : undefined;
@@ -528,7 +534,9 @@
 			b.send(undefined, { chatBubble: chatOutbox });
 		}}
 	>
-		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
+		{#if about}<span id="about-what" hidden
+				>About: {about}{replyDestination ? ' · ' + replyDestination : ''}</span
+			>{/if}
 		<!-- the face at the left of the box on every screen: a tap opens the brnrd chat -->
 		<Face onclick={() => b.go('inbox')} />
 		<span class="to-row">
@@ -562,7 +570,7 @@
 					></span>{/if}<span class="about-tag"
 					><b aria-hidden="true">{pointed ? '↩︎' : 'about'}</b><span
 						class="about-words"
-						aria-hidden="true">{about}</span
+						aria-hidden="true">{replyDestination || about}</span
 					><button
 						type="button"
 						class="about-x"
@@ -698,7 +706,13 @@
 			<div class="wp-body">
 				<div class="wp-top">
 					<button type="button" class="wp-back" onclick={closePage}>‹ back</button>
-					<span class="wp-where"><b>to brnrd</b>{about ? ' · about ' + about : ''}</span>
+					<span class="wp-where"
+						><b>to brnrd</b>{replyDestination
+							? ' · ' + replyDestination
+							: about
+								? ' · about ' + about
+								: ''}</span
+					>
 					<button type="button" class="wp-send" disabled={b.enqueuing} onclick={pageSend}
 						>send</button
 					>
