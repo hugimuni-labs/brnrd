@@ -138,10 +138,13 @@ def _refresh(path, script, after=0) -> None:
         if valid and isinstance(old, dict):
             previous = old
         env = _env_without_pin()
+        # A hook starts this too and exits first. The probe is the loom's: with the room in its environment or its
+        # cwd, the stop's check for leftover processes took it for the body's own and held the rest on it.
+        env.pop("BRNRD_ROOM", None)
         env["BRNRD_GAUGE_HOME"] = str(path.parents[2])
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[3]) + os.pathsep + env.get("PYTHONPATH", "")
         proc = subprocess.Popen([str(script)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                env=env, start_new_session=True)
+                                env=env, cwd=path.parents[2], start_new_session=True)
         timeout = PROBE_TIMEOUTS.get(path.stem, PROBE_TIMEOUT)
         try:
             out, _ = proc.communicate(timeout=timeout)
