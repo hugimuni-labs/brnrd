@@ -30,6 +30,7 @@ for (const [engine, browserType] of [
 			await page.goto(new URL('/landing?wait=600', harness.base).href);
 			await page.locator('.pips .on').waitFor({ state: 'attached' });
 			const fit = async () => {
+				assert.ok((await page.evaluate(() => scrollY)) <= 1);
 				const overflow = await page
 					.locator('#b1')
 					.evaluate((panel) =>

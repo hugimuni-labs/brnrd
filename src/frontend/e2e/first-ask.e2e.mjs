@@ -116,6 +116,7 @@ for (const browserType of [chromium, webkit]) {
 					() => performance.getEntriesByName(location.origin + '/v1/loom/index').length > 0
 				);
 				await page.locator('.pips .on').waitFor({ state: 'attached' });
+				await page.locator('[data-boot]').waitFor({ state: 'detached' });
 				await page.getByRole('textbox', { name: 'Your ask' }).fill(ask);
 				await page.getByRole('button', { name: 'Ask', exact: true }).click({ force: true });
 				await page.getByText('It is awake. One limb is on it.').waitFor();
