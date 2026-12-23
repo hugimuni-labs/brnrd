@@ -1389,7 +1389,7 @@ def digest(part) -> str:
 
 
 # What a column header, the rail and the column order read off the index. The index is fetched whole on every letter.
-_INDEX_THREAD = ("id", "title", "status", "last_at", "opened_at", "blocked_on", "seat")
+_INDEX_THREAD = ("id", "title", "status", "last_at", "opened_at", "blocked_on", "seat", "computer")
 # Every board key the column order sorts by (order.ts sortThreads, rank).
 _INDEX_BOARD = ("state", "since", "stall")
 
@@ -1746,7 +1746,7 @@ def ask_sources(calls: list[dict], wishes: dict, letters: dict) -> list[dict]:
 
 
 def compute(home: Home, facts, config, tools: dict, live: dict, person: str | None = None,
-            typed: dict | None = None) -> dict[str, dict]:
+            typed: dict | None = None, computers: dict | None = None) -> dict[str, dict]:
     """Every part by name. The index is hashes, counts and short rows; fat rows ride in their own part.
 
     ``thread/<id>`` carries that thread's letters, wishes, steps, strands and calls. Wishes with no
@@ -1765,6 +1765,9 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     if identity["person"]:
         snap.update(board_drafts(facts, identity["person"], letters))
     threads = snap.get("threads") or []
+    for thread in threads:
+        if computer := (computers or {}).get(thread["id"]):
+            thread["computer"] = computer
     from .reply_times import reply_times
     timings, timing_days = reply_times(facts, identity["person"]) if identity["person"] else ({}, [])
     parts = conversation_parts(home, identity["person"], letters, timings)
@@ -1976,9 +1979,10 @@ class Parts:
     """
 
     def __init__(self, home: Home, config_of, log=None, person: str | None = None, pace: float = 0.0,
-                 clock=None):
+                 clock=None, gate=None):
         from .ledger import shared_reader
         self.home, self.config_of, self.log, self.person = home, config_of, log, person
+        self.gate = gate
         self.reader, self.cache, self.tape = shared_reader(home), {}, Tools(home)
         self.parts: dict[str, dict] = {}
         self.hashes: dict[str, str] = {}
@@ -2037,6 +2041,20 @@ class Parts:
         repo = self.home.root / "self"
         revision = (id(facts), facts.semantic_revision,
                     main_tip(repo) if (repo / ".git").exists() else "")
+        from .presence import names, status
+        from .router import computer_pins
+        inventory = main_snapshot(self.home)
+        pins = computer_pins(facts, inventory)
+        known = names(facts)
+        conditions = {}
+        computers = {}
+        for thread, pin in pins.items():
+            if pin and thread in inventory:
+                if pin not in conditions:
+                    conditions[pin] = status(self.gate, facts, pin)[0]
+                computers[thread] = {"install": pin, "name": known.get(pin, pin),
+                                     "status": conditions[pin]}
+        revision += (digest(computers),)
         now = self.clock()
         usage = self._usage_stamp()
         wall = time.time()
@@ -2055,7 +2073,7 @@ class Parts:
                     default=None,
                 )
                 parts = compute(self.home, facts, self.config_of(), self.tape.tools, self.tape.live, self.person,
-                                self.typed)
+                                self.typed, computers)
             self.heard, self.not_before = heard, now + self.pace * (time.thread_time() - began)
             self.verdict_deadline = min(
                 (deadline for name, part in parts.items() if name.startswith("thread/")

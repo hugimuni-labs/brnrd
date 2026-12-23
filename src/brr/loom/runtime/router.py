@@ -83,11 +83,16 @@ def pinned_to(facts: list[Fact], thread: str, home: Home | None = None) -> str |
     runnable thread before seeing where it belongs. Historical callers with
     no home retain the terminal-pin fold.
     """
-    pins = [f for f in kind_facts(facts, "machines.pin") if f.data.get("thread") == thread
-            and f.by.startswith("person:")]
-    if pins:
-        return str(pins[-1].data.get("install") or "") or None
-    return main_snapshot(home).get(thread, {}).get("opening-install") if home else None
+    return computer_pins(facts, main_snapshot(home) if home else {}).get(thread)
+
+
+def computer_pins(facts, inventory):
+    """Opening assignments with the person's latest pin or unpin applied."""
+    pins = {thread: row.get("opening-install") or None for thread, row in inventory.items()}
+    for fact in kind_facts(facts, "machines.pin"):
+        if fact.by.startswith("person:"):
+            pins[fact.data.get("thread")] = fact.data.get("install") or None
+    return pins
 
 
 def gate_for(home: Home, config: LoomConfig):
@@ -783,10 +788,7 @@ class Router:
         install = home.install_id()
         ours = (None, install) if holding else (install,)
         inventory = main_snapshot(home)
-        pins = {thread: row.get("opening-install") or None for thread, row in inventory.items()}
-        for fact in kind_facts(facts, "machines.pin"):
-            if fact.by.startswith("person:"):
-                pins[fact.data.get("thread")] = fact.data.get("install") or None
+        pins = computer_pins(facts, inventory)
         if holding:
             from .presence import notify_waiting
             notify_waiting(home, facts, self.gate, inventory, pins, install)

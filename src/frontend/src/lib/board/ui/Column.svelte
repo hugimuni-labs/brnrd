@@ -194,6 +194,9 @@
 	onmouseleave={() => b.hovered === t.id && (b.hovered = null)}
 >
 	<div class="heading">
+		{#if t.computer}<div class="computer">
+				{t.computer.name}{t.computer.status === 'asleep' ? ' · asleep' : ''}
+			</div>{/if}
 		<h2>
 			<button type="button" class="home" aria-label="back to the overview" onclick={() => b.home()}
 				>‹</button

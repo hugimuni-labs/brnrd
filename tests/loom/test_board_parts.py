@@ -2092,3 +2092,17 @@ def test_a_page_asking_for_everything_at_once_is_queued_not_reset(parts, monkeyp
         for client in clients:
             client.close()
         server.server_close()
+
+
+def test_pinned_computer_presence_changes_without_ledger_write(parts, monkeypatch):
+    from brr.loom.runtime import presence
+    append(parts.home, Fact(kind="machines.name", by="loom:mac", data={"install": "mac", "name": "MacBook"}))
+    append(parts.home, Fact(kind="machines.pin", by="person:ada", data={"thread": "web", "install": "mac", "from": "ada"}))
+    state = ["awake"]
+    monkeypatch.setattr(presence, "status", lambda *a: (state[0], None))
+    parts.step()
+    assert parts.parts["thread/web"]["computer"]["name"] == "MacBook"
+    assert parts.parts["index"]["threads"][next(i for i, t in enumerate(parts.parts["index"]["threads"]) if t["id"] == "web")]["computer"]["status"] == "awake"
+    state[0] = "asleep"
+    parts.step()
+    assert parts.parts["thread/web"]["computer"]["status"] == "asleep"

@@ -128,6 +128,9 @@
 		>
 			<span class="row-head">
 				<b>{t.id === 'inbox' ? 'Main conversation' : b.demo ? (t.title ?? t.id) : t.id}</b>
+				{#if t.computer}<span class="computer"
+						>{t.computer.name}{t.computer.status === 'asleep' ? ' · asleep' : ''}</span
+					>{/if}
 				{#if group === 'waiting'}<span class="wait-word" title={wait}>{wait}</span
 					>{@render beadTrail(marks)}{:else if at}<time datetime={at}>{hm(at)}</time>{/if}
 			</span>
@@ -365,6 +368,7 @@
 		min-width: 0;
 	}
 	.row-head {
+		flex-wrap: wrap;
 		color: #555;
 		font-size: 11px;
 	}

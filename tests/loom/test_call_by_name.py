@@ -103,8 +103,10 @@ def test_two_installs_open_route_and_send_once_through_leader(ledger, tmp_path, 
             router.shuttle._beat = None
             router.shuttle.sync(holding=router.armed())
     carry()
+    from test_project_repos import _source, _note
+    project_remote, _ = _source(tmp_path)
     assert main(["send", "--room", str(seat), "--to", "thread:named", "--on", "lApToP",
-                 "--repo", "none", "--wish", "new:Named work", "Named work"]) == 0
+                 "--repo", str(project_remote), "--wish", "new:Named work", "Named work"]) == 0
     # Fake's real adapter requires a policy; the custom body stays alive for
     # the test to act as its hand through the normal send entry point.
     repo = a_home.root / "self"
@@ -157,6 +159,20 @@ def test_two_installs_open_route_and_send_once_through_leader(ledger, tmp_path, 
         lease = grants[0]
         assert lease.data["install"] == lease.data["pin"] == "bbbb"
         assert any(f.kind == "body.started" and f.data.get("strand") == lease.data["strand"] for f in read_facts(b_home))
+        # Scripted hand of the sleeping fake body, through the real publish
+        # caller and real remote ownership read, with no patched fence.
+        from brr.loom.runtime.loom import _fenced
+        from brr.loom.runtime.publish import publish
+        room = b_home.room(lease.data["strand"])
+        checkout = room / "widget"
+        assert _fenced(b_home, read_facts(b_home))
+        _note(checkout, room, "proof.txt", "Laptop did this work\n")
+        published = publish(room, "widget")
+        assert git(project_remote, "rev-parse", "refs/heads/loom/named").stdout.strip() == published.commit
+        receipts = [f for f in read_facts(b_home) if f.kind == "branch.published"]
+        assert len(receipts) == 1
+        assert not [f for f in read_facts(a_home) if f.kind == "branch.published"]
+        assert not any((a_home.root / "rooms").glob("*/widget"))
         reply = write_send(b_home.room(lease.data["strand"]), to="channel:fake/42",
                            sender=lease.data["strand"], body="The Laptop answer")
         _ingest(b_home)
