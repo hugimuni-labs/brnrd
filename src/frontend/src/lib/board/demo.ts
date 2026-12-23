@@ -1,0 +1,130 @@
+import { BASE } from './parts';
+import type { Index, Letter, Thread, ThreadPart, Wish } from './types';
+
+// Same index and thread parts as the board fixture, with fictional shop work.
+const at = new Date(Date.now() - 3_600_000).toISOString();
+const inbox: Thread = { id: 'inbox', title: 'Main conversation', status: 'open', last_at: at };
+const tasks = [
+	{
+		id: 'saturday-tune-ups',
+		title: 'Saturday tune-up clinic',
+		line: 'Draft a plan for six tune-ups on Saturday',
+		message: 'Could you put together a schedule for our Saturday tune-up clinic?',
+		reply:
+			'I can fit six bikes into the morning. I left fifteen minutes between bookings for repairs that run long.',
+		state: 'delivered'
+	},
+	{
+		id: 'workshop-supplies',
+		title: 'Workshop supplies',
+		line: 'Make a checklist of parts for the clinic',
+		message: 'Can you make a list of parts to have ready?',
+		reply:
+			'I started with tubes, brake pads and cables. I’ll group the list by the repairs we expect.',
+		state: 'granting'
+	},
+	{
+		id: 'shop-window-sign',
+		title: 'Shop window sign',
+		line: 'Write a short sign for the clinic',
+		message: 'Write a sign that lets people know what to bring.',
+		reply: 'The sign asks people to bring their bike and tell us about any issues when they book.',
+		state: 'accepted'
+	}
+] as const;
+
+const parts: Record<string, Index | ThreadPart> = {};
+const threads = [inbox];
+const letters: Letter[] = [];
+const wishes: Index['wishes'] = {};
+
+for (const task of tasks) {
+	const wishId = 'w-' + task.id.replaceAll('-', '') + '000';
+	const messageId = 'letter:demo:' + task.id;
+	const replyId = 'demo-reply/' + task.id;
+	const work: Thread = {
+		id: task.id,
+		title: task.title,
+		status: task.state === 'accepted' ? 'settled' : 'open',
+		last_at: at,
+		board: {
+			state:
+				task.state === 'delivered' ? 'your-call' : task.state === 'accepted' ? 'settled' : 'mine',
+			...(task.state === 'delivered'
+				? { calls: [{ kind: 'verdict', wish: wishId, at, line: task.line }] }
+				: {})
+		},
+		row: [[wishId, task.state === 'delivered' ? 'asked' : 'open']],
+		counts: { [task.state]: 1 }
+	};
+	const exchange: Letter[] = [
+		{
+			id: messageId,
+			at,
+			from: 'person:demo',
+			person: true,
+			body: task.message,
+			threads: ['inbox', task.id],
+			answers: [replyId],
+			processed: true
+		},
+		{
+			id: replyId,
+			at,
+			from: 'demo-resident',
+			to: 'thread:inbox',
+			body: task.reply,
+			re: messageId,
+			threads: ['inbox', task.id]
+		}
+	];
+	const wish: Wish = {
+		wish: wishId,
+		thread: task.id,
+		line: task.line,
+		state: task.state,
+		origin: 'derived',
+		at,
+		stamps: [{ stamp: task.state, at }],
+		letters: [messageId, replyId],
+		verdict: task.state === 'accepted' ? { as: 'accepted', at } : null,
+		results:
+			task.state === 'granting'
+				? []
+				: [{ kind: 'letter', ref: replyId, line: task.reply, at, delivered: true }]
+	};
+	threads.push(work);
+	wishes[task.id] = work.counts!;
+	letters.push(...exchange);
+	parts['thread/' + task.id] = {
+		...work,
+		count: exchange.length,
+		letters: exchange,
+		wishes: [wish],
+		tools: {},
+		live: {}
+	};
+}
+parts['thread/inbox'] = {
+	...inbox,
+	count: letters.length,
+	letters,
+	wishes: [],
+	tools: {},
+	live: {}
+};
+parts.index = {
+	v: 1,
+	person: 'demo',
+	person_names: { demo: 'You' },
+	threads,
+	wishes,
+	parts: Object.fromEntries(Object.keys(parts).map((key) => [key, 'demo'])),
+	faces: { idle: ['b-_-d'] }
+};
+
+export async function demoParts(path: string) {
+	const part = parts[path.slice(BASE.length + 1).split('?')[0]];
+	if (!part) throw new Error('This item is unavailable in the demo.');
+	return part;
+}

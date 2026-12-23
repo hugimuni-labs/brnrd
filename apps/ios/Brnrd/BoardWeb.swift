@@ -197,6 +197,47 @@ struct BoardWeb: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {}
 }
 
+/// The public demo runs in an isolated WebView with no account cookie, shares or native bridge.
+struct DemoBoardWeb: UIViewRepresentable {
+    let exit: () -> Void
+    let fail: () -> Void
+
+    func makeCoordinator() -> Navigation { Navigation(exit: exit, fail: fail) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        web.load(URLRequest(url: API.host.appendingPathComponent("demo")))
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {}
+
+    final class Navigation: NSObject, WKNavigationDelegate {
+        let exit: () -> Void
+        let fail: () -> Void
+
+        init(exit: @escaping () -> Void, fail: @escaping () -> Void) {
+            self.exit = exit
+            self.fail = fail
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { fail() }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            guard let url = action.request.url, url.scheme == "https", url.host() == API.host.host() else {
+                return .cancel
+            }
+            if url.path == "/login" { exit() }
+            return url.path == "/demo" || url.path == "/demo/" ? .allow : .cancel
+        }
+    }
+}
+
 /// A page off brnrd.dev, in Safari's sheet: Done returns to the board.
 struct SafariSheet: UIViewControllerRepresentable {
     let url: URL

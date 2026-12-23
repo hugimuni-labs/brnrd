@@ -24,6 +24,8 @@ extension Color {
 
 struct RootView: View {
     @Bindable var model: AppModel
+    @State private var demo = false
+    @State private var demoFailed = false
     @Environment(\.scenePhase) private var scene
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
@@ -42,6 +44,21 @@ struct RootView: View {
         }
         .foregroundStyle(Color.parchment)
         .tint(Color.amber)
+        .fullScreenCover(isPresented: $demo) {
+            Group {
+                if demoFailed {
+                    VStack(spacing: 16) {
+                        Text("Could not open the demo.")
+                        Button("Try again") { demoFailed = false }
+                        Button("Back to sign in") { demo = false }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    DemoBoardWeb(exit: { demo = false }, fail: { demoFailed = true })
+                }
+            }
+            .background(Color.void)
+        }
         .onChange(of: scene) { _, phase in
             guard phase == .active else { return }
             model.collectShares()
@@ -77,6 +94,11 @@ struct RootView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(Color.void)
+                Button("See a demo") {
+                    demoFailed = false
+                    demo = true
+                }
+                .buttonStyle(.bordered)
             } else {
                 Button("Cancel") { model.cancelPair() }
             }

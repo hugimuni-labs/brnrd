@@ -55,14 +55,16 @@
 		get,
 		held = null,
 		view = 'board',
+		demo = false,
 		onRefused
 	}: {
 		get?: (path: string) => Promise<unknown>;
 		held?: Held | null;
 		view?: 'board' | 'topics';
+		demo?: boolean;
 		onRefused?: () => void;
 	} = $props();
-	const b = provide(untrack(() => new Board(get, held, onRefused)));
+	const b = provide(untrack(() => new Board(get, held, onRefused, demo)));
 	// Three columns from 1200 px (slice 5). Read once here, kept by a listener below.
 	const WIDE = '(min-width: 1200px)';
 	b.wide = typeof matchMedia === 'function' && matchMedia(WIDE).matches;
@@ -232,7 +234,7 @@
 	);
 	// the account page shows the last loom line it can read (LOOM_LINE in cache.ts)
 	$effect(() => {
-		if (b.heard) rememberLoomLine(loomLine);
+		if (!demo && b.heard) rememberLoomLine(loomLine);
 	});
 	// A board that is not live shows the last state it holds, and says how old that is (the ios-app split): the
 	// time of the last sync, or of the index the cache held. The raw error stays in the title.
@@ -707,104 +709,111 @@
 
 <div
 	class="brd"
+	class:demo
 	bind:this={boardElement}
 	class:sheet-open={conversationOpen || (!!b.sheet && !workView)}
 	data-partial={b.model?.partial ? '1' : undefined}
 >
 	<header>
-		{#if view === 'board'}
-			<a class="topics-link" href={resolve('/topics')}>topics</a>
+		{#if demo}
+			<b>Demo</b>
+			<span>Bicycle repair shop</span>
+			<a class="topics-link ml-auto" href={resolve('/login')} data-sveltekit-reload>Exit demo</a>
 		{:else}
-			<a class="topics-link" href={resolve('/')}>‹ board</a>
-		{/if}
-		<b>fuel</b>
-		<span id="fuel" title={headerFuel(b.model?.fuel)}>
-			{#each b.model?.fuel ?? [] as shell (shell.shell)}
-				{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
-				{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
-				<span
-					class="shell"
-					data-shell={shell.shell}
-					data-bar={bar?.window ?? ''}
-					title={narrow
-						? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
-						: fuelEntryTitle(shell, fuelNow)}
-				>
-					<span class="name">{shell.shell}</span>
-					{#if shell.state === 'credits'}
-						<span class="dim">on credits</span>
-					{/if}
-					{#if shell.tank === 'key'}
-						<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
-					{:else if shell.gauges?.length}
-						<FuelMarks
-							gauges={shell.gauges}
-							now={fuelNow}
-							share={shell.initiative_share}
-							compact={!narrow}
-							gauge={bar}
-						/>
-						{#if shell.state === 'stale'}
-							<span class="dim">stale</span>
-						{/if}
-					{:else if narrow && shell.state === 'unmetered' && !shell.error}
-						<span class="dim">no usage readout</span>
-					{:else if shell.error}
-						<span class="fail">{shell.error}</span>
-					{/if}
-					{#if age}
-						<span class="dim">{age}</span>
-					{/if}
-				</span>
-			{/each}
-		</span>
-		{#if b.model?.update_offer}
-			<span class="dim" title={b.model.update_offer.new}
-				>{offerAge(b.model.update_offer, fuelNow)}</span
-			>
-		{/if}
-		{#if leadName(b.model?.machines)}
-			<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
-				>leads <b>{leadName(b.model?.machines)}</b></span
-			>
-		{/if}
-		<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
-		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
-		<span id="me">
-			<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
-			{#if app}
-				<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
-					>account</button
-				>
-			{:else if cloud}
-				<a id="account" class="topics-link" href={resolve('/account')}>account</a>
-			{/if}
-			{#if cloud}
-				<HomeAccess compact />
+			{#if view === 'board'}
+				<a class="topics-link" href={resolve('/topics')}>topics</a>
 			{:else}
-				<span class="dim" id="at">{loomLine}</span>
-				{#if roomLine(b.model?.rooms)}
-					<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
-				{/if}
+				<a class="topics-link" href={resolve('/')}>‹ board</a>
 			{/if}
-		</span>
-		<!-- only a board that is not live says so -->
-		<span
-			id="live"
-			class="dim"
-			class:off={b.live === 'offline' || !!b.error}
-			title={b.error || undefined}
-			hidden={!b.error && b.live === 'live'}>{liveWords}</span
-		>
-		{#if b.newer}<button
-				id="update"
-				class:loud={!!b.error}
-				title="load the newer page (your message stays)"
-				onclick={update}>update</button
-			>{/if}
-		{#if !cloud}<label id="internal" class="dim"
-				><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
-			>{/if}
+			<b>fuel</b>
+			<span id="fuel" title={headerFuel(b.model?.fuel)}>
+				{#each b.model?.fuel ?? [] as shell (shell.shell)}
+					{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
+					{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
+					<span
+						class="shell"
+						data-shell={shell.shell}
+						data-bar={bar?.window ?? ''}
+						title={narrow
+							? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
+							: fuelEntryTitle(shell, fuelNow)}
+					>
+						<span class="name">{shell.shell}</span>
+						{#if shell.state === 'credits'}
+							<span class="dim">on credits</span>
+						{/if}
+						{#if shell.tank === 'key'}
+							<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
+						{:else if shell.gauges?.length}
+							<FuelMarks
+								gauges={shell.gauges}
+								now={fuelNow}
+								share={shell.initiative_share}
+								compact={!narrow}
+								gauge={bar}
+							/>
+							{#if shell.state === 'stale'}
+								<span class="dim">stale</span>
+							{/if}
+						{:else if narrow && shell.state === 'unmetered' && !shell.error}
+							<span class="dim">no usage readout</span>
+						{:else if shell.error}
+							<span class="fail">{shell.error}</span>
+						{/if}
+						{#if age}
+							<span class="dim">{age}</span>
+						{/if}
+					</span>
+				{/each}
+			</span>
+			{#if b.model?.update_offer}
+				<span class="dim" title={b.model.update_offer.new}
+					>{offerAge(b.model.update_offer, fuelNow)}</span
+				>
+			{/if}
+			{#if leadName(b.model?.machines)}
+				<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
+					>leads <b>{leadName(b.model?.machines)}</b></span
+				>
+			{/if}
+			<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
+		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
+			<span id="me">
+				<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
+				{#if app}
+					<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
+						>account</button
+					>
+				{:else if cloud}
+					<a id="account" class="topics-link" href={resolve('/account')}>account</a>
+				{/if}
+				{#if cloud}
+					<HomeAccess compact />
+				{:else}
+					<span class="dim" id="at">{loomLine}</span>
+					{#if roomLine(b.model?.rooms)}
+						<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
+					{/if}
+				{/if}
+			</span>
+			<!-- only a board that is not live says so -->
+			<span
+				id="live"
+				class="dim"
+				class:off={b.live === 'offline' || !!b.error}
+				title={b.error || undefined}
+				hidden={!b.error && b.live === 'live'}>{liveWords}</span
+			>
+			{#if b.newer}<button
+					id="update"
+					class:loud={!!b.error}
+					title="load the newer page (your message stays)"
+					onclick={update}>update</button
+				>{/if}
+			{#if !cloud}<label id="internal" class="dim"
+					><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
+				>{/if}
+		{/if}
 	</header>
 	{#if view === 'board' && narrow}
 		<!-- the phone's seat line; a desktop has the chat's own column instead (desk-flow §4) -->
