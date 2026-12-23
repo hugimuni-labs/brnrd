@@ -40,16 +40,18 @@ Alerts are switched off in the app itself (`Alerts.on` in `Brnrd/Notifications.s
 
 ## Upload a build
 
-Both ids, `fr.hugimuni.brnrd` and `fr.hugimuni.brnrd.share`, need the App Groups capability with `group.fr.hugimuni`, and the first needs Push Notifications too (developer.apple.com, Identifiers). Then, with an Admin key from App Store Connect:
+Both ids, `fr.hugimuni.brnrd` and `fr.hugimuni.brnrd.share`, need the App Groups capability with `group.fr.hugimuni`, and the first needs Push Notifications and Sign in with Apple too (developer.apple.com, Identifiers). Then, with an Admin key from App Store Connect:
 
 ```sh
-sh apps/ios/archive.sh /tmp/Brnrd.xcarchive
+BRNRD_IOS_APPLE_SIGN_IN=1 sh apps/ios/archive.sh /tmp/Brnrd.xcarchive
 xcodebuild -exportArchive -archivePath /tmp/Brnrd.xcarchive -exportOptionsPlist apps/ios/ExportOptions.plist \
   -exportPath /tmp/brnrd-export -allowProvisioningUpdates \
   -authenticationKeyPath <AuthKey_….p8> -authenticationKeyID <key id> -authenticationKeyIssuerID <issuer id>
 ```
 
-Every CI run also keeps its archive as the `ios-archive` artifact (`Brnrd.xcarchive.tgz`, 14 days): unpack it and run only the second command to upload exactly what CI built from that commit, with no build on this Mac.
+`BRNRD_IOS_APPLE_SIGN_IN=1` puts Sign in with Apple in the build, the code and the entitlement both. The store build needs it; without it the archive has neither, and nothing warns you.
+
+Every CI run also keeps its archive, made with that setting, as the `ios-archive` artifact (`Brnrd.xcarchive.tgz`, 14 days): unpack it and run only the second command to upload exactly what CI built from that commit, with no build on this Mac.
 
 The second command signs in Apple's cloud and uploads to App Store Connect, where TestFlight and the store page pick the build up. It can create a certificate and profiles in the team's account.
 
