@@ -16,6 +16,21 @@ final class AppModel {
     var pushNote: String?
     var pairing: String?
     var pairCode: String?
+    var appleChallenge: API.AppleChallenge?
+    private var appleSheetOpen = false
+    private var applePreparing = false
+    private var appleLinkProof: String?
+    var appleChoice = false
+    private var appleTermsVersion: String?
+    var appleLink: API.LinkStatus?
+    var appleBusy = false
+    var appleOnly = false
+    var appleLinked = false
+    var needsComputer = false
+    var computerCode = ""
+    var computerNote: String?
+    var accountNote: String?
+
     var quietOn = Quiet.on
     var quietStart = Quiet.start
     var quietEnd = Quiet.end
@@ -66,6 +81,7 @@ final class AppModel {
     /// The Connect page in an in-app Safari sheet that shares his brnrd.dev sign-in. Approving the phone sends the
     /// sheet to `brnrd://paired`, which closes it; the poll then reads the key. Closing the sheet by hand asks once more.
     func signIn(with session: WebAuthenticationSession) async {
+        guard !appleBusy else { return }
         poll?.cancel()
         note = nil
         do {
@@ -94,6 +110,160 @@ final class AppModel {
         } catch {
             pairing = nil
             note = "Could not reach brnrd.dev."
+        }
+    }
+
+    func prepareApple() async {
+        #if APPLE_SIGN_IN
+        guard canRefreshApple, !applePreparing else { return }
+        applePreparing = true
+        defer { applePreparing = false }
+        let api = API(token: "")
+        let challenge = (try? await api.appleAvailable()) == true ? try? await api.appleBegin() : nil
+        guard canRefreshApple else { return }
+        appleChallenge = challenge
+        #endif
+    }
+
+    private var canRefreshApple: Bool {
+        token == nil && pairing == nil && !appleChoice && !appleBusy && !appleSheetOpen
+    }
+
+    func requestApple(_ request: ASAuthorizationAppleIDRequest) {
+        appleSheetOpen = true
+        request.nonce = appleChallenge?.nonce
+    }
+
+    func receiveApple(_ result: Result<ASAuthorization, Error>) async {
+        appleSheetOpen = false
+        guard let challenge = appleChallenge, !appleBusy else { return }
+        appleBusy = true
+        note = nil
+        do {
+            let authorization = try result.get()
+            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+                  let tokenData = credential.identityToken,
+                  let codeData = credential.authorizationCode,
+                  let identityToken = String(data: tokenData, encoding: .utf8),
+                  let code = String(data: codeData, encoding: .utf8) else {
+                throw API.Failure(unauthorized: false, text: "Apple did not return a sign-in credential.")
+            }
+            let answer = try await API(token: "").appleVerify(secret: challenge.secret, identityToken: identityToken, code: code)
+            if let raw = answer.appToken { await installAppleSession(raw) }
+            else if let termsVersion = answer.termsVersion {
+                appleTermsVersion = termsVersion
+                appleChoice = true
+            } else {
+                note = "Apple sign-in could not finish. Try again."
+            }
+        } catch {
+            if (error as? ASAuthorizationError)?.code != .canceled {
+                note = (error as? API.Failure)?.text ?? "Apple sign-in could not finish. Try again."
+            }
+        }
+        appleBusy = false
+        if !appleChoice, token == nil { await prepareApple() }
+    }
+
+    func linkApple(with session: WebAuthenticationSession) async {
+        guard let challenge = appleChallenge, !appleBusy else { return }
+        appleBusy = true
+        defer { appleBusy = false }
+        let api = API(token: "")
+        note = nil
+        appleLink = nil
+        appleLinkProof = nil
+        do {
+            let link = try await api.appleLink(secret: challenge.secret)
+            guard let url = URL(string: link.url, relativeTo: API.host) else {
+                throw API.Failure(unauthorized: false, text: "The server sent no GitHub sign-in page.")
+            }
+            let callback = try await session.authenticate(using: url.absoluteURL, callbackURLScheme: "brnrd",
+                                                          preferredBrowserSession: .shared)
+            guard callback.host == "apple-link", callback.path == "/ready",
+                  let proof = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+                      .queryItems?.first(where: { $0.name == "proof" })?.value else {
+                note = "Sign in with the GitHub account you already use on brnrd."
+                return
+            }
+            let status = try await api.appleLinkStatus(secret: challenge.secret, proof: proof)
+            if status.ready, status.accountID != nil, status.githubLogin != nil {
+                appleLink = status
+                appleLinkProof = proof
+            } else {
+                note = "GitHub linking did not finish. Try again."
+            }
+        } catch {
+            note = (error as? API.Failure)?.text ?? "GitHub linking did not finish."
+        }
+    }
+
+    func cancelAppleChoice() {
+        appleChoice = false
+        appleLink = nil
+        appleLinkProof = nil
+        appleChallenge = nil
+        appleTermsVersion = nil
+        note = nil
+        Task { await prepareApple() }
+    }
+
+    func finishApple(accountID: String?) async {
+        guard let challenge = appleChallenge, let termsVersion = appleTermsVersion, !appleBusy else { return }
+        appleBusy = true
+        defer { appleBusy = false }
+        do {
+            let answer = try await API(token: "").appleFinish(secret: challenge.secret, accountID: accountID,
+                                                              proof: appleLinkProof, termsVersion: termsVersion)
+            if let raw = answer.appToken { await installAppleSession(raw) }
+            else { note = "GitHub linking did not finish. Try again." }
+        } catch {
+            note = (error as? API.Failure)?.text ?? "Apple sign-in could not finish."
+        }
+    }
+
+    private func installAppleSession(_ raw: String) async {
+        Session.save(raw)
+        token = raw
+        appleChoice = false
+        appleTermsVersion = nil
+        appleChallenge = nil
+        appleLink = nil
+        appleLinkProof = nil
+        note = nil
+        await loadComputerStatus()
+        start()
+        await registerIfKnown()
+    }
+
+    func loadComputerStatus() async {
+        guard let token, let status = try? await API(token: token).computerStatus() else { return }
+        appleOnly = status.appleOnly
+        appleLinked = status.appleLinked
+        needsComputer = status.appleOnly && !status.connected
+    }
+
+    func connectComputer() async {
+        guard let token else { return }
+        computerNote = nil
+        do {
+            try await API(token: token).connectComputer(code: computerCode)
+            computerCode = ""
+            needsComputer = false
+            board?.reload()
+        } catch {
+            computerNote = (error as? API.Failure)?.text ?? "Could not connect the computer."
+        }
+    }
+
+    func deleteAccount() async {
+        guard let token else { return }
+        accountNote = nil
+        do {
+            try await API(token: token).deleteAccount()
+            signedOut()
+        } catch {
+            accountNote = (error as? API.Failure)?.text ?? "Could not delete the account."
         }
     }
 
@@ -255,6 +425,10 @@ final class AppModel {
         agreed = false
         UserDefaults.standard.removeObject(forKey: Self.agreedKey)
         token = nil
+        appleOnly = false
+        appleLinked = false
+        needsComputer = false
+        accountNote = nil
         pairing = nil
         board = nil
         offBoard = false

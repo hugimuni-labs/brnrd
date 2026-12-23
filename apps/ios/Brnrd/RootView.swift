@@ -34,7 +34,13 @@ struct RootView: View {
             Color.void.ignoresSafeArea()
             #if DEBUG
             if let look = AppModel.look {
-                if look == "settings" { settingsSheet } else { consent }
+                switch look {
+                case "settings": settingsSheet
+                case "apple-first": pair
+                case "apple-choice": AppleAccountChoice(model: model)
+                case "apple-board": AppleComputerSetup(model: model)
+                default: consent
+                }
             } else {
                 screens
             }
@@ -62,14 +68,29 @@ struct RootView: View {
         .onChange(of: scene) { _, phase in
             guard phase == .active else { return }
             model.collectShares()
-            Task { await model.checkKey() }
+            Task {
+                await model.checkKey()
+                await model.prepareApple()
+            }
         }
         .onOpenURL { _ in model.collectShares() }
+        .onChange(of: model.pairing) { _, pairing in
+            if pairing == nil { Task { await model.prepareApple() } }
+        }
+        .task(id: model.appleChallenge?.nonce) {
+            guard model.appleChallenge != nil else { return }
+            do { try await Task.sleep(for: .seconds(240)) } catch { return }
+            await model.prepareApple()
+        }
+        .task(id: model.token) {
+            if model.token == nil { await model.prepareApple() }
+            else { await model.loadComputerStatus() }
+        }
     }
 
     @ViewBuilder private var screens: some View {
         if model.token == nil {
-            pair
+            if model.appleChoice { AppleAccountChoice(model: model) } else { pair }
         } else if !model.agreed {
             consent
         } else {
@@ -89,7 +110,10 @@ struct RootView: View {
                 Text(note).foregroundStyle(Color.amber)
             }
             if model.pairing == nil {
-                Button("Sign in") {
+                if AppleSignInControl.visible(for: model) {
+                    AppleSignInControl(model: model)
+                }
+                Button(AppleSignInControl.visible(for: model) ? "Sign in with GitHub" : "Sign in") {
                     Task { await model.signIn(with: webAuthenticationSession) }
                 }
                 .buttonStyle(.borderedProminent)
@@ -121,6 +145,7 @@ struct RootView: View {
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(Color.void)
             Button("Not now, sign out") { Task { await model.signOut() } }
+            if model.appleLinked { AppleAccountDeletion(model: model) }
             Spacer()
         }
         .padding(24)
@@ -141,7 +166,9 @@ struct RootView: View {
                 .padding(.vertical, 8)
             }
             ZStack {
-                if let board = model.board {
+                if model.needsComputer {
+                    AppleComputerSetup(model: model)
+                } else if let board = model.board {
                     BoardWeb(host: board)
                     if model.boardFailed {
                         unreachable(board)
@@ -182,13 +209,15 @@ struct RootView: View {
                 if let push = model.pushNote {
                     Section { Text(push).font(.footnote) }
                 }
-                Section {
-                    Button("Account on brnrd.dev") {
-                        model.settings = false
-                        model.openOutside(API.host.appendingPathComponent("account"))
+                if !model.appleOnly {
+                    Section {
+                        Button("Account on brnrd.dev") {
+                            model.settings = false
+                            model.openOutside(API.host.appendingPathComponent("account"))
+                        }
+                    } footer: {
+                        Text("Opens in Safari, where you are signed in.")
                     }
-                } footer: {
-                    Text("Opens in Safari, where you are signed in.")
                 }
                 Section {
                     Button("Privacy policy") {
@@ -196,13 +225,17 @@ struct RootView: View {
                         model.openOutside(API.host.appendingPathComponent("privacy"))
                     }
                     Button("Withdraw AI consent") { model.withdraw() }
-                    Button("Delete account", role: .destructive) {
-                        model.settings = false
-                        if let url = URL(string: "/account#delete-account", relativeTo: API.host) {
-                            model.openOutside(url.absoluteURL)
+                    if model.appleLinked {
+                        AppleAccountDeletion(model: model)
+                    } else {
+                        Button("Delete account", role: .destructive) {
+                            model.settings = false
+                            if let url = URL(string: "/account#delete-account", relativeTo: API.host) {
+                                model.openOutside(url.absoluteURL)
+                            }
                         }
+                        .foregroundStyle(.red)
                     }
-                    .foregroundStyle(.red)
                 }
                 Section {
                     Button("Sign out", role: .destructive) {
