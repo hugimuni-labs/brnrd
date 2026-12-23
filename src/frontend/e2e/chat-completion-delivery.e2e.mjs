@@ -12,12 +12,15 @@ const proposal = [
 	'Then compare the checklist against the acceptance criteria. Leave any missing evidence in the review thread so we have one place to resolve it.'
 ];
 const extra = [...details, ...proposal];
+// the chat's page carries the loom's words without its ids (plain.py for_person); a fixture with the raw heading hid
+// a second box for every delivery (his screenshot, 2026-12-23)
+const chatBody = body.replace(`delivered &${wish}: `, 'Delivered: ');
 const receipt = {
 	id: 'letter:synthetic:receipt',
 	from: 's-inbox/test',
 	threads: ['inbox'],
 	at: at(575),
-	body: body.replace(fileRef, prRef) + proposal.join('\n')
+	body: chatBody.replace(fileRef, prRef) + proposal.join('\n')
 };
 const request = {
 	id: 'letter:synthetic:request',
@@ -46,7 +49,7 @@ const parts = (withReceipt, withResult, tagged) => {
 	const letter = tagged
 		? {
 				...receipt,
-				body: body + proposal.join('\n'),
+				body: chatBody + proposal.join('\n'),
 				delivery_receipt: id,
 				blobs: [
 					{ sha: 'a'.repeat(64), mime: 'application/pdf', size: 10, name: 'review-notes.pdf' }

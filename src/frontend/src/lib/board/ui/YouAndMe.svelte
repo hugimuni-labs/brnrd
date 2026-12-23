@@ -5,6 +5,7 @@
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { firstWords, routedLine, routedPairs } from '../routed.ts';
+	import { deliveries } from '../item.ts';
 	import { byAt, dated, stepText, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import Fold from './Fold.svelte';
@@ -31,14 +32,22 @@
 	let list = $state<HTMLDivElement>();
 	const phone = $derived(b.phone);
 	const callTrace = $derived(b.inspected ? null : b.activeCallTrace);
-	const receiptHeading = /^delivered &(w-[a-z0-9]+): ([^\r\n]*)\r?\n/i;
-	function receiptDetail(body: string, summary?: string, ref?: string) {
+	// The chat's own page has a letter's words without the ledger's ids (plain.py for_person), so the same heading
+	// reads `Delivered: ` there and carries no wish.
+	const receiptHeading = /^(?:delivered &(w-[a-z0-9]+)|Delivered): ([^\r\n]*)\r?\n/i;
+	// `stamped`: the loom named the delivery on the letter, so its first line is the result the card already shows
+	function receiptDetail(body: string, summary?: string, ref?: string, stamped = false) {
 		const heading = receiptHeading.exec(body);
 		if (!heading) return { title: '', tail: body, matched: false };
 		const text = body.slice(heading[0].length);
+		const first = text.split('\n', 1)[0];
 		const prefix = summary && ref ? `${summary}: ${ref}` : '';
 		const matched = !!prefix && (text === prefix || text.startsWith(prefix + '\n'));
-		const tail = matched ? text.slice(prefix.length) : text;
+		const tail = matched
+			? text.slice(prefix.length)
+			: stamped && !text.startsWith('Reply ok to accept')
+				? text.slice(first.length)
+				: text;
 		return {
 			title: heading[2],
 			tail: tail.replace(/(?:^|\n)Reply ok to accept, or say what is off\.(?=\n|$)/, '').trim(),
@@ -48,16 +57,16 @@
 	// Older receipts lack an ID. Only fold when the generated receipt
 	// identifies exactly one historical result.
 	function receiptId(letter: Letter) {
-		if (letter.person || letter.re) return undefined;
+		if (letter.person) return undefined;
+		if (letter.delivery_receipt) return letter.delivery_receipt;
+		if (letter.re) return undefined;
 		const body = letter.body ?? '';
 		const heading = receiptHeading.exec(body);
 		if (!heading) return undefined;
-		if (letter.delivery_receipt) return letter.delivery_receipt;
-		const wish = b.model?.wishes.find((w) => w.wish === heading[1]);
-		if (!Array.isArray(wish?.results)) return undefined;
-		const matches = wish.results.filter(
-			(r) => r.delivery_id && receiptDetail(body, r.line, r.ref).matched
-		);
+		const matches = (b.model?.wishes ?? [])
+			.filter((w) => (heading[1] ? w.wish === heading[1] : w.line === heading[2]))
+			.flatMap((w) => deliveries(w, []).map((d) => d.result))
+			.filter((r) => r.delivery_id && receiptDetail(body, r.line, r.ref).matched);
 		return matches.length === 1 ? matches[0].delivery_id : undefined;
 	}
 	const receipts = $derived(
@@ -546,7 +555,7 @@
 			{@const summary = node.result?.line ?? node.call?.result}
 			{@const receiptExtra =
 				receipt && represented.has(node.id)
-					? receiptDetail(receipt.body ?? '', summary, ref)
+					? receiptDetail(receipt.body ?? '', summary, ref, !!receipt.delivery_receipt)
 					: undefined}
 			{@const result = resultStrip(
 				node.result,
