@@ -3,8 +3,30 @@ import type { Index, Letter, Thread, ThreadPart, Wish } from './types';
 
 // Same index and thread parts as the board fixture, with fictional shop work.
 const start = Date.now() - 3_600_000;
-const at = new Date(start).toISOString();
-const inbox: Thread = { id: 'inbox', title: 'Main conversation', status: 'open', last_at: at };
+const askAt = new Date(start + 480_000).toISOString();
+const askLine = 'Should we keep the last slot for walk-ins?';
+const askId = 'w-demoshopslot';
+const askLetterId = 'letter:demo:walk-ins';
+const inbox: Thread = {
+	id: 'inbox',
+	title: 'Main conversation',
+	status: 'open',
+	last_at: askAt,
+	board: {
+		calls: [
+			{
+				kind: 'ask',
+				actionable: true,
+				ask_type: 'choice',
+				wish: askId,
+				line: askLine,
+				at: askAt,
+				letter: askLetterId,
+				waits: 'demo'
+			}
+		]
+	}
+};
 const tasks = [
 	{
 		id: 'saturday-tune-ups',
@@ -108,11 +130,33 @@ for (const [i, task] of tasks.entries()) {
 		live: {}
 	};
 }
+letters.push({
+	id: askLetterId,
+	at: askAt,
+	from: 'demo-resident',
+	to: 'thread:inbox',
+	body:
+		'**One slot left**\n\nThe first five tune-ups fit before lunch. The last slot could stay open for someone who drops by with a flat tire.\n\n' +
+		askLine,
+	threads: ['inbox']
+});
 parts['thread/inbox'] = {
 	...inbox,
 	count: letters.length,
 	letters,
-	wishes: [],
+	wishes: [
+		{
+			wish: askId,
+			thread: 'inbox',
+			line: askLine,
+			state: 'heard',
+			yours: true,
+			sender: 'resident',
+			at: askAt,
+			stamps: [{ stamp: 'heard', at: askAt }],
+			letters: [askLetterId]
+		}
+	],
 	tools: {},
 	live: {}
 };

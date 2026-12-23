@@ -1445,7 +1445,7 @@ export class Board {
 			const threads = target === 'inbox' ? ['inbox'] : ['inbox', target];
 			this.pending = [
 				...this.pending,
-				{ id, at, from: 'person:demo', person: true, body, threads },
+				{ id, at, from: 'person:demo', person: true, body, re: this.replying?.id, threads },
 				{
 					id: id + '/reply',
 					at,
