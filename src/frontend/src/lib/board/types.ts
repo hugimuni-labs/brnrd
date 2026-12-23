@@ -201,6 +201,7 @@ export type Step = { text: string; wishes: string[]; receipt: string | null };
 export type BoardState = 'seated' | 'your-call' | 'mine' | 'waiting' | 'quiet' | 'settled';
 
 export type Thread = {
+	computer?: { install: string; name: string; status: string };
 	work?: {
 		owner: string;
 		line: string;
