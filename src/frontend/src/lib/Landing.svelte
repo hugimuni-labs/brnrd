@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { INSTALL_LINE } from '$lib/install';
 	import { mountWeaver } from './weaver.js';
 	import './weaver.css';
 
@@ -130,7 +131,7 @@
 							>copy</button
 						>
 					</div>
-					<code id="cmd">curl -fsSL https://brnrd.dev/install | sh</code>
+					<code id="cmd">{INSTALL_LINE}</code>
 				</div>
 				<div class="box first cut">
 					<div class="l">
@@ -144,5 +145,6 @@
 				your first typed job in chat, ready to send.
 			</p>
 		</section>
+		<footer><a href={resolve('/privacy')}>Privacy</a></footer>
 	</main>
 </div>
