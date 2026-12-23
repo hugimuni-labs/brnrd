@@ -30,9 +30,6 @@ export function mountWeaver(root) {
 		draw();
 	});
 	let stopHand = () => {};
-	// 0: limb dots, 1: silk and hands, 2: silk only, 3: letters at the mouth.
-	const silkMode = Number(new URLSearchParams(location.search).get('silk'));
-	const SILK = [1, 2, 3].includes(silkMode) ? silkMode : 0;
 	const MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
 	const C = {
 		BG: '#150914',
@@ -733,18 +730,10 @@ export function mountWeaver(root) {
 			dot(J[i], w[i - 1] * 0.4, acc);
 		}
 		dot(T, 2.4, acc, 10);
-		if (e > 0.6 && !RM && !SILK) {
-			const f = (t * 0.45 + ph * 0.13) % 1,
-				q = pt(f);
-			ctx.save();
-			ctx.globalAlpha = (e - 0.6) * 2.5 * Math.sin(Math.PI * f);
-			dot(q, 2.6, C.BONE, 10);
-			ctx.restore();
-		}
 	}
 
 	/* silk: the job's own words spun out of the mouth as a thread, down to the job's card */
-	function silk(M, T, e, acc, t, ph, txt, mode) {
+	function silk(M, T, e, acc, t, ph, txt) {
 		if (e <= 0.01 || !txt) return;
 		const reach = sm(e),
 			mid = [(M[0] + T[0]) / 2, (M[1] + T[1]) / 2 + 24 + Math.sin(t * 0.9 + ph) * 3];
@@ -768,17 +757,9 @@ export function mountWeaver(root) {
 				q = pt(f);
 			ctx.lineTo(q[0], q[1]);
 		}
-		if (mode === 3) {
-			ctx.strokeStyle = acc;
-			ctx.lineWidth = 1.3;
-			ctx.globalAlpha = 0.9;
-			ctx.shadowColor = acc;
-			ctx.shadowBlur = 7;
-		} else {
-			ctx.strokeStyle = acc;
-			ctx.lineWidth = 0.8;
-			ctx.globalAlpha = 0.4;
-		}
+		ctx.strokeStyle = acc;
+		ctx.lineWidth = 0.8;
+		ctx.globalAlpha = 0.4;
 		ctx.stroke();
 		ctx.shadowBlur = 0;
 		const N = Math.max(8, Math.floor(len / 5.6)),
@@ -789,8 +770,7 @@ export function mountWeaver(root) {
 			fr = adv - k0;
 		const dx = T[0] - M[0],
 			dy = T[1] - M[1],
-			fwd = Math.abs(dx) < Math.abs(dy) ? dy > 0 : dx > 0,
-			cut = mode === 3 ? 0.3 : 1;
+			fwd = Math.abs(dx) < Math.abs(dy) ? dy > 0 : dx > 0;
 		ctx.font = '700 6.2px ui-monospace,Menlo,monospace';
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
@@ -799,15 +779,14 @@ export function mountWeaver(root) {
 		ctx.strokeStyle = C.DARK;
 		for (let k = 0; k < N; k++) {
 			const f = (k + fr) / N;
-			if (f > reach || f > cut || f > 0.97) continue;
+			if (f > reach || f > 0.97) continue;
 			const idx = fwd ? k - k0 : k0 - k,
 				ch = src[((idx % m) + m) % m];
 			if (ch === ' ') continue;
 			const q = pt(f);
-			ctx.globalAlpha =
-				Math.min(1, f * 16) * (mode === 3 ? 1 - f / cut : Math.min(1, (0.97 - f) * 20));
+			ctx.globalAlpha = Math.min(1, f * 16) * Math.min(1, (0.97 - f) * 20);
 			ctx.strokeText(ch, q[0], q[1]);
-			ctx.fillStyle = mode === 3 ? C.BONE : acc;
+			ctx.fillStyle = acc;
 			ctx.fillText(ch, q[0], q[1]);
 		}
 		ctx.restore();
@@ -1031,24 +1010,15 @@ export function mountWeaver(root) {
 			g3 = segs[6],
 			hipO = (g) => [g.p[0] + g.n[0] * g.r * 0.8, g.p[1] + g.n[1] * g.r * 0.8],
 			lc = [mix(C.ORG, C.TEAL, swT), C.TEAL, mix(C.ORG, C.TEAL, swT)];
-		const legs =
-			SILK === 2
-				? [
-						[150, 128],
-						[-150, 128],
-						[-116, 128]
-					]
-				: tgt.map(loc);
+		const legs = tgt.map(loc);
 		limb(hipO(g1), g1.n, legs[0], S.l1, lc[0], t, 0);
 		limb(hipO(g2), g2.n, legs[1], S.l2, lc[1], t, 2);
 		limb(hipO(g3), g3.n, legs[2], S.l3, lc[2], t, 4, L.side3);
-		if (SILK) {
-			const hd = segs[NSEG].p,
-				mo = [hd[0], hd[1] + 33];
-			silk(mo, loc(tgt[0]), S.l1, lc[0], t, 0, S.ask1, SILK);
-			silk(mo, loc(tgt[1]), S.l2, lc[1], t, 2, S.ask2, SILK);
-			silk(mo, loc(tgt[2]), S.l3, lc[2], t, 4, S.ask3, SILK);
-		}
+		const hd = segs[NSEG].p,
+			mo = [hd[0], hd[1] + 33];
+		silk(mo, legs[0], S.l1, lc[0], t, 0, S.ask1);
+		silk(mo, legs[1], S.l2, lc[1], t, 2, S.ask2);
+		silk(mo, legs[2], S.l3, lc[2], t, 4, S.ask3);
 		ctx.save();
 		ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 		cards.forEach((c, i) => {
