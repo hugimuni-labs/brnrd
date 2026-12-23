@@ -568,3 +568,50 @@ def test_resolver_failure_becomes_publish_error_without_secret_value(tmp_path):
     assert source in str(err.value)
     assert "exited 7" in str(err.value)
     assert "do-not-log-this-token" not in str(err.value)
+
+
+@pytest.mark.parametrize("remote", ["moved", "unreachable"])
+def test_pinned_publish_rechecks_remote_before_any_push(tmp_path, monkeypatch, remote):
+    from brr.loom.runtime import publish as module
+    from brr.loom.runtime.gitlease import Unreachable
+    root, room, checkout, bare = _open(tmp_path)
+    try:
+        _note(checkout, room, "fix.txt", "fixed\n")
+        monkeypatch.setattr("brr.loom.runtime.loom._fenced", lambda *a: True)
+        from dataclasses import replace
+        home = Home(root)
+        facts = read_facts(home)
+        lease = next(f for f in reversed(facts) if f.kind == "lease" and f.data.get("strand") == room.name)
+        pinned = replace(lease, data=dict(lease.data, pin=home.install_id(), install=home.install_id()))
+        facts = [pinned if f.id == lease.id else f for f in facts]
+        pin = Fact(id="test-pin", kind="machines.pin", by="person:test",
+                   data={"thread": "work", "install": home.install_id()})
+        facts.append(pin)
+        caller = module._caller(room, "widget")
+        caller = replace(caller, facts=facts)
+        monkeypatch.setattr(module, "_caller", lambda *a: caller)
+        assert module._own_pinned_writer(caller)
+        moved = [*facts, replace(pin, id="test-moved", data={"thread": "work", "install": "elsewhere"})]
+        class Reader:
+            def now(self, home):
+                return moved
+        monkeypatch.setattr("brr.loom.runtime.ledger.shared_reader", lambda *a: Reader())
+        class Gate:
+            def poll(self):
+                if remote == "unreachable":
+                    raise Unreachable("offline")
+                return {}
+        monkeypatch.setattr("brr.loom.runtime.router.gate_for", lambda *a: Gate())
+        monkeypatch.setattr("brr.loom.runtime.shuttle.Shuttle.__init__", lambda *a: None)
+        monkeypatch.setattr("brr.loom.runtime.shuttle.Shuttle.sync", lambda *a, **k: [])
+        # The local ownership predicate was true before the fresh read. The
+        # fetched ledger now carries no valid pin for this install.
+        pushes = []
+        monkeypatch.setattr(module, "push_command", lambda *a, **k: pushes.append(a))
+        with pytest.raises(PublishError, match="cannot confirm this thread"):
+            publish(room, "widget")
+        assert pushes == []
+        assert _tip(bare, "refs/heads/loom/work") is None
+        assert _published(root) == []
+    finally:
+        _kill(read_facts(Home(root)))
