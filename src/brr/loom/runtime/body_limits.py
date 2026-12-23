@@ -74,7 +74,8 @@ def refilled(limit, gauge, now):
         return False
     reset, left = week
     baseline = limit.get("week_left")
-    if limit.get("reset_cap") and reset > limit["reset_cap"]:
+    # Providers can recompute the same reset a few seconds later.
+    if limit.get("reset_cap") and reset > limit["reset_cap"] + 3600:
         return True
     # Old rows have no baseline. A confirmed full week after the refusal
     # invalidates those rows once; new rows require comparable observations.

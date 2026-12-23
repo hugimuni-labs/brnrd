@@ -682,7 +682,7 @@ def test_fresh_pin_retries_and_a_later_molt_recovers_the_original_letter(tmp_pat
     assert not loom.errors
 
 
-@pytest.mark.parametrize("route", ["wake", "legacy refill", "measured refill", "reset advanced"])
+@pytest.mark.parametrize("route", ["wake", "legacy refill", "measured refill", "reset advanced", "reset drift"])
 def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
     import sys
     from pathlib import Path
@@ -709,14 +709,15 @@ def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
     now = time.time()
     old_reset = now + 86400
     limit = {"shell": "claude", "core": "fable", "until": now + 3600, "count": 8}
-    if route in {"measured refill", "reset advanced", "wake"}:
+    if route != "legacy refill":
         limit.update(refused_at=now - 60, week_left=28, reset_cap=old_reset)
     append(loom.home, Fact(kind="attempt.ended", by="loom:test",
                            at=datetime.fromtimestamp(now - 60, timezone.utc).isoformat(),
                            data={"strand": "s-prev", "gen": 1, "evidence": {"core_limit": limit}}))
+    reset_shift = {"reset advanced": 86400, "reset drift": 5}.get(route, 0)
     fresh = {"at": now, "windows": [{
         "name": "week", "left_pct": {"legacy refill": 100, "measured refill": 80}.get(route, 28),
-        "resets_at": datetime.fromtimestamp(old_reset + (86400 if route == "reset advanced" else 0),
+        "resets_at": datetime.fromtimestamp(old_reset + reset_shift,
                                            timezone.utc).isoformat(),
     }]}
     original = usage.reading
@@ -731,7 +732,12 @@ def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
         # Stop waiting once a successor was leased too, so the baseline fails
         # on the wrong seat instead of timing out.
         wait_until(lambda: starts.exists() or len(_leases(loom, "second")) > 1, 10, loom.dump)
-        assert (starts.read_text().splitlines() if starts.exists() else [])[:1] == ["fable"]
+        if route == "reset drift":
+            wait_until(starts.exists, 10, loom.dump)
+            assert starts.read_text().splitlines() == ["opus"]
+            assert not any(f.kind == "core.refilled" for f in loom.facts())
+        else:
+            assert (starts.read_text().splitlines() if starts.exists() else [])[:1] == ["fable"]
         if route == "wake":
             wait_until(lambda: ("claude", "opus") in _leases(loom, "second"), 10, loom.dump)
             wait_until(lambda: not mail(home.root, loom.facts(), "second"), 10, loom.dump)
@@ -739,7 +745,7 @@ def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
             assert sum(f.kind == "attempt.ended" and
                        f.data.get("evidence", {}).get("core_limit", {}).get("core") == "fable"
                        for f in loom.facts()) == 2
-        else:
+        elif route != "reset drift":
             assert any(f.kind == "core.refilled" for f in loom.facts())
     finally:
         loom.halt()
