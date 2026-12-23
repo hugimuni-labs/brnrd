@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .config import seed_config
 from .home import is_git
+from .tally import measured_run
 
 # Pinned parent git must not retarget a self. 10-readme does the opposite
 # on purpose: a bare-repo hook finds the repo through GIT_DIR.
@@ -116,7 +117,7 @@ def _env_without_pin() -> dict[str, str]:
 def git(cwd: Path, *args: str, check: bool = True, env: dict[str, str] | None = None,
         input: str | None = None) -> subprocess.CompletedProcess[str]:
     try:
-        proc = subprocess.run(
+        proc = measured_run(
             ["git", "-c", "commit.gpgsign=false", *args], cwd=cwd,
             env=_env_without_pin() if env is None else env,
             input=input, capture_output=True, text=True, timeout=60,
@@ -327,7 +328,7 @@ def refresh_index(clone: Path) -> list[str]:
     if not recipe.is_file() or not os.access(recipe, os.X_OK):
         return []
     try:
-        proc = subprocess.run([str(recipe), "--write"], cwd=clone, env=_env_without_pin(),
+        proc = measured_run([str(recipe), "--write"], cwd=clone, env=_env_without_pin(),
                               capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SelfError(f"core/loom/index: {exc}") from exc
@@ -437,7 +438,7 @@ def restore_self(home: Path, remote: str) -> str:
     self_dir = home / "self"
     if (self_dir / ".git").exists() or (self_dir.exists() and any(self_dir.iterdir())):
         raise SelfError(f"a self is already at {self_dir}; nothing was restored")
-    cloned = subprocess.run(
+    cloned = measured_run(
         ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
          "clone", "-q", "--branch", "main", remote, str(self_dir)],
         capture_output=True, text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
@@ -1623,7 +1624,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             handle.close()
             part_file = handle.name
             env["LOOM_PART"] = handle.name
-        proc = subprocess.run([*argv, thread, owed_arg], cwd=clone, env=env,
+        proc = measured_run([*argv, thread, owed_arg], cwd=clone, env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         if proc.returncode == 3:
             # Over budget: the loom's own parts give way before the wake is refused.
@@ -1645,7 +1646,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
                 env["LOOM_BUDGET_BYTES"] = recipe_budget()
                 if sizes is not None:
                     Path(sizes).unlink(missing_ok=True)
-                proc = subprocess.run([*argv, thread, owed_arg], cwd=clone, env=env,
+                proc = measured_run([*argv, thread, owed_arg], cwd=clone, env=env,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         if not isinstance(stderr, int):  # subprocess.DEVNULL discards it
             (stderr or sys.stderr).write(proc.stderr.decode("utf-8", "replace"))

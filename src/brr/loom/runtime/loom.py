@@ -35,7 +35,8 @@ from .roomsense import room_line
 from .library import problem_line
 from .since import since_gone
 from .receipts import source_root
-from .tally import add as tally_add, checkpoint_fallback, counted, laps
+from .tally import (add as tally_add, checkpoint_fallback, counted, laps, partitioned,
+                    stage, stage_counted, measured_run, measured_popen, measured_wait)
 from .update import Updater, moved_line, offer_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
 from .ledger import LedgerConflict, LedgerView, append, attempt_fact_id, kind_facts, read_facts, try_append
@@ -1021,7 +1022,7 @@ def _collect_exit(body: Body, home: Home | None = None) -> int | None:
     if body.proc is None:
         return None
     try:
-        code = body.proc.wait(timeout=0.1)
+        code = measured_wait(body.proc, timeout=0.1)
     except subprocess.TimeoutExpired:
         pass
     else:
@@ -1052,7 +1053,7 @@ def _collect_exit(body: Body, home: Home | None = None) -> int | None:
         except OSError:
             pass
     try:
-        code: int | None = body.proc.wait(timeout=1)
+        code: int | None = measured_wait(body.proc, timeout=1)
     except subprocess.TimeoutExpired:
         code = None
     if home is not None:
@@ -1098,7 +1099,7 @@ def _ps_field(pid: int, field: str) -> str | None:
     so the locale's layout never has to be parsed.
     """
     try:
-        out = subprocess.run(
+        out = measured_run(
             ["ps", "-ww", "-p", str(pid), "-o", f"{field}="],
             capture_output=True, text=True, timeout=2, check=False,
             # One layout for ``lstart`` whoever started the loop: a login
@@ -1141,7 +1142,7 @@ def _holds_body_file(room: Path, pid: int) -> bool:
                 return True
         return False
     try:
-        out = subprocess.run(
+        out = measured_run(
             ["lsof", "-a", "-p", str(pid), "-t", "--", str(path)],
             capture_output=True, text=True, timeout=2, check=False,
         )
@@ -1296,7 +1297,7 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str,
         env["BRNRD_BODY_CLI_VERSION"] = shell_version(shell) or ""
         env["BRNRD_TANK"] = tank
         env["BRNRD_BODY_JACK"] = (Path(argv[0]).parent / "jack").read_text().strip()
-        proc = subprocess.Popen(
+        proc = measured_popen(
             argv, cwd=room / "self", env=env, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             pass_fds=(lock,),
@@ -1312,6 +1313,7 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str,
 FORCE_LOCK_WAIT = 30.0
 
 
+@stage_counted("execute")
 def _start(home: Home, strand: str, thread: str, gen: int,
            bodies: dict[str, Body], facts: list[Fact], choice=None, *, force=False,
            repos: list[tuple[str, str]] | None = None, reader=None) -> list[Fact]:
@@ -1663,6 +1665,7 @@ def _over(home: Home, thread: str, facts, strand: str | None) -> dict:
     return out
 
 
+@stage_counted("account")
 def _over_notice(home: Home, facts, thread: str, strand: str) -> dict[str, str] | None:
     """At the crossing the door hears it once per allocation: a raise then a new breach is news."""
     from .spend import over_notice
@@ -2101,6 +2104,7 @@ def _fenced(home, facts) -> bool:
     return False
 
 
+@stage_counted("observe")
 def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, force=False, alive=None):
     from .config import load_config
     from .lifecycle import CLOSED, closing_commit, read_thread
@@ -3108,6 +3112,7 @@ def _boundary_strands(rows):
     return found
 
 
+@stage_counted("key")
 def _boundary_revision(home, facts, strand, thread):
     from .project import revision_excluding
     from .owners import mail_by_thread
@@ -3133,6 +3138,7 @@ def _boundary_revision(home, facts, strand, thread):
                   for name in sorted(threads)))
 
 
+@stage_counted("render")
 def _boundary(home, facts, strand, gen, context):
     room = home.room(strand)
     budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
@@ -3156,10 +3162,12 @@ def _boundary(home, facts, strand, gen, context):
     # Publish mail before either, then refresh the display only if it changed.
     current = _over_notice(home, facts, context.thread, strand)
     if current is not None and current != prior:
-        atomic_write(path, boundary.with_budget(**current))
+        with stage("port"):
+            atomic_write(path, boundary.with_budget(**current))
         _BOUNDARY_BUDGETS[room] = (gen, current)
 
 
+@stage_counted("port")
 def _write_boundary(path, text):
     if not path.is_file() or path.read_text() != text:
         atomic_write(path, text)
@@ -3198,6 +3206,7 @@ def _pace_line(home, facts, context) -> str:
     return lines_for(home, facts, getattr(context, "shell", "") or "", context.thread)
 
 
+@stage_counted("assemble")
 def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
     # One main for the whole render: parked wishes ask it once each otherwise.
     from .home import one_main
@@ -3646,7 +3655,7 @@ def _reap_inherited() -> int:
     main = sys.modules.get("__main__")
     if getattr(getattr(main, "__spec__", None), "name", "") != "brr.loom.runtime.__main__":
         return 0
-    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True,
+    out = measured_run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True,
                          text=True, timeout=10, check=False).stdout
     reaped = 0
     for line in out.splitlines():
@@ -3790,6 +3799,7 @@ HANDS = {
 }
 
 
+@stage_counted("execute")
 def _execute_body(home, bodies, facts, o, c):
     """Perform what the table decided: each command's declared hand, in order."""
     empty = c.empty or {}
@@ -3807,7 +3817,8 @@ def _execute_body(home, bodies, facts, o, c):
         _pause_for_letters(home, o.strand, c)
     for command in commands:
         step = COMMANDS[command.name]
-        again = HANDS[step.hand](x, command, step)
+        with stage("hands"):
+            again = HANDS[step.hand](x, command, step)
         if again is False:
             break
         if again is not None:
@@ -3824,6 +3835,8 @@ LIVE_OBSERVE_EVERY = 0.8
 _live_observation_time = time.monotonic
 
 
+@partitioned("bodycpu", ("observe", "render", "assemble", "port", "execute", "hands",
+                         "git", "subprocess", "key", "account"))
 def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None, keep=None):
     from .router import install_of
     holders = {strand: (thread, gen) for thread, (strand, gen) in fold(facts).holder.items()}

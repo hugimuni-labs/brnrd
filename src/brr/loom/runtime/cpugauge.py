@@ -203,12 +203,15 @@ class Gauge:
     def _steps(before: dict, after: dict) -> str:
         """Every other row the tally keeps (a loop step, a ``tick`` stage, a board ``rc`` stage), CPU ms, biggest first."""
         spent = []
+        partitions = {name.split(".", 1)[0] for name, (n, _) in after.items()
+                      if name.startswith(("bodycpu.", "pubcpu.")) and n > before.get(name, (0, 0.0))[0]}
         for name, (n1, c1) in after.items():
             if name in WORK:
                 continue
             n0, c0 = before.get(name, (0, 0.0))
             ms = max(0.0, c1 - c0) * 1000
-            if ms >= 1 or (name == "duplicate_read" and n1 > n0):
+            if (ms >= 1 or (name == "duplicate_read" and n1 > n0)
+                    or name.split(".", 1)[0] in partitions):
                 spent.append((ms, name, n1 - n0))
         return " ".join(f"{name} {n}/{ms:.0f}ms" for ms, name, n in sorted(spent, reverse=True))
 
