@@ -13,7 +13,7 @@ Hash snapshot:
 
 - Date: 2026-12-24
 - Source revision (parent of this pin update):
-  `d57fc56f4b9c3b85dad90b2ea797177b489252a8`
+  `6dcfffc66352e4492ede106eb91b6f8bfbcc21d1`
 - Algorithm: SHA-256 over raw repository file bytes
 - Machine-readable list: [`SHA256SUMS`](SHA256SUMS)
 - Verification from the repository root:
@@ -48,7 +48,7 @@ hashes below remain authoritative for the snapshot if a deployed page changes.
 | Data Processing Agreement | [`docs/legal/dpa.md`](../dpa.md) | `f8b43ecfed592cd93361adb22a189413c2b04eb9bed94a33c3c4fea0b8d075be` |
 | Article 30 record of processing | [`docs/legal/art-30-record.md`](../art-30-record.md) | `54e43fa4a540150a6de12684b8627057d4364b5b09f2f7bab26f018f44aa7c43` |
 | Driven data-flow and trust inventory | [`SECURITY.md`](../../../SECURITY.md) | `bbf16df63b52bdf49b8793223047a5fa6177fe7720bc092bcc56489892d32a99` |
-| Pricing and offer page | [`src/frontend/src/routes/pricing/+page.svelte`](../../../src/frontend/src/routes/pricing/+page.svelte) | `6246720e173495165e59572698c43c7c4c2e8d45c423f9373133fffe990ee9cc` |
+| Pricing and offer page | [`src/frontend/src/routes/pricing/+page.svelte`](../../../src/frontend/src/routes/pricing/+page.svelte) | `10b7280b49b445e6dee416433ab00157b18c1ed7e2172f483ce6c8588ef2a9bd` |
 | MIT license | [`LICENSE`](../../../LICENSE) | `3101d42b24f94e634de450ea11eca86b144900590896948376f67936acf02d92` |
 | License boundary overview | [`LICENSE-OVERVIEW.md`](../../../LICENSE-OVERVIEW.md) | `001772b9056df7f6db354e70dc2b214abe0fef3ccbcad87393467a8a47c85f4e` |
 
