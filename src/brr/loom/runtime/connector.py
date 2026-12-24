@@ -259,13 +259,24 @@ def ingest(home, name, fm, attachments, authorize=None):
         if data.get('channel'):
             fields['place'] = data['channel']
         require(home, name, authorize)
+        reopen_error = None
         if sender.startswith('person:') and not data.get('verdict'):
             thread = data['to'].removeprefix('thread:')
             if thread != home.main_thread():
                 from .lifecycle import reopen_from_person
-                reopen_from_person(home, thread, f"letter {letter_id}")
+                from .selfrepo import SelfError
+                try:
+                    reopen_from_person(home, thread, f"letter {letter_id}")
+                except SelfError as exc:
+                    reopen_error = exc
         append(home, Fact(kind='letter', by=f'loom:{home.install_id()}', id=letter_id,
                           after=(source.id,), data=fields))
+        if reopen_error is not None:
+            from .loom import notice
+            notice(home, read_facts(home), 'letter-reopen-failed', letter_id,
+                   f"Could not reopen {thread} for {letter_id}: {reopen_error}",
+                   'The letter landed and follows the usual routing for a closed thread.',
+                   thread=home.main_thread(), passive=True)
         # Most letters are the inbox's. Reading the ledger again to learn that
         # is the cost the review refused: the letter's own `to` already says.
         if data.get('aside') or data.get('aside_refused'):
