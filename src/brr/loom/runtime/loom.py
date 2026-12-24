@@ -45,7 +45,7 @@ from .port import (
     fact_from_port, fact_from_taint, letter_attachments, letter_replies,
     parse_boundary, parse_frontmatter, render_boundary,
 )
-from .tick_inputs import ValueStamp, read_json as _read_json, stat as _stat, tick_inputs, watch_inputs
+from .tick_inputs import ValueStamp, read_json as _read_json, stat as _stat, tick_inputs, watch_inputs, watch_stamp
 from .project import cached_projection, projection_cache, fold, generation, is_notice, reply_channels, sender_threads
 from .owners import active_owners, letters_for, letter_owners
 from .lifecycle import keeping, main_snapshot
@@ -3390,10 +3390,9 @@ def _turn_pace(home, facts, config):
 def _idle_acts(home, facts, strand, context, proposal, children) -> str:
     """Writes ``port/in/idle.md`` for the jack's keepalive and ``port/in/unease.md``.
 
-    Both files are stamped by their own mtime and derived at most once per
-    ``idle.EVERY``. Returns the idle block when the face is quiet and the week
-    is ahead of pace (w-i1xohccy9ht0), plus the one unease line whenever the
-    face is quiet. The line is not gated on pace and is not stored in
+    A stale unease receipt queues a measure for a later boundary. Returns the
+    idle block when the face is quiet and the week is ahead of pace
+    (w-i1xohccy9ht0), plus the available unease line whenever the face is quiet. The line is not gated on pace and is not stored in
     ``idle.md``. A show is one quiet face: the proposal's fact is the mark, and
     the same mark does not count again. The jack's keepalive passes no mark,
     so each stop counts. Information only: a failure costs no boundary.
@@ -3423,24 +3422,30 @@ def _idle_acts(home, facts, strand, context, proposal, children) -> str:
                 atomic_write(path, block)
         unease_path = room / "port" / "in" / "unease.md"
         try:
-            fresh_unease = time.time() - unease_path.stat().st_mtime < idle.EVERY
-        except OSError:
-            fresh_unease = False
-        if not fresh_unease:
-            try:
-                key, line = idle.unease(home, facts, thread, room)
-                idle.publish_unease(room, key, line)
-            except Exception as exc:  # noqa: BLE001 - the acts still show if the one line cannot be built
-                _log(home, f"unease: skipped ({type(exc).__name__}: {exc})")
+            stamp = unease_path.stat()
+        except FileNotFoundError:
+            stamp = None
+        watch_stamp(unease_path, (stamp.st_mtime_ns, stamp.st_size, stamp.st_ino) if stamp else None)
+        readme = home.root / "self" / "threads" / thread / "README.md"
+        readme_stamp = idle._readme_stamp(readme)
+        fresh_unease = (stamp is not None and time.time() - stamp.st_mtime < idle.EVERY
+                        and (readme_stamp is None or readme_stamp[2] <= stamp.st_mtime_ns))
         quiet = bool(proposal) and proposal["face"] == PROPOSED["quiet"]
-        if not quiet:
-            return ""
-        try:
-            shown = idle.present_unease(room, mark=proposal.get("fact"))
-        except Exception as exc:  # noqa: BLE001 - a count that fails leaves the acts as they were
-            _log(home, f"unease: skipped ({type(exc).__name__}: {exc})")
-            shown = ""
-        return idle.close_block(block, shown)
+        shown = ""
+        if quiet:
+            try:
+                shown = idle.present_unease(room, mark=proposal.get("fact"))
+            except Exception as exc:  # noqa: BLE001 - information only
+                _log(home, f"unease: skipped ({type(exc).__name__}: {exc})")
+        if fresh_unease:
+            watch_stamp(readme, ValueStamp(readme_stamp, lambda: idle._readme_stamp(readme)))
+        else:
+            # Even a discarded measurement must retire this render so the next
+            # boundary can queue again. A receipt written meanwhile also retires it.
+            pending = idle.queue_unease(home, facts, thread, room)
+            watch_stamp(readme, ValueStamp((readme_stamp, bool(pending)), lambda: (
+                idle._readme_stamp(readme), idle.unease_pending(home, thread))))
+        return idle.close_block(block, shown) if quiet else ""
     except Exception as exc:  # noqa: BLE001 - information only; never costs a boundary
         _log(home, f"idle: skipped ({type(exc).__name__}: {exc})")
         return ""

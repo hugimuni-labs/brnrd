@@ -34,6 +34,14 @@ def _stop(room, monkeypatch, gauge):
     return json.loads(jack.execute("stop", room, "{}"))
 
 
+@pytest.fixture(autouse=True)
+def immediate_unease(monkeypatch):
+    def measure(home, facts, thread, room):
+        idle.publish_unease(room, *idle.unease(home, facts, thread, room))
+
+    monkeypatch.setattr(idle, "queue_unease", measure)
+
+
 def test_ahead_of_pace_the_keepalive_carries_the_acts_and_never_says_stop(worker, monkeypatch):
     room, _ = worker
     result = _stop(room, monkeypatch, AHEAD)

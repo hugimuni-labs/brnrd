@@ -14,7 +14,7 @@ import subprocess
 import time
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime import ledger, loom, port
+from brr.loom.runtime import idle, ledger, loom, port
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.loom import tick_once
 from brr.loom.runtime.router import Router
@@ -73,6 +73,9 @@ def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path
             "strand": strand, "gen": 1, "shell": "fake", "core": "haiku",
             "pid": 0, "readme": "", "lstart": ""}))
         (home.room(strand) / "port/in").mkdir(parents=True)
+        # Start with a settled unease receipt so the jack-state changes below
+        # are the only inputs moving. Worker publication has its own test.
+        idle.publish_unease(home.room(strand), "", "")
     if compact:
         from brr.loom.runtime.threadviews import Checkpointer
         Checkpointer(home).step(force=True)
