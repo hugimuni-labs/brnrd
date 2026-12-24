@@ -622,4 +622,8 @@ html:has(.weaver) body::before {
 	html:has(.weaver) {
 		--stage: max(145px, 100svh - 355px);
 	}
+
+	.weaver #install .h {
+		font-size: clamp(28px, 8vw, 36px);
+	}
 }
