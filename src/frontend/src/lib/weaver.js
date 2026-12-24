@@ -1,22 +1,28 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment -- The canvas choreography is ported from the approved JavaScript prototype. */
 // @ts-nocheck
 import { rememberFirstAsk } from './firstAsk';
-import './weaver-desktop-snap.css';
 
 function bindDesktopBeatNavigation(root, listen) {
 	const desktop = matchMedia('(min-width: 860px) and (any-pointer: fine)');
 	const beats = [...root.querySelectorAll('.beat')];
+	const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+	let target;
+	listen(document, 'scrollend', () => {
+		target = undefined;
+	});
 
 	function step(direction) {
 		const scroller = document.scrollingElement;
 		const end = scroller.scrollHeight - scroller.clientHeight;
 		const stops = [0, ...beats.map((beat) => beat.getBoundingClientRect().top + scrollY), end];
+		const from = target ?? scrollY;
 		const next =
 			direction > 0
-				? stops.find((stop) => stop > scrollY + 1)
-				: stops.findLast((stop) => stop < scrollY - 1);
-		if (next === undefined) return false;
-		window.scrollTo({ top: next, behavior: 'instant' });
+				? stops.find((stop) => stop > from + 1)
+				: stops.findLast((stop) => stop < from - 1);
+		if (next === undefined) return target !== undefined;
+		target = reducedMotion.matches ? undefined : next;
+		window.scrollTo({ top: next, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
 		return true;
 	}
 

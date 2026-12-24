@@ -178,14 +178,34 @@ for (const [engine, browserType] of [
 		const atBeat = (id) =>
 			page.waitForFunction(
 				(id) => Math.abs(document.getElementById(id).getBoundingClientRect().top) <= 1,
-				id
+				id,
+				{ timeout: 5000 }
 			);
+		const resetScroll = () =>
+			page.evaluate(async () => {
+				await new Promise((resolve) => {
+					document.addEventListener('scrollend', resolve, { once: true });
+					window.scrollTo({ top: 0, behavior: 'instant' });
+				});
+			});
 		await page.keyboard.press('ArrowDown');
 		await atBeat('b3');
 		await page.keyboard.press('Space');
 		await atBeat('b5');
-		await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-		await page.waitForFunction(() => scrollY === 0);
+		await resetScroll();
+		for (let press = 0; press < 4; press++) {
+			await page.keyboard.press('ArrowDown');
+		}
+		await page.waitForFunction(() => {
+			const beat = document.getElementById('install').getBoundingClientRect();
+			const scroller = document.scrollingElement;
+			return (
+				beat.top <= 1 &&
+				beat.bottom > 0 &&
+				Math.abs(scrollY - (scroller.scrollHeight - scroller.clientHeight)) <= 1
+			);
+		});
+		await resetScroll();
 		const privacy = page.getByRole('link', { name: 'Privacy', exact: true });
 		await page.mouse.move(720, 450);
 		for (let tick = 0; tick < 40; tick++) {
