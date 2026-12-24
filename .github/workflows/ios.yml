@@ -42,7 +42,10 @@ jobs:
             -configuration Debug -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO build | tail -n 80
+      # With Sign in with Apple, as the store build has it: until 2026-12-23 the kept archive lacked it.
       - name: Archive for the App Store
+        env:
+          BRNRD_IOS_APPLE_SIGN_IN: "1"
         run: |
           set -o pipefail
           sh apps/ios/archive.sh "$RUNNER_TEMP/Brnrd.xcarchive" -derivedDataPath "$RUNNER_TEMP/dd" | tail -n 40
@@ -52,6 +55,7 @@ jobs:
           plutil -p "$RUNNER_TEMP/app.plist"
           plutil -p "$RUNNER_TEMP/share.plist"
           grep -q aps-environment "$RUNNER_TEMP/app.plist"
+          grep -q com.apple.developer.applesignin "$RUNNER_TEMP/app.plist"
           grep -q "<string>group.fr.hugimuni</string>" "$RUNNER_TEMP/app.plist"
           grep -q "<string>group.fr.hugimuni</string>" "$RUNNER_TEMP/share.plist"
           test -f "$app/PrivacyInfo.xcprivacy"
