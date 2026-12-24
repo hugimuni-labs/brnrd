@@ -3,7 +3,8 @@
 		scroll-behavior: auto;
 	}
 }
-html:has(.weaver) {
+html:has(.weaver),
+.public-page {
 	--bg: #150914;
 	--ink: #f3e2c6;
 	--dim: #bfa39b;
@@ -13,13 +14,13 @@ html:has(.weaver) {
 	--teal: #35d6c0;
 	--plum: #22101f;
 	--line: #4f2a47;
-	--stage: 54vh;
-	--stage: 54svh;
 	--disp:
 		'Avenir Next Condensed', 'DIN Condensed', 'Roboto Condensed', 'Arial Narrow', Impact, sans-serif;
 	--mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 html:has(.weaver) {
+	--stage: 54vh;
+	--stage: 54svh;
 	background: var(--bg);
 	color: var(--ink);
 	scroll-snap-type: y mandatory;

@@ -1,8 +1,8 @@
 <script lang="ts">
+	import PublicPage from '$lib/PublicPage.svelte';
 	import { iosApp } from '$lib/iosApp';
 	import { searchMetadata } from '$lib/searchMetadata';
 	import { onMount } from 'svelte';
-	import { resolve } from '$app/paths';
 	import { FAQ } from '$lib/faq';
 
 	let inApp = $state(false);
@@ -38,56 +38,40 @@
 	<!-- canonical + og:url come from +layout.svelte (hasCanonicalMeta) -->
 </svelte:head>
 
-<div class="faq-page">
-	<header class="top">
-		<a class="mark" href={resolve('/')} aria-label="brnrd home">brnrd</a>
-		<nav aria-label="site">
-			<a href="https://hugimuni-labs.github.io/brnrd/">docs</a>
-			<a href="https://github.com/hugimuni-labs/brnrd">github</a>
-			{#if !inApp}<a href={resolve('/pricing')}>pricing</a>{/if}
-			<a href={resolve('/faq')} aria-current="page">faq</a>
-			<a href={resolve('/#install')}>install</a>
-			<a class="solid" href={resolve('/login')}>sign in</a>
-		</nav>
-	</header>
+<PublicPage>
+	<div class="faq-page">
+		<main>
+			<section class="intro" aria-labelledby="faq-title">
+				<p class="label">brnrd / questions</p>
+				<h1 id="faq-title">What people ask about brnrd</h1>
+			</section>
 
-	<main>
-		<section class="intro" aria-labelledby="faq-title">
-			<p class="label">brnrd / questions</p>
-			<h1 id="faq-title">What people ask about brnrd</h1>
-		</section>
-
-		<section aria-label="questions and answers">
-			<ul class="questions" data-faq-list>
-				{#each FAQ.filter((entry) => !inApp || entry.id !== 'what-does-it-cost') as entry (entry.id)}
-					<li>
-						{#if entry.alias}<span id={entry.alias}></span>{/if}
-						<details id={entry.id} data-faq-item>
-							<summary>{entry.question}</summary>
-							<div class="answer">
-								<p>{entry.answer}</p>
-								{#if entry.link}
-									<!-- eslint-disable svelte/no-navigation-without-resolve -- an external page -->
-									<p><a class="link" href={entry.link.href}>{entry.link.label}</a></p>
-									<!-- eslint-enable svelte/no-navigation-without-resolve -->
-								{/if}
-								<p class="permalink">
-									<a href={`#${entry.id}`}>link to this question</a>
-								</p>
-							</div>
-						</details>
-					</li>
-				{/each}
-			</ul>
-		</section>
-
-		<footer>
-			{#if !inApp}<a href={resolve('/pricing')}>pricing</a>{/if}
-			<a href={resolve('/terms')}>terms</a>
-			<a href={resolve('/privacy')}>privacy</a>
-		</footer>
-	</main>
-</div>
+			<section aria-label="questions and answers">
+				<ul class="questions" data-faq-list>
+					{#each FAQ.filter((entry) => !inApp || entry.id !== 'what-does-it-cost') as entry (entry.id)}
+						<li>
+							{#if entry.alias}<span id={entry.alias}></span>{/if}
+							<details id={entry.id} data-faq-item>
+								<summary>{entry.question}</summary>
+								<div class="answer">
+									<p>{entry.answer}</p>
+									{#if entry.link}
+										<!-- eslint-disable svelte/no-navigation-without-resolve -- an external page -->
+										<p><a class="link" href={entry.link.href}>{entry.link.label}</a></p>
+										<!-- eslint-enable svelte/no-navigation-without-resolve -->
+									{/if}
+									<p class="permalink">
+										<a href={`#${entry.id}`}>link to this question</a>
+									</p>
+								</div>
+							</details>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		</main>
+	</div>
+</PublicPage>
 
 <style>
 	/* Public reading surfaces use the scene palette, not the board's CRT chrome. */
@@ -95,46 +79,11 @@
 		display: none;
 	}
 	.faq-page {
-		min-height: 100vh;
-		background: var(--scene-bg);
-		color: var(--scene-ink);
+		width: 100%;
+		background: var(--bg);
+		color: var(--ink);
 		font: 16px/1.55 var(--scene-sans);
 		-webkit-font-smoothing: antialiased;
-	}
-	.top {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		padding: 1.1rem clamp(1.25rem, 5vw, 4rem);
-		border-bottom: 1px solid var(--scene-edge);
-	}
-	.mark {
-		font-size: 1.25rem;
-		font-weight: 600;
-		letter-spacing: -0.01em;
-	}
-	nav {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-		gap: 0.4rem 1.2rem;
-		font-size: 0.9rem;
-		color: var(--scene-soft);
-	}
-	nav a:hover,
-	nav a[aria-current='page'],
-	footer a:hover {
-		color: var(--scene-ink);
-	}
-	nav .solid {
-		color: var(--scene-bg);
-		background: var(--scene-ink);
-		padding: 0.2rem 0.7rem;
-	}
-	nav .solid:hover {
-		color: var(--scene-bg);
-		background: var(--scene-gold);
 	}
 	main {
 		max-width: 1180px;
@@ -146,11 +95,12 @@
 	}
 	.label {
 		margin: 0;
-		color: var(--scene-gold);
+		color: var(--amb);
 		font: 12px/1.5 var(--scene-mono);
 		letter-spacing: 0.12em;
 	}
 	h1 {
+		font-family: var(--disp);
 		max-width: 760px;
 		margin: 14px 0 0;
 		font-size: clamp(34px, 5.2vw, 60px);
@@ -162,10 +112,10 @@
 		list-style: none;
 		padding: 0;
 		margin: 0;
-		border-top: 1px solid var(--scene-edge);
+		border-top: 1px solid var(--line);
 	}
 	details {
-		border-bottom: 1px solid var(--scene-edge);
+		border-bottom: 1px solid var(--line);
 		scroll-margin-top: 1rem;
 	}
 	summary {
@@ -184,7 +134,7 @@
 	}
 	summary::after {
 		content: '+';
-		color: var(--scene-gold);
+		color: var(--amb);
 		font: 20px/1 var(--scene-mono);
 	}
 	details[open] summary::after {
@@ -192,17 +142,17 @@
 	}
 	details:target summary,
 	summary:hover {
-		color: var(--scene-gold);
+		color: var(--amb);
 	}
 	summary:focus-visible,
 	a:focus-visible {
-		outline: 2px solid var(--scene-gold);
+		outline: 2px solid var(--amb);
 		outline-offset: 4px;
 	}
 	.answer {
 		max-width: 760px;
 		padding: 0 24px 24px 0;
-		color: var(--scene-soft);
+		color: var(--dim);
 		overflow-wrap: anywhere;
 	}
 	.answer p + p {
@@ -219,15 +169,5 @@
 	.permalink a {
 		text-decoration: underline;
 		text-underline-offset: 3px;
-	}
-	footer {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 1.2rem;
-		margin-top: 64px;
-		padding-top: 20px;
-		border-top: 1px solid var(--scene-edge);
-		color: var(--scene-soft);
-		font-size: 13px;
 	}
 </style>

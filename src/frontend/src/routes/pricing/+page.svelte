@@ -2,14 +2,13 @@
 	import { searchMetadata } from '$lib/searchMetadata';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { isComplete as legalNoticeIsComplete } from '$lib/legalNotice';
 	import { INSTALL_LINE } from '$lib/install';
 	// VAT-inclusive EUR figures on this page. Why the note exists and what it
 	// must track: $lib/pricing.ts. The numbers themselves are Stripe-derived
 	// (#831): fetchPricing refines the baked-in literal below after mount.
 	import { fetchPricing, formatPrice, taxNoteFor, type PricingFigures } from '$lib/pricing';
 	import { ACCOUNT_PATH } from '$lib/accountPage';
-	import SceneBand from '$lib/SceneBand.svelte';
+	import PublicPage from '$lib/PublicPage.svelte';
 
 	// The support address (his review of #3036, 2026-12-06).
 	const CONTACT = 'support@hugimuni.fr';
@@ -25,8 +24,6 @@
 	// design.md): what runs on your computer is free, reaching it yourself
 	// through your own tunnel included; what runs on ours is paid.
 	let pricing = $state<PricingFigures | null>(null);
-
-	const legalNoticeReady = legalNoticeIsComplete();
 
 	onMount(() => {
 		// The scene's ground, not the CRT overlay (layout.css, html.board).
@@ -58,135 +55,129 @@
 	<!-- canonical + og:url come from +layout.svelte (hasCanonicalMeta) -->
 </svelte:head>
 
-<div class="page">
-	<SceneBand section="pricing" image="/pricing-band.jpg">
-		{#snippet head()}
+<PublicPage>
+	<div class="page">
+		<div class="intro">
 			<p class="eyebrow-s">pricing</p>
 			<h1 id="pricing-title">
 				What runs on your computer is free. <span>What runs on ours is paid.</span>
 			</h1>
 			<p class="lead">
-				brnrd runs on your own computer and uses the AI subscription you already pay for. We charge
-				only for the service we keep running so you can reach it from anywhere. We do not charge for
-				how much you use it, for your projects, or for the guards that make it safe to hand work
-				over.
+				Run several jobs on your own computer with the AI subscriptions you already pay for. We
+				charge only for the service we keep running so you can reach it from anywhere. We do not
+				charge for how much you use it, for your projects, or for the guards that make it safe to
+				hand work over.
 			</p>
-		{/snippet}
-	</SceneBand>
-
-	<main>
-		<section aria-labelledby="plans-title">
-			<h2 id="plans-title" class="sr-only">plans</h2>
-			<!-- A price list, not two boxes (his 12650, 12680): a hairline across, a rule
-			     between the plans, a large thin figure, numbered rows. -->
-			<div class="plans">
-				<article class="plan" aria-labelledby="free-title" data-pricing-plan="free">
-					<h3 id="free-title" class="eyebrow-s">free</h3>
-					<p class="figure">€0</p>
-					<p class="sub">what runs on your computer · free, forever</p>
-					<ul class="rows">
-						<li>brnrd itself, on your computer, using your own AI subscription</li>
-						<li>your own GitHub account, with unlimited repositories and threads</li>
-						<li>the board on your computer, where you see the work</li>
-						<li>
-							every guard and every receipt: the checks on its work, and the record of what it did
-						</li>
-						<li>
-							<!-- one child: a row is a grid of number and text -->
-							<span>
-								reaching your computer from elsewhere on your own, through a tunnel you set up: a
-								private network such as Tailscale, or a public tunnel. Nothing passes through our
-								servers.
-								<a class="link" href={REACH_GUIDE}>The guide.</a>
-							</span>
-						</li>
-					</ul>
-					<div class="act">
-						<pre class="install" aria-label="install brnrd"><code
-								><span class="prompt">$ </span>{INSTALL_LINE}</code
-							></pre>
-					</div>
-				</article>
-
-				<article class="plan ours" aria-labelledby="premium-title" data-pricing-plan="premium">
-					<h3 id="premium-title" class="eyebrow-s">premium · what runs on ours</h3>
-					<p class="figure">
-						{premiumMonthly}<span class="per">/mo per person</span>
-					</p>
-					<p class="sub">{taxNote}</p>
-					<p class="sub gold">founding price · locked: no price change for a live subscription</p>
-					<ul class="rows">
-						<li>everything in free</li>
-						<li>a ready-made way to reach your computer from anywhere, kept running for you</li>
-						<li>brnrd.dev: your board in any browser, on your phone too</li>
-						<li>the Telegram bot, so you can write to brnrd from your phone</li>
-						<li>the GitHub connection, set up and looked after by us</li>
-						<li>several computers, when that is ready</li>
-					</ul>
-					<p class="fine">
-						Try it free for 14 days. The clock starts when your computer first connects. No card
-						needed. One plan, one price per person. If you cancel, the founding price ends with the
-						subscription.
-					</p>
-					<div class="act">
-						<!-- after the sign-in, the page with the subscribe button, not the board -->
-						<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve() takes no query; its path is resolved -->
-						<a class="btn" href={`${resolve('/login')}?next=${encodeURIComponent(ACCOUNT_PATH)}`}
-							>subscribe · {premiumMonthly}/mo</a
-						>
-						<!-- eslint-enable svelte/no-navigation-without-resolve -->
-					</div>
-				</article>
-			</div>
-		</section>
-
-		<div class="notes">
-			<section aria-labelledby="cannot-pay-title">
-				<h2 id="cannot-pay-title" class="eyebrow-s">if you cannot pay</h2>
-				<p>
-					Want to reach brnrd from anywhere and cannot pay for it? Write to
-					<a class="link" href={`mailto:${CONTACT}`}>{CONTACT}</a>
-					and you get it.
-				</p>
-			</section>
-			<section aria-labelledby="bring-title">
-				<h2 id="bring-title" class="eyebrow-s">bring someone</h2>
-				<p>
-					When someone you brought subscribes, write to the same address. You both get a month.
-					b¬ᴗ¬d
-				</p>
-			</section>
-			<section aria-labelledby="never-title">
-				<!-- "not", not "never": credits or a cloud computer may be sold one day, as
-				     a separate thing a person chooses to buy (his 12680). -->
-				<h2 id="never-title" class="eyebrow-s">not priced</h2>
-				<p>
-					Tokens, projects, threads, and how much brnrd remembers. Tokens are how AI use is counted:
-					you pay your AI provider for them directly, and brnrd does not meter them.
-				</p>
-			</section>
 		</div>
 
-		<footer>
-			<p>
-				prices at checkout are set by Stripe and shown, VAT included, before you pay ·
-				<a href={resolve('/terms')}>terms</a>
-				·
-				<a href={resolve('/privacy')}>privacy</a>
-				<!-- Same gate as the landing footer: linked only once the notice
-				     actually identifies the publisher (see $lib/legalNotice). -->
-				{#if legalNoticeReady}
-					· <a href={resolve('/legal-notice')}>mentions légales</a>
-				{/if}
+		<main>
+			<section aria-labelledby="plans-title">
+				<h2 id="plans-title" class="sr-only">plans</h2>
+				<!-- A price list, not two boxes (his 12650, 12680): a hairline across, a rule
+			     between the plans, a large thin figure, numbered rows. -->
+				<div class="plans">
+					<article class="plan" aria-labelledby="free-title" data-pricing-plan="free">
+						<h3 id="free-title" class="eyebrow-s">free</h3>
+						<p class="figure">€0</p>
+						<p class="sub">what runs on your computer · free, forever</p>
+						<ul class="rows">
+							<li>brnrd itself, on your computer, using your own AI subscription</li>
+							<li>your own GitHub account, with unlimited repositories and threads</li>
+							<li>the board on your computer, where you see the work</li>
+							<li>
+								every guard and every receipt: the checks on its work, and the record of what it did
+							</li>
+							<li>
+								<!-- one child: a row is a grid of number and text -->
+								<span>
+									reaching your computer from elsewhere on your own, through a tunnel you set up: a
+									private network such as Tailscale, or a public tunnel. Nothing passes through our
+									servers.
+									<a class="link" href={REACH_GUIDE}>The guide.</a>
+								</span>
+							</li>
+						</ul>
+						<div class="act">
+							<pre class="install" aria-label="install brnrd"><code
+									><span class="prompt">$ </span>{INSTALL_LINE}</code
+								></pre>
+						</div>
+					</article>
+
+					<article class="plan ours" aria-labelledby="premium-title" data-pricing-plan="premium">
+						<h3 id="premium-title" class="eyebrow-s">premium · what runs on ours</h3>
+						<p class="figure">
+							{premiumMonthly}<span class="per">/mo per person</span>
+						</p>
+						<p class="sub">{taxNote}</p>
+						<p class="sub gold">founding price · locked: no price change for a live subscription</p>
+						<ul class="rows">
+							<li>everything in free</li>
+							<li>a ready-made way to reach your computer from anywhere, kept running for you</li>
+							<li>brnrd.dev: your board in any browser, on your phone too</li>
+							<li>the Telegram bot, so you can write to brnrd from your phone</li>
+							<li>the GitHub connection, set up and looked after by us</li>
+							<li>several computers, when that is ready</li>
+						</ul>
+						<p class="fine">
+							Try it free for 14 days. The clock starts when your computer first connects. No card
+							needed. One plan, one price per person. If you cancel, the founding price ends with
+							the subscription.
+						</p>
+						<div class="act">
+							<!-- after the sign-in, the page with the subscribe button, not the board -->
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- resolve() takes no query; its path is resolved -->
+							<a class="btn" href={`${resolve('/login')}?next=${encodeURIComponent(ACCOUNT_PATH)}`}
+								>subscribe · {premiumMonthly}/mo</a
+							>
+							<!-- eslint-enable svelte/no-navigation-without-resolve -->
+						</div>
+					</article>
+				</div>
+			</section>
+
+			<div class="notes">
+				<section aria-labelledby="cannot-pay-title">
+					<h2 id="cannot-pay-title" class="eyebrow-s">if you cannot pay</h2>
+					<p>
+						Want to reach brnrd from anywhere and cannot pay for it? Write to
+						<a class="link" href={`mailto:${CONTACT}`}>{CONTACT}</a>
+						and you get it.
+					</p>
+				</section>
+				<section aria-labelledby="bring-title">
+					<h2 id="bring-title" class="eyebrow-s">bring someone</h2>
+					<p>
+						When someone you brought subscribes, write to the same address. You both get a month.
+						b¬ᴗ¬d
+					</p>
+				</section>
+				<section aria-labelledby="never-title">
+					<!-- "not", not "never": credits or a cloud computer may be sold one day, as
+				     a separate thing a person chooses to buy (his 12680). -->
+					<h2 id="never-title" class="eyebrow-s">not priced</h2>
+					<p>
+						Tokens, projects, threads, and how much brnrd remembers. Tokens are how AI use is
+						counted: you pay your AI provider for them directly, and brnrd does not meter them.
+					</p>
+				</section>
+			</div>
+
+			<p class="checkout-note">
+				Prices at checkout are set by Stripe and shown, VAT included, before you pay.
 			</p>
-		</footer>
-	</main>
-</div>
+		</main>
+	</div>
+</PublicPage>
 
 <style>
 	.page {
-		min-height: 100vh;
-		background: var(--scene-bg);
+		--scene-ink: var(--ink);
+		--scene-soft: var(--dim);
+		--scene-quiet: var(--dim);
+		--scene-edge: var(--line);
+		--scene-gold: var(--amb);
+		--scene-sans: system-ui;
 		color: var(--scene-ink);
 		font: 16px/1.55 var(--scene-sans);
 		-webkit-font-smoothing: antialiased;
@@ -210,7 +201,13 @@
 	.ours .eyebrow-s {
 		color: var(--scene-gold);
 	}
+	.intro {
+		max-width: 1180px;
+		margin: 0 auto;
+		padding: clamp(32px, 7vw, 86px) clamp(20px, 6vw, 72px) 28px;
+	}
 	#pricing-title {
+		font-family: var(--disp);
 		font-size: clamp(34px, 5.2vw, 60px);
 		line-height: 1.02;
 		letter-spacing: -0.03em;
@@ -349,19 +346,14 @@
 		color: var(--scene-soft);
 		font-size: 15px;
 	}
-	footer {
+	.checkout-note {
 		margin-top: 72px;
 		padding-top: 20px;
-		border-top: 1px solid #1e2120;
+		border-top: 1px solid var(--line);
 		color: var(--scene-quiet);
 		font-size: 12px;
 	}
-	footer p {
-		margin: 0;
-	}
-	footer a {
-		color: inherit;
-	}
+
 	@media (min-width: 768px) {
 		.plans {
 			grid-template-columns: 1fr 1fr;
@@ -372,7 +364,7 @@
 		.plan.ours {
 			padding: 30px 0 6px 56px;
 			border-top: 0;
-			border-left: 1px solid #242827;
+			border-left: 1px solid var(--line);
 		}
 		.plan.ours::before {
 			left: 56px;

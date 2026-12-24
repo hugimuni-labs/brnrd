@@ -1,9 +1,9 @@
 import { ok } from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { after, test } from 'node:test';
-import { compile } from 'svelte/compiler';
+import { test } from 'node:test';
+import { compilePublicPageForTest } from './compilePublicPageForTest.ts';
 import { render } from 'svelte/server';
 import {
 	TAX_NOTE,
@@ -23,46 +23,8 @@ const routePath = join(here, '..', 'routes', 'pricing', '+page.svelte');
 // the source would pass on a page that imports the constant and never renders
 // it. These assertions run against the HTML the component actually emits.
 async function renderRoute(): Promise<ReturnType<typeof render>> {
-	const source = readFileSync(routePath, 'utf8');
-	const compiled = compile(source, { generate: 'server', runes: true, name: 'PricingPage' });
-	const generated = join(here, '.pricingRoute.generated.mjs');
-	// The page wears the scene's band (SceneBand.svelte): compile it beside the
-	// route so the nav and the head render in these assertions too, not a stub.
-	const band = compile(readFileSync(join(here, 'SceneBand.svelte'), 'utf8'), {
-		generate: 'server',
-		runes: true,
-		name: 'SceneBand'
-	});
-	const bandGenerated = join(here, '.pricingBand.generated.mjs');
-	writeFileSync(
-		bandGenerated,
-		band.js.code.replace(
-			/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/,
-			'const resolve = (path) => path;'
-		)
-	);
-	const runnable = compiled.js.code
-		.replace(/'\$lib\/SceneBand\.svelte'/g, "'./.pricingBand.generated.mjs'")
-		.replace(/'\$lib\/searchMetadata'/g, "'./searchMetadata.ts'")
-		.replace(/'\$lib\/pricing'/g, "'./pricing.ts'")
-		.replace(/'\$lib\/accountPage'/g, "'./accountPage.ts'")
-		.replace(/'\$lib\/legalNotice'/g, "'./legalNotice.ts'")
-		.replace(/'\$lib\/install'/g, "'./install.ts'")
-		.replace(/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/, 'const resolve = (path) => path;');
-	writeFileSync(generated, runnable);
-	try {
-		const module = await import(`${generated}?t=${process.pid}`);
-		return render(module.default);
-	} finally {
-		rmSync(generated, { force: true });
-		rmSync(bandGenerated, { force: true });
-	}
+	return render(await compilePublicPageForTest('PricingPage', readFileSync(routePath, 'utf8')));
 }
-
-after(() => {
-	rmSync(join(here, '.pricingRoute.generated.mjs'), { force: true });
-	rmSync(join(here, '.pricingBand.generated.mjs'), { force: true });
-});
 
 test('the paid tier on /pricing carries a tax disclosure, in euros', async () => {
 	const { body: html } = await renderRoute();
