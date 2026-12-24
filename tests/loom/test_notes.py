@@ -298,3 +298,17 @@ def test_scars_cli_lists_retirement_candidates(tmp_path, monkeypatch, capsys):
         assert failing not in retirement
     finally:
         _kill(read_facts(home))
+
+
+def test_scars_cli_reads_without_opening_a_lock(tmp_path, monkeypatch, capsys):
+    from brr.loom.runtime.scar_log import LOG
+
+    home, room = _body(tmp_path, monkeypatch)
+    try:
+        log = home.root / "loom" / LOG
+        log.with_suffix(".lock").mkdir()
+        execute("pre", room, _call("gh pr checks 12"))
+        assert runtime_main(["scars", "--home", str(home.root)]) == 0
+        assert "memory/scars/git/a-merge-gated.md: 1 fired" in capsys.readouterr().out
+    finally:
+        _kill(read_facts(home))

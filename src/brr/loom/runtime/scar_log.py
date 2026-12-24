@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import time
+from itertools import chain
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -121,8 +122,14 @@ def _collect(rows: Iterable[dict], now: float) -> tuple[float | None, list[dict]
     return since, list(kept.values())
 
 
+def read_history(path: Path, now: float) -> tuple[float | None, list[dict]]:
+    """Read without locking. Follow rotation from live to pending to archive."""
+    return _collect(chain(_rows(path), _rows(path.with_suffix(".pending.jsonl")),
+                          _rows(path.with_suffix(".archive.jsonl"))), now)
+
+
 def history(path: Path, now: float) -> tuple[float | None, list[dict]]:
-    """Read a rolling window. Readers and the reaper lock to serialize rotation."""
+    """Read a rolling window. The reaper locks to serialize rotation."""
     if not path.parent.is_dir():
         return None, []
     archive = path.with_suffix(".archive.jsonl")

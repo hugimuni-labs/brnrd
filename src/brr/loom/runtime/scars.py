@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .home import home_for
 from .notes import _when
-from .scar_log import LOG, WINDOW, history
+from .scar_log import LOG, WINDOW, read_history
 from .refusals import Parser
 
 
@@ -21,7 +21,7 @@ class Counts:
 
 
 def report(path: Path, now: float) -> str:
-    since, rows = history(path, now)
+    since, rows = read_history(path, now)
     cutoff = now - WINDOW
     lines = ["Scar displays over the last 7 days"]
     if since is None:
