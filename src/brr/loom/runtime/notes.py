@@ -531,13 +531,17 @@ def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[st
 
     Every note shows its line only — path, head and what the loom saw; the body is one Read away."""
     all_notes = load(room)
-    matches = touched(all_notes, act(payload))
-    scars = [(note, phrase) for note, phrase in matches if note.path.startswith(SCAR_PREFIX)
-             and (note.path not in already or not _WORD.fullmatch(phrase))]
-    scars.sort(key=lambda match: match[0].path in already)
-    others = [(note, phrase) for note, phrase in matches
-              if not note.path.startswith(SCAR_PREFIX) and note.path not in already]
-    found = scars[:1] + others[:AT_ONCE - len(scars[:1])]
+    matches = [(note, phrase) for note, phrase in touched(all_notes, act(payload))
+               if note.path not in already]
+    specific, plain, others = [], [], []
+    for note, phrase in matches:
+        if not note.path.startswith(SCAR_PREFIX):
+            others.append((note, phrase))
+        elif _WORD.fullmatch(phrase):
+            plain.append((note, phrase))
+        else:
+            specific.append((note, phrase))
+    found = (specific + plain[:1] + others)[:AT_ONCE]
     if not found:
         return "", []
     record = hands(room)

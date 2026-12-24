@@ -63,8 +63,8 @@ def test_a_note_opens_at_the_call_that_names_its_trigger_once_per_body(tmp_path,
         # A scar shows its title line and path only; the body is one Read away.
         assert "Read the exit code of `gh pr checks`, never its text." not in said
         assert "trigger:" not in said and "date:" not in said
-        # The same body does not hear it again for a generic trigger.
-        assert "a-merge-gated" not in _context(execute("pre", room, _call("concluded")))
+        # Once per body: the same body does not hear it again.
+        assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr merge 12")))
         # A word, not a substring: "gh pr checksum" names nothing.
         assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr checksum", session="s2")))
         # The next body hears it again.
@@ -120,8 +120,8 @@ def test_a_scar_shows_its_line_and_path_only_once_per_body(tmp_path, monkeypatch
         first = _context(execute("pre", room, _call("gh pr checks 12", session="gen1")))
         assert "note (gh pr checks): self/memory/scars/git/a-merge-gated.md" in first
         assert "Read the exit code" not in first
-        # A generic trigger never repeats within a body.
-        assert "a-merge-gated" not in _context(execute("pre", room, _call("concluded", session="gen1")))
+        # The same body does not hear it again.
+        assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr checks 13", session="gen1")))
         # A successor body hears the line again, never the body of the scar.
         second = _context(execute("pre", room, _call("gh pr checks 12", session="gen2")))
         assert "note (gh pr checks): self/memory/scars/git/a-merge-gated.md" in second
@@ -231,7 +231,7 @@ def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monke
         now += scar_log.WINDOW + 1
         # The later failure in the same body does not show the scar again.
         call("gh pr checks 12", "first", "s1", "Exit code 1\nfirst failure")
-        call("concluded", "repeat", "s1", "no scar shown")
+        call("gh pr checks 13", "repeat", "s1", "no scar shown")
         now += 1
         call("gh pr checks 14", "second", "s2", "Exit code 1\nlatest failure")
         now += 1
@@ -256,10 +256,11 @@ def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monke
         _kill(read_facts(home))
 
 
-def test_hook_limits_scar_notes_and_repeats_only_specific_triggers(tmp_path, monkeypatch):
+def test_hook_caps_plain_scar_matches_and_shows_all_unseen_specific_matches(tmp_path, monkeypatch):
     home, room = _body(tmp_path, monkeypatch, {
         "memory/scars/git/a-loose.md": "# Loose trigger\ntrigger: grep\ndate: 2026-11-01\n",
         "memory/scars/git/b-loose.md": "# Another trigger\ntrigger: grep\ndate: 2026-11-01\n",
+        "memory/scars/git/a-fetch.md": "# Fetch first\ntrigger: git fetch\ndate: 2026-11-01\n",
     })
     try:
         for index in range(2):
@@ -268,9 +269,12 @@ def test_hook_limits_scar_notes_and_repeats_only_specific_triggers(tmp_path, mon
         context = _context(execute("pre", room, _call("grep needle file", ident="third")))
         assert "self/memory/scars/" not in context
 
-        for index in range(2):
-            context = _context(execute("pre", room, _call("gh pr checks 12", ident=f"checks-{index}")))
-            assert "self/memory/scars/git/a-merge-gated.md" in context
+        command = "gh pr checks 12 && git fetch"
+        first = _context(execute("pre", room, _call(command, ident="specific-first")))
+        assert "self/memory/scars/git/a-merge-gated.md" in first
+        assert "self/memory/scars/git/a-fetch.md" in first
+        second = _context(execute("pre", room, _call(command, ident="specific-repeat")))
+        assert "self/memory/scars/" not in second
     finally:
         _kill(read_facts(home))
 
