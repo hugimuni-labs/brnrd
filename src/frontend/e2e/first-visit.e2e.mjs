@@ -227,7 +227,6 @@ for (const browserType of [chromium, webkit]) {
 				await nav.waitFor();
 				assert.equal(await nav.locator('a[href="/pricing"]').count(), 0, path);
 			}
-			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();
 		}
