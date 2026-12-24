@@ -224,8 +224,9 @@ _ANSWER_STOP = frozenset("""
 def plausible_answers(asks, letter, letters: dict) -> list[tuple[object, str]]:
     """Asks that bulk disposal must leave to an explicit verdict.
 
-    A direct raise is strong evidence even for 'yes'. Otherwise score overlap
-    with the line/card: a rare word of six characters is enough, two shorter
+    A direct raise is strong evidence at any age, even for 'yes'. Otherwise
+    score overlap only for asks up to 48 hours old or whose age is unknown.
+    A rare word of six characters is enough, two shorter
     terms are enough, and terms shared by many candidate asks weigh less.
     This only requires review; it never infers an answer or closes an ask.
     """
@@ -238,9 +239,14 @@ def plausible_answers(asks, letter, letters: dict) -> list[tuple[object, str]]:
     parent = letters.get(str(letter.data.get("re") or ""))
     raised = set(_links(parent.data)) if parent else set()
     cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
-    asks = [ask for ask in asks if datetime.fromisoformat(ask.born) >= cutoff]
     documents = {}
     for ask in asks:
+        try:
+            born = datetime.fromisoformat(str(ask.born).replace("Z", "+00:00"))
+        except ValueError:
+            born = None
+        if born is not None and born.tzinfo is not None and born < cutoff:
+            continue
         text = f"{ask.line} {ask.rec} {' '.join(ask.steps)}"
         # The card also shows the surrounding words of the first raise.
         first = next((f for f in letters.values()
@@ -255,7 +261,7 @@ def plausible_answers(asks, letter, letters: dict) -> list[tuple[object, str]]:
         if ask.id in raised:
             out.append((ask, "raised in the letter this person replied to"))
             continue
-        shared = incoming & documents[ask.id]
+        shared = incoming & documents.get(ask.id, set())
         score = sum((2 if len(word) >= 6 else 1) / frequency[word] for word in shared)
         if score >= 2:
             out.append((ask, "shared distinctive words: " + ", ".join(sorted(shared))))
@@ -272,7 +278,7 @@ def ask_lines(asks, now: datetime | None = None) -> list[str]:
             born = datetime.fromisoformat(str(ask.born).replace("Z", "+00:00"))
         except ValueError:
             return "?"
-        return _age((now - born).total_seconds())
+        return _age((now - born).total_seconds()) if born.tzinfo is not None else "?"
 
     ordered = sorted(asks, key=lambda a: str(a.born), reverse=True)
     return [f"  {a.id} · {age(a)} · \"{a.line[:80]}\"" for a in ordered]

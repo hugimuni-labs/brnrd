@@ -14,11 +14,11 @@ from test_requests_raises import TO, channel, person_wish, sent
 from test_wishes import command, ledger  # noqa: F401
 
 
-def carried(home, seat, line, *, raised=False, rec="", card="", age=0, ident="w-aaaaaaaaaaaa"):
+def carried(home, seat, line, *, raised=False, rec="", card="", age=0, born=None, ident="w-aaaaaaaaaaaa"):
     channel(home)
     root = person_wish(home, seat, "Record a clean setup")
     append(home, Fact(id=ident, kind="wish", by="strand:s-aaaa-test",
-                      at=(datetime.now(timezone.utc) - timedelta(hours=age)).isoformat(), data={
+                      at=born or (datetime.now(timezone.utc) - timedelta(hours=age)).isoformat(), data={
         "wish": ident, "thread": "work", "from": "resident", "parent": root,
         "line": line, "rec": rec, "says": [],
     }))
@@ -89,7 +89,6 @@ def test_distinctive_card_words_require_review(ledger, source):
     ("Good question about the review", "Good question, small change", 0, False),
     ("Review the small change", "Review, small change", 0, False),
     ("Rotate Yellowcat", "Yellowcat is ready", 49, False),
-    ("Rotate Yellowcat", "Go ahead", 49, True),
 ])
 def test_bulk_review_ignores_common_words_and_stale_asks(ledger, line, body, age, raised):
     home, seat = ledger
@@ -115,3 +114,17 @@ def test_plausible_refusal_prints_runnable_reply(ledger):
     message = sent(seat, result.stdout.strip())
     assert message["not_answer"] == ask
     assert message["body"] == body
+
+
+@pytest.mark.parametrize(("age", "born", "raised", "body"), [
+    (49, None, True, "Go ahead"),
+    (0, "2026-01-01T00:00:00", False, "Yellowcat is ready"),
+])
+def test_bulk_review_preserves_direct_raises_and_unknown_age(ledger, age, born, raised, body):
+    home, seat = ledger
+    parent, ask = carried(home, seat, "Rotate Yellowcat", age=age, born=born, raised=raised)
+    reply = inject_letter(home.root, to="thread:work", re=parent, body=body)
+    refused = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter",
+                      "--not-answer", "all", "I will check.", ok=False)
+    assert "cannot dismiss a plausible answer" in refused
+    assert f"--answer {ask}" in refused
