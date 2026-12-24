@@ -1835,11 +1835,11 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
     room = home.room(strand)
     tail = _body_tail(room, failure)
     from brr.runner_failures import AUTH_ERROR, classify_failure
-    failure_kind = classify_failure(detail=tail) if cause == "failed" else ""
     from .body_limits import limit_evidence
     lease = fact_for(facts, "lease", strand, gen)
     probe_refused = (lease and lease.data.get("probe_core") and code not in (0, None)
                      and cause in {"idle", "paced"})
+    failure_kind = classify_failure(detail=tail) if cause == "failed" or probe_refused else ""
     limit = (limit_evidence(facts, strand, gen, tail, home=home)
              if (cause == "failed" or probe_refused) and failure_origin != "home" else {})
     shown = fold(facts).shown.get(strand, set())
@@ -1912,6 +1912,15 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
                    "Your message is kept. I’ll retry automatically.", about=letter,
                    channel=channel, passive=True)
+    if limit and lease and lease.data.get("probe_core"):
+        command = lease.data.get("wake_letter")
+        for letter, channel in _person_dms(home, facts, thread, include=command):
+            if letter.id == command:
+                label = body_label(lease.data["shell"], lease.data["core"], lease.data.get("tank") or "")
+                notice(home, facts, "wake-limit", command,
+                       f"{label} reached its provider limit on this start. Your work stays queued.", "",
+                       about=letter, channel=channel)
+
     from .adapters import PIN_FALLBACK, SEAT_PIN, _pin_fallback, body_pinned, failed_at_start
     source = lease.data.get("body_source") if lease else None
     pinned = source == SEAT_PIN or (
@@ -2147,10 +2156,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # A person's "wake" on their own DM is `threads --force`, said in a word;
     # "wake <shell>[/<core>]" ends this park so the next gen runs on that body.
     commands = _commands(home, facts, thread, (shell, core), parked=state.name == "parked", held=held) if not (closed or fenced or away) else []
-    same = any(named[:2] == (shell, core) for named in commands)
-    if same and held:
-        atomic_write(room / "port/in/hold", "release\n")
-    force = force or same and not held
+    same = any(isinstance(named, tuple) and named[:2] == (shell, core) for named in commands)
     handled = fold(facts).handled if commands else set()
     dms = [(letter, channel) for letter, channel in dms if letter.id not in handled]
     woken = _wake_choice(facts, thread)
@@ -2159,6 +2165,10 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         last = max((i for i, f in enumerate(facts) if f.kind == "lease" and f.data.get("thread") == thread), default=-1)
         restart = any(d.get("restart") and d.get("thread") == thread for f in facts[last + 1:]
                       if f.kind == "letter.disposed" for d in f.data.get("dispositions", ()))
+    if same and not restart:
+        if held:
+            atomic_write(room / "port/in/hold", "release\n")
+        force = force or not held
     if woken == (shell, core) and not restart:
         if held:
             atomic_write(room / "port/in/hold", "release\n")
@@ -2182,7 +2192,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         tanks.note_usage(home, shell, gauge, now)
     named = requested if requested in {"key", "native"} else ""
     tank_problem = (tanks.tank_problem(home, shell, named, gauge, config, now)
-                    if named and not quota_override else None)
+                    if named and (named == "key" or not quota_override) else None)
     empty = (None if quota_override else
              tanks.binding_window(home, shell, gauge, config, on_key=on_key, tank=named, now=now))
     if tank_problem and empty is None:
@@ -2495,6 +2505,9 @@ WAKE_VERB = "/?(?:" + "|".join(WAKE_VERBS) + ")"
 WAKE = re.compile(WAKE_VERB + r"(?:\s+([A-Za-z0-9][A-Za-z0-9._@-]*)(?:/(\S+))?)?", re.IGNORECASE)
 
 
+CONTINUE_REFRESHING = object()
+
+
 def _commands(home, facts, thread, default, *, parked=False, held=False, authorize=None):
     """Consume direct-chat controls before any state-specific routing."""
     from .adapters import at_birth
@@ -2543,6 +2556,7 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
     consumed = []
     holder = thread in fold(facts).holder
     freed = max((i for i, f in enumerate(facts) if f.kind == "released" and f.data.get("thread") == thread), default=-1)
+    composer_picks = None
     for letter, channel in dms:
         # Composer choices accompany work; on a live seat they keep their
         # established meaning. Exact text controls apply in every state: the
@@ -2555,11 +2569,30 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
                 continue
             if not holder and facts.index(letter) < freed:
                 continue
+            if composer_picks is None:
+                # The relay has no pick event ID. Compare against the last
+                # admitted label from this author on this thread, even after
+                # release or restart. A plain letter can omit the sticky pick.
+                admitted = {
+                    ident.removesuffix("#wake")
+                    for f in kind_facts(facts, "letter.disposed")
+                    for d in f.data.get("dispositions", ())
+                    if (ident := d.get("id")) and ident.endswith("#wake")
+                }
+                composer_picks = {
+                    f.data["from"]: f.data["wake"] for f in kind_facts(facts, "letter")
+                    if f.id in admitted and f.data.get("to") == letter.data.get("to")
+                    and f.data.get("wake")
+                }
+            if composer_picks.get(letter.data["from"]) == letter.data["wake"]:
+                continue
         named = _wake_letter(home, facts, thread, leased, letter, channel, parked=parked, held=held, authorize=authorized if authorize is not None else None)
         if named is not None:
             consumed.append(named)
+            if letter.data.get("wake"):
+                composer_picks[letter.data["from"]] = letter.data["wake"]
     # A fenced pass must leave the same input eligible for the next router tick.
-    if cache_revision is not None and not refused:
+    if cache_revision is not None and not refused and CONTINUE_REFRESHING not in consumed:
         facts.cache[cache_revision[0]] = cache_revision[1]
     return consumed
 
@@ -2570,6 +2603,8 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     The word is the whole letter, or the body a brnrd.dev composer letter
     chose; that letter's text stays owed, so its disposition has its own id.
     """
+    from brr.runner_cores import CLAUDE_ALIASES
+
     chosen = letter.data.get("wake")
     text = str(letter.data.get("body", "")).strip()
     continuation = CONTINUE.fullmatch(text) if not chosen else None
@@ -2586,12 +2621,21 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         named = _continue_body(home, facts, thread, leased, continuation)
     else:
         named = _wake_body(home, facts, thread, leased, said)
+    if named is CONTINUE_REFRESHING:
+        return named
     disposition = {"id": ident, "outcome": "done"}
     molt = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
-    probe = not isinstance(named, str) and not (chosen or continuation or molt) and bool(said[2])
+    names_core = said and said[1] and (
+        said[2] or said[1].lower().partition("@")[0] in CLAUDE_ALIASES
+    )
+    probe = bool(names_core) and not isinstance(named, str)
+    if probe and named[0] == "claude" and named[2] != "key":
+        auth = _auth_block(facts, thread, home.install_id())
+        if auth and time.time() < auth["retry_at"]:
+            named = CLAUDE_LOGIN
     # Renew a parked seat for a named retry so the authorization survives
     # preparation delays and belongs to the new attempt.
-    restart = molt or (probe and parked and named[:2] == leased)
+    restart = molt or (probe and not isinstance(named, str) and named[:2] == leased)
     # A named tank that differs from the tank paying now is a switch even on the
     # same shell and core (plan to key, key back to plan).
     if (not isinstance(named, str) and named[:2] == leased and named[2]
@@ -2630,7 +2674,7 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
 
 def _continue_body(home, facts, thread, leased, said):
     from brr.runner_cores import CLAUDE_ALIASES
-    from .body_limits import reconcile_limit
+    from .body_limits import dry_core, reconcile_limit
     from .usage import reading
 
     shell, core = said[1].lower(), said[2]
@@ -2647,7 +2691,10 @@ def _continue_body(home, facts, thread, leased, said):
         return body
     if shell == leased[0] and core is None:
         return body
-    gauge = reading(home, shell, cached_only=True)
+    limit = dry_core(facts, *body[:2])
+    gauge = reading(home, shell, after=limit["refused_at"], fresh=True) if limit else None
+    if limit and gauge is None:
+        return CONTINUE_REFRESHING
     if not reconcile_limit(home, facts, *body[:2], gauge, time.time()) and (
             shell == leased[0] or any(target[0] == shell for target in _continue_targets(home, facts, thread, leased))):
         return body
@@ -2741,7 +2788,10 @@ def _wake_body(home, facts, thread, leased, said):
         shell, core, tank = parse_choice(label)
     except ValueError as exc:
         return f"Invalid body argument {label!r}: {exc}. {_wake_catalog(home, facts, thread, leased)}"
+    from brr.runner_cores import CLAUDE_ALIASES
     shell = shell.lower()
+    if not core and shell in CLAUDE_ALIASES:
+        shell, core = "claude", shell
     valid = _wake_shells(home, leased[0])
     if shell not in valid:
         return f"No body {said[1]!r} here. {_wake_catalog(home, facts, thread, leased)}"
