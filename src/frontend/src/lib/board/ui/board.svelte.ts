@@ -27,6 +27,7 @@ import { threadWishes, unechoed } from '../ledger.ts';
 import { evictOldest, forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
+import type { PlaceMark } from '../../marks.ts';
 import { CHAT } from '../replyBox.ts';
 
 import { readFirstAsk, updateFirstAsk } from '../../firstAsk.ts';
@@ -172,6 +173,7 @@ export class Board {
 	third = $state<string | null>(null);
 	// Under 800 px: the phone, one screen at a time. Board.svelte keeps it.
 	phone = $state(false);
+	placeTab = $state<PlaceMark>('yours');
 	// Goals and the Main conversation list entry can open the timeline inspector.
 	inspected = $state<{ goal?: string } | null>(null);
 	selected = $state<string | null>(null);
@@ -351,6 +353,7 @@ export class Board {
 			}
 			window.addEventListener('online', () => void this.resumeOutbox());
 			this.place = readPlace(localStorage.getItem(PLACE));
+			this.placeTab = this.place.phone?.tab ?? 'yours';
 			if (this.place.opened) this.opened = this.place.opened;
 			// the last page's parts: the board paints now, and load() syncs it against the index
 			if (held) {
@@ -598,7 +601,27 @@ export class Board {
 		// the overview is a column on the screen and not a thread: its scroll is kept under its own name
 		const ov = document.querySelector<HTMLElement>('.brd #overview .messages');
 		if (ov) y.overview = paneScroll(ov.scrollTop, ov.scrollHeight, ov.clientHeight);
+		const phone = this.phone ? { tab: this.placeTab, sheet: this.sheet } : this.place.phone;
+		const pane =
+			this.phone && this.sheet
+				? document.querySelector<HTMLElement>(
+						'[data-sheet="' + CSS.escape(this.sheet) + '"] .messages'
+					)
+				: null;
+		let letter: Letter | undefined;
+		if (pane) {
+			const bounds = pane.getBoundingClientRect();
+			const row = Array.from(pane.querySelectorAll<HTMLElement>('[data-letter]')).find((el) => {
+				const rect = el.getBoundingClientRect();
+				return rect.bottom > bounds.top && rect.top < bounds.bottom;
+			});
+			letter = this.model.byId.get(row?.dataset.letter ?? '');
+		}
 		const place: Place = {
+			phone:
+				this.phone && phone && letter
+					? { ...phone, letter: { id: letter.id, at: letter.at } }
+					: phone,
 			sel: this.sel,
 			selCol: this.selCol,
 			open: [...this.open],
