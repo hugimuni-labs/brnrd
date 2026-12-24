@@ -90,17 +90,43 @@
 		const root = document.documentElement;
 		const vv = window.visualViewport;
 		root.classList.add('phone-board');
+		let dismissed = false;
+		let focusFrame = 0;
+		const isEditor = (target: EventTarget | null) =>
+			target instanceof HTMLElement &&
+			(target.isContentEditable ||
+				target.matches(
+					'textarea, input:not([type]), input:is([type=text], [type=search], [type=email], [type=url], [type=tel], [type=password], [type=number])'
+				));
 		const follow = () => {
-			// Do not reflow the board during a pinch zoom.
-			if (vv && vv.scale !== 1) return;
-			root.style.setProperty('--phone-height', (vv?.height ?? innerHeight) + 'px');
-			el.style.setProperty('--visible-height', (vv?.height ?? innerHeight) + 'px');
-			el.style.setProperty('--visible-top', (vv?.offsetTop ?? 0) + 'px');
+			const zoomed = !!vv && vv.scale !== 1;
+			// Leave pinch zoom alone while the keyboard obscures the layout viewport. Once it
+			// is gone, discard the old keyboard height even when the page is still zoomed.
+			if (zoomed && !dismissed && vv.height * vv.scale < innerHeight - 2) return;
+			const height = dismissed || zoomed ? innerHeight : (vv?.height ?? innerHeight);
+			const top = dismissed || zoomed ? 0 : (vv?.offsetTop ?? 0);
+			root.style.setProperty('--phone-height', height + 'px');
+			el.style.setProperty('--visible-height', height + 'px');
+			el.style.setProperty('--visible-top', top + 'px');
 			if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
 			// The keyboard already covers the home indicator's safe area.
-			if (vv && innerHeight - vv.height > 100)
-				el.style.setProperty('--keyboard-safe-bottom', '0px');
+			if (innerHeight - height > 100) el.style.setProperty('--keyboard-safe-bottom', '0px');
 			else el.style.removeProperty('--keyboard-safe-bottom');
+		};
+		const focusIn = (event: FocusEvent) => {
+			if (!isEditor(event.target)) return;
+			dismissed = false;
+			follow();
+		};
+		const focusOut = (event: FocusEvent) => {
+			if (!isEditor(event.target)) return;
+			cancelAnimationFrame(focusFrame);
+			focusFrame = requestAnimationFrame(() => {
+				// Focus can move between editors without closing the keyboard.
+				if (isEditor(document.activeElement)) return;
+				dismissed = true;
+				follow();
+			});
 		};
 		// iOS can hand a boundary swipe to its outer web-view scroll even with overflow locked.
 		// Consume only that hand-off; actual message/editor scrolling and pinch zoom keep working.
@@ -131,6 +157,8 @@
 		root.addEventListener('touchstart', start, { passive: true });
 		root.addEventListener('touchmove', move, { passive: false });
 		window.addEventListener('scroll', follow);
+		root.addEventListener('focusin', focusIn);
+		root.addEventListener('focusout', focusOut);
 		follow();
 		vv?.addEventListener('resize', follow);
 		vv?.addEventListener('scroll', follow);
@@ -139,6 +167,9 @@
 			root.removeEventListener('touchstart', start);
 			root.removeEventListener('touchmove', move);
 			window.removeEventListener('scroll', follow);
+			root.removeEventListener('focusin', focusIn);
+			root.removeEventListener('focusout', focusOut);
+			cancelAnimationFrame(focusFrame);
 			root.classList.remove('phone-board');
 			root.style.removeProperty('--phone-height');
 			vv?.removeEventListener('resize', follow);
