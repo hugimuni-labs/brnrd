@@ -667,10 +667,10 @@ def test_lazy_body_waits_for_in_flight_restore_before_reading_body():
     entered, release, started, done = (threading.Event() for _ in range(4))
     holder = {}
 
-    def restore():
+    def restore(target):
         entered.set()
         assert release.wait(5)
-        holder["data"]["body"] = "BODY"
+        target["body"] = "BODY"
 
     data = _LazyBody({"id": "x"}, restore, lock)
     holder["data"] = data
@@ -699,7 +699,6 @@ def test_attach_lazy_bodies_walks_accepted_list_once_for_many_stripped_letters()
     router.accepted_list inside the loop: four stripped letters walked the
     accepted list four times (165 s for 19845 letters over 140037 accepted
     rows on a copy of the live ledger)."""
-    import threading
     from brr.loom.runtime.routerviews import SharedFacts, _LazyBody
 
     walks = []
@@ -709,16 +708,7 @@ def test_attach_lazy_bodies_walks_accepted_list_once_for_many_stripped_letters()
             walks.append(1)
             return list.__iter__(self)
 
-    class Router:
-        def __init__(self):
-            self.lock = threading.RLock()
-            self._accepted = CountingList()
-            self.raw = []
-            self.raw_pos = {}
-            self.raw_by_id = {}
-            self.raw_by_kind = {}
-            self.stripped = set()
-
+    class Router(RouterState):
         @property
         def accepted_list(self):
             return self._accepted
@@ -740,7 +730,7 @@ def test_attach_lazy_bodies_walks_accepted_list_once_for_many_stripped_letters()
     router.raw_pos = {fact.id: i for i, fact in enumerate(rows)}
     router.raw_by_id = {fact.id: fact for fact in rows}
     router.raw_by_kind = {"letter": letters, "said": others}
-    router.stripped = {fact.id for fact in letters}
+    router.stripped.update(fact.id for fact in letters)
     router.accepted_list = list(rows)
 
     SharedFacts(router, home=object())
@@ -1180,3 +1170,34 @@ def test_pool_does_not_keep_dropped_history_alive():
     del fact
     gc.collect()
     assert ref() is None
+
+
+def test_replaced_router_releases_history_before_cyclic_collection(tmp_path):
+    import gc
+    import weakref
+    from brr.loom.runtime.ledger import FactPool
+    from brr.loom.runtime.routerviews import forget_shared, retained_shared
+
+    home, _ = _seed_home(tmp_path)
+    home.fact_pool = FactPool()
+    writer = Checkpointer(home)
+    assert writer.resume()
+    shared = retained_shared(home)
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        for i in range(3):
+            if i == 1:
+                data = shared.router.raw_by_id["p-ann/1"].data
+                assert not dict.__contains__(data, "body")
+            previous = weakref.ref(shared.router)
+            shared.frontier = None  # force a checkpoint reload on the next read
+            shared = retained_shared(home)
+            assert shared is not None
+            assert previous() is None
+        # A caller holding only the old dict can still read the letter.
+        assert data["body"] == "do the work"
+    finally:
+        if enabled:
+            gc.enable()
+        forget_shared(home)

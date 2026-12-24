@@ -28,6 +28,7 @@ resumed exactly raises :class:`Fallback` and the caller replays from row zero.
 from __future__ import annotations
 
 from collections import OrderedDict, defaultdict
+from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import heapq
@@ -128,6 +129,142 @@ def _router_rows(data):
         yield from data
 
 
+class _LetterBodies:
+    """Ledger lookup shared by lazy letters, with no reference back to their router."""
+
+    def __init__(self, lock):
+        self.lock = lock
+        self.stripped: set[str] = set()
+        self._letter_index: dict[str, tuple[str, int]] | None = None
+
+    def _letter_index_build(self, home) -> dict[str, tuple[str, int]]:
+        """Locate every letter row once: {fact id: (file path, byte offset)}.
+
+        A state that hydrates many settled letters (a board page, reply
+        context over a channel, a wake) would otherwise scan the fact files
+        line by line for each one; after this one pass each lookup is a seek
+        to one line. Covers every install's folder.
+        """
+        index: dict[str, tuple[str, int]] = {}
+        root = home.root / "ledger" / "facts"
+        paths = []
+        if root.is_dir():
+            for install in sorted(root.iterdir()):
+                if install.is_dir():
+                    paths.extend(sorted(p for p in install.iterdir()
+                                        if p.is_file() and p.name.endswith(".jsonl")))
+            paths.extend(sorted(p for p in root.iterdir()
+                                if p.is_file() and p.name.endswith(".jsonl")))
+        for path in paths:
+            try:
+                with path.open("rb") as handle:
+                    offset = 0
+                    for line in handle:
+                        if b'"kind":"letter"' in line or b'"kind": "letter"' in line:
+                            try:
+                                row = json.loads(line)
+                            except ValueError:
+                                row = None
+                            if (isinstance(row, dict) and row.get("kind") == "letter"
+                                    and isinstance(row.get("id"), str)):
+                                index.setdefault(row["id"], (str(path), offset))
+                        offset += len(line)
+            except OSError:
+                continue
+        self._letter_index = index
+        return index
+
+    def hydrate_letter(self, fact: Fact, home):
+        """Restore a stripped historical letter's body by reading its ledger row.
+
+        Only settled letters lose their body in the checkpoint; a reader that
+        still needs the words (a board page, a quoted notice) calls this. The
+        first call indexes every letter row by file offset; each later call
+        seeks to one line and puts its body/attachments back in place. If the
+        row cannot be found, or no home was given, :class:`BodyMissing` is
+        raised rather than serving a letter with no text.
+        """
+        with self.lock:
+            if fact.kind != "letter" or "body" in (fact.data or {}):
+                return fact
+            if fact.id not in self.stripped:
+                return fact
+            if home is None:
+                raise BodyMissing(
+                    f"letter {fact.id} body was omitted at checkpoint and no home was given to read it")
+            if self._letter_index is None:
+                self._letter_index_build(home)
+            located = self._letter_index.get(fact.id)
+            if located is not None:
+                path, offset = located
+                try:
+                    with open(path, "rb") as handle:
+                        handle.seek(offset)
+                        line = handle.readline()
+                    row = json.loads(line) if line.endswith(b"\n") else None
+                except (OSError, ValueError):
+                    row = None
+                if isinstance(row, dict) and row.get("id") == fact.id and row.get("kind") == "letter":
+                    full = Fact.from_row(renamed(row))
+                    if "body" in full.data:
+                        fact.data["body"] = full.data["body"]
+                    if "attachments" in full.data:
+                        fact.data["attachments"] = full.data["attachments"]
+                    self.stripped.discard(fact.id)
+                    return fact
+                # Files were replaced under the index: rebuild it once.
+                self._letter_index_build(home)
+            from .ledger import fact_filename
+            try:
+                name = fact_filename(fact)
+            except ValueError:
+                name = None
+            # Every install's folder: a peer's letter can be handled locally,
+            # and its body must hydrate from the peer's fact file too.
+            folder = home.root / "ledger" / "facts"
+            first = []
+            if name:
+                first = sorted(folder.glob("*/" + name))
+                if not first and (folder / name).exists():
+                    first = [folder / name]
+            needle = fact.id.encode()
+
+            def search(paths):
+                for path in paths:
+                    try:
+                        with path.open("rb") as handle:
+                            for line in handle:
+                                if not line.endswith(b"\n") or needle not in line:
+                                    continue
+                                try:
+                                    row = json.loads(line)
+                                except ValueError:
+                                    continue
+                                if not isinstance(row, dict):
+                                    continue
+                                if row.get("id") != fact.id or row.get("kind") != "letter":
+                                    continue
+                                full = Fact.from_row(renamed(row))
+                                if "body" in full.data:
+                                    fact.data["body"] = full.data["body"]
+                                if "attachments" in full.data:
+                                    fact.data["attachments"] = full.data["attachments"]
+                                self.stripped.discard(fact.id)
+                                return True
+                    except OSError:
+                        continue
+                return False
+
+            if search(first):
+                return fact
+            # A fixture or legacy file may hold the row under another filename.
+            seen = set(first)
+            rest = sorted(list(folder.glob("*/*.jsonl")) + list(folder.glob("*.jsonl")))
+            if search(path for path in rest if path not in seen):
+                return fact
+            raise BodyMissing(f"letter {fact.id} body was omitted at checkpoint and not found in the ledger")
+
+
 class RouterState:
     """Incremental state behind the router's fold/mail/wake reads."""
 
@@ -186,12 +323,14 @@ class RouterState:
         self.accepted_list: list[Fact] = []
         self.embedded: list[Fact] = []
         self.sent_keys: set[str] = set()
-        self.stripped: set[str] = set()
         # Latest fact time per install among every ingested fact (install_silent).
         self.latest_install: dict[str, float] = {}
         self._merged: dict[tuple, list[Fact]] = {}
-        # Lazy letter row locations for hydration: {fact id: (path, offset)}.
-        self._letter_index: dict[str, tuple[str, int]] | None = None
+        self._bodies = _LetterBodies(self.lock)
+
+    @property
+    def stripped(self) -> set[str]:
+        return self._bodies.stripped
 
     # ------------------------------------------------------------------ inputs
     @staticmethod
@@ -628,132 +767,8 @@ class RouterState:
             return True
         return fact.id not in self.stripped
 
-    def _letter_index_build(self, home) -> dict[str, tuple[str, int]]:
-        """Locate every letter row once: {fact id: (file path, byte offset)}.
-
-        A state that hydrates many settled letters (a board page, reply
-        context over a channel, a wake) would otherwise scan the fact files
-        line by line for each one; after this one pass each lookup is a seek
-        to one line. Covers every install's folder.
-        """
-        index: dict[str, tuple[str, int]] = {}
-        root = home.root / "ledger" / "facts"
-        paths = []
-        if root.is_dir():
-            for install in sorted(root.iterdir()):
-                if install.is_dir():
-                    paths.extend(sorted(p for p in install.iterdir()
-                                        if p.is_file() and p.name.endswith(".jsonl")))
-            paths.extend(sorted(p for p in root.iterdir()
-                                if p.is_file() and p.name.endswith(".jsonl")))
-        for path in paths:
-            try:
-                with path.open("rb") as handle:
-                    offset = 0
-                    for line in handle:
-                        if b'"kind":"letter"' in line or b'"kind": "letter"' in line:
-                            try:
-                                row = json.loads(line)
-                            except ValueError:
-                                row = None
-                            if (isinstance(row, dict) and row.get("kind") == "letter"
-                                    and isinstance(row.get("id"), str)):
-                                index.setdefault(row["id"], (str(path), offset))
-                        offset += len(line)
-            except OSError:
-                continue
-        self._letter_index = index
-        return index
-
     def hydrate_letter(self, fact: Fact, home):
-        """Restore a stripped historical letter's body by reading its ledger row.
-
-        Only settled letters lose their body in the checkpoint; a reader that
-        still needs the words (a board page, a quoted notice) calls this. The
-        first call indexes every letter row by file offset; each later call
-        seeks to one line and puts its body/attachments back in place. If the
-        row cannot be found, or no home was given, :class:`BodyMissing` is
-        raised rather than serving a letter with no text.
-        """
-        with self.lock:
-            if fact.kind != "letter" or "body" in (fact.data or {}):
-                return fact
-            if fact.id not in self.stripped:
-                return fact
-            if home is None:
-                raise BodyMissing(
-                    f"letter {fact.id} body was omitted at checkpoint and no home was given to read it")
-            if self._letter_index is None:
-                self._letter_index_build(home)
-            located = self._letter_index.get(fact.id)
-            if located is not None:
-                path, offset = located
-                try:
-                    with open(path, "rb") as handle:
-                        handle.seek(offset)
-                        line = handle.readline()
-                    row = json.loads(line) if line.endswith(b"\n") else None
-                except (OSError, ValueError):
-                    row = None
-                if isinstance(row, dict) and row.get("id") == fact.id and row.get("kind") == "letter":
-                    full = Fact.from_row(renamed(row))
-                    if "body" in full.data:
-                        fact.data["body"] = full.data["body"]
-                    if "attachments" in full.data:
-                        fact.data["attachments"] = full.data["attachments"]
-                    self.stripped.discard(fact.id)
-                    return fact
-                # Files were replaced under the index: rebuild it once.
-                self._letter_index_build(home)
-            from .ledger import fact_filename
-            try:
-                name = fact_filename(fact)
-            except ValueError:
-                name = None
-            # Every install's folder: a peer's letter can be handled locally,
-            # and its body must hydrate from the peer's fact file too.
-            folder = home.root / "ledger" / "facts"
-            first = []
-            if name:
-                first = sorted(folder.glob("*/" + name))
-                if not first and (folder / name).exists():
-                    first = [folder / name]
-            needle = fact.id.encode()
-
-            def search(paths):
-                for path in paths:
-                    try:
-                        with path.open("rb") as handle:
-                            for line in handle:
-                                if not line.endswith(b"\n") or needle not in line:
-                                    continue
-                                try:
-                                    row = json.loads(line)
-                                except ValueError:
-                                    continue
-                                if not isinstance(row, dict):
-                                    continue
-                                if row.get("id") != fact.id or row.get("kind") != "letter":
-                                    continue
-                                full = Fact.from_row(renamed(row))
-                                if "body" in full.data:
-                                    fact.data["body"] = full.data["body"]
-                                if "attachments" in full.data:
-                                    fact.data["attachments"] = full.data["attachments"]
-                                self.stripped.discard(fact.id)
-                                return True
-                    except OSError:
-                        continue
-                return False
-
-            if search(first):
-                return fact
-            # A fixture or legacy file may hold the row under another filename.
-            seen = set(first)
-            rest = sorted(list(folder.glob("*/*.jsonl")) + list(folder.glob("*.jsonl")))
-            if search(path for path in rest if path not in seen):
-                return fact
-            raise BodyMissing(f"letter {fact.id} body was omitted at checkpoint and not found in the ledger")
+        return self._bodies.hydrate_letter(fact, home)
 
     # ------------------------------------------------------------- persistence
     def to_data(self, *, row_packer=None) -> dict:
@@ -956,7 +971,7 @@ class RouterState:
             self.published = {str(x) for x in data["published"]}
             self.handled = self.published
             self.sent_keys = {str(x) for x in data["sent_keys"]}
-            self.stripped = {str(x) for x in data["stripped"]}
+            self.stripped.update(str(x) for x in data["stripped"])
             self.latest_install = {str(k): float(v)
                                    for k, v in data["latest_install"].items()}
             self.body_outcomes = {
@@ -1152,7 +1167,7 @@ class _LazyBody(dict):
     threads) read ``fact.data`` directly; a stripped settled letter must never
     hand them a half-dict whose missing body one access path sees and another
     does not. Every access that can observe whether ``body``/``attachments``
-    are present hydrates first through the owning RouterState under its lock
+    are present hydrates first under the router lock
     (reads of those keys, iteration, keys/items/values, reversed, len, copy,
     equality, repr, reduce/pickle/copy, setdefault, pop, popitem, delitem,
     clear, update and the ``|`` operators); reads of any other key stay plain
@@ -1180,7 +1195,7 @@ class _LazyBody(dict):
             return
         self._busy = True
         try:
-            self._restore()
+            self._restore(self)
             self._restore = None
         finally:
             self._busy = False
@@ -1386,6 +1401,7 @@ class SharedFacts:
             return
         self._lazy_bodies = True
         router, home = self.router, self.home
+        bodies = router._bodies
         letters = router.raw_by_kind.get("letter", ())
         replaced: dict[str, Fact] = {}
         for index, fact in enumerate(letters):
@@ -1396,12 +1412,14 @@ class SharedFacts:
                 # no other keys is restored now rather than wrapped empty.
                 router.hydrate_letter(fact, home)
                 continue
-            box = [None]
-            data = _LazyBody(fact.data, lambda b=box: router.hydrate_letter(b[0], home),
-                             router.lock)
-            wrapped = Fact(kind=fact.kind, by=fact.by, data=data, at=fact.at,
-                           id=fact.id, v=fact.v, hlc=fact.hlc, after=fact.after)
-            box[0] = wrapped
+            # Keep neither the router nor a cycle through the wrapped fact.
+            # A detached data dict still has the metadata to locate its row.
+            def restore(data, ident=fact.id, by=fact.by, at=fact.at):
+                letter = Fact(kind="letter", by=by, id=ident, at=at, data=data)
+                bodies.hydrate_letter(letter, home)
+
+            data = _LazyBody(fact.data, restore, router.lock)
+            wrapped = replace(fact, data=data)
             letters[index] = wrapped
             router.raw[router.raw_pos[fact.id]] = wrapped
             router.raw_by_id[fact.id] = wrapped
