@@ -813,6 +813,19 @@ def test_named_wake_retries_the_same_parked_core_once(tmp_path, monkeypatch):
     assert not loom.errors
 
 
+def test_composer_command_skips_disposition_without_id(tmp_path, monkeypatch):
+    from brr.loom.runtime import loom as runtime
+
+    home = _home(tmp_path, monkeypatch)
+    letter = Fact(kind="letter", by="person:ada",
+                  data={"from": "person:ada", "to": "thread:second", "wake": "claude/opus"})
+    facts = [Fact(kind="letter.disposed", by="loom:test", data={"dispositions": [{}]}), letter]
+    monkeypatch.setattr(runtime, "_person_dms", lambda *args: [(letter, "channel:test")])
+    monkeypatch.setattr(runtime, "_wake_letter", lambda *args, **kwargs: letter.id)
+
+    assert runtime._commands(home, facts, "second", ("spare", "y"), parked=True) == [letter.id]
+
+
 def test_composer_pick_changes_once_across_released_seats(tmp_path, monkeypatch):
     import sys
     from brr.loom.runtime import usage
@@ -838,8 +851,7 @@ def test_composer_pick_changes_once_across_released_seats(tmp_path, monkeypatch)
 
     from brr.loom.runtime.ledger import append
 
-    for data in ({}, {"dispositions": [{}]}):
-        append(loom.home, Fact(kind="letter.disposed", by="loom:test", data=data))
+    append(loom.home, Fact(kind="letter.disposed", by="loom:test", data={}))
 
     loom.start()
     try:
