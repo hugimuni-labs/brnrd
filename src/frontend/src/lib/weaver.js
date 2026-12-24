@@ -3,6 +3,7 @@
 import { rememberFirstAsk } from './firstAsk';
 
 export function mountWeaver(root) {
+	const displayFont = getComputedStyle(root).getPropertyValue('--disp');
 	const $ = (s) => root.querySelector(s),
 		$$ = (s) => [...root.querySelectorAll(s)];
 	const controller = new AbortController();
@@ -590,7 +591,7 @@ export function mountWeaver(root) {
 			C.DARK
 		);
 		ctx.fillStyle = C.DARK;
-		ctx.font = '800 13px ' + getComputedStyle(document.body).getPropertyValue('--disp');
+		ctx.font = '800 13px ' + displayFont;
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
 		ctx.fillText(label, 1, -3.5);
@@ -1217,7 +1218,7 @@ export function mountWeaver(root) {
 			line([-60 + k * 5, 84], [-60 + k * 5, 100], 'rgba(12,5,11,.55)', 1.6);
 		dot([28, 73], 3.2, C.DARK);
 		dot([28, 73], 1.7, mix('#3a1420', tint, w), 7 * w);
-		ctx.font = '800 7px ' + getComputedStyle(document.body).getPropertyValue('--disp');
+		ctx.font = '800 7px ' + displayFont;
 		ctx.textAlign = 'right';
 		ctx.textBaseline = 'alphabetic';
 		ctx.fillStyle = '#8a6a84';

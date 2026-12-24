@@ -1,9 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { iosApp } from '$lib/iosApp';
+	import { isComplete as legalNoticeIsComplete } from '$lib/legalNotice';
+	import { DOCS_URL, GITHUB_REPO } from '$lib/publicStats';
 	import { INSTALL_LINE } from '$lib/install';
 	import { mountWeaver } from './weaver.js';
 	import './weaver.css';
+
+	const legalNoticeReady = legalNoticeIsComplete();
+	const github = `https://github.com/${GITHUB_REPO}`;
 
 	let root: HTMLDivElement;
 	let ready = $state(false);
@@ -19,9 +25,9 @@
 		<span class="mark">brnrd<i>.</i></span>
 		<span class="pips" aria-hidden="true"><b></b><b></b><b></b><b></b></span>
 		<nav class="nav" aria-label="Site">
-			<a class="go" href="#install">install</a><a href={resolve('/pricing')}>pricing</a><a
-				href={resolve('/login')}>sign in</a
-			>
+			<a class="go" href="#install">install</a>
+			{#if !iosApp()}<a href={resolve('/pricing')}>pricing</a>{/if}
+			<a href={resolve('/login')}>sign in</a>
 		</nav>
 	</header>
 
@@ -145,6 +151,14 @@
 				your first typed job in chat, ready to send.
 			</p>
 		</section>
-		<footer><a href={resolve('/privacy')}>Privacy</a></footer>
+		<footer>
+			<a href={resolve('/faq')}>FAQ</a>
+			<a href={DOCS_URL} rel="external">Docs</a>
+			<a href={github} rel="external">GitHub</a>
+			<a href={`${github}/blob/main/SECURITY.md`} rel="external">Security</a>
+			<a href={resolve('/terms')}>Terms</a>
+			<a href={resolve('/privacy')}>Privacy</a>
+			{#if legalNoticeReady}<a href={resolve('/legal-notice')}>Mentions légales</a>{/if}
+		</footer>
 	</main>
 </div>

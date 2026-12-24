@@ -13,6 +13,67 @@ for (const [engine, browserType] of [
 	});
 	after(() => harness?.close());
 
+	test(`${engine}: the iPhone app landing hides pricing`, async (t) => {
+		const page = await harness.browser.newPage();
+		t.after(() => page.context().close());
+		await page.addInitScript(() => {
+			window.brnrdApp = { settings() {} };
+		});
+		await page.goto(new URL('/landing', harness.base).href);
+		await page.locator('.pips .on').waitFor({ state: 'attached' });
+		assert.equal(await page.locator('a[href="/pricing"]').count(), 0);
+		assert.equal(await page.getByRole('link', { name: 'sign in', exact: true }).count(), 1);
+	});
+
+	for (const [width, height] of [
+		[1440, 900],
+		[390, 844]
+	]) {
+		test(`${engine}: the landing settles with its closing note and footer in view at ${width}×${height}`, async (t) => {
+			const page = await harness.browser.newPage({
+				viewport: { width, height },
+				isMobile: width === 390,
+				hasTouch: width === 390,
+				reducedMotion: 'no-preference'
+			});
+			t.after(() => page.context().close());
+			await page.goto(new URL('/landing', harness.base).href);
+			await page.locator('.pips .on').waitFor({ state: 'attached' });
+			await page.evaluate(async () => {
+				await document.fonts.ready;
+				window.scrollTo(0, document.documentElement.scrollHeight);
+				let lastY = scrollY;
+				let lastChange = performance.now();
+				await new Promise((resolve) => {
+					function frame(now) {
+						if (scrollY !== lastY) {
+							lastY = scrollY;
+							lastChange = now;
+						}
+						if (now - lastChange >= 150) resolve();
+						else requestAnimationFrame(frame);
+					}
+					requestAnimationFrame(frame);
+				});
+			});
+			for (const target of [
+				page.locator('#install .note'),
+				page.getByRole('link', { name: 'Privacy', exact: true })
+			]) {
+				assert.ok(
+					await target.evaluate((element) => {
+						const { top, bottom } = element.getBoundingClientRect();
+						return top >= 0 && bottom <= innerHeight;
+					}),
+					await target.textContent()
+				);
+			}
+			if (width === 390) {
+				assert.ok(await page.locator('#cp1').evaluate((button) => button.offsetHeight >= 44));
+			}
+		});
+	}
+
 	for (const [width, height] of [
 		[390, 844],
 		[390, 664],

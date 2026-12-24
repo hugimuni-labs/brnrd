@@ -503,6 +503,23 @@ html:has(.weaver) body::before {
 		color: var(--ink);
 		border-radius: 0;
 	}
+	@media (pointer: coarse) {
+		.copy {
+			min-height: 44px;
+		}
+	}
+	footer {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px 16px;
+		padding: 12px 20px;
+		font: 600 11px/1.5 var(--mono);
+		color: var(--dim);
+		scroll-snap-align: end;
+	}
+	footer a {
+		color: inherit;
+	}
 	.first {
 		border-color: var(--mag);
 	}
@@ -518,6 +535,10 @@ html:has(.weaver) body::before {
 		main {
 			display: grid;
 			grid-template-columns: minmax(440px, 42%) 1fr;
+		}
+		footer {
+			grid-column: 1;
+			padding-inline: 72px 36px;
 		}
 		.stage {
 			grid-column: 2;
