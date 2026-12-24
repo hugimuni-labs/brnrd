@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { iosApp } from '$lib/iosApp';
+	import { pairingFlow, purchaseHidden } from '$lib/iosApp';
 	let showPricing = $state(false);
+	let showInstall = $state(true);
 	onMount(() => {
-		showPricing = !iosApp();
+		showPricing = !purchaseHidden();
+		showInstall = !pairingFlow();
 	});
 	let { landing = false }: { landing?: boolean } = $props();
 </script>
@@ -17,9 +19,9 @@
 	{/if}
 	{#if landing}<span class="pips" aria-hidden="true"><b></b><b></b><b></b><b></b></span>{/if}
 	<nav class="nav" aria-label="Site">
-		{#if landing}
+		{#if showInstall && landing}
 			<a class="go" href="#install">install</a>
-		{:else}
+		{:else if showInstall}
 			<a class="go" href={resolve('/landing#install')}>install</a>
 		{/if}
 		{#if showPricing}<a href={resolve('/pricing')}>pricing</a>{/if}

@@ -208,6 +208,39 @@ test('the iPhone shell displays account access without a purchase prompt', async
 });
 
 for (const browserType of [chromium, webkit]) {
+	test(`pairing browser session hides purchase links (${browserType.name()})`, async () => {
+		const B = await open({ site, browserType, path: '/login', ready: 'nav[aria-label="Site"]' });
+		try {
+			await B.page.route('**/v1/connect/BR-TEST', (route) => route.fulfill({ status: 401 }));
+			await B.page.goto(new URL('/connect/BR-TEST#x', B.base).href);
+			await B.page.getByRole('link', { name: 'log in', exact: true }).click();
+			await B.page.waitForURL((url) => url.pathname === '/login', { waitUntil: 'networkidle' });
+			for (const path of ['/login', '/terms', '/privacy', '/faq']) {
+				if (path !== '/login') {
+					await B.page.goto(new URL(path, B.base).href, { waitUntil: 'networkidle' });
+				}
+				await B.page.getByRole('navigation', { name: 'Site' }).waitFor();
+				assert.equal(await B.page.locator('a[href="/pricing"]').count(), 0, path);
+				assert.equal(
+					await B.page.getByRole('link', { name: 'install', exact: true }).count(),
+					0,
+					path
+				);
+			}
+			assert.equal(await B.page.locator('#what-does-it-cost').count(), 0);
+
+			const fresh = await B.browser.newPage();
+			try {
+				await fresh.goto(new URL('/login', B.base).href);
+				await fresh.locator('a[href="/pricing"]').waitFor();
+			} finally {
+				await fresh.close();
+			}
+		} finally {
+			await B.close();
+		}
+	});
+
 	test(`public headers hide pricing in the iPhone shell (${browserType.name()})`, async () => {
 		const B = await open({ site, browserType, viewport: { width: 390, height: 844 } });
 		try {
