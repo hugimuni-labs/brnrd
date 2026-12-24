@@ -537,3 +537,20 @@ def test_worker_ask_routes_through_opener_unless_granted(ledger, may_deliver):
     assert ident in letter["links"].split()
     command(home, seat, "ask", "May I ship?", "--for", root)
     assert list((seat / "port/out").glob("*.md")) == [outgoing]
+
+
+def test_person_reply_carrying_a_wish_does_not_reopen_its_settled_thread(ledger):
+    from brr.loom.runtime.lifecycle import read_thread
+
+    home, seat = ledger
+    channel(home)
+    root = person_wish(home, seat, "Ship the parser")
+    reply = inject_letter(home.root, to="thread:work", body="Keep that on file.")
+    command(home, seat, "settle", "work", "--word", reply, "--why", "Done")
+    assert read_thread(home, "work")["status"] == "settled"
+    letter = command(home, seat, "send", "--to", TO, "--re", reply,
+                     "--wish", root, "--no-need", "Recorded.")
+    assert sent(seat, letter)["re"] == reply
+    assert reply in {say.letter for say in wishes(read_facts(home))[root].says}
+    assert read_thread(home, "work")["status"] == "settled"
+    assert not any(f.kind == "thread.reopened" for f in read_facts(home))

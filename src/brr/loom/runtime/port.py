@@ -1385,10 +1385,17 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     text = _front(fields, "" if note is not None else body)
     reopened = []
     if wish_stamps:
-        from .lifecycle import effects, reopen_for
-        reopened = reopen_for(Path(room), wish_stamps)
+        from .dispositions import is_person
+        from .lifecycle import effects, read_thread, reopen_for
+        work = wish_stamps
+        if is_channel(to) and re in letters and is_person(letters[re]):
+            # A reply can cite a settled thread's work without addressing the thread.
+            work = [stamp for stamp in wish_stamps
+                    if not stamp.data.get("thread")
+                    or read_thread(home, stamp.data["thread"]).get("status") != "settled"]
+        reopened = reopen_for(Path(room), work)
         if echo is not None:
-            echo.extend(effects(home, wish_stamps, reopened))
+            echo.extend(effects(home, work, reopened))
     if opening is not None:
         from .lifecycle import open_thread
         pending, fingerprint = _opening_pending
