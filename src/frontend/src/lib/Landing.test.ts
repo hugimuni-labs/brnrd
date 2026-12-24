@@ -9,7 +9,7 @@ test('the public landing renders the site and footer links', async () => {
 	const source = readFileSync(new URL('./Landing.svelte', import.meta.url), 'utf8');
 	const Landing = await compilePublicPageForTest('Landing', source);
 	const html = render(Landing).body;
-	for (const href of ['#install', '/pricing', '/login']) {
+	for (const href of ['#install', '/login']) {
 		ok(html.includes(`href="${href}"`), href);
 	}
 	const footer = html.match(/<footer>(.*?)<\/footer>/s)?.[1] ?? '';

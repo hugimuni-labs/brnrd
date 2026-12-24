@@ -211,7 +211,7 @@ for (const browserType of [chromium, webkit]) {
 	test(`public headers hide pricing in the iPhone shell (${browserType.name()})`, async () => {
 		const B = await open({ site, browserType, viewport: { width: 390, height: 844 } });
 		try {
-			for (const path of ['/faq', '/learn', '/login', '/terms']) {
+			for (const path of ['/landing', '/faq', '/learn', '/login', '/terms']) {
 				await B.page.goto(new URL(path, B.page.url()).href, { waitUntil: 'networkidle' });
 				await B.page
 					.getByRole('navigation', { name: 'Site' })
@@ -221,7 +221,7 @@ for (const browserType of [chromium, webkit]) {
 			await B.page.addInitScript(() => {
 				window.brnrdApp = { settings() {} };
 			});
-			for (const path of ['/faq', '/learn', '/login', '/terms']) {
+			for (const path of ['/landing', '/faq', '/learn', '/login', '/terms']) {
 				await B.page.goto(new URL(path, B.page.url()).href, { waitUntil: 'networkidle' });
 				const nav = B.page.getByRole('navigation', { name: 'Site' });
 				await nav.waitFor();
