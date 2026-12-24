@@ -44,7 +44,7 @@ for (const reply of [false, true]) {
 		const index = parts.index.threads.find((row) => row.id === 'golf');
 		index.status = thread.status = 'open';
 		index.board = { state: 'seated' };
-		thread.board = { state: 'seated', strand: thread.strands[0].id };
+		thread.board = { state: 'seated', strand: 'working' };
 		thread.strands[0].state = 'working';
 		B.loom.set(reindex(parts));
 		await settled.waitFor({ state: 'hidden' });
