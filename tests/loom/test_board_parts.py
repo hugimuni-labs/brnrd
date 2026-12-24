@@ -2106,3 +2106,50 @@ def test_pinned_computer_presence_changes_without_ledger_write(parts, monkeypatc
     state[0] = "asleep"
     parts.step()
     assert parts.parts["thread/web"]["computer"]["status"] == "asleep"
+
+
+@pytest.mark.parametrize("landing_refused", [False, True])
+def test_writing_on_a_settled_sheet_assigns_a_body(parts, monkeypatch, landing_refused):
+    from _step import Loom, wait_until
+    from test_wish_reopen import settle
+    from brr.loom.runtime import selfrepo
+    from brr.loom.runtime.lifecycle import read_thread
+
+    home = parts.home
+    root = home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    if landing_refused:
+        write_thread(root, "inbox", readme("inbox"), "answer-fast", wait="0")
+    settle(root, "docs")
+    parts.step()
+    assert parts.parts["thread/docs"]["board"]["state"] == "settled"
+    if landing_refused:
+        def refuse_landing(*args, **kwargs):
+            raise selfrepo.SelfError("self gate refused")
+
+        monkeypatch.setattr(selfrepo, "land_files", refuse_landing)
+    sent = parts.send("Please revisit this", thread="docs")
+    loom = Loom(root)
+    loom.start()
+    try:
+        wait_until(lambda: any(f.id == sent["id"] for f in loom.facts()), 12, loom.dump)
+        destination = "inbox" if landing_refused else "docs"
+        wait_until(lambda: any(f.kind == "lease" and f.data.get("thread") == destination
+                               for f in loom.facts()), 12, loom.dump)
+        assert read_thread(home, "docs")["status"] == ("settled" if landing_refused else "open")
+        parts.step()
+        if landing_refused:
+            disposition = next(f for f in loom.facts()
+                               if f.id == f"letter.disposed:{sent['id']}")
+            successor = disposition.data["dispositions"][0]["successor"]
+            assert successor["to"] == "thread:inbox"
+            assert successor["stands"] == sent["id"]
+            assert "Please revisit this" in successor["body"]
+            assert any(f.data.get("to") == "thread:inbox"
+                       and "self gate refused" in f.data.get("body", "") for f in loom.facts())
+        else:
+            assert parts.parts["thread/docs"]["board"]["state"] == "seated"
+    finally:
+        loom.halt()
