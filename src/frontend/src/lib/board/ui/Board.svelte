@@ -380,6 +380,7 @@
 	};
 	$effect(() => {
 		void b.opened;
+		void b.placeTab;
 		void b.sel;
 		void b.open.size;
 		if (b.model) untrack(save);
@@ -406,6 +407,53 @@
 			const pane = overviewMessages();
 			if (pane) pane.scrollTop = top;
 		});
+	};
+	// Resume only after the index has confirmed the thread. Resolve the saved letter before opening the sheet.
+	const resumePhone = async () => {
+		const saved = b.place.phone;
+		if (
+			!saved?.sheet ||
+			view !== 'board' ||
+			!b.phone ||
+			!b.model ||
+			b.model.partial ||
+			page.url.searchParams.has('thing') ||
+			page.state.conversation ||
+			page.state.goal
+		)
+			return;
+		const { sheet, letter } = saved;
+		const opened = b.sheet;
+		if (opened && opened !== sheet) return;
+		const valid = () => b.phone && b.sheet === opened && b.placeTab === saved.tab;
+		let found = !letter || !!by.get(sheet)?.some((row) => row.id === letter.id);
+		if (isThread(sheet) && letter) {
+			let part = b.store.threads.get(sheet);
+			while (!found && valid() && part?.more && (part.letters[0]?.at ?? letter.at) >= letter.at) {
+				if (!(await b.older(sheet))) break;
+				part = b.store.threads.get(sheet);
+				found = !!by.get(sheet)?.some((row) => row.id === letter.id);
+			}
+		}
+		if (!valid()) return;
+		// After a full reload the preceding history entry may belong to the old document.
+		// Put the restored sheet over an overview entry in this document so Back closes it.
+		replaceState('', { ...page.state, overview: undefined, sheet: undefined });
+		b.sheet = null;
+		b.opened = null;
+		await flushed();
+		if (isThread(sheet) && found) {
+			await b.go(sheet, { item: true });
+			if (!letter || b.sheet !== sheet) return;
+			await flushed();
+			const row = messages(sheet)?.querySelector('[data-letter="' + CSS.escape(letter.id) + '"]');
+			if (row) {
+				row.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+				return;
+			}
+		}
+		if (b.sheet === sheet) b.home();
+		else if (b.opened === sheet) b.opened = null;
 	};
 	const toNewest = (id: string) => {
 		const pane = messages(id);
@@ -663,7 +711,7 @@
 			settleScreen();
 		};
 		resized();
-		b.load();
+		void b.load().then(resumePhone);
 		phone.addEventListener('change', resized);
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
