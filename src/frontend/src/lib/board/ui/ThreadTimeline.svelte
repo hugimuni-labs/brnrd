@@ -380,7 +380,7 @@
 						{#if result.kind === 'link'}
 							<ResultStrip strip={result} />
 						{:else if file}
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external file reader -->
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- an external file reader -->
 							<a
 								class="timeline-result"
 								data-result="file"
@@ -391,6 +391,7 @@
 								<b>{result.label}</b>
 								<span>{result.ref}</span>
 							</a>
+							<!-- eslint-enable svelte/no-navigation-without-resolve -->
 						{:else}
 							<div class="timeline-result" data-result={result.kind}>
 								<b>{result.label}</b>
