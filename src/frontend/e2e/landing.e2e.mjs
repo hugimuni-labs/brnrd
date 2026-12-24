@@ -25,30 +25,6 @@ for (const [engine, browserType] of [
 		assert.equal(await page.getByRole('link', { name: 'sign in', exact: true }).count(), 1);
 	});
 
-	if (engine === 'chromium') {
-		test('chromium: desktop wheel ticks reach the landing footer', async (t) => {
-			const page = await harness.browser.newPage({ viewport: { width: 1440, height: 900 } });
-			t.after(() => page.context().close());
-			await page.goto(new URL('/landing', harness.base).href);
-			await page.locator('.pips .on').waitFor({ state: 'attached' });
-			assert.equal(await page.evaluate(() => scrollY), 0);
-			const intro = await page.locator('#n1').innerText();
-			const privacy = page.getByRole('link', { name: 'Privacy', exact: true });
-			await page.mouse.move(720, 450);
-			for (let tick = 0; tick < 40; tick++) {
-				await page.mouse.wheel(0, 120);
-				await new Promise((resolve) => setTimeout(resolve, 120));
-			}
-			const top = await page.evaluate(() => scrollY);
-			const bounds = await privacy.boundingBox();
-			assert.ok(
-				bounds && bounds.y >= 0 && bounds.y + bounds.height <= 900,
-				`Privacy should be in view after wheeling from the top (scrollY=${top})`
-			);
-			assert.match(intro, /Codex\. This page is a demo\./);
-		});
-	}
-
 	for (const [width, height] of [
 		[1440, 900],
 		[390, 844]
@@ -63,6 +39,25 @@ for (const [engine, browserType] of [
 			t.after(() => page.context().close());
 			await page.goto(new URL('/landing', harness.base).href);
 			await page.locator('.pips .on').waitFor({ state: 'attached' });
+			if (width === 390) {
+				assert.deepEqual(
+					await page.evaluate(() => {
+						const style = getComputedStyle(document.scrollingElement);
+						const wheel = new WheelEvent('wheel', {
+							deltaMode: WheelEvent.DOM_DELTA_LINE,
+							deltaY: 3,
+							cancelable: true
+						});
+						window.dispatchEvent(wheel);
+						return [
+							style.scrollSnapType,
+							parseFloat(style.scrollPaddingTop),
+							wheel.defaultPrevented
+						];
+					}),
+					['y mandatory', 464, false]
+				);
+			}
 			await page.evaluate(async () => {
 				await document.fonts.ready;
 				window.scrollTo(0, document.documentElement.scrollHeight);
@@ -162,4 +157,47 @@ for (const [engine, browserType] of [
 			);
 		});
 	}
+
+	test(`${engine}: desktop snap, keys and wheel reach the landing footer`, async (t) => {
+		const page = await harness.browser.newPage({ viewport: { width: 1440, height: 900 } });
+		t.after(() => page.context().close());
+		await page.goto(new URL('/landing', harness.base).href);
+		await page.locator('.pips .on').waitFor({ state: 'attached' });
+		assert.equal(await page.evaluate(() => scrollY), 0);
+		assert.deepEqual(
+			await page.evaluate(() => ({
+				type: getComputedStyle(document.scrollingElement).scrollSnapType,
+				points: [...document.querySelectorAll('.weaver .beat')].map((beat) => {
+					const style = getComputedStyle(beat);
+					return [style.scrollSnapAlign, style.scrollSnapStop];
+				})
+			})),
+			{ type: 'y mandatory', points: Array.from({ length: 4 }, () => ['start', 'always']) }
+		);
+		const intro = await page.locator('#n1').innerText();
+		const atBeat = (id) =>
+			page.waitForFunction(
+				(id) => Math.abs(document.getElementById(id).getBoundingClientRect().top) <= 1,
+				id
+			);
+		await page.keyboard.press('ArrowDown');
+		await atBeat('b3');
+		await page.keyboard.press('Space');
+		await atBeat('b5');
+		await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+		await page.waitForFunction(() => scrollY === 0);
+		const privacy = page.getByRole('link', { name: 'Privacy', exact: true });
+		await page.mouse.move(720, 450);
+		for (let tick = 0; tick < 40; tick++) {
+			await page.mouse.wheel(0, 120);
+			await new Promise((resolve) => setTimeout(resolve, 120));
+		}
+		const top = await page.evaluate(() => scrollY);
+		const bounds = await privacy.boundingBox();
+		assert.ok(
+			bounds && bounds.y >= 0 && bounds.y + bounds.height <= 900,
+			`Privacy should be in view after wheeling from the top (scrollY=${top})`
+		);
+		assert.match(intro, /Codex\. This page is a demo\./);
+	});
 }

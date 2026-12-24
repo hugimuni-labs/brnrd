@@ -1,6 +1,75 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment -- The canvas choreography is ported from the approved JavaScript prototype. */
 // @ts-nocheck
 import { rememberFirstAsk } from './firstAsk';
+import './weaver-desktop-snap.css';
+
+function bindDesktopBeatNavigation(root, listen) {
+	const desktop = matchMedia('(min-width: 860px) and (any-pointer: fine)');
+	const beats = [...root.querySelectorAll('.beat')];
+
+	function step(direction) {
+		const scroller = document.scrollingElement;
+		const end = scroller.scrollHeight - scroller.clientHeight;
+		const stops = [0, ...beats.map((beat) => beat.getBoundingClientRect().top + scrollY), end];
+		const next =
+			direction > 0
+				? stops.find((stop) => stop > scrollY + 1)
+				: stops.findLast((stop) => stop < scrollY - 1);
+		if (next === undefined) return false;
+		window.scrollTo({ top: next, behavior: 'instant' });
+		return true;
+	}
+
+	listen(window, 'keydown', (event) => {
+		if (
+			!desktop.matches ||
+			event.defaultPrevented ||
+			event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.target.closest?.('input, textarea, select, button, [contenteditable], [role="button"]')
+		)
+			return;
+
+		let direction = 0;
+		if (event.key === 'ArrowDown') direction = 1;
+		if (event.key === 'ArrowUp') direction = -1;
+		if (event.code === 'Space') direction = event.shiftKey ? -1 : 1;
+		if (direction && step(direction)) event.preventDefault();
+	});
+
+	listen(
+		window,
+		'wheel',
+		(event) => {
+			const mode = event.deltaMode;
+			if (
+				!desktop.matches ||
+				event.defaultPrevented ||
+				!event.cancelable ||
+				event.ctrlKey ||
+				event.shiftKey ||
+				event.altKey ||
+				event.metaKey ||
+				event.deltaX ||
+				!event.deltaY
+			)
+				return;
+
+			// Pixel-mode events must carry both a legacy notch
+			// and a quantized pixel delta. High-resolution scrolls go to native snap.
+			const legacy = event.wheelDeltaY;
+			const notch =
+				mode === WheelEvent.DOM_DELTA_LINE ||
+				(mode === WheelEvent.DOM_DELTA_PIXEL &&
+					legacy &&
+					legacy % 120 === 0 &&
+					(event.deltaY % 120 === 0 || event.deltaY % 100 === 0));
+			if (notch && step(Math.sign(event.deltaY))) event.preventDefault();
+		},
+		{ passive: false }
+	);
+}
 
 export function mountWeaver(root) {
 	const displayFont = getComputedStyle(root).getPropertyValue('--disp');
@@ -9,6 +78,7 @@ export function mountWeaver(root) {
 	const controller = new AbortController();
 	const listen = (target, event, handler, options) =>
 		target.addEventListener(event, handler, { ...options, signal: controller.signal });
+	bindDesktopBeatNavigation(root, listen);
 	const timers = new Set();
 	const later = (fn, delay) => {
 		const id = setTimeout(() => {

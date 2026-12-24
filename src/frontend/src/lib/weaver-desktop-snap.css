@@ -1,0 +1,5 @@
+@media (min-width: 860px) and (any-pointer: fine) {
+	html:has(div.weaver) {
+		scroll-snap-type: y mandatory;
+	}
+}
