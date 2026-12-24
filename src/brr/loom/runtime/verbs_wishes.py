@@ -911,11 +911,22 @@ def _gen(facts, strand: str) -> int:
                default=0)
 
 
+def _direct_delivery(facts, thread: str, opener: str, wish: str) -> bool:
+    from .ledger import kind_facts
+    from .project import sender_threads
+
+    if opener.startswith("person:"):
+        return True
+    writers = sender_threads(facts)
+    return any(grant.data["thread"] == thread and wish in grant.data["wishes"]
+               and f"thread:{writers.get(grant.by.removeprefix('strand:'))}" == opener
+               for grant in kind_facts(facts, "wish.delivery.grant"))
+
+
 def _delivery_target(home, wish, thread) -> str | None:
     """Send a receipt to the opener or the original chat, or explain why there is no send."""
-    from .ledger import kind_facts
     from .lifecycle import read_thread
-    from .project import reply_channels, sender_threads
+    from .project import reply_channels
     from .spend import door
 
     person = wish.sender == "person"
@@ -934,15 +945,8 @@ def _delivery_target(home, wish, thread) -> str | None:
         target = f"thread:{recipient}"
     else:
         facts = read_facts(home)
-        if thread != home.main_thread():
-            writers = sender_threads(facts)
-            granted = opener.startswith("person:") or any(
-                grant.data["thread"] == thread and wish.id in grant.data["wishes"]
-                and f"thread:{writers.get(grant.by.removeprefix('strand:'))}" == opener
-                for grant in kind_facts(facts, "wish.delivery.grant")
-            )
-            if not granted:
-                target = f"thread:{door(home, opener)}"
+        if thread != home.main_thread() and not _direct_delivery(facts, thread, opener, wish.id):
+            target = f"thread:{door(home, opener)}"
         if target is None:
             chats = reply_channels(facts, home)
             target = next((chats[s.letter] for s in reversed(wish.says) if s.letter in chats), None)
@@ -1337,12 +1341,21 @@ def cmd_ask(args):
                     restated.data["choices"] = choices
                 append(home, restated)
         # A thread that waits on another must wake it: a wish alone is mail to nobody.
-        from .lifecycle import main_snapshot
+        from .lifecycle import CLOSED, main_snapshot
         from .port import write_send
         from .verbs_loom import _room
         facts = read_facts(home)
         found = wishes(facts)
-        head = waits_on(found, main_snapshot(home)).get(ident, "")
+        main = main_snapshot(home)
+        head = waits_on(found, main).get(ident, "")
+        opener = (main.get(thread) or {}).get("opened-by") or ""
+        opener_thread = main.get(opener.removeprefix("thread:"))
+        if ((head == "operator" or head.startswith("person:")) and thread != home.main_thread()
+                and opener.startswith("thread:") and opener_thread is not None
+                and opener_thread.get("status") not in CLOSED
+                and not _direct_delivery(facts, thread, opener, args.wish)):
+            from .spend import door
+            head = f"thread:{door(home, opener)}"
         ask = found[ident]
         details = (f"rec: {ask.rec}\n" if ask.rec else "")
         if ask.steps:
@@ -1358,8 +1371,7 @@ def cmd_ask(args):
             write_send(room, to=head, sender=strand_of_room(room), body=body)
             _say([f"mailed {head}: a body there wakes on it"])
         elif head == "operator" or head.startswith("person:"):
-            # Typing an ask is sending it (requests R3): any thread may write the
-            # person, and the &ref binds their reply-to on this message to the ask.
+            # The &ref binds the person’s reply to this ask.
             to = _person_dm(home, facts, head.removeprefix("person:") if head != "operator" else None)
             if to is None:
                 print(f"ask: their word moves {ident}. No person has a direct channel: "

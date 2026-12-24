@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .home import home_for
 from .notes import _when
-from .scar_log import LOG, WINDOW, history
+from .scar_log import LOG, WINDOW, read_history
 from .refusals import Parser
 
 
@@ -21,7 +21,7 @@ class Counts:
 
 
 def report(path: Path, now: float) -> str:
-    since, rows = history(path, now)
+    since, rows = read_history(path, now)
     cutoff = now - WINDOW
     lines = ["Scar displays over the last 7 days"]
     if since is None:
@@ -59,6 +59,11 @@ def report(path: Path, now: float) -> str:
     for scar in sorted(counts, key=lambda scar: (-counts[scar].fired, scar))[:20]:
         lines.append(f"{scar}: {counts[scar].fired} fired")
     if not counts:
+        lines.append("None recorded.")
+    lines.append("\nRetirement candidates (at least 200 showings, no recorded failures)")
+    candidates = sorted(scar for scar, count in counts.items() if count.fired >= 200 and not count.failed)
+    lines.extend(f"{scar}: {counts[scar].fired} fired" for scar in candidates)
+    if not candidates:
         lines.append("None recorded.")
     return "\n".join(lines)
 

@@ -421,7 +421,7 @@ def goal_tree(goal: dict) -> list[str]:
         out.append(f"  mine · now: {goal['now']}")
     for t in goal.get("trying") or ():
         moved = f" · moved {t['moved']}× before judging" if t["moved"] else ""
-        moved += f" · sent {t['sent'][5:10]}" if t.get("sent") else ""
+        moved += f" · delivered {t['sent'][5:10]}" if t.get("sent") else ""
         wait = _attempt_wait(goal, t)
         if t["overdue"]:
             out.append(f"  overdue · {t['wish']}: {_short(t['line'], 50)} · expected {_short(t['expect'], 70)}"
@@ -431,7 +431,7 @@ def goal_tree(goal: dict) -> list[str]:
                        f" · by {t['by'][5:10]} · cost {_short(t['cost'], 40)}{moved}{wait}")
     for j in goal.get("judged") or ():
         came = "came true" if j["hit"] else "did not come true"
-        sent = f"sent {j['sent'][5:10]}, " if j.get("sent") else ""
+        sent = f"delivered {j['sent'][5:10]}, " if j.get("sent") else ""
         out.append(f"  {j['verdict']} · {_short(j['line'], 40)} ({sent}judged {j['at'][5:10]}): {came}; "
                    f"{_short(j['came'], 60)}")
     score = goal.get("score") or {}

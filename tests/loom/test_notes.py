@@ -254,3 +254,61 @@ def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monke
         assert not record.exists()
     finally:
         _kill(read_facts(home))
+
+
+def test_hook_caps_plain_scar_matches_and_shows_all_unseen_specific_matches(tmp_path, monkeypatch):
+    home, room = _body(tmp_path, monkeypatch, {
+        "memory/scars/git/a-loose.md": "# Loose trigger\ntrigger: grep\ndate: 2026-11-01\n",
+        "memory/scars/git/b-loose.md": "# Another trigger\ntrigger: grep\ndate: 2026-11-01\n",
+        "memory/scars/git/a-fetch.md": "# Fetch first\ntrigger: git fetch\ndate: 2026-11-01\n",
+    })
+    try:
+        for index in range(2):
+            context = _context(execute("pre", room, _call("grep needle file", ident=str(index))))
+            assert context.count("self/memory/scars/") == 1
+        context = _context(execute("pre", room, _call("grep needle file", ident="third")))
+        assert "self/memory/scars/" not in context
+
+        command = "gh pr checks 12 && git fetch"
+        first = _context(execute("pre", room, _call(command, ident="specific-first")))
+        assert "self/memory/scars/git/a-merge-gated.md" in first
+        assert "self/memory/scars/git/a-fetch.md" in first
+        second = _context(execute("pre", room, _call(command, ident="specific-repeat")))
+        assert "self/memory/scars/" not in second
+    finally:
+        _kill(read_facts(home))
+
+
+def test_scars_cli_lists_retirement_candidates(tmp_path, monkeypatch, capsys):
+    from brr.loom.runtime.scar_log import LOG
+
+    home, room = _body(tmp_path, monkeypatch)
+    try:
+        path = home.root / "loom" / LOG
+        candidate = "memory/scars/git/a-merge-gated.md"
+        failing = "memory/scars/git/other.md"
+        now = time.time()
+        rows = [{"at": now, "call": str(i), "paths": [failing] if i == 0 else [candidate, failing]}
+                for i in range(201)]
+        rows.append({"at": now, "call": "0", "failure": "Exit code 1"})
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        assert runtime_main(["scars", "--home", str(home.root)]) == 0
+        retirement = capsys.readouterr().out.split("Retirement candidates")[1]
+        assert candidate in retirement
+        assert failing not in retirement
+    finally:
+        _kill(read_facts(home))
+
+
+def test_scars_cli_reads_without_opening_a_lock(tmp_path, monkeypatch, capsys):
+    from brr.loom.runtime.scar_log import LOG
+
+    home, room = _body(tmp_path, monkeypatch)
+    try:
+        log = home.root / "loom" / LOG
+        log.with_suffix(".lock").mkdir()
+        execute("pre", room, _call("gh pr checks 12"))
+        assert runtime_main(["scars", "--home", str(home.root)]) == 0
+        assert "memory/scars/git/a-merge-gated.md: 1 fired" in capsys.readouterr().out
+    finally:
+        _kill(read_facts(home))

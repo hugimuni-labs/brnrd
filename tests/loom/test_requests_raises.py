@@ -509,3 +509,48 @@ sys.exit(main())
         active, = [row for row in wish.needs.values() if row["state"] == "open"]
         assert active["words"] == ("Assess the cold-start rig" if wish.id == assess.id else words)
         assert active["source"]["letter"] == incoming
+
+
+@pytest.mark.parametrize("may_deliver", [False, True])
+def test_worker_ask_routes_through_opener_unless_granted(ledger, may_deliver):
+    from brr.loom.runtime.selfrepo import land_files
+
+    home, seat = ledger
+    channel(home)
+    (home.root / "self/people/ada").mkdir(parents=True)
+    (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    path = "threads/work/README.md"
+    original = (home.root / "self" / path).read_text()
+    land_files(home.root, {path: original.replace("status: open", "status: open\nopened-by: thread:inbox")},
+               "Set worker opener\n\n")
+    root = person_wish(home, seat, "Ship the parser")
+    if may_deliver:
+        append(home, Fact(kind="lease", by="loom:aaaa",
+                          data={"thread": "inbox", "strand": "s-aaaa-inbox", "gen": 1,
+                                "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": []}))
+        append(home, Fact(kind="wish.delivery.grant", by="strand:s-aaaa-inbox",
+                          data={"thread": "work", "wishes": [root]}))
+    ident = command(home, seat, "ask", "May I ship?", "--for", root)
+    outgoing, = (seat / "port/out").glob("*.md")
+    letter = parse_frontmatter(outgoing.read_text())
+    assert letter["to"] == (TO if may_deliver else "thread:inbox")
+    assert ident in letter["links"].split()
+    command(home, seat, "ask", "May I ship?", "--for", root)
+    assert list((seat / "port/out").glob("*.md")) == [outgoing]
+
+
+def test_person_reply_carrying_a_wish_does_not_reopen_its_settled_thread(ledger):
+    from brr.loom.runtime.lifecycle import read_thread
+
+    home, seat = ledger
+    channel(home)
+    root = person_wish(home, seat, "Ship the parser")
+    reply = inject_letter(home.root, to="thread:work", body="Keep that on file.")
+    command(home, seat, "settle", "work", "--word", reply, "--why", "Done")
+    assert read_thread(home, "work")["status"] == "settled"
+    letter = command(home, seat, "send", "--to", TO, "--re", reply,
+                     "--wish", root, "--no-need", "Recorded.")
+    assert sent(seat, letter)["re"] == reply
+    assert reply in {say.letter for say in wishes(read_facts(home))[root].says}
+    assert read_thread(home, "work")["status"] == "settled"
+    assert not any(f.kind == "thread.reopened" for f in read_facts(home))

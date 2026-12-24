@@ -378,7 +378,9 @@ def corrected_send(room: Path, args, argv: list[str], exc) -> str:
             tail += tokens
         else:
             words[at:at] = tokens
-    line = shlex.join(["brnrd", "runtime", "send", *words, *tail])
+    delimiter = words.index("--") if "--" in words else len(words)
+    words[delimiter:delimiter] = tail
+    line = shlex.join(["brnrd", "runtime", "send", *words])
     if granted and len(exc.items) == 1:
         return "\n  ready, the same send with its mark: " + f"{prefix} {line}"
     return "\n  the whole send, every flag in place (fill each <…>):\n  " + (f"{prefix} {line}" if prefix else line)

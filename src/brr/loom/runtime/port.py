@@ -1283,8 +1283,9 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 lines = [f'  {a.id} · "{a.line}" · {why}\n'
                          f'    --answer {a.id} or --not-answer {a.id} "<why>"'
                          for a, why in plausible]
-                raise PortError("send: --not-answer all cannot dismiss a plausible answer; "
-                                "give each ask its own verdict:\n" + "\n".join(lines))
+                missing.append(("send: --not-answer all cannot dismiss a plausible answer; "
+                                "give each ask its own verdict:\n" + "\n".join(lines),
+                                " ".join(f"--not-answer {ask.id}" for ask, _ in plausible), None))
             # The judgement stays, the typing goes: 'all' settles every ask listed, and prints them as it passes.
             not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
             if open_asks and echo is not None:
@@ -1384,10 +1385,17 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     text = _front(fields, "" if note is not None else body)
     reopened = []
     if wish_stamps:
-        from .lifecycle import effects, reopen_for
-        reopened = reopen_for(Path(room), wish_stamps)
+        from .dispositions import is_person
+        from .lifecycle import effects, read_thread, reopen_for
+        work = wish_stamps
+        if is_channel(to) and re in letters and is_person(letters[re]):
+            # A reply can cite a settled thread's work without addressing the thread.
+            work = [stamp for stamp in wish_stamps
+                    if not stamp.data.get("thread")
+                    or read_thread(home, stamp.data["thread"]).get("status") != "settled"]
+        reopened = reopen_for(Path(room), work)
         if echo is not None:
-            echo.extend(effects(home, wish_stamps, reopened))
+            echo.extend(effects(home, work, reopened))
     if opening is not None:
         from .lifecycle import open_thread
         pending, fingerprint = _opening_pending
