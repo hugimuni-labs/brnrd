@@ -28,7 +28,7 @@ async function renderRoute(): Promise<ReturnType<typeof render>> {
 
 test('the paid tier on /pricing carries a tax disclosure, in euros', async () => {
 	const { body: html } = await renderRoute();
-	ok(html.includes('€12'), 'the premium price did not render');
+	ok(/class="figure[^"]*">\s*€12<span/.test(html), 'the premium price did not render');
 	ok(html.includes(TAX_NOTE), 'the premium price rendered without the tax note');
 	ok(!/\$\d/.test(html), 'a dollar figure is still on a euro page');
 });
@@ -46,6 +46,39 @@ test('the page offers exactly two tiers: free with the install line, premium', a
 	ok(free.includes(INSTALL_LINE), 'the free tier does not carry the install line');
 	ok(free.includes('every guard and every receipt'), 'the trust product is not in free');
 	ok(free.includes('unlimited repositories'), 'free still reads as capped');
+});
+
+test('both pricing cards show their price and included benefits', async () => {
+	const { body: html } = await renderRoute();
+	const free = html.match(/data-pricing-plan="free"[^>]*>(.*?)<\/article>/s)?.[1] ?? '';
+	const premium = html.match(/data-pricing-plan="premium"[^>]*>(.*?)<\/article>/s)?.[1] ?? '';
+	ok(/class="figure[^"]*">€0<\/p>/.test(free));
+	for (const benefit of [
+		'using your own AI subscription',
+		'unlimited repositories and threads',
+		'the board on your computer',
+		'every guard and every receipt',
+		'a tunnel you set up'
+	]) {
+		ok(free.includes(benefit), benefit);
+	}
+	for (const benefit of [
+		'everything in free',
+		'reach your computer from anywhere',
+		'brnrd.dev: your board in any browser',
+		'the Telegram bot',
+		'the GitHub connection',
+		'several computers, when that is ready'
+	]) {
+		ok(premium.includes(benefit), benefit);
+	}
+	ok(premium.includes('/mo per person'));
+});
+
+test('the pricing footer links to the privacy notice', async () => {
+	const { body: html } = await renderRoute();
+	const footer = html.match(/<footer>(.*?)<\/footer>/s)?.[1] ?? '';
+	ok(footer.includes('href="/privacy"'));
 });
 
 test('premium is a founding price with the lock written on the page', async () => {

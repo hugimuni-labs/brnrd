@@ -205,3 +205,48 @@ test('the iPhone shell displays account access without a purchase prompt', async
 		await B.close();
 	}
 });
+
+test('login continues the current session, switches GitHub accounts, and handles unavailable OAuth', async () => {
+	const B = await open({ site });
+	try {
+		const next = '/account?from=login';
+		const authorization = '/auth/github/start?switch=1';
+		let oauthReady = true;
+		await B.page.route('**/v1/dashboard/login-context*', (route) =>
+			route.fulfill({
+				json: {
+					authenticated: true,
+					github_login: 'ada',
+					oauth_ready: oauthReady,
+					switch_account: new URL(route.request().url()).searchParams.get('switch') === '1',
+					signin_url: authorization,
+					next
+				}
+			})
+		);
+		await B.page.route('**/auth/github/start?switch=1', (route) =>
+			route.fulfill({ contentType: 'text/plain', body: 'GitHub authorization' })
+		);
+		const login = new URL('/login', B.base).href;
+		await B.page.goto(login);
+		await B.page.getByRole('button', { name: 'Continue as ada' }).click();
+		await B.page.waitForURL(new URL(next, B.base).href);
+		await B.page.goto(login);
+		const switchAccount = B.page.getByRole('link', { name: 'Switch GitHub account' });
+		assert.equal(
+			await switchAccount.getAttribute('href'),
+			'/login?switch=1&next=' + encodeURIComponent(next)
+		);
+		await switchAccount.click();
+		await B.page.getByRole('link', { name: 'Choose a GitHub account' }).click();
+		await B.page.waitForURL(new URL(authorization, B.base).href);
+		oauthReady = false;
+		await B.page.goto(login + '?switch=1');
+		const unavailable = B.page.getByRole('button', { name: 'GitHub login unavailable' });
+		await unavailable.waitFor();
+		assert.ok(await unavailable.isDisabled());
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});
