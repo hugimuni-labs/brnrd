@@ -527,14 +527,21 @@ def stamp(note: Note, record: dict, now: float | None = None, shared: frozenset[
 
 
 def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[str]]:
-    """The notes this call touches that this body has not seen: ``(context, paths shown)``.
+    """The notes this call touches, limiting scar repeats and volume: ``(context, paths shown)``.
 
     Every note shows its line only — path, head and what the loom saw; the body is one Read away."""
-    found = [(n, p) for n, p in touched(load(room), act(payload)) if n.path not in already][:AT_ONCE]
+    all_notes = load(room)
+    matches = touched(all_notes, act(payload))
+    scars = [(note, phrase) for note, phrase in matches if note.path.startswith(SCAR_PREFIX)
+             and (note.path not in already or not _WORD.fullmatch(phrase))]
+    scars.sort(key=lambda match: match[0].path in already)
+    others = [(note, phrase) for note, phrase in matches
+              if not note.path.startswith(SCAR_PREFIX) and note.path not in already]
+    found = scars[:1] + others[:AT_ONCE - len(scars[:1])]
     if not found:
         return "", []
     record = hands(room)
-    shared = shared_keys(load(room))
+    shared = shared_keys(all_notes)
     lines = []
     for note, phrase in found:
         where = note.path if note.path.startswith("brnrd:") else f"self/{note.path}"

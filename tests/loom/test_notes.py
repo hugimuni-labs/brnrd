@@ -63,8 +63,8 @@ def test_a_note_opens_at_the_call_that_names_its_trigger_once_per_body(tmp_path,
         # A scar shows its title line and path only; the body is one Read away.
         assert "Read the exit code of `gh pr checks`, never its text." not in said
         assert "trigger:" not in said and "date:" not in said
-        # Once per body: the same body does not hear it again.
-        assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr merge 12")))
+        # The same body does not hear it again for a generic trigger.
+        assert "a-merge-gated" not in _context(execute("pre", room, _call("concluded")))
         # A word, not a substring: "gh pr checksum" names nothing.
         assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr checksum", session="s2")))
         # The next body hears it again.
@@ -120,8 +120,8 @@ def test_a_scar_shows_its_line_and_path_only_once_per_body(tmp_path, monkeypatch
         first = _context(execute("pre", room, _call("gh pr checks 12", session="gen1")))
         assert "note (gh pr checks): self/memory/scars/git/a-merge-gated.md" in first
         assert "Read the exit code" not in first
-        # The same body does not hear it again.
-        assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr checks 13", session="gen1")))
+        # A generic trigger never repeats within a body.
+        assert "a-merge-gated" not in _context(execute("pre", room, _call("concluded", session="gen1")))
         # A successor body hears the line again, never the body of the scar.
         second = _context(execute("pre", room, _call("gh pr checks 12", session="gen2")))
         assert "note (gh pr checks): self/memory/scars/git/a-merge-gated.md" in second
@@ -231,7 +231,7 @@ def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monke
         now += scar_log.WINDOW + 1
         # The later failure in the same body does not show the scar again.
         call("gh pr checks 12", "first", "s1", "Exit code 1\nfirst failure")
-        call("gh pr checks 13", "repeat", "s1", "no scar shown")
+        call("concluded", "repeat", "s1", "no scar shown")
         now += 1
         call("gh pr checks 14", "second", "s2", "Exit code 1\nlatest failure")
         now += 1
@@ -252,5 +252,45 @@ def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monke
         assert f"{failing}: 3 fired" in noise
         assert f"{working}: 1 fired" in noise
         assert not record.exists()
+    finally:
+        _kill(read_facts(home))
+
+
+def test_hook_limits_scar_notes_and_repeats_only_specific_triggers(tmp_path, monkeypatch):
+    home, room = _body(tmp_path, monkeypatch, {
+        "memory/scars/git/a-loose.md": "# Loose trigger\ntrigger: grep\ndate: 2026-11-01\n",
+        "memory/scars/git/b-loose.md": "# Another trigger\ntrigger: grep\ndate: 2026-11-01\n",
+    })
+    try:
+        for index in range(2):
+            context = _context(execute("pre", room, _call("grep needle file", ident=str(index))))
+            assert context.count("self/memory/scars/") == 1
+        context = _context(execute("pre", room, _call("grep needle file", ident="third")))
+        assert "self/memory/scars/" not in context
+
+        for index in range(2):
+            context = _context(execute("pre", room, _call("gh pr checks 12", ident=f"checks-{index}")))
+            assert "self/memory/scars/git/a-merge-gated.md" in context
+    finally:
+        _kill(read_facts(home))
+
+
+def test_scars_cli_lists_retirement_candidates(tmp_path, monkeypatch, capsys):
+    from brr.loom.runtime.scar_log import LOG
+
+    home, room = _body(tmp_path, monkeypatch)
+    try:
+        path = home.root / "loom" / LOG
+        candidate = "memory/scars/git/a-merge-gated.md"
+        failing = "memory/scars/git/other.md"
+        now = time.time()
+        rows = [{"at": now, "call": str(i), "paths": [failing] if i == 0 else [candidate, failing]}
+                for i in range(201)]
+        rows.append({"at": now, "call": "0", "failure": "Exit code 1"})
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        assert runtime_main(["scars", "--home", str(home.root)]) == 0
+        retirement = capsys.readouterr().out.split("Retirement candidates")[1]
+        assert candidate in retirement
+        assert failing not in retirement
     finally:
         _kill(read_facts(home))

@@ -60,6 +60,11 @@ def report(path: Path, now: float) -> str:
         lines.append(f"{scar}: {counts[scar].fired} fired")
     if not counts:
         lines.append("None recorded.")
+    lines.append("\nRetirement candidates (at least 200 showings, no recorded failures)")
+    candidates = sorted(scar for scar, count in counts.items() if count.fired >= 200 and not count.failed)
+    lines.extend(f"{scar}: {counts[scar].fired} fired" for scar in candidates)
+    if not candidates:
+        lines.append("None recorded.")
     return "\n".join(lines)
 
 
