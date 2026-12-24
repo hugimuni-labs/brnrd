@@ -51,7 +51,7 @@ for (const [engine, browserType] of [
 						window.dispatchEvent(wheel);
 						return [
 							style.scrollSnapType,
-							parseFloat(style.scrollPaddingTop),
+							Math.round(parseFloat(style.scrollPaddingTop)),
 							wheel.defaultPrevented
 						];
 					}),
