@@ -245,4 +245,5 @@ def test_wake_labels_an_unjudged_attempts_delivery(ledger):
             "--line", "Offer shipped", "--deliver")
     wake = command(home, seat, "wake", "--thread", "work")
     row = next(line for line in wake.splitlines() if f"trying · {ident}" in line)
-    assert row.endswith(" · delivered")
+    delivery_date = wishes(read_facts(home))[ident].results[-1]["at"][5:10]
+    assert row.endswith(f" · delivered {delivery_date}")
