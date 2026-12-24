@@ -25,7 +25,9 @@ same face again does not count.
 from __future__ import annotations
 
 import json
+import queue
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -622,9 +624,17 @@ def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
     return base + len(extra.encode("utf-8"))
 
 
+def _readme_stamp(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, stat.st_ino
+
+
 def readme_cut(home, facts, thread: str, root: Path | None = None,
                scratch: Path | None = None, room: Path | None = None, *,
-               boundary: bool = False) -> tuple[int, int, str] | None:
+               around: int | None = None) -> tuple[int, int, str] | None:
     """``(cut, size, text)``: README bytes the next wake would not show, the file's size, its text.
 
     The one count for the unease line and the compaction (compact.py), and the stop's
@@ -644,15 +654,18 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
     root = Path(root) if root is not None else home.root / "self"
     path = root / "threads" / thread / "README.md"
     try:
+        stamp = _readme_stamp(path)
         text = path.read_text(encoding="utf-8")
-        stat = path.stat()
     except (OSError, UnicodeDecodeError):
         return None
+    if stamp is None:
+        return None
     size = len(text.encode("utf-8"))
-    key = (str(root), thread, stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, boundary)
-    around = reserved(room)
+    key = (str(root), thread, *stamp)
     if around is None:
-        around = _around(home, root, thread, facts, key)
+        around = reserved(room)
+        if around is None:
+            around = _around(home, root, thread, facts, key)
     try:
         limit = recipe_limit(root, around)
     except ValueError:
@@ -664,7 +677,7 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
         loom = Path(scratch) if scratch is not None else home.root / "loom"
         work = loom / "wake-next" / (thread.replace("/", "_") or "_")
         try:
-            wake, refused = render(room, thread, around, clone=root, scratch=work, fixed_only=boundary)
+            wake, refused = render(room, thread, around, clone=root, scratch=work)
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
         cut = None if refused else shape(wake, thread, text).cut
@@ -674,13 +687,16 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
     return None if cut is None else (cut, size, text)
 
 
-def _readme_unease(home, facts, thread: str, room=None, *, boundary: bool = False) -> tuple[str, str] | None:
+def _readme_unease(home, facts, thread: str, room=None) -> tuple[str, str] | None:
     """The README is cut at wake when the recipe folds or clips it and the wake still fits.
 
     The line names what a compaction of its biggest dated section would free and
     the command (compact.hint), and stays at every stop until the cut is gone.
     """
-    found = readme_cut(home, facts, thread, room=Path(room) if room else None, boundary=boundary)
+    return _cut_unease(readme_cut(home, facts, thread, room=Path(room) if room else None), thread)
+
+
+def _cut_unease(found, thread: str) -> tuple[str, str] | None:
     if not found or found[0] <= 0:
         return None
     cut, size, text = found
@@ -742,7 +758,7 @@ def _ask_unease(home, facts, now: float) -> tuple[str, str] | None:
             f"unease: ask {wish.id} to {_who(home, head)} unanswered {_age(age)}: {advice}")
 
 
-def unease(home, facts, thread: str, room, now: float | None = None, *, boundary: bool = False) -> tuple[str, str]:
+def unease(home, facts, thread: str, room, now: float | None = None) -> tuple[str, str]:
     """``(key, line)`` for the one mess, first source wins; ``("", "")`` when there is none.
 
     A README cut at wake, then (inbox only) the oldest unanswered ask to a person
@@ -752,7 +768,7 @@ def unease(home, facts, thread: str, room, now: float | None = None, *, boundary
     """
     from .home import HOME_THREAD
     now = time.time() if now is None else now
-    found = _readme_unease(home, facts, thread, room, boundary=boundary)
+    found = _readme_unease(home, facts, thread, room)
     if found:
         return found
     if thread == HOME_THREAD:
@@ -762,11 +778,75 @@ def unease(home, facts, thread: str, room, now: float | None = None, *, boundary
     return "", ""
 
 
+_UNEASE_JOBS: queue.SimpleQueue = queue.SimpleQueue()
+_UNEASE_LOCK = threading.Lock()
+_UNEASE_PENDING: set[tuple[Path, str]] = set()
+_UNEASE_WORKER: threading.Thread | None = None
+
+
+def unease_pending(home, thread: str) -> bool:
+    with _UNEASE_LOCK:
+        return (home.root, thread) in _UNEASE_PENDING
+
+
+def queue_unease(home, facts, thread: str, room: Path) -> None:
+    """Hand the recipe to one serial worker, with at most one measure per thread in flight."""
+    from .home import HOME_THREAD
+    from .nextboot import reserved
+
+    global _UNEASE_WORKER
+    key = (home.root, thread)
+    with _UNEASE_LOCK:
+        if key in _UNEASE_PENDING:
+            return
+        _UNEASE_PENDING.add(key)
+    try:
+        root = home.root / "self"
+        readme = root / "threads" / thread / "README.md"
+        stamp = _readme_stamp(readme)
+        # Keep the mutable tick projections on the tick thread.
+        around = reserved(room)
+        if around is None and stamp is not None:
+            around = _around(home, root, thread, facts, (str(root), thread, *stamp))
+        fallback = _ask_unease(home, facts, time.time()) if thread == HOME_THREAD else None
+        with _UNEASE_LOCK:
+            if _UNEASE_WORKER is None:
+                _UNEASE_WORKER = threading.Thread(target=_measure_unease, name="readme-unease", daemon=True)
+                _UNEASE_WORKER.start()
+        _UNEASE_JOBS.put((home, thread, room, readme, stamp, around, fallback))
+    except BaseException:
+        with _UNEASE_LOCK:
+            _UNEASE_PENDING.discard(key)
+        raise
+
+
+def _measure_unease() -> None:
+    import logging
+
+    while True:
+        home, thread, room, readme, stamp, around, fallback = _UNEASE_JOBS.get()
+        result = None
+        try:
+            if _readme_stamp(readme) == stamp:
+                cut = readme_cut(home, (), thread, room=room, around=around) if stamp is not None else None
+                result = _cut_unease(cut, thread) or fallback or ("", "")
+        except Exception as exc:  # noqa: BLE001 - a later boundary can retry
+            logging.getLogger(__name__).warning("unease for %s skipped: %s", thread, exc)
+        finally:
+            with _UNEASE_LOCK:
+                _UNEASE_PENDING.discard((home.root, thread))
+        try:
+            if result is not None and _readme_stamp(readme) == stamp and room.is_dir():
+                publish_unease(room, *result)
+        except Exception as exc:  # noqa: BLE001 - a later boundary can retry
+            logging.getLogger(__name__).warning("unease for %s skipped: %s", thread, exc)
+
+
 def publish_unease(room, key: str, line: str) -> None:
     """``port/in/unease.md`` is the line without its shown-count.
 
     No key clears the count and leaves an empty file. The file's mtime is the
-    stamp: the next boundary inside ``EVERY`` does not recompute.
+    stamp: a boundary reuses it inside ``EVERY`` while the README is unchanged.
     """
     from .home import atomic_write
     room = Path(room)

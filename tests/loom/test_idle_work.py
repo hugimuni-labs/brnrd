@@ -34,6 +34,14 @@ def _stop(room, monkeypatch, gauge):
     return json.loads(jack.execute("stop", room, "{}"))
 
 
+@pytest.fixture(autouse=True)
+def immediate_unease(monkeypatch):
+    def measure(home, facts, thread, room):
+        idle.publish_unease(room, *idle.unease(home, facts, thread, room))
+
+    monkeypatch.setattr(idle, "queue_unease", measure)
+
+
 def test_ahead_of_pace_the_keepalive_carries_the_acts_and_never_says_stop(worker, monkeypatch):
     room, _ = worker
     result = _stop(room, monkeypatch, AHEAD)
@@ -668,7 +676,7 @@ def test_inbox_idle_shows_goals_and_stakes_without_a_pick_menu(ledger, monkeypat
     _write_goal(home, "growth")
     _write_goal(home, "retention")
     monkeypatch.setattr(idle, "fuel_line", lambda home: "fuel readings: codex week 65% left, 3.8d to reset")
-    monkeypatch.setattr(idle, "unease", lambda *args, **kwargs: ("goal:test", "unease: check growth"))
+    monkeypatch.setattr(idle, "unease", lambda *args: ("goal:test", "unease: check growth"))
     quiet = {"face": PROPOSED["quiet"], "fact": "quiet:x"}
     old_menu = loom._idle_acts(home, read_facts(home), STRAND, context, quiet, ())
     assert wish in old_menu and "--pick" in old_menu
