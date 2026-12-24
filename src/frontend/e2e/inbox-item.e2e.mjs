@@ -63,8 +63,14 @@ for (const width of [1440, 390]) {
 						});
 					}
 				});
-				await page.reload();
-				await page.locator('.brd:not([data-partial]) #overview').waitFor();
+				if (width === 390) {
+					const sheet = page.locator('[data-sheet="inbox"]');
+					await sheet.getByRole('button', { name: 'back to the overview' }).click();
+					await sheet.waitFor({ state: 'detached' });
+				} else {
+					await page.reload();
+					await page.locator('.brd:not([data-partial]) #overview').waitFor();
+				}
 			}
 			if (width === 390) {
 				await page.getByRole('button', { name: 'Open brnrd', exact: true }).click();
