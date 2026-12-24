@@ -27,9 +27,7 @@
 
 	onMount(() => {
 		// The scene's ground, not the CRT overlay (layout.css, html.board).
-		document.documentElement.classList.add('board');
 		void fetchPricing().then((figures) => (pricing = figures));
-		return () => document.documentElement.classList.remove('board');
 	});
 
 	// Stripe-derived, with the accepted decision as the no-JS / pre-refine

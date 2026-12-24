@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
 import { fixture } from './fixture.mjs';
 
@@ -205,6 +206,33 @@ test('the iPhone shell displays account access without a purchase prompt', async
 		await B.close();
 	}
 });
+
+for (const browserType of [chromium, webkit]) {
+	test(`public headers hide pricing in the iPhone shell (${browserType.name()})`, async () => {
+		const B = await open({ site, browserType, viewport: { width: 390, height: 844 } });
+		try {
+			for (const path of ['/faq', '/learn', '/login', '/terms']) {
+				await B.page.goto(new URL(path, B.page.url()).href, { waitUntil: 'networkidle' });
+				await B.page
+					.getByRole('navigation', { name: 'Site' })
+					.getByRole('link', { name: 'pricing' })
+					.waitFor();
+			}
+			await B.page.addInitScript(() => {
+				window.brnrdApp = { settings() {} };
+			});
+			for (const path of ['/faq', '/learn', '/login', '/terms']) {
+				await B.page.goto(new URL(path, B.page.url()).href, { waitUntil: 'networkidle' });
+				const nav = B.page.getByRole('navigation', { name: 'Site' });
+				await nav.waitFor();
+				assert.equal(await nav.locator('a[href="/pricing"]').count(), 0, path);
+			}
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+}
 
 test('login continues the current session, switches GitHub accounts, and handles unavailable OAuth', async () => {
 	const B = await open({ site });
