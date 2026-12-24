@@ -5,7 +5,6 @@
 	import { board } from './board.svelte.ts';
 	import PhoneWork from './PhoneWork.svelte';
 	import PhonePlaces from './PhonePlaces.svelte';
-	import type { PlaceMark } from '../../marks.ts';
 
 	let {
 		onCalls,
@@ -15,12 +14,11 @@
 		onDecision: () => void;
 	} = $props();
 	const b = board();
-	let place = $state<PlaceMark>('yours');
 	let picked = $state<string | null>(null);
 	async function goToYours(key: string) {
 		picked = null;
 		b.yoursThread = null;
-		place = 'yours';
+		b.placeTab = 'yours';
 		await tick();
 		const item = document.querySelector<HTMLElement>(
 			`#overview [aria-label="Yours"] [data-key="${CSS.escape(key)}"]`
@@ -41,8 +39,8 @@
 
 <!-- the list: it takes the desktop's keys (deskKeys.ts), so it can hold the focus -->
 <section class="overview" id="overview" aria-label="overview" tabindex="-1">
-	<PhonePlaces bind:place bind:picked {decision} />
-	{#if place === 'work'}<PhoneWork
+	<PhonePlaces bind:place={b.placeTab} bind:picked {decision} />
+	{#if b.placeTab === 'work'}<PhoneWork
 			bind:picked
 			{decision}
 			onYours={goToYours}
