@@ -370,7 +370,7 @@ final class AppModel {
     /// Files shared from another app wait in the app group until the app is open, then go to the board's write box.
     func collectShares() {
         guard let board, let folder = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.fr.hugimuni.brnrd"
+            forSecurityApplicationGroupIdentifier: "group.fr.hugimuni"
         )?.appendingPathComponent("inbox", isDirectory: true) else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         var taken: [(name: String, mime: String, data: Data)] = []

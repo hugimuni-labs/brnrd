@@ -32,7 +32,7 @@ Live notifications and TestFlight need Arseni's Apple Developer account. Nothing
 - Team ID: HugiMuni's is `4T53KHM395`, set as `DEVELOPMENT_TEAM` on both targets; the same as `BRNRD_APNS_TEAM_ID` on the server.
 - An APNs auth key: its key id as `BRNRD_APNS_KEY_ID`, and the `.p8` file base64-encoded as `BRNRD_APNS_PRIVATE_KEY_B64`.
 - The bundle id `fr.hugimuni.brnrd` (the App Store Connect record) registered to that team, with the Push capability. The same string is `BRNRD_APNS_TOPIC`. The share extension is `fr.hugimuni.brnrd.share`.
-- The app group `group.fr.hugimuni.brnrd`, on both the app and the share extension. Without it, the share sheet can take a picture and then says so.
+- The app group `group.fr.hugimuni`, on both the app and the share extension. Without it, the share sheet can take a picture and then says so.
 - A signing certificate. `aps-environment` in the app entitlement is `development`; an App Store export changes it to `production`. A Debug run registers a sandbox device token; a Release run (TestFlight or the store) registers a production one.
 - A device or TestFlight to install it. A cable install from Xcode lasts seven days and still will not deliver notifications until the key and the topic are set on the server.
 
@@ -40,16 +40,18 @@ Alerts are switched off in the app itself (`Alerts.on` in `Brnrd/Notifications.s
 
 ## Upload a build
 
-Both ids, `fr.hugimuni.brnrd` and `fr.hugimuni.brnrd.share`, need the App Groups capability with `group.fr.hugimuni.brnrd`, and the first needs Push Notifications too (developer.apple.com, Identifiers). Then, with an Admin key from App Store Connect:
+Both ids, `fr.hugimuni.brnrd` and `fr.hugimuni.brnrd.share`, need the App Groups capability with `group.fr.hugimuni`, and the first needs Push Notifications and Sign in with Apple too (developer.apple.com, Identifiers). Then, with an Admin key from App Store Connect:
 
 ```sh
-sh apps/ios/archive.sh /tmp/Brnrd.xcarchive
+BRNRD_IOS_APPLE_SIGN_IN=1 sh apps/ios/archive.sh /tmp/Brnrd.xcarchive
 xcodebuild -exportArchive -archivePath /tmp/Brnrd.xcarchive -exportOptionsPlist apps/ios/ExportOptions.plist \
   -exportPath /tmp/brnrd-export -allowProvisioningUpdates \
   -authenticationKeyPath <AuthKey_….p8> -authenticationKeyID <key id> -authenticationKeyIssuerID <issuer id>
 ```
 
-Every CI run also keeps its archive as the `ios-archive` artifact (`Brnrd.xcarchive.tgz`, 14 days): unpack it and run only the second command to upload exactly what CI built from that commit, with no build on this Mac.
+`BRNRD_IOS_APPLE_SIGN_IN=1` puts Sign in with Apple in the build, the code and the entitlement both. The store build needs it; without it the archive has neither, and nothing warns you.
+
+Every CI run also keeps its archive, made with that setting, as the `ios-archive` artifact (`Brnrd.xcarchive.tgz`, 14 days): unpack it and run only the second command to upload exactly what CI built from that commit, with no build on this Mac.
 
 The second command signs in Apple's cloud and uploads to App Store Connect, where TestFlight and the store page pick the build up. It can create a certificate and profiles in the team's account.
 

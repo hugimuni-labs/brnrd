@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Drops a shared picture or file in the app group, where the app picks it up at its next open.
 final class ShareViewController: UIViewController {
-    private let group = "group.fr.hugimuni.brnrd"
+    private let group = "group.fr.hugimuni"
 
     override func viewDidLoad() {
         super.viewDidLoad()

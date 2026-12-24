@@ -34,8 +34,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class _WeakReferenceable:
+    # dataclass(weakref_slot=True) needs 3.11. The loom also runs on 3.10.
+    __slots__ = ("__weakref__",)
+
+
 @dataclass(frozen=True, slots=True)
-class Fact:
+class Fact(_WeakReferenceable):
     kind: str
     by: str
     data: dict[str, Any] = field(default_factory=dict)
