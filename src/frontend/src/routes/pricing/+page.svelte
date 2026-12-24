@@ -26,7 +26,6 @@
 	let pricing = $state<PricingFigures | null>(null);
 
 	onMount(() => {
-		// The scene's ground, not the CRT overlay (layout.css, html.board).
 		void fetchPricing().then((figures) => (pricing = figures));
 	});
 
