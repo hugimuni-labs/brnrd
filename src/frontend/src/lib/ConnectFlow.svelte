@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { pairingFlow } from '$lib/iosApp';
 	import HomeAccess from './HomeAccess.svelte';
 	import { resolve } from '$app/paths';
 	import '$lib/board/ui/board.css';
@@ -67,6 +68,7 @@
 	let approved = $state(false);
 
 	onMount(() => {
+		pairingFlow();
 		document.documentElement.classList.add('board');
 		return () => document.documentElement.classList.remove('board');
 	});

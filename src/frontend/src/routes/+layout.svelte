@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PublicPage from '$lib/PublicPage.svelte';
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { site, loadSite, cloudOnly } from '$lib/site';
@@ -99,5 +100,9 @@
 		>
 	</main>
 {:else if !browser || $site !== undefined || !cloudOnly(currentPath)}
-	{@render children()}
+	{#if ['/terms', '/privacy', '/legal-notice'].includes(currentPath)}
+		<PublicPage>{@render children()}</PublicPage>
+	{:else}
+		{@render children()}
+	{/if}
 {/if}
