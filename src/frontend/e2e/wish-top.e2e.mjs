@@ -118,11 +118,11 @@ test('on a desktop the wish is one line until tapped, then its rows numbered 1 t
 	assert.equal(await top.locator('.rows-gone').count(), 0);
 	// each letter says what it changed, in the screen's numbers
 	assert.equal(
-		(await letter(ASKED).locator('.letter-change').innerText()).replace(/\s+/g, ' '),
+		(await letter(ASKED).locator('button[data-wish]').innerText()).replace(/\s+/g, ' '),
 		'→ wish: added row 1 · added rows 2, 3, reworded since · added a row since dropped'
 	);
 	assert.equal(
-		(await letter(REWORDED).locator('.letter-change').innerText()).replace(/\s+/g, ' '),
+		(await letter(REWORDED).locator('button[data-wish]').innerText()).replace(/\s+/g, ' '),
 		'→ wish: reworded rows 2, 3'
 	);
 });
@@ -169,7 +169,7 @@ test('a row whose letters are far up the thread scrolls its newest letter in jus
 
 test('a picked letter lights the rows it wrote', async () => {
 	const top = B.page.locator('[data-column="bravo"] .wish-top[data-wish="w-bravo0000000"]');
-	await letter(REWORDED).locator('.letter-change').click();
+	await letter(REWORDED).locator('button[data-wish]').click();
 	await top.locator('li[data-row="5"].lit').waitFor();
 	await top.locator('li[data-row="6"].lit').waitFor();
 	// it opens the wish to those rows only, and one line runs from it into the box to each row's own edge (12832)
@@ -225,7 +225,7 @@ test('on a phone a picked letter opens the wish to its rows and stays in sight a
 		const pin = pane.querySelector('.wish-tops').getBoundingClientRect().bottom;
 		pane.scrollBy({ top: el.getBoundingClientRect().top - pin - 4 });
 	});
-	await letter(MID).locator('.letter-change').tap();
+	await letter(MID).locator('button[data-wish]').tap();
 	await top.locator('li[data-row="5"].lit').waitFor();
 	const lines = B.page.locator('[data-column="bravo"] .trace-lines path');
 	await lines.nth(1).waitFor({ state: 'attached' });
