@@ -623,7 +623,8 @@ def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
 
 
 def readme_cut(home, facts, thread: str, root: Path | None = None,
-               scratch: Path | None = None, room: Path | None = None) -> tuple[int, int, str] | None:
+               scratch: Path | None = None, room: Path | None = None, *,
+               boundary: bool = False) -> tuple[int, int, str] | None:
     """``(cut, size, text)``: README bytes the next wake would not show, the file's size, its text.
 
     The one count for the unease line and the compaction (compact.py), and the stop's
@@ -648,7 +649,7 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
     except (OSError, UnicodeDecodeError):
         return None
     size = len(text.encode("utf-8"))
-    key = (str(root), thread, stat.st_mtime_ns, stat.st_size)
+    key = (str(root), thread, stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, boundary)
     around = reserved(room)
     if around is None:
         around = _around(home, root, thread, facts, key)
@@ -663,7 +664,7 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
         loom = Path(scratch) if scratch is not None else home.root / "loom"
         work = loom / "wake-next" / (thread.replace("/", "_") or "_")
         try:
-            wake, refused = render(room, thread, around, clone=root, scratch=work)
+            wake, refused = render(room, thread, around, clone=root, scratch=work, fixed_only=boundary)
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
         cut = None if refused else shape(wake, thread, text).cut
@@ -673,13 +674,13 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
     return None if cut is None else (cut, size, text)
 
 
-def _readme_unease(home, facts, thread: str, room=None) -> tuple[str, str] | None:
+def _readme_unease(home, facts, thread: str, room=None, *, boundary: bool = False) -> tuple[str, str] | None:
     """The README is cut at wake when the recipe folds or clips it and the wake still fits.
 
     The line names what a compaction of its biggest dated section would free and
     the command (compact.hint), and stays at every stop until the cut is gone.
     """
-    found = readme_cut(home, facts, thread, room=Path(room) if room else None)
+    found = readme_cut(home, facts, thread, room=Path(room) if room else None, boundary=boundary)
     if not found or found[0] <= 0:
         return None
     cut, size, text = found
@@ -741,7 +742,7 @@ def _ask_unease(home, facts, now: float) -> tuple[str, str] | None:
             f"unease: ask {wish.id} to {_who(home, head)} unanswered {_age(age)}: {advice}")
 
 
-def unease(home, facts, thread: str, room, now: float | None = None) -> tuple[str, str]:
+def unease(home, facts, thread: str, room, now: float | None = None, *, boundary: bool = False) -> tuple[str, str]:
     """``(key, line)`` for the one mess, first source wins; ``("", "")`` when there is none.
 
     A README cut at wake, then (inbox only) the oldest unanswered ask to a person
@@ -751,7 +752,7 @@ def unease(home, facts, thread: str, room, now: float | None = None) -> tuple[st
     """
     from .home import HOME_THREAD
     now = time.time() if now is None else now
-    found = _readme_unease(home, facts, thread, room)
+    found = _readme_unease(home, facts, thread, room, boundary=boundary)
     if found:
         return found
     if thread == HOME_THREAD:

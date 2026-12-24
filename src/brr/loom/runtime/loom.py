@@ -3423,12 +3423,15 @@ def _idle_acts(home, facts, strand, context, proposal, children) -> str:
                 atomic_write(path, block)
         unease_path = room / "port" / "in" / "unease.md"
         try:
-            fresh_unease = time.time() - unease_path.stat().st_mtime < idle.EVERY
+            stamp = unease_path.stat()
+            readme = home.root / "self" / "threads" / thread / "README.md"
+            fresh_unease = (time.time() - stamp.st_mtime < idle.EVERY
+                            and readme.stat().st_ctime_ns <= stamp.st_mtime_ns)
         except OSError:
             fresh_unease = False
         if not fresh_unease:
             try:
-                key, line = idle.unease(home, facts, thread, room)
+                key, line = idle.unease(home, facts, thread, room, boundary=True)
                 idle.publish_unease(room, key, line)
             except Exception as exc:  # noqa: BLE001 - the acts still show if the one line cannot be built
                 _log(home, f"unease: skipped ({type(exc).__name__}: {exc})")

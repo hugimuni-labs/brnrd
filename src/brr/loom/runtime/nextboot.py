@@ -23,6 +23,7 @@ import json
 import re
 import tempfile
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 #: The wake's parts by heading, in the order the recipe and the loom print them. The
@@ -183,8 +184,41 @@ def cut_of(disk: str, shown: str) -> int:
     return _bytes_removed(disk, shown.partition("\n")[2])
 
 
+@lru_cache(maxsize=4)
+def _reviewed_recipe(source: bytes):
+    """Keep arbitrary self recipes in the executable path."""
+    from .selfrepo import seed_root
+
+    # Active self recipe profiled against 5115ce1e, with handover squeezing.
+    live = "f5e5c13b1877d26feb023c38dd4c75dcaeb6c97a9d13d3de5e6312a8c9a636b6"
+    if (hashlib.sha256(source).hexdigest() != live
+            and source != (seed_root() / "core/loom/wake").read_bytes()):
+        return None
+    recipe = {"__name__": "brnrd_fixed_wake"}
+    exec(compile(source, "<reviewed wake recipe>", "exec"), recipe)
+    return recipe
+
+
+def _render_fixed(recipe, clone, thread, loom, repos, owed, limit):
+    """Fit the parts that determine the cut, before tree enumeration and git log."""
+    try:
+        recipe["segment"](thread)
+        extra = repos.read_text(encoding="utf-8") if repos is not None else ""
+        title = f"threads/{thread}/README.md"
+        fixed = recipe["fixed_parts"](clone, thread, loom + extra, owed)
+        named = len(recipe["read_exact"](clone / title, title).encode("utf-8"))
+        parts = recipe["fit_fixed"](fixed, limit, extra, readme_title=title, readme_named=named)
+    except SystemExit as error:
+        return "", f"exit {error.code}"
+    head, tail = recipe["split"](parts)
+    if len((head + tail).encode("utf-8")) > limit:
+        return "", "exit 3: over budget"
+    return head + tail, ""
+
+
 def render(room: Path | None, thread: str, added: int, part: str | None = None, *,
-           clone: Path | None = None, scratch: Path | None = None) -> tuple[str, str]:
+           clone: Path | None = None, scratch: Path | None = None,
+           fixed_only: bool = False) -> tuple[str, str]:
     """``(wake, "")``: the recipe's part of a fresh wake of ``thread`` now, core in front,
     or ``("", why)`` when the recipe refuses it.
 
@@ -206,6 +240,7 @@ def render(room: Path | None, thread: str, added: int, part: str | None = None, 
     recipe = clone / "core" / "loom" / "wake"
     if not os.access(recipe, os.X_OK):
         return "", f"{recipe} is not executable"
+    reviewed = _reviewed_recipe(recipe.read_bytes()) if fixed_only else None
     env = _env_without_pin()
     env.pop("LOOM_PREVIEW", None)
     env.pop("LOOM_SIZES", None)
@@ -223,16 +258,26 @@ def render(room: Path | None, thread: str, added: int, part: str | None = None, 
             tmp.mkdir(parents=True, exist_ok=True)
             (tmp / "core.md").unlink(missing_ok=True)
         path, owed, core = tmp / "part.md", tmp / "owed.json", tmp / "core.md"
-        path.write_text(default_loom_part(clone, thread) if part is None else part, encoding="utf-8")
+        loom = default_loom_part(clone, thread) if part is None else part
+        if reviewed is None:
+            path.write_text(loom, encoding="utf-8")
         owed.write_text("[]", encoding="utf-8")
         env["LOOM_PART"], env["LOOM_CORE"] = str(path), str(core)
-        proc = subprocess.run([str(recipe), thread, str(owed)], cwd=clone, env=env,
-                              capture_output=True, timeout=60)
-        kept = core.read_text(encoding="utf-8") if core.is_file() else ""
-    if proc.returncode != 0:
-        lines = proc.stderr.decode("utf-8", "replace").strip().splitlines()
-        return "", f"exit {proc.returncode}: {lines[0][:300]}" if lines else f"exit {proc.returncode}"
-    output = proc.stdout.decode("utf-8")
+        if reviewed is not None:
+            output, refused = _render_fixed(reviewed, clone, thread, loom,
+                                            repos if "LOOM_REPOS" in env else None, owed,
+                                            int(env["LOOM_BUDGET_BYTES"]))
+            if refused:
+                return "", refused
+            kept = ""
+        else:
+            proc = subprocess.run([str(recipe), thread, str(owed)], cwd=clone, env=env,
+                                  capture_output=True, timeout=60)
+            if proc.returncode != 0:
+                lines = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+                return "", f"exit {proc.returncode}: {lines[0][:300]}" if lines else f"exit {proc.returncode}"
+            kept = core.read_text(encoding="utf-8") if core.is_file() else ""
+            output = proc.stdout.decode("utf-8")
     for pattern, wording in _LEGACY_WAKE_RECEIPTS:
         output = pattern.sub(wording, output)
     return kept + output, ""
