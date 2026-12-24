@@ -1341,7 +1341,7 @@ def cmd_ask(args):
                     restated.data["choices"] = choices
                 append(home, restated)
         # A thread that waits on another must wake it: a wish alone is mail to nobody.
-        from .lifecycle import main_snapshot
+        from .lifecycle import CLOSED, main_snapshot
         from .port import write_send
         from .verbs_loom import _room
         facts = read_facts(home)
@@ -1349,8 +1349,11 @@ def cmd_ask(args):
         main = main_snapshot(home)
         head = waits_on(found, main).get(ident, "")
         opener = (main.get(thread) or {}).get("opened-by") or ""
+        opener_thread = main.get(opener.removeprefix("thread:"))
         if ((head == "operator" or head.startswith("person:")) and thread != home.main_thread()
-                and opener.startswith("thread:") and not _direct_delivery(facts, thread, opener, args.wish)):
+                and opener.startswith("thread:") and opener_thread is not None
+                and opener_thread.get("status") not in CLOSED
+                and not _direct_delivery(facts, thread, opener, args.wish)):
             from .spend import door
             head = f"thread:{door(home, opener)}"
         ask = found[ident]
