@@ -744,19 +744,23 @@ def test_live_fable_limit_reaches_requested_seat(tmp_path, monkeypatch, route):
         composer.says("continue", "second", "continue on fable")
     loom.start()
     try:
-        # Stop waiting once a successor was leased too, so the baseline fails
-        # on the wrong seat instead of timing out.
-        wait_until(lambda: starts.exists() or len(_leases(loom, "second")) > 1, 10, loom.dump)
+        def started_cores():
+            if not starts.exists():
+                return []
+            # An append can create the file before publishing the first line.
+            return starts.read_text().split("\n")[:-1]
+
+        wait_until(started_cores, 10, loom.dump)
         if route == "reset drift":
-            wait_until(starts.exists, 10, loom.dump)
-            assert starts.read_text().splitlines() == ["opus"]
+            assert started_cores() == ["opus"]
             assert not any(f.kind == "core.refilled" for f in loom.facts())
         else:
-            assert (starts.read_text().splitlines() if starts.exists() else [])[:1] == ["fable"]
+            assert started_cores()[:1] == ["fable"]
         if explicit:
             wait_until(lambda: ("claude", "opus") in _leases(loom, "second"), 10, loom.dump)
             wait_until(lambda: not mail(home.root, loom.facts(), "second"), 10, loom.dump)
-            assert starts.read_text().splitlines() == ["fable", "opus"]
+            wait_until(lambda: len(started_cores()) >= 2, 10, loom.dump)
+            assert started_cores() == ["fable", "opus"]
             wait_until(lambda: any(m["to"] == "loom:ada" and "limit" in m["body"]
                                    and "claude/fable" in m["body"] for m in home.sent), 10, loom.dump)
             assert sum(f.kind == "attempt.ended" and
