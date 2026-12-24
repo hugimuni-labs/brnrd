@@ -4427,6 +4427,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         # Opened before the first pass: a write during it pokes the second.
         ear = Wake(home.root)
         from . import ledger
+        home.fact_pool = ledger.FactPool()
         ledger.ON_CONTENDED = _free_ledger
         from .ledger_spool import Writer
         from .config import load_config

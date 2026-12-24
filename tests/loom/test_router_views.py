@@ -1130,3 +1130,53 @@ def test_shared_fold_is_one_copy_per_revision_and_a_new_row_makes_a_new_one(tmp_
     assert after is not first
     assert after.holder == fold([*rows, lease]).holder
     assert "fresh" not in first.holder, "the kept copy changed under its reader"
+
+
+@pytest.mark.parametrize("board_first", [False, True])
+def test_checkpoint_and_board_share_only_identical_history(tmp_path, board_first):
+    from brr.loom.runtime.board import Parts
+    from brr.loom.runtime.config import load_config
+    from brr.loom.runtime.ledger import FactPool
+
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    path = home.facts_dir() / "seed.jsonl"
+    path.write_text("".join(json.dumps(f.row(), sort_keys=True) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    home.fact_pool = FactPool()
+    board = Parts(home, lambda: load_config(tmp_path))
+    if board_first:
+        board.step()
+    writer = Checkpointer(home)
+    assert writer.resume()
+    shared = load_shared(home)
+    if not board_first:
+        board.step()
+    full = board.reader.ordered.by_id
+    lease = full["event:2"]
+    assert writer.router.raw_by_id[lease.id] is lease
+    assert shared.router.raw_by_id[lease.id] is lease
+    assert fields(shared.router) == oracle_fields(rows)
+    letter = shared.router.raw_by_id["p-ann/1"]
+    assert letter is not writer.router.raw_by_id[letter.id]
+    assert letter is not full[letter.id]
+    assert letter.data["body"] == full[letter.id].data["body"]
+
+    # A rewritten file wins over any earlier decode, even for values
+    # comparing equal in Python. The checkpoint remains unchanged.
+    path.write_text(path.read_text().replace('"router_gen": 1', '"router_gen": true'))
+    assert next(f for f in read_facts(home) if f.id == lease.id).data["router_gen"] is True
+    assert type(lease.data["router_gen"]) is int
+
+
+def test_pool_does_not_keep_dropped_history_alive():
+    import gc
+    import weakref
+    from brr.loom.runtime.ledger import FactPool
+
+    pool = FactPool()
+    fact = pool.share(row(1, "router"))
+    ref = weakref.ref(fact)
+    del fact
+    gc.collect()
+    assert ref() is None
