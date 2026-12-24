@@ -1,38 +1,18 @@
 import { equal, ok } from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { after, test } from 'node:test';
-import { compile } from 'svelte/compiler';
+import { test } from 'node:test';
+import { compilePublicPageForTest } from './compilePublicPageForTest.ts';
 import { render } from 'svelte/server';
 import { FAQ } from './faq.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const routePath = join(here, '..', 'routes', 'faq', '+page.svelte');
-const generated = join(here, '.faqRoute.generated.mjs');
-
-// Rendered, not string-matched: the HTML the visitor gets with JavaScript off.
+// Render the HTML the visitor gets with JavaScript off.
 async function renderRoute(): Promise<ReturnType<typeof render>> {
-	const compiled = compile(readFileSync(routePath, 'utf8'), {
-		generate: 'server',
-		runes: true,
-		name: 'FaqPage'
-	});
-	const runnable = compiled.js.code
-		.replace(/'\$lib\/iosApp'/g, "'./iosApp.ts'")
-		.replace(/'\$lib\/searchMetadata'/g, "'./searchMetadata.ts'")
-		.replace(/'\$lib\/faq'/g, "'./faq.ts'")
-		.replace(/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/, 'const resolve = (path) => path;');
-	writeFileSync(generated, runnable);
-	try {
-		const module = await import(`${generated}?t=${process.pid}`);
-		return render(module.default);
-	} finally {
-		rmSync(generated, { force: true });
-	}
+	return render(await compilePublicPageForTest('FaqPage', readFileSync(routePath, 'utf8')));
 }
-
-after(() => rmSync(generated, { force: true }));
 
 test('every question renders with its answer, openable and linkable, without JavaScript', async () => {
 	const { body: html } = await renderRoute();

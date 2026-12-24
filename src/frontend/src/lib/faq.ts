@@ -16,7 +16,7 @@ export const FAQ: FaqEntry[] = [
 		id: 'what-is-brnrd',
 		question: 'What is brnrd?',
 		answer:
-			'An AI assistant that lives on your own computer and stays the same one from day to day. You hand it work in plain words; it keeps track of what you asked, does it, and comes back with the result for you to accept or send back. Its memory is a folder you own.'
+			'An AI assistant that lives on your own computer and stays the same one from day to day. Hand it several jobs in plain words and follow each in its own thread. Its memory lives in a Git repository you own, so it can pick up where it left off, even when it switches between coding agents.'
 	},
 	{
 		id: 'versus-others',
@@ -59,7 +59,7 @@ export const FAQ: FaqEntry[] = [
 		id: 'different-projects',
 		question: 'Does it really work on different projects?',
 		answer:
-			'Yes. Each piece of work gets its own thread and can live in its own repository, with its own checkout and its own record of what is left.'
+			'Yes. Several jobs can move forward at once. Each gets its own thread and can have its own checkout and record of what remains.'
 	},
 	{
 		id: 'asks-questions',

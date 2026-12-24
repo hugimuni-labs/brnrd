@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
 import { fixture } from './fixture.mjs';
 
@@ -200,6 +201,118 @@ test('the iPhone shell displays account access without a purchase prompt', async
 		const panel = B.page.getByRole('region', { name: 'Home access' });
 		await panel.getByRole('heading', { name: 'This account has no access right now' }).waitFor();
 		assert.equal(await panel.getByRole('link').count(), 0);
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});
+
+for (const browserType of [chromium, webkit]) {
+	test(`pairing browser session hides purchase links (${browserType.name()})`, async () => {
+		const B = await open({ site, browserType, path: '/login', ready: 'nav[aria-label="Site"]' });
+		try {
+			await B.page.route('**/v1/connect/BR-TEST', (route) => route.fulfill({ status: 401 }));
+			await B.page.goto(new URL('/connect/BR-TEST#x', B.base).href);
+			await B.page.getByRole('link', { name: 'log in', exact: true }).click();
+			await B.page.waitForURL((url) => url.pathname === '/login', { waitUntil: 'networkidle' });
+			for (const path of ['/login', '/terms', '/privacy', '/faq']) {
+				if (path !== '/login') {
+					await B.page.goto(new URL(path, B.base).href, { waitUntil: 'networkidle' });
+				}
+				await B.page.getByRole('navigation', { name: 'Site' }).waitFor();
+				assert.equal(await B.page.locator('a[href="/pricing"]').count(), 0, path);
+				assert.equal(
+					await B.page.getByRole('link', { name: 'install', exact: true }).count(),
+					0,
+					path
+				);
+			}
+			assert.equal(await B.page.locator('#what-does-it-cost').count(), 0);
+
+			const fresh = await B.browser.newPage();
+			try {
+				await fresh.goto(new URL('/login', B.base).href);
+				await fresh.locator('a[href="/pricing"]').waitFor();
+				const callback = new URL('/login', B.base);
+				callback.searchParams.set('next', '/connect/BR-TEST#x');
+				await fresh.goto(callback.href, { waitUntil: 'networkidle' });
+				assert.equal(await fresh.locator('a[href="/pricing"]').count(), 0);
+				assert.equal(await fresh.getByRole('link', { name: 'install', exact: true }).count(), 0);
+				await fresh.goto(new URL('/faq', B.base).href, { waitUntil: 'networkidle' });
+				assert.equal(await fresh.locator('a[href="/pricing"]').count(), 0);
+				assert.equal(await fresh.locator('#what-does-it-cost').count(), 0);
+			} finally {
+				await fresh.close();
+			}
+		} finally {
+			await B.close();
+		}
+	});
+
+	test(`public headers hide pricing in the iPhone shell (${browserType.name()})`, async () => {
+		const B = await open({ site, browserType, viewport: { width: 390, height: 844 } });
+		try {
+			for (const path of ['/landing', '/faq', '/learn', '/login', '/terms']) {
+				await B.page.goto(new URL(path, B.page.url()).href, { waitUntil: 'networkidle' });
+				await B.page
+					.getByRole('navigation', { name: 'Site' })
+					.getByRole('link', { name: 'pricing' })
+					.waitFor();
+			}
+			await B.page.addInitScript(() => {
+				window.brnrdApp = { settings() {} };
+			});
+			for (const path of ['/landing', '/faq', '/learn', '/login', '/terms']) {
+				await B.page.goto(new URL(path, B.page.url()).href, { waitUntil: 'networkidle' });
+				const nav = B.page.getByRole('navigation', { name: 'Site' });
+				await nav.waitFor();
+				assert.equal(await nav.locator('a[href="/pricing"]').count(), 0, path);
+			}
+		} finally {
+			await B.close();
+		}
+	});
+}
+
+test('login continues the current session, switches GitHub accounts, and handles unavailable OAuth', async () => {
+	const B = await open({ site });
+	try {
+		const next = '/account?from=login';
+		const authorization = '/auth/github/start?switch=1';
+		let oauthReady = true;
+		await B.page.route('**/v1/dashboard/login-context*', (route) =>
+			route.fulfill({
+				json: {
+					authenticated: true,
+					github_login: 'ada',
+					oauth_ready: oauthReady,
+					switch_account: new URL(route.request().url()).searchParams.get('switch') === '1',
+					signin_url: authorization,
+					next
+				}
+			})
+		);
+		await B.page.route('**/auth/github/start?switch=1', (route) =>
+			route.fulfill({ contentType: 'text/plain', body: 'GitHub authorization' })
+		);
+		const login = new URL('/login', B.base).href;
+		await B.page.goto(login);
+		await B.page.getByRole('button', { name: 'Continue as ada' }).click();
+		await B.page.waitForURL(new URL(next, B.base).href);
+		await B.page.goto(login);
+		const switchAccount = B.page.getByRole('link', { name: 'Switch GitHub account' });
+		assert.equal(
+			await switchAccount.getAttribute('href'),
+			'/login?switch=1&next=' + encodeURIComponent(next)
+		);
+		await switchAccount.click();
+		await B.page.getByRole('link', { name: 'Choose a GitHub account' }).click();
+		await B.page.waitForURL(new URL(authorization, B.base).href);
+		oauthReady = false;
+		await B.page.goto(login + '?switch=1');
+		const unavailable = B.page.getByRole('button', { name: 'GitHub login unavailable' });
+		await unavailable.waitFor();
+		assert.ok(await unavailable.isDisabled());
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();
