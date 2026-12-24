@@ -1,5 +1,7 @@
 """Bulk disposal must stop at a plausible answer, through the real reply verb."""
 import json
+import shlex
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -12,10 +14,11 @@ from test_requests_raises import TO, channel, person_wish, sent
 from test_wishes import command, ledger  # noqa: F401
 
 
-def carried(home, seat, line, *, raised=False, rec="", card="", ident="w-aaaaaaaaaaaa"):
+def carried(home, seat, line, *, raised=False, rec="", card="", age=0, ident="w-aaaaaaaaaaaa"):
     channel(home)
     root = person_wish(home, seat, "Record a clean setup")
-    append(home, Fact(id=ident, kind="wish", by="strand:s-aaaa-test", data={
+    append(home, Fact(id=ident, kind="wish", by="strand:s-aaaa-test",
+                      at=(datetime.now(timezone.utc) - timedelta(hours=age)).isoformat(), data={
         "wish": ident, "thread": "work", "from": "resident", "parent": root,
         "line": line, "rec": rec, "says": [],
     }))
@@ -80,3 +83,35 @@ def test_distinctive_card_words_require_review(ledger, source):
     result = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter",
                      "--not-answer", ask, "--not-answer", "all", "This concerns the other credential.")
     assert sent(seat, result)["not_answer"] == ask
+
+
+@pytest.mark.parametrize(("line", "body", "age", "raised"), [
+    ("Good question about the review", "Good question, small change", 0, False),
+    ("Review the small change", "Review, small change", 0, False),
+    ("Rotate Yellowcat", "Yellowcat is ready", 49, False),
+    ("Rotate Yellowcat", "Go ahead", 49, True),
+])
+def test_bulk_review_ignores_common_words_and_stale_asks(ledger, line, body, age, raised):
+    home, seat = ledger
+    parent, ask = carried(home, seat, line, age=age, raised=raised)
+    reply = inject_letter(home.root, to="thread:work", re=parent, body=body)
+    result = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter",
+                     "--not-answer", "all", "I will check.")
+    assert sent(seat, result)["not_answer"] == ask
+
+
+def test_plausible_refusal_prints_runnable_reply(ledger):
+    home, seat = ledger
+    parent, ask = carried(home, seat, "Rotate Yellowcat")
+    reply = inject_letter(home.root, to="thread:work", re=parent, body="Yellowcat is ready")
+    body = "I'll check; this concerns another machine."
+    refused = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter",
+                      "--not-answer", "all", "--", body, ok=False)
+    retry = shlex.split(next(line.strip() for line in refused.splitlines()
+                             if line.strip().startswith("brnrd runtime send ")))
+    from test_wake import cli
+    result = cli(retry[2:])
+    assert result.returncode == 0, result.stderr
+    message = sent(seat, result.stdout.strip())
+    assert message["not_answer"] == ask
+    assert message["body"] == body

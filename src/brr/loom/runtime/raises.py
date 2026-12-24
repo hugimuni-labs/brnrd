@@ -217,6 +217,7 @@ _ANSWER_STOP = frozenset("""
     mean believe understand plan proceed permission ahead use using used
     run ran running send sent says said letter reply ask asked open clean
     setup update updated updates check record recording commands command
+    good question change review small too
 """.split())
 
 
@@ -236,6 +237,8 @@ def plausible_answers(asks, letter, letters: dict) -> list[tuple[object, str]]:
 
     parent = letters.get(str(letter.data.get("re") or ""))
     raised = set(_links(parent.data)) if parent else set()
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
+    asks = [ask for ask in asks if datetime.fromisoformat(ask.born) >= cutoff]
     documents = {}
     for ask in asks:
         text = f"{ask.line} {ask.rec} {' '.join(ask.steps)}"

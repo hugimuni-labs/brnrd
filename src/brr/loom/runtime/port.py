@@ -1283,8 +1283,9 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 lines = [f'  {a.id} · "{a.line}" · {why}\n'
                          f'    --answer {a.id} or --not-answer {a.id} "<why>"'
                          for a, why in plausible]
-                raise PortError("send: --not-answer all cannot dismiss a plausible answer; "
-                                "give each ask its own verdict:\n" + "\n".join(lines))
+                missing.append(("send: --not-answer all cannot dismiss a plausible answer; "
+                                "give each ask its own verdict:\n" + "\n".join(lines),
+                                " ".join(f"--not-answer {ask.id}" for ask, _ in plausible), None))
             # The judgement stays, the typing goes: 'all' settles every ask listed, and prints them as it passes.
             not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
             if open_asks and echo is not None:
