@@ -31,11 +31,6 @@ html:has(.weaver) {
 		scroll-padding-top: 0;
 	}
 }
-@media (min-width: 860px) and (any-pointer: fine) {
-	html:has(.weaver) {
-		scroll-snap-type: none;
-	}
-}
 @media (max-width: 859px) {
 	html:has(.weaver) {
 		--stage: 46vh;
