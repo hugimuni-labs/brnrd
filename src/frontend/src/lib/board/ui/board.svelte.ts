@@ -17,7 +17,7 @@ import { answeredInLetter, residentClose } from '../item.ts';
 import { getContext, setContext, tick } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { ancestors, BASE, cancelled, getJSON, oneAtATime, Store, type Beads } from '../parts.ts';
-import type { BoardState, Call, Draft, Letter, Model, Thread } from '../types.ts';
+import type { BoardState, Call, Draft, Letter, Model } from '../types.ts';
 import { normalize, panelIds, resolveRef } from '../bead.ts';
 
 import { allCalls, armedVerdict, callKey, verdictLetter } from '../calls.ts';
@@ -155,10 +155,7 @@ export class Board {
 	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
 	home: () => void = () => {};
 	// A send can push a back entry. An item in the inbox opens the timeline instead of the chat.
-	go: (
-		id: string,
-		o?: { push?: boolean; item?: boolean; replaceThread?: boolean }
-	) => Promise<void> = async () => {};
+	go: (id: string, o?: { push?: boolean; item?: boolean }) => Promise<void> = async () => {};
 	// On a desktop the middle shows one thing beside the overview: what waits for him (null), one thread column (its
 	// id) or one goal and its wishes (`goal:<id>`). A jump to a letter in another thread opens that thread here first.
 	opened = $state<string | null>(null);
@@ -1008,24 +1005,6 @@ export class Board {
 		// Focus within the tap so mobile Safari can open the keyboard.
 		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
 	}
-	// Match the loom's closed-thread climb for the composer hint and post-send view.
-	replyOpener(thread: string): string | undefined {
-		const threads = this.model?.threads ?? [];
-		const origin = threads.find((t) => t.id === thread);
-		const closed = (t: Thread) => t.status === 'settled' || t.status === 'retired';
-		if (!origin || !closed(origin)) return;
-		const seen = new SvelteSet([thread]);
-		let current = origin;
-		while (current.opened_by?.startsWith('thread:')) {
-			const opener = current.opened_by.slice('thread:'.length);
-			if (seen.has(opener)) return;
-			seen.add(opener);
-			const next = threads.find((t) => t.id === opener);
-			if (!next) return;
-			if (!closed(next)) return opener;
-			current = next;
-		}
-	}
 	// What a message is about (board-lens, his rules 1 and 2): one write box, always to brnrd, and a dot on the thing
 	// it answers: a message of mine (`replying`), an ask (`answering`), a delivery to correct (`armed`), or a thread
 	// (`draftThread`). One dot at a time; the newest press takes it. The text in the box stays where it is.
@@ -1282,7 +1261,6 @@ export class Board {
 			);
 		// An aside lands in a thread the loom names as it takes the letter: no pending copy in the conversation.
 		if (extra.aside || extra.ask_action) return j;
-		const shownIn = (extra.re && this.replyOpener(j.thread)) || j.thread;
 		this.pending = [
 			...this.pending.filter((l) => l.id !== j.id),
 			{
@@ -1290,8 +1268,8 @@ export class Board {
 				// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local, not state
 				at: new Date().toISOString(),
 				from: 'person:' + (this.model?.person || ''),
-				to: 'thread:' + shownIn,
-				threads: [shownIn],
+				to: 'thread:' + j.thread,
+				threads: [j.thread],
 				person: true,
 				body,
 				pendingNote: true,
@@ -1505,8 +1483,7 @@ export class Board {
 				this.pending = this.pending.map((l) => (l.id === sent.id ? { ...l, pressed_at: q.at } : l));
 				await this.#finishQueued(q);
 				if (q.extra.aside && !this.draft) this.draftNote = ASIDE_SENT;
-				if (!q.extra.aside)
-					void this.#showSent(sent.thread ?? q.extra.thread ?? 'inbox', sent.id, q.extra.re);
+				if (!q.extra.aside) void this.#showSent(sent.thread ?? q.extra.thread ?? 'inbox', sent.id);
 				this.outbox = await readQueued(q.owner);
 				void flushTrace();
 				this.#outboxAttempt = 0;
@@ -1624,8 +1601,7 @@ export class Board {
 		}
 		this.#sendingState();
 		this.keep();
-		if (!q.extra.aside)
-			void this.#showSent(sent.thread ?? q.extra.thread ?? 'inbox', sent.id, q.extra.re);
+		if (!q.extra.aside) void this.#showSent(sent.thread ?? q.extra.thread ?? 'inbox', sent.id);
 		return true;
 	}
 	async send(screen?: string, o?: { aside?: boolean; chatBubble?: boolean }) {
@@ -1756,10 +1732,8 @@ export class Board {
 	}
 	// After a send the board shows where the letter went: the conversation at its newest, or the thread with the
 	// letter in view when it is drawn there.
-	async #showSent(col: string, id?: string, re?: string) {
-		const opener = re ? this.replyOpener(col) : undefined;
-		col = opener ?? col;
-		await this.go(col, { push: true, replaceThread: !!opener });
+	async #showSent(col: string, id?: string) {
+		await this.go(col, { push: true });
 		if (!id || col === 'inbox' || typeof document === 'undefined') return;
 		await tick();
 		document

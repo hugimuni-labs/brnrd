@@ -786,7 +786,6 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
     """Steps, strands and wish stamps stay off the index. Growing them grows the part, not the index."""
     from brr.loom.runtime import board
     root = parts.home.root
-    write_thread(root, "docs", readme("docs").replace("status: open", "status: settled"), "answer-fast", wait="0")
     fat = "step " * 20_000
     monkeypatch.setattr(board, "steps_of", lambda _root, _name: [{"text": fat, "wishes": [], "receipt": None}])
     body = "quote " * 20_000
@@ -804,15 +803,11 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
     # a wish rides the index only as its overview mark: an id and a word, never its line or stamps
     assert b"w-loose" not in raw and raw.count(b"w-web") == 1 and b"on the thread" not in raw
     for row in index["threads"]:
-        assert set(row) <= {"id", "title", "status", "last_at", "opened_at", "opened_by", "letter_at", "board", "counts", "row"}
+        assert set(row) <= {"id", "title", "status", "last_at", "opened_at", "letter_at", "board", "counts", "row"}
         assert set(row.get("board") or {}) <= {"state", "since", "stall"}
         # every key the column order sorts by rides on the row, so a cold load sorts as the whole board will
         part = parts.parts[f"thread/{row['id']}"]
         assert row.get("opened_at") == part.get("opened_at")
-        if row["id"] == "docs":
-            assert row["opened_by"] == "thread:inbox"
-        else:
-            assert "opened_by" not in row
         assert row.get("board") == {k: v for k, v in (part.get("board") or {}).items()
                                     if k in ("state", "since", "stall") and v not in (None, "")}
     web = next(row for row in index["threads"] if row["id"] == "web")
@@ -2111,3 +2106,30 @@ def test_pinned_computer_presence_changes_without_ledger_write(parts, monkeypatc
     state[0] = "asleep"
     parts.step()
     assert parts.parts["thread/web"]["computer"]["status"] == "asleep"
+
+
+def test_writing_on_a_settled_sheet_assigns_a_body(parts):
+    from _step import Loom, wait_until
+    from test_wish_reopen import settle
+    from brr.loom.runtime.lifecycle import read_thread
+
+    home = parts.home
+    root = home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    settle(root, "docs")
+    parts.step()
+    assert parts.parts["thread/docs"]["board"]["state"] == "settled"
+    sent = parts.send("Please revisit this", thread="docs")
+    loom = Loom(root)
+    loom.start()
+    try:
+        wait_until(lambda: any(f.id == sent["id"] for f in loom.facts()), 12, loom.dump)
+        assert read_thread(home, "docs")["status"] == "open"
+        wait_until(lambda: any(f.kind == "lease" and f.data.get("thread") == "docs"
+                               for f in loom.facts()), 12, loom.dump)
+        parts.step()
+        assert parts.parts["thread/docs"]["board"]["state"] == "seated"
+    finally:
+        loom.halt()

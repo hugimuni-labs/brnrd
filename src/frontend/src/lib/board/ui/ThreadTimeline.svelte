@@ -385,7 +385,7 @@
 							</div>
 						{/if}
 					{/if}
-					{#if letter && !letter.person && !letter.notice && letter.from !== 'loom' && !letter.pendingNote}
+					{#if letter?.delivery_receipt}
 						<button type="button" class="letter-change" onclick={() => b.startReply(letter, t.id)}
 							>Reply</button
 						>

@@ -1470,10 +1470,6 @@ def index_thread(thread: dict, counts: dict | None, letters: list | None = None,
     then sorts the columns before the thread parts arrive, and the order does not move when they land.
     """
     row = {k: thread.get(k) for k in _INDEX_THREAD}
-    # A reply can cross several closed threads whose history parts aren't loaded.
-    opener = thread.get("opened_by") or ""
-    if thread.get("status") in {"settled", "retired"} and opener.startswith("thread:"):
-        row["opened_by"] = opener
     row["letter_at"] = max((r.get("at") or "" for r in letters or ()), default=None)
     board = thread.get("board") or {}
     row["board"] = {k: board[k] for k in _INDEX_BOARD if board.get(k) not in (None, "")}

@@ -198,17 +198,22 @@ def land_status(room: Path, thread: str, status: str, message: str) -> None:
 
 
 def reopen_from_board(home: Home, thread: str, wish: str) -> None:
-    """An explicit reopen also brings a settled thread back so it can wake."""
+    """An explicit reopen also brings a closed thread back so it can wake."""
+    reopen_from_person(home, thread, f"wish {wish}", statuses=CLOSED)
+
+
+def reopen_from_person(home: Home, thread: str, reason: str, *,
+                       statuses=frozenset({"settled"})) -> None:
     from .selfrepo import land_files
 
-    if read_thread(home, thread).get("status") not in CLOSED:
+    if read_thread(home, thread).get("status") not in statuses:
         return
     check_thread_id(thread)
     path = f"threads/{thread}/README.md"
     clone = home.root / "self"
     text = git(clone, "show", f"main:{path}").stdout
     land_files(home.root, {path: _with_status(text, "open")},
-               f"Reopen {thread} at the person's request on {wish}.\n\n")
+               f"Reopen {thread} at the person's request on {reason}.\n\n")
 
 
 def frontmatter_text(value: str) -> str:

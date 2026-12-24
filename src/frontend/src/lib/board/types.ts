@@ -218,7 +218,6 @@ export type Thread = {
 	seat?: string;
 	blocked_on?: string;
 	url?: string;
-	opened_by?: string;
 	opened_at?: string;
 	last_at?: string;
 	// the newest letter's time, on the index row, so the column order needs no thread part

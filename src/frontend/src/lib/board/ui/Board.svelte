@@ -407,7 +407,7 @@
 		if (phone && id === INBOX && !o?.item) return openChat();
 		// a desktop's chat is a column of its own: under 1200 px it comes back in the thread's place
 		if (!phone && id === INBOX && !o?.item) {
-			if (!b.wide || b.opened === INBOX || o?.replaceThread) closeThread();
+			if (!b.wide || b.opened === INBOX) closeThread();
 			await flushed();
 			const pane = main?.querySelector<HTMLElement>('.desk-chat .messages');
 			if (pane) pane.scrollTop = pane.scrollHeight;

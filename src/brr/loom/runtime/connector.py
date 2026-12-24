@@ -259,6 +259,11 @@ def ingest(home, name, fm, attachments, authorize=None):
         if data.get('channel'):
             fields['place'] = data['channel']
         require(home, name, authorize)
+        if sender.startswith('person:') and not data.get('verdict'):
+            thread = data['to'].removeprefix('thread:')
+            if thread != home.main_thread():
+                from .lifecycle import reopen_from_person
+                reopen_from_person(home, thread, f"letter {letter_id}")
         append(home, Fact(kind='letter', by=f'loom:{home.install_id()}', id=letter_id,
                           after=(source.id,), data=fields))
         # Most letters are the inbox's. Reading the ledger again to learn that

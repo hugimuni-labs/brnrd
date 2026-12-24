@@ -1,53 +1,54 @@
 import { test } from 'node:test';
 import { equal } from 'node:assert/strict';
-import { chromium, webkit } from 'playwright';
 import { at, fixture, reindex } from './fixture.mjs';
 import { open } from './harness.mjs';
 
-for (const { viewport, destination, browserType } of [
-	{ viewport: { width: 1440, height: 900 }, destination: 'bravo', browserType: chromium },
-	{ viewport: { width: 1440, height: 900 }, destination: 'inbox', browserType: chromium },
-	{ viewport: { width: 390, height: 844 }, destination: 'bravo', browserType: webkit }
-]) {
-	test(`at ${viewport.width}, a reply to a delivery in a settled thread follows its opener to ${destination}`, async (t) => {
+for (const reply of [false, true]) {
+	test(`a ${reply ? 'delivery reply' : 'letter'} stays on its reopened sheet`, async (t) => {
 		const parts = fixture();
-		parts.index.threads.find((thread) => thread.id === 'golf').opened_by = 'thread:hotel';
-		parts.index.threads.find((thread) => thread.id === 'hotel').opened_by = 'thread:' + destination;
-		parts['thread/golf'].letters.push({
-			id: 'landing-delivery',
+		const thread = parts['thread/golf'];
+		const delivery = {
+			id: 's-test-golf6/done',
 			at: at(990),
-			from: 's-test-golf00',
+			from: 's-test-golf6',
+			to: 'thread:inbox',
 			body: 'The landing look is ready.',
-			threads: ['golf']
-		});
-		const B = await open({ parts: reindex(parts), viewport, browserType });
+			threads: ['golf', 'inbox'],
+			delivery_receipt: 'wish.result:landing-look'
+		};
+		thread.letters.push(delivery);
+		const B = await open({ parts: reindex(parts) });
 		t.after(() => B.close());
-		const page = B.page;
 		await B.show('golf');
-		const delivery = page
-			.locator('[data-column="golf"] [data-letter="landing-delivery"]:visible')
-			.first();
-		await delivery.getByRole('button', { name: 'Reply', exact: true }).click({ timeout: 5000 });
-		const name = destination === 'inbox' ? 'the main conversation' : destination;
-		await page.getByText('Reply goes to ' + name, { exact: true }).waitFor({ timeout: 5000 });
-		await page.locator('#say').fill('The landing looks good.');
+		const page = B.page;
+		const sheet = page.locator('#board > .slot.opened [data-column="golf"]');
+		const settled = sheet.locator('button[title="back into the settled stack"]');
+		await settled.waitFor();
+		if (reply) {
+			await sheet
+				.locator('[data-letter="' + delivery.id + '"]')
+				.getByRole('button', { name: 'Reply', exact: true })
+				.click();
+		} else {
+			await sheet.getByRole('button', { name: 'Write to this thread' }).click();
+		}
+		await page.locator('#say').fill('Please revisit the landing.');
 		const posted = page.waitForRequest(
 			(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
 		);
 		await page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
 		const payload = (await posted).postDataJSON();
-		equal(payload.body, 'The landing looks good.');
-		equal(payload.re, 'landing-delivery');
 		equal(payload.thread, 'golf');
-		if (destination === 'inbox') {
-			await page
-				.locator('.desk-chat')
-				.getByText('The landing looks good.', { exact: true })
-				.waitFor();
-		} else {
-			await page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();
-		}
-		await page.locator('#board > .slot.opened [data-column="golf"]').waitFor({ state: 'hidden' });
+		equal(payload.re, reply ? delivery.id : undefined);
+
+		const index = parts.index.threads.find((row) => row.id === 'golf');
+		index.status = thread.status = 'open';
+		index.board = { state: 'seated' };
+		thread.board = { state: 'seated', strand: thread.strands[0].id };
+		thread.strands[0].state = 'working';
+		B.loom.set(reindex(parts));
+		await settled.waitFor({ state: 'hidden' });
+		await sheet.getByText(/is working/).waitFor();
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	});
 }
