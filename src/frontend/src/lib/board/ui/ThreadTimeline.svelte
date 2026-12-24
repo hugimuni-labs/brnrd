@@ -3,6 +3,7 @@
 	import { provenanceGraph } from '../provenance.ts';
 	import Mark from '../../Mark.svelte';
 	import { kindWord, label } from '../../marks.ts';
+	import { selfFileHref } from '../bead.ts';
 	import { resultStrip } from '../calls.ts';
 	import { timeline, timelineLetters, type TimelineNode } from '../timeline.ts';
 	import { timeLabel } from '../youandme.ts';
@@ -269,7 +270,12 @@
 			</li>
 		{:else}
 			{@const n = piece.item}
+			{@const letter = n.letter}
 			{@const result = resultStrip(n.result, n.call?.kind === 'verdict' ? n.call : undefined)}
+			{@const file =
+				!b.demo && result?.kind === 'file'
+					? selfFileHref(result.ref, b.model?.threads ?? [])
+					: null}
 			<li
 				class="thread-node"
 				class:outline-wish={!!n.wish}
@@ -374,6 +380,19 @@
 					{#if result}
 						{#if result.kind === 'link'}
 							<ResultStrip strip={result} />
+						{:else if file}
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- an external file reader -->
+							<a
+								class="timeline-result"
+								data-result="file"
+								href={file}
+								target="_blank"
+								rel="noopener noreferrer"
+							>
+								<b>{result.label}</b>
+								<span>{result.ref}</span>
+							</a>
+							<!-- eslint-enable svelte/no-navigation-without-resolve -->
 						{:else}
 							<div class="timeline-result" data-result={result.kind}>
 								<b>{result.label}</b>
@@ -383,6 +402,11 @@
 								<Ref ref={result.ref} />
 							</div>
 						{/if}
+					{/if}
+					{#if letter?.delivery_receipt}
+						<button type="button" class="letter-change" onclick={() => b.startReply(letter, t.id)}
+							>Reply</button
+						>
 					{/if}
 					{#if n.call && !b.actionsInYours(n.call, t.id)}<TimelineActions
 							call={n.call}
@@ -515,6 +539,9 @@
 		margin-top: 6px;
 		padding: 6px;
 		border: 1px solid #ddd;
+	}
+	a.timeline-result {
+		overflow-wrap: anywhere;
 	}
 	img {
 		display: block;

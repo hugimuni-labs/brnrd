@@ -836,6 +836,11 @@ def test_composer_pick_changes_once_across_released_seats(tmp_path, monkeypatch)
     def releases():
         return sum(f.kind == "released" and f.data.get("thread") == "second" for f in loom.facts())
 
+    from brr.loom.runtime.ledger import append
+
+    for data in ({}, {"dispositions": [{}]}):
+        append(loom.home, Fact(kind="letter.disposed", by="loom:test", data=data))
+
     loom.start()
     try:
         for index, pick in enumerate(("claude/opus", "claude/opus", "claude/sonnet", "claude/opus"), 1):

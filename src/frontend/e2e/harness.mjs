@@ -24,12 +24,13 @@ export async function open({
 	path = '/',
 	navigationTimeout = 30_000,
 	lag = null,
+	respond = null,
 	persistent = false,
 	hasTouch = false,
 	// A desktop opens on the brnrd chat beside the places; `opened` names a thread to open first, as a row tap does.
 	opened = null
 } = {}) {
-	const loom = await partsServer(parts, 0, consent, site, lag);
+	const loom = await partsServer(parts, 0, consent, site, lag, respond);
 	process.env.BRNRD_DEV_TARGET = `http://127.0.0.1:${loom.port}`;
 	const vite = await createServer({
 		root,

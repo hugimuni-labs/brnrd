@@ -883,7 +883,8 @@ class RouterState:
             }
 
     @classmethod
-    def from_data(cls, data: dict, *, count: int = 0, digest: str | None = None) -> "RouterState":
+    def from_data(cls, data: dict, *, count: int = 0, digest: str | None = None,
+                  pool=None) -> "RouterState":
         if not isinstance(data, dict) or data.get("version") != VERSION:
             raise Fallback("unknown router checkpoint version")
         required = ("newest", "live", "holder", "writers", "shown", "channel_replies",
@@ -910,7 +911,8 @@ class RouterState:
             def fact_of(row):
                 if not isinstance(row, dict):
                     raise Fallback("malformed router row")
-                return Fact.from_row(renamed(row))
+                fact = Fact.from_row(renamed(row))
+                return pool.share(fact) if pool else fact
 
             self.routes = {str(f.data.get("letter") or ""): f
                            for f in (fact_of(r) for r in data["routes"])}
@@ -2052,7 +2054,8 @@ def load_shared(home, *, blocking=True) -> SharedFacts:
     rdigests = found_r["data"].get("digests") or {}
     try:
         router = RouterState.from_data(
-            _unpack(rdata), count=rcounts.get("router", 0), digest=rdigests.get("router"))
+            _unpack(rdata), count=rcounts.get("router", 0),
+            digest=rdigests.get("router"), pool=getattr(home, "fact_pool", None))
         if tail_sorted:
             router.ingest(tail_sorted)
     except CkFallback:

@@ -2573,9 +2573,12 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
                 # The relay has no pick event ID. Compare against the last
                 # admitted label from this author on this thread, even after
                 # release or restart. A plain letter can omit the sticky pick.
-                admitted = {d["id"].removesuffix("#wake")
-                            for f in kind_facts(facts, "letter.disposed")
-                            for d in f.data["dispositions"] if d["id"].endswith("#wake")}
+                admitted = {
+                    ident.removesuffix("#wake")
+                    for f in kind_facts(facts, "letter.disposed")
+                    for d in f.data.get("dispositions", ())
+                    if (ident := d.get("id")) and ident.endswith("#wake")
+                }
                 composer_picks = {
                     f.data["from"]: f.data["wake"] for f in kind_facts(facts, "letter")
                     if f.id in admitted and f.data.get("to") == letter.data.get("to")
@@ -4474,6 +4477,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         # Opened before the first pass: a write during it pokes the second.
         ear = Wake(home.root)
         from . import ledger
+        home.fact_pool = ledger.FactPool()
         ledger.ON_CONTENDED = _free_ledger
         from .ledger_spool import Writer
         from .config import load_config

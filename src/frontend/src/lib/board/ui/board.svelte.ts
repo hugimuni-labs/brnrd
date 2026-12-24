@@ -27,8 +27,10 @@ import { threadWishes, unechoed } from '../ledger.ts';
 import { evictOldest, forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
+import type { PlaceMark } from '../../marks.ts';
 import { CHAT } from '../replyBox.ts';
 
+import { readFirstAsk, updateFirstAsk } from '../../firstAsk.ts';
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
 import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
 
@@ -171,6 +173,7 @@ export class Board {
 	third = $state<string | null>(null);
 	// Under 800 px: the phone, one screen at a time. Board.svelte keeps it.
 	phone = $state(false);
+	placeTab = $state<PlaceMark>('yours');
 	// Goals and the Main conversation list entry can open the timeline inspector.
 	inspected = $state<{ goal?: string } | null>(null);
 	selected = $state<string | null>(null);
@@ -280,6 +283,10 @@ export class Board {
 	beads = $state.raw<Beads | null>(null);
 	// the composer
 	draft = $state('');
+	#firstAsk = $state.raw<ReturnType<typeof readFirstAsk>>();
+	get firstAskDraft() {
+		return !!this.#firstAsk;
+	}
 	draftId = $state<string>();
 	draftThread = $state<string>();
 	draftItems = $state.raw<LocalDraft[]>([]);
@@ -346,6 +353,7 @@ export class Board {
 			}
 			window.addEventListener('online', () => void this.resumeOutbox());
 			this.place = readPlace(localStorage.getItem(PLACE));
+			this.placeTab = this.place.phone?.tab ?? 'yours';
 			if (this.place.opened) this.opened = this.place.opened;
 			// the last page's parts: the board paints now, and load() syncs it against the index
 			if (held) {
@@ -416,7 +424,7 @@ export class Board {
 			}
 			if (!this.demo) {
 				this.reconcileDrafts();
-				void this.resumeOutbox();
+				void this.resumeOutbox().then(() => this.#offerFirstAsk());
 			}
 			this.#reconcileAsks();
 			this.land();
@@ -426,6 +434,52 @@ export class Board {
 		} catch (e) {
 			if (!cancelled(e)) this.error = String(e);
 		}
+	}
+
+	// A resident can write first. Only the person's own letters block the
+	// offer, and once the text is in the editor it belongs to the composer.
+	async #offerFirstAsk() {
+		const model = this.model;
+		const owner = this.#owner;
+		if (this.#firstAsk || !owner || !model || model.partial) return;
+		const ask = readFirstAsk();
+		if (!ask) return;
+		const sender = model.person ? 'person:' + model.person : null;
+		let hasWritten = [...model.byId.values()].some(
+			(letter) => letter.person && (!sender || letter.from === sender)
+		);
+		try {
+			// A person's older letters can be outside the thread windows.
+			for (const [page] of (model.conversation ?? []).toReversed()) {
+				if (hasWritten) break;
+				const letters = await this.store.conversationPage(page);
+				if (this.#firstAsk || this.model !== model || this.#owner !== owner) return;
+				hasWritten = letters.some((letter) => letter.person);
+			}
+		} catch {
+			return; // Wait for a complete read before offering the ask.
+		}
+		if (readFirstAsk()?.raw !== ask.raw) return;
+		if (hasWritten) {
+			updateFirstAsk(ask, '');
+			return;
+		}
+		const saved = readDrafts();
+		if (
+			saved.editor ||
+			saved.items.length ||
+			this.draft ||
+			this.draftItems.length ||
+			this.outbox.length ||
+			this.attached.length ||
+			this.about ||
+			this.enqueuing
+		) {
+			updateFirstAsk(ask, '');
+			return;
+		}
+		this.#firstAsk = ask;
+		this.draft = ask.body;
 	}
 
 	// The conversation mounts a window of what it holds: the newest `shown` roots, each with its replies, widened to
@@ -547,7 +601,27 @@ export class Board {
 		// the overview is a column on the screen and not a thread: its scroll is kept under its own name
 		const ov = document.querySelector<HTMLElement>('.brd #overview .messages');
 		if (ov) y.overview = paneScroll(ov.scrollTop, ov.scrollHeight, ov.clientHeight);
+		const phone = this.phone ? { tab: this.placeTab, sheet: this.sheet } : this.place.phone;
+		const pane =
+			this.phone && this.sheet
+				? document.querySelector<HTMLElement>(
+						'[data-sheet="' + CSS.escape(this.sheet) + '"] .messages'
+					)
+				: null;
+		let letter: Letter | undefined;
+		if (pane) {
+			const bounds = pane.getBoundingClientRect();
+			const row = Array.from(pane.querySelectorAll<HTMLElement>('[data-letter]')).find((el) => {
+				const rect = el.getBoundingClientRect();
+				return rect.bottom > bounds.top && rect.top < bounds.bottom;
+			});
+			letter = this.model.byId.get(row?.dataset.letter ?? '');
+		}
 		const place: Place = {
+			phone:
+				this.phone && phone && letter
+					? { ...phone, letter: { id: letter.id, at: letter.at } }
+					: phone,
 			sel: this.sel,
 			selCol: this.selCol,
 			open: [...this.open],
@@ -768,7 +842,9 @@ export class Board {
 					items: this.draftItems.filter((d) => !this.outbox.some((q) => q.id === d.id)),
 					closed: this.closedDrafts,
 					editor:
-						(this.draft || this.answering) && !this.outbox.some((q) => q.id === this.draftId)
+						!this.#firstAsk &&
+						(this.draft || this.answering) &&
+						!this.outbox.some((q) => q.id === this.draftId)
 							? {
 									id: this.draftId,
 									thread: this.draftThread,
@@ -794,6 +870,12 @@ export class Board {
 		}
 		if (this.draftNote === ASIDE_SENT) this.draftNote = '';
 		this.#typedAt = Date.now();
+		if (this.#firstAsk) {
+			const edited = updateFirstAsk(this.#firstAsk, body);
+			this.#firstAsk = edited.body.trim() ? edited : undefined;
+			this.draft = edited.body;
+			return;
+		}
 		this.draft = body;
 		this.draftThread ??= screen ?? 'inbox';
 		this.keep();
@@ -867,6 +949,7 @@ export class Board {
 		}
 	}
 	async saveDraft(clear = false) {
+		if (this.#firstAsk) return;
 		clearTimeout(this.#draftTimer);
 		const body = this.draft.replace(/\n+$/, '');
 		if (this.enqueuing || this.outbox.some((q) => q.id === this.draftId)) return;
@@ -896,6 +979,8 @@ export class Board {
 		await this.#queueDraft(row);
 	}
 	clearDraft() {
+		if (this.#firstAsk) updateFirstAsk(this.#firstAsk, '');
+		this.#firstAsk = undefined;
 		clearTimeout(this.#draftTimer);
 		this.draft = '';
 		this.draftId = undefined;
@@ -1543,6 +1628,7 @@ export class Board {
 		return true;
 	}
 	async send(screen?: string, o?: { aside?: boolean; chatBubble?: boolean }) {
+		const firstAsk = this.#firstAsk;
 		const body = this.draft,
 			files = this.attached;
 		if ((!body.trim() && !files.length) || this.enqueuing) return;
@@ -1641,6 +1727,10 @@ export class Board {
 				(item) => this.#keep(item),
 				(item) => this.#direct(item)
 			);
+			if (firstAsk) {
+				if (this.#firstAsk) updateFirstAsk(this.#firstAsk, '');
+				this.#firstAsk = undefined;
+			}
 			if (!kept.queued) return this.#settleDirect(q, kept.sent);
 			this.outbox = [...this.outbox.filter((x) => x.id !== q.id), q];
 			this.force = false;

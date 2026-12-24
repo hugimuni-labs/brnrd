@@ -1326,7 +1326,7 @@ def resume_replay(home, *, known_ids=None, stop=None):
     try:
         rstate = RouterState.from_data(
             _unpack(packed_r), count=rcounts.get("router", 0),
-            digest=rdigests.get("router"))
+            digest=rdigests.get("router"), pool=getattr(home, "fact_pool", None))
         if tail:
             rstate.ingest(union(tail))
     except Fallback:
