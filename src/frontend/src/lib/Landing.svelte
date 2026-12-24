@@ -90,7 +90,7 @@
 			<p class="note" id="n1">
 				<span class="wide"
 					>Small chores or real work: anything you would hand to Claude Code or Codex.
-				</span>This page is a demo. Your first typed job is saved in this browser for after sign-in.
+				</span> This page is a demo. Your first typed job is saved in this browser for after sign-in.
 			</p>
 		</section>
 
