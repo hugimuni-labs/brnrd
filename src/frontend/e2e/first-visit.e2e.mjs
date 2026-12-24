@@ -233,6 +233,14 @@ for (const browserType of [chromium, webkit]) {
 			try {
 				await fresh.goto(new URL('/login', B.base).href);
 				await fresh.locator('a[href="/pricing"]').waitFor();
+				const callback = new URL('/login', B.base);
+				callback.searchParams.set('next', '/connect/BR-TEST#x');
+				await fresh.goto(callback.href, { waitUntil: 'networkidle' });
+				assert.equal(await fresh.locator('a[href="/pricing"]').count(), 0);
+				assert.equal(await fresh.getByRole('link', { name: 'install', exact: true }).count(), 0);
+				await fresh.goto(new URL('/faq', B.base).href, { waitUntil: 'networkidle' });
+				assert.equal(await fresh.locator('a[href="/pricing"]').count(), 0);
+				assert.equal(await fresh.locator('#what-does-it-cost').count(), 0);
 			} finally {
 				await fresh.close();
 			}
