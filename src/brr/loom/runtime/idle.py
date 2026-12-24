@@ -25,6 +25,7 @@ same face again does not count.
 from __future__ import annotations
 
 import json
+import logging
 import queue
 import re
 import threading
@@ -782,6 +783,7 @@ _UNEASE_JOBS: queue.SimpleQueue = queue.SimpleQueue()
 _UNEASE_LOCK = threading.Lock()
 _UNEASE_PENDING: set[tuple[Path, str]] = set()
 _UNEASE_WORKER: threading.Thread | None = None
+_UNEASE_RETRY_AT: dict[tuple[Path, str], float] = {}
 
 
 def unease_pending(home, thread: str) -> bool:
@@ -789,7 +791,7 @@ def unease_pending(home, thread: str) -> bool:
         return (home.root, thread) in _UNEASE_PENDING
 
 
-def queue_unease(home, facts, thread: str, room: Path) -> None:
+def queue_unease(home, facts, thread: str, room: Path) -> bool:
     """Hand the recipe to one serial worker, with at most one measure per thread in flight."""
     from .home import HOME_THREAD
     from .nextboot import reserved
@@ -797,8 +799,18 @@ def queue_unease(home, facts, thread: str, room: Path) -> None:
     global _UNEASE_WORKER
     key = (home.root, thread)
     with _UNEASE_LOCK:
+        if _UNEASE_WORKER is None or not _UNEASE_WORKER.is_alive():
+            _UNEASE_WORKER = threading.Thread(
+                target=_measure_unease, args=(_UNEASE_JOBS,), name="readme-unease", daemon=True,
+            )
+            _UNEASE_WORKER.start()
         if key in _UNEASE_PENDING:
-            return
+            return True
+        now = time.monotonic()
+        for expired in [item for item, retry_at in _UNEASE_RETRY_AT.items() if retry_at <= now]:
+            del _UNEASE_RETRY_AT[expired]
+        if key in _UNEASE_RETRY_AT:
+            return False
         _UNEASE_PENDING.add(key)
     try:
         root = home.root / "self"
@@ -809,36 +821,41 @@ def queue_unease(home, facts, thread: str, room: Path) -> None:
         if around is None and stamp is not None:
             around = _around(home, root, thread, facts, (str(root), thread, *stamp))
         fallback = _ask_unease(home, facts, time.time()) if thread == HOME_THREAD else None
-        with _UNEASE_LOCK:
-            if _UNEASE_WORKER is None:
-                _UNEASE_WORKER = threading.Thread(target=_measure_unease, name="readme-unease", daemon=True)
-                _UNEASE_WORKER.start()
         _UNEASE_JOBS.put((home, thread, room, readme, stamp, around, fallback))
+        return True
     except BaseException:
         with _UNEASE_LOCK:
             _UNEASE_PENDING.discard(key)
         raise
 
 
-def _measure_unease() -> None:
-    import logging
+def _defer_unease(key: tuple[Path, str]) -> None:
+    with _UNEASE_LOCK:
+        _UNEASE_RETRY_AT[key] = time.monotonic() + EVERY
 
+
+def _measure_unease(jobs: queue.SimpleQueue) -> None:
     while True:
-        home, thread, room, readme, stamp, around, fallback = _UNEASE_JOBS.get()
-        result = None
+        home, thread, room, readme, stamp, around, fallback = jobs.get()
+        key = (home.root, thread)
+        result = error = None
         try:
             if _readme_stamp(readme) == stamp:
                 cut = readme_cut(home, (), thread, room=room, around=around) if stamp is not None else None
                 result = _cut_unease(cut, thread) or fallback or ("", "")
-        except Exception as exc:  # noqa: BLE001 - a later boundary can retry
-            logging.getLogger(__name__).warning("unease for %s skipped: %s", thread, exc)
+        except Exception as exc:  # noqa: BLE001 - keep the previous receipt and back off
+            error = exc
+            _defer_unease(key)
         finally:
             with _UNEASE_LOCK:
-                _UNEASE_PENDING.discard((home.root, thread))
+                _UNEASE_PENDING.discard(key)
+        if error is not None:
+            logging.getLogger(__name__).warning("unease for %s skipped: %s", thread, error)
         try:
             if result is not None and _readme_stamp(readme) == stamp and room.is_dir():
                 publish_unease(room, *result)
-        except Exception as exc:  # noqa: BLE001 - a later boundary can retry
+        except Exception as exc:  # noqa: BLE001 - keep the previous receipt and back off
+            _defer_unease(key)
             logging.getLogger(__name__).warning("unease for %s skipped: %s", thread, exc)
 
 

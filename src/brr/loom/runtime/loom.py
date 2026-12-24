@@ -3442,9 +3442,9 @@ def _idle_acts(home, facts, strand, context, proposal, children) -> str:
         else:
             # Even a discarded measurement must retire this render so the next
             # boundary can queue again. A receipt written meanwhile also retires it.
-            watch_stamp(readme, ValueStamp((readme_stamp, True), lambda: (
+            pending = idle.queue_unease(home, facts, thread, room)
+            watch_stamp(readme, ValueStamp((readme_stamp, bool(pending)), lambda: (
                 idle._readme_stamp(readme), idle.unease_pending(home, thread))))
-            idle.queue_unease(home, facts, thread, room)
         return idle.close_block(block, shown) if quiet else ""
     except Exception as exc:  # noqa: BLE001 - information only; never costs a boundary
         _log(home, f"idle: skipped ({type(exc).__name__}: {exc})")
