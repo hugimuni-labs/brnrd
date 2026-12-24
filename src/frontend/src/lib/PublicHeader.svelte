@@ -12,7 +12,11 @@
 	{/if}
 	{#if landing}<span class="pips" aria-hidden="true"><b></b><b></b><b></b><b></b></span>{/if}
 	<nav class="nav" aria-label="Site">
-		<a class="go" href={landing ? '#install' : resolve('/landing') + '#install'}>install</a>
+		{#if landing}
+			<a class="go" href="#install">install</a>
+		{:else}
+			<a class="go" href={resolve('/landing#install')}>install</a>
+		{/if}
 		{#if !iosApp()}<a href={resolve('/pricing')}>pricing</a>{/if}
 		<a href={resolve('/login')}>sign in</a>
 	</nav>
