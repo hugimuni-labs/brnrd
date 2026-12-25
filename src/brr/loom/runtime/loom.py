@@ -4163,6 +4163,10 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         facts = observe_waits(home, facts, armed, watcher.states if watcher else None,
                               pace=_turn_pace(home, facts, router.config))
         observe_lap("waits")
+        # A child at rest while its opener rests on a letter wait owes the opener one notice.
+        from .quiet import observe_rests
+        facts = observe_rests(home, facts, armed)
+        observe_lap("rests")
         # A run that ended is recorded, and wakes its thread with a notice when the body is gone.
         from .runs import observe as observe_runs
         facts = observe_runs(home, facts, armed)
