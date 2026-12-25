@@ -19,13 +19,20 @@ def record(room, gen, state):
 def read(room):
     try:
         row = json.loads(hold_path(room).read_text())
-        if row["state"] == "hold":
-            os.kill(row["pid"], 0)
-        return row
-    except ProcessLookupError:
-        return dict(row, state="end")
+        state, pid = row["state"], row["pid"]
     except (OSError, ValueError, KeyError, TypeError):
         return {}
+    if not isinstance(pid, int) or pid <= 0:
+        return {}
+    if state == "hold":
+        try:
+            os.kill(pid, 0)
+        except PermissionError:
+            # A sandbox can forbid the probe even though the loom is alive.
+            pass
+        except ProcessLookupError:
+            return dict(row, state="end")
+    return row
 
 
 def clear(room):

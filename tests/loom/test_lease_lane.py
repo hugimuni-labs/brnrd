@@ -392,11 +392,12 @@ def test_restart_logs_outcome(router, monkeypatch, outcome):
     assert lines[0].endswith('s)')
 
 
-@pytest.mark.parametrize("predecessor", ["same", "released", "peer"])
-def test_strict_outage_holds_until_cas_predecessor_is_known(router, tmp_path, predecessor):
-    from brr.loom.runtime import outage_hold
+@pytest.mark.parametrize("predecessor", ["same", "same-exit", "released", "peer"])
+def test_strict_outage_holds_until_cas_predecessor_is_known(router, tmp_path, monkeypatch, request, predecessor):
+    import sys
+    from brr.loom.runtime import outage_hold, usage
     from brr.loom.runtime.bodies import Observation
-    from brr.loom.runtime.loom import _execute_body
+    from brr.loom.runtime.loom import Body, _advance_body, _execute_body
 
     r = router
     r.gate.strict = True
@@ -407,9 +408,29 @@ def test_strict_outage_holds_until_cas_predecessor_is_known(router, tmp_path, pr
     data = {"thread": "work", "strand": strand, "gen": 1, "shell": "codex"}
     append(r.home, Fact(kind="lease", by=f"loom:{install}",
                         data={**data, "router_gen": r.lease.gen, "install": install}))
+    proc = None
+    if predecessor == "same-exit":
+        proc = subprocess.Popen([sys.executable, "-c", "input(); raise SystemExit(7)"],
+                                stdin=subprocess.PIPE, start_new_session=True)
+
+        def finish_child():
+            proc.stdin.close()
+            proc.wait(timeout=5)
+
+        request.addfinalizer(finish_child)
+        readme = r.home.root / "self/threads/work/README.md"
+        readme.parent.mkdir(parents=True)
+        readme.write_text("---\nid: work\nstatus: open\ntense: plan\n---\n# Work\n")
+        letter = Fact(kind="letter", by="person:operator", id="p-operator/outage-test",
+                      data={"id": "p-operator/outage-test", "from": "p-operator",
+                            "to": "thread:work", "body": "Run the check."})
+        append(r.home, letter)
     append(r.home, Fact(kind="body.started", by=f"loom:{install}",
                         data={"strand": strand, "gen": 1, "shell": "codex", "core": "",
-                              "pid": 42, "readme": "", "lstart": ""}))
+                              "pid": proc.pid if proc else 42, "readme": "", "lstart": ""}))
+    if proc:
+        append(r.home, Fact(kind="shown", by=f"loom:{install}",
+                            data={"strand": strand, "gen": 1, "ids": [letter.id]}))
     original_git = r.gate.git
     offline = True
 
@@ -435,6 +456,9 @@ def test_strict_outage_holds_until_cas_predecessor_is_known(router, tmp_path, pr
     r.begin_tick(read_facts(r.home))
     assert not r.armed() and not r.authority.authorize(local)
     assert outage_hold.read(room)["state"] == "hold"
+    if proc:
+        proc.communicate(b"exit\n", timeout=5)
+        assert proc.returncode == 7
     facts = read_facts(r.home)
     exited = Observation(strand, 1, False, False, "ok", now=270, fenced=True)
     assert _execute_body(r.home, {}, facts, exited, None) is facts
@@ -464,4 +488,18 @@ def test_strict_outage_holds_until_cas_predecessor_is_known(router, tmp_path, pr
     r.begin_tick(read_facts(r.home))
     assert r.armed()
     assert r.gate_lease.gen > old.gen
-    assert outage_hold.read(room).get("state") == (None if predecessor == "same" else "end")
+    assert outage_hold.read(room).get("state") == (None if predecessor.startswith("same") else "end")
+    assert r.lease.gen == r.gate_lease.gen
+
+    if proc:
+        monkeypatch.setattr(usage, "reading", lambda *args, **kwargs: {"windows": []})
+        bodies = {strand: Body(strand, "work", 1, proc)}
+        _advance_body(r.home, strand, "work", 1, bodies, read_facts(r.home))
+        facts = read_facts(r.home)
+        ended = next(f for f in facts if f.kind == "attempt.ended")
+        assert ended.data["code"] == 7
+        assert ended.data["cause"] == "failed"
+        assert ended.data["dispositions"] == [
+            {"id": letter.id, "outcome": "retry", "reason": "first failed attempt"}
+        ]
+        assert not bodies
