@@ -529,3 +529,67 @@ def test_account_quota_bounds_silent_and_noisy_cli(tmp_path, program):
     exe.write_text(f"#!/bin/sh\n{program}\n")
     exe.chmod(0o755)
     assert account_quota(exe, timeout=0.2) is None
+
+
+@pytest.fixture
+def patch_room(tmp_path, monkeypatch):
+    room = tmp_path / "home" / "rooms" / "s-abcd-aaaaaa"
+    (room / "port" / "in").mkdir(parents=True)
+    (room / "port" / "out").mkdir()
+    (room / "brnrd").mkdir()
+    runner = tmp_path / "jack"
+    runner.write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+from brr.loom.runtime.jack import execute
+
+sys.stdout.write(execute(sys.argv[2], Path({str(room)!r}), sys.stdin.read()))
+""")
+    runner.chmod(0o755)
+    monkeypatch.setenv("PYTHONPATH", str(BODY.parents[4]))
+    monkeypatch.setenv("BRNRD_JACK", str(runner))
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "copilot")
+    monkeypatch.setenv("TMPDIR", str(room / "tmp"))
+    return room
+
+
+@pytest.mark.parametrize("case, reason", [
+    ("inside", None),
+    ("mixed", "../../outside.txt"),
+    ("malformed", "Could not parse apply_patch"),
+    ("move", "../../moved.txt"),
+])
+def test_custom_patch_through_hook_and_jack(patch_room, captured, case, reason):
+    native = dict(captured["pre_apply_patch"], cwd=str(patch_room / "brnrd"))
+    patch = native["tool_input"]
+    if case == "mixed":
+        patch = patch.replace("*** End Patch", "*** Delete File: ../../outside.txt\n*** End Patch")
+    elif case == "malformed":
+        patch = patch.removesuffix("*** End Patch")
+    elif case == "move":
+        patch = patch.replace("\n@@", "\n*** Move to: ../../moved.txt\n@@", 1)
+    native["tool_input"] = patch
+
+    result = hook("PreToolUse", json.dumps(native))
+    if reason:
+        assert result["permissionDecision"] == "deny"
+        assert reason in result["permissionDecisionReason"]
+        return
+    assert result["permissionDecision"] == "allow", result
+    for event in ("PostToolUse", "PostToolUseFailure"):
+        native["hook_event_name"] = event
+        hook(event, json.dumps(native))
+    rows = [json.loads(line) for line in (patch_room / "port" / "tools.jsonl").read_text().splitlines()]
+    assert [(row["end"], row["arg"]) for row in rows] == [
+        (0, "reply.e2e.mjs"), (1, "reply.e2e.mjs"), (1, "reply.e2e.mjs"),
+    ]
+
+
+@pytest.mark.parametrize("args", ["text", None, [], 42])
+def test_pre_denies_non_object_input_with_tool_name(jack, args):
+    result = hook("PreToolUse", json.dumps({"tool_name": "edit", "tool_input": args}))
+    assert result == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "Edit: expected an object tool_input",
+    }
+    assert not jack.exists()

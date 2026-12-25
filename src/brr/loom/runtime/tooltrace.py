@@ -75,7 +75,14 @@ def arg_of(tool: str, given: object) -> str:
     """The one safe word for a call. Bash says only its description."""
     if not isinstance(given, dict):
         return ""
-    if tool == "Bash":
+    if tool == "apply_patch":
+        from .patch import paths
+
+        try:
+            text = ", ".join(Path(path).name for path in paths(given))
+        except ValueError:
+            text = ""
+    elif tool == "Bash":
         text = given.get("description")
     elif tool in {"Agent", "Task"}:
         text = given.get("description")
