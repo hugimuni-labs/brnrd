@@ -7,6 +7,7 @@ from urllib.parse import quote
 from brr.gates import cloud
 from brr.loom.runtime import gates
 from brr.loom.runtime.config import load_config
+from brr.loom.runtime.home import atomic_write
 
 
 def settings():
