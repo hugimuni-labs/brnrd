@@ -2196,7 +2196,10 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     out = _stop_block(room, text, plan, notices=not running) or _rest_hold(room, parsed, running=running)
     resting = not out
     if resting:
-        out = _poll(room, stdin_text, ceiling=outage_ceiling)
+        if outage_ceiling is None:
+            out = _poll(room, stdin_text)
+        else:
+            out = _poll(room, stdin_text, ceiling=outage_ceiling)
     if out:
         out = _soft(room, _attach_runs, room, out, parsed.gen, stdin_text, default=out)
         _opened(room)
