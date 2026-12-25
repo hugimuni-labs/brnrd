@@ -1264,7 +1264,8 @@ def insert_topics(prompt: str, section: str) -> str:
 
 
 def wake_sizes(recipe_sizes: Path, wake: str, *, briefing: str, generated: str,
-               held: str = "", legacy_letters: bool = False) -> dict:
+               held: str = "", legacy_letters: bool = False,
+               receipt_edits: tuple[tuple[int, int, int], ...] = ()) -> dict:
     """Bytes per part of a delivered wake, and its ``total``, measured on ``wake``.
 
     The recipe names its own parts in ``recipe_sizes`` (``LOOM_SIZES``); one
@@ -1285,13 +1286,35 @@ def wake_sizes(recipe_sizes: Path, wake: str, *, briefing: str, generated: str,
     rest = total - sum(parts.values())
     if isinstance(named, dict) and all(isinstance(v, int) and v >= 0 for v in named.values()) \
             and not any(key in parts for key in named):
+        if receipt_edits:
+            named = _account_for_receipt_edits(named, receipt_edits)
         if legacy_letters and "occasion" in named:
             named["occasion"] -= len("Occasion") - len("Letters")
-        if all(value >= 0 for value in named.values()) and sum(named.values()) == rest:
+        if named and all(value >= 0 for value in named.values()) and sum(named.values()) == rest:
             parts.update(named)
             return {"total": total, "parts": parts}
     parts["recipe"] = rest
     return {"total": total, "parts": parts}
+
+
+def _account_for_receipt_edits(
+    named: dict[str, int], edits: tuple[tuple[int, int, int], ...],
+) -> dict[str, int]:
+    # The legacy recipe reports tree last but prints it between notes and people.
+    order = ("core", "readme", "notes", "tree", "people", "topics", "loom", "occasion")
+    if named.keys() != set(order):
+        return {}
+    adjusted = named.copy()
+    offset = 0
+    for part in order:
+        end = offset + named[part]
+        for start, stop, delta in edits:
+            if offset <= start < end:
+                if stop > end:
+                    return {}
+                adjusted[part] += delta
+        offset = end
+    return adjusted
 
 
 # Existing selves own their executable recipes. Keep their original budget
@@ -1657,6 +1680,16 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             heading = re.search(r"^## (Letters|Occasion)\n", output, re.MULTILINE)
             legacy_letters = heading is not None and heading[1] == "Occasion"
             above = output[:heading.start()] if heading else output
+            receipt_edits = []
+            if sizes is not None:
+                # The recipe counts the separate core file in its part offsets.
+                core_bytes = Path(core).stat().st_size if core is not None and Path(core).is_file() else 0
+                for pattern, wording in _LEGACY_WAKE_RECEIPTS:
+                    for match in pattern.finditer(above):
+                        start = core_bytes + len(above[:match.start()].encode("utf-8"))
+                        original = len(match[0].encode("utf-8"))
+                        rendered = len(match.expand(wording).encode("utf-8"))
+                        receipt_edits.append((start, start + original, rendered - original))
             for pattern, wording in _LEGACY_WAKE_RECEIPTS:
                 above = pattern.sub(wording, above)
             output = above + ("## Letters\n" + output[heading.end():] if heading else "")
@@ -1677,7 +1710,8 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             kept = Path(core).read_text(encoding="utf-8") if core is not None and Path(core).is_file() else ""
             generated = section + topics + decision + grants + hands + ((cost + "\n") if cost else "")
             measured = wake_sizes(
-                Path(sizes), kept + output, briefing=briefing, generated=generated, held=held, legacy_letters=legacy_letters)
+                Path(sizes), kept + output, briefing=briefing, generated=generated, held=held,
+                legacy_letters=legacy_letters, receipt_edits=tuple(receipt_edits))
             if folded:
                 measured["folded"] = folded
             Path(sizes).write_text(json.dumps(measured), encoding="utf-8")
