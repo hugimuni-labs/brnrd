@@ -558,6 +558,7 @@ sys.stdout.write(execute(sys.argv[2], Path({str(room)!r}), sys.stdin.read()))
     ("mixed", "../../outside.txt"),
     ("malformed", "Could not parse apply_patch"),
     ("move", "../../moved.txt"),
+    ("symlink", "linked/outside.txt"),
 ])
 def test_custom_patch_through_hook_and_jack(patch_room, captured, case, reason):
     native = dict(captured["pre_apply_patch"], cwd=str(patch_room / "brnrd"))
@@ -568,6 +569,9 @@ def test_custom_patch_through_hook_and_jack(patch_room, captured, case, reason):
         patch = patch.removesuffix("*** End Patch")
     elif case == "move":
         patch = patch.replace("\n@@", "\n*** Move to: ../../moved.txt\n@@", 1)
+    elif case == "symlink":
+        (patch_room / "brnrd" / "linked").symlink_to(patch_room.parent, target_is_directory=True)
+        patch = patch.replace("*** End Patch", "*** Add File: linked/outside.txt\n+hello\n*** End Patch")
     native["tool_input"] = patch
 
     result = hook("PreToolUse", json.dumps(native))

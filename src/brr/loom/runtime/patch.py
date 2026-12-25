@@ -48,6 +48,6 @@ def paths(args: object) -> list[str]:
 
 
 def _path(path: str) -> str:
-    if not path.strip() or "\r" in path:
+    if not path or path != path.strip() or "\r" in path:
         raise ValueError("invalid file path")
     return path
