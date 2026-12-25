@@ -151,7 +151,7 @@ def _arm_pass(monkeypatch):
     monkeypatch.delenv("BRNRD_LOOM_PASS", raising=False)
 
 
-def _home_body(home, gen, at):
+def _home_body(home, gen, at, *, running=False):
     strand = "s-aaaa-inbox"
     append(home, Fact(kind="lease", at=at.isoformat(), by="loom:aaaa", data={
         "thread": "inbox", "strand": strand, "gen": gen,
@@ -161,8 +161,13 @@ def _home_body(home, gen, at):
         "strand": strand, "gen": gen, "pid": 123, "shell": "fake",
         "core": "fake", "readme": "", "lstart": "",
     }))
+    if not running:
+        _home_exit(home, gen, at)
+
+
+def _home_exit(home, gen, at):
     append(home, Fact(kind="body.exited", at=at.isoformat(), by="loom:aaaa",
-                      data={"strand": strand, "gen": gen, "code": 0}))
+                      data={"strand": "s-aaaa-inbox", "gen": gen, "code": 0}))
 
 
 def _fuel(monkeypatch, now, left):
@@ -192,6 +197,45 @@ def test_quiet_pass_fires_once_per_home_body_start(ledger, monkeypatch):
     _home_body(home, 2, restart)
     [second] = told(home, restart + timedelta(hours=4))
     assert second.id != first.id
+
+
+def test_quiet_pass_waits_until_four_hours_after_home_exit(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    start = _utc(10)
+    ended = start + timedelta(hours=5)
+    due = ended + timedelta(hours=4)
+    _fuel(monkeypatch, start, 90)
+    _home_body(home, 1, start, running=True)
+
+    assert told(home, ended) == []
+    assert conditions.next_pass(home, read_facts(home), ended) == due
+    _home_exit(home, 1, ended)
+    assert told(home, due - timedelta(seconds=1)) == []
+    [notice] = told(home, due)
+    assert notice.data["to"] == "thread:inbox"
+    assert told(home, due + timedelta(minutes=1)) == []
+
+
+def test_quiet_pass_holds_for_a_missing_week_reading(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    start = _utc(10)
+    _home_body(home, 1, start)
+    for value in (None, {"windows": []}):
+        monkeypatch.setattr("brr.loom.runtime.usage.reading", lambda *args, **kwargs: value)
+        assert told(home, start + timedelta(minutes=1)) == []
+
+    def behind(home, shell, *, cached_only=False):
+        if not cached_only:
+            return None
+        return {"windows": [{"name": "week", "left_pct": 10,
+                             "resets_at": (start + timedelta(days=3)).isoformat()}]}
+
+    monkeypatch.setattr("brr.loom.runtime.usage.reading", behind)
+    [notice] = told(home, start + timedelta(minutes=2))
+    assert notice.data["to"] == "thread:inbox"
+    assert told(home, start + timedelta(minutes=3)) == []
 
 
 def test_quiet_pass_behind_pace_fires_at_most_once_per_local_day(ledger, monkeypatch):

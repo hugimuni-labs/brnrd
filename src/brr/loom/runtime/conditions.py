@@ -279,14 +279,29 @@ def _pass_schedule(home, facts, now: datetime, has_fact):
         return None
     if hour == "off":
         start = _last_home_body(facts, "body.started")
-        if start and shell and idle.ahead(reading(home, shell), now.timestamp(), share=share):
+        if start:
             key = f"quiet|{start.id}"
-            if has_fact(notice_id("cond", f"pass-due|{key}")):
-                return None
-            try:
-                return key, _instant(start.at) + timedelta(hours=quiet)
-            except OverflowError:
-                return None  # The configured interval reaches beyond the calendar.
+            ended = _last_home_body(facts, "body.exited")
+            started_at = _instant(start.at)
+            ended_at = _instant(ended.at) if ended else None
+            running = ended_at is None or ended_at < started_at or (
+                ended_at == started_at and (ended.data.get("strand"), ended.data.get("gen"))
+                != (start.data.get("strand"), start.data.get("gen"))
+            )
+            fuel = None
+            if not running and shell:
+                fuel = reading(home, shell, cached_only=True)
+            if not running:
+                if not any(isinstance(window, dict) and window.get("name") == "week"
+                           for window in (fuel or {}).get("windows") or ()):
+                    return None
+            if running or idle.ahead(fuel, now.timestamp(), share=share):
+                if has_fact(notice_id("cond", f"pass-due|{key}")):
+                    return None
+                try:
+                    return key, (now if running else max(started_at, ended_at)) + timedelta(hours=quiet)
+                except OverflowError:
+                    return None  # The configured interval reaches beyond the calendar.
         hour = 8
     day = _local_now(now).date()
     while has_fact(notice_id("cond", f"pass-due|{day.isoformat()}")):
