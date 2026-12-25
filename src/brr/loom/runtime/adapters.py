@@ -957,7 +957,7 @@ def _pin_fallback(home, facts, thread, pin, source, ending=None):
                     return None
                 failures.append(ended)
                 tail = str(ended.get("evidence", {}).get("tail") or "")
-                credit_refused = tank == "key" and CREDIT_BALANCE_TOO_LOW in tail.casefold()
+                credit_refused = tank == "key" and CREDIT_BALANCE_TOO_LOW.search(tail) is not None
             elif finished:
                 return None
         if not same_body and finished:

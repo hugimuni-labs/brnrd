@@ -7,7 +7,7 @@ import re
 
 TIMED_OUT = "timed_out"
 QUOTA_EXHAUSTED = "quota_exhausted"
-CREDIT_BALANCE_TOO_LOW = "credit balance is too low"
+CREDIT_BALANCE_TOO_LOW = re.compile(r"\bcredit balance is too low\b", re.IGNORECASE)
 AUTH_ERROR = "auth_error"
 PROVIDER_ERROR = "provider_error"
 # The turn died *in transit*: the connection to the model dropped, the
