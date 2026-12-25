@@ -204,12 +204,16 @@ class Router:
         self._lane_sync_at = None
         self._lane_discard = False
         self._tick_facts = []
+        self._outage_gen = None
+        self._outage_rooms = {}
+        self._outage_successor = None
 
     def promise_restart(self, ttl=600.0, timeout=20.0) -> None:
         """Serialize the last promise with lease I/O; bound the wait for exec."""
         # Observed restart tails: 403 s first tick, 284 s re-exec to router.
         import threading
         from .loom import _log
+        self._finish_outage(resume=False)
         started = time.monotonic()
         lease = self.gate_lease
         lane = self.lease_lane
@@ -270,6 +274,7 @@ class Router:
         for kind, result in lane.take():
             if kind == "yield":
                 self._lane_authorized = False
+                self._finish_outage(resume=False)
                 self._fence_local()
                 result.set()
                 continue
@@ -285,6 +290,18 @@ class Router:
                 self._lane_discard = False
                 continue
             old = self.gate_lease
+            if self._outage_gen is not None:
+                predecessor = result.predecessor
+                if old is None and result.lease is not None and result.authorized:
+                    if (predecessor is not None and predecessor.holder == self.home.install_id()
+                            and predecessor.gen == self._outage_gen and not predecessor.released):
+                        self._outage_successor = result.lease.gen
+                    else:
+                        self._finish_outage(resume=False)
+                elif result.observed is not None and (
+                        result.observed.gen > (self._outage_successor or self._outage_gen)
+                        or result.observed.gen == self._outage_gen and result.observed.released):
+                    self._finish_outage(resume=False)
             self._lane_authorized = result.authorized
             self._lane_graced = result.graced
             self._lane_contested = result.contested
@@ -536,6 +553,7 @@ class Router:
         if not to or to == install or any(f.id == handed for f in kind_facts(facts, "lease.handed")):
             return facts
         lease = self.gate_lease
+        self._finish_outage(resume=False)
         self._step_down()
         facts = self._keep_nowait(facts, "lease.handed", {
             "install": install, "gen": lease.gen, "prefer": prefer.id, "to": to,
@@ -560,9 +578,50 @@ class Router:
         self.granting = False
         self.caught_up = False
 
+    def _begin_outage(self, facts: list[Fact], gen: int) -> None:
+        from . import outage_hold
+        from .bodies import fact_for, state_of
+
+        self._outage_gen = gen
+        install = self.home.install_id()
+        pins = computer_pins(facts, main_snapshot(self.home))
+        for thread, (strand, body_gen) in fold(facts).holder.items():
+            if install_of(strand) != install or pins.get(thread) is not None:
+                continue
+            start = fact_for(facts, "body.started", strand, body_gen)
+            if (start is None or start.data.get("shell") not in outage_hold.SHELLS
+                    or state_of(facts, strand, body_gen).name != "running"):
+                continue
+            room = self.home.room(strand)
+            if not (room / "port").is_dir():
+                continue
+            existing = outage_hold.read(room)
+            if existing.get("gen") == body_gen and existing.get("state") == "end":
+                continue
+            outage_hold.record(room, body_gen, "hold")
+            self._outage_rooms[room] = body_gen
+
+    def _finish_outage(self, *, resume: bool) -> None:
+        from . import outage_hold
+
+        for room, gen in self._outage_rooms.items():
+            current = outage_hold.read(room)
+            if current.get("gen") != gen or current.get("state") != "hold":
+                continue
+            if resume:
+                outage_hold.clear(room)
+            else:
+                outage_hold.record(room, gen, "end")
+        self._outage_rooms.clear()
+        self._outage_gen = self._outage_successor = None
+
     def _fence(self, facts: list[Fact], why: str) -> list[Fact]:
         gen = self.gate_lease.gen if self.gate_lease else 0
         self._step_down()
+        if self._outage_gen is not None:
+            self._finish_outage(resume=False)
+        elif why == "expired" and gen and self.lease_lane is not None:
+            self._begin_outage(facts, gen)
         install = self.home.install_id()
         facts = self._keep_nowait(facts, "lease.fenced", {
             "install": install, "gen": gen, "why": why,
@@ -653,6 +712,8 @@ class Router:
         facts = self._mark_renewed(facts)
         self.granting = (self._router_row_visible(facts, self.lease.gen)
                          and self.caught_up and self._window())
+        if self.granting and self._outage_successor == self.lease.gen:
+            self._finish_outage(resume=True)
         return facts
 
     def keep(self) -> None:
@@ -731,6 +792,8 @@ class Router:
         # is stored and visible in facts.
         self.granting = (self._router_row_visible(facts, acquired.gen)
                          and self.caught_up and self._window())
+        if self.granting and self._outage_successor == acquired.gen:
+            self._finish_outage(resume=True)
         return facts
 
     def _bucket(self) -> int:

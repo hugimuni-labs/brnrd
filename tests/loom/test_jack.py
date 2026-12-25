@@ -1007,3 +1007,54 @@ def test_a_codex_post_row_landing_between_two_stops_is_not_a_false_not_delivered
     assert "not delivered" not in (json.loads(again)["reason"] if again else "")
     state = json.loads((room / "port" / "jack-state.json").read_text())
     assert not any(entry.get("tool") == "t1" for entry in (state.get("pending") or []))
+
+
+@pytest.mark.parametrize("event", ["post", "stop"])
+def test_outage_waits_at_hook_until_recovery(tmp_path, monkeypatch, event):
+    from brr.loom.runtime import jack, outage_hold
+
+    room = _room(tmp_path)
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "claude")
+    _write(room, [])
+    outage_hold.record(room, 1, "hold")
+
+    def denied_probe(pid, sig):
+        raise PermissionError("sandbox denied process probe")
+
+    monkeypatch.setattr(outage_hold.os, "kill", denied_probe)
+    blocked = []
+
+    def recover(seconds):
+        assert outage_hold.read(room)["state"] == "hold"
+        blocked.append(seconds)
+        outage_hold.clear(room)
+
+    monkeypatch.setattr(jack.time, "sleep", recover)
+    monkeypatch.setattr(jack, "_poll", lambda *args, **kwargs: "")
+    assert execute(event, room, "{}") == ""
+    assert len(blocked) == 1
+
+
+def test_outage_end_refuses_pre_tool_use(tmp_path, monkeypatch):
+    from brr.loom.runtime import outage_hold
+
+    room = _room(tmp_path)
+    _write(room, [])
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "codex")
+    outage_hold.record(room, 1, "end")
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "true"}})
+    decision = json.loads(execute("pre", room, payload))["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "End this attempt" in decision["permissionDecisionReason"]
+
+
+def test_outage_post_ceiling_returns_control_without_retiring_attempt(tmp_path, monkeypatch):
+    from brr.loom.runtime import jack, outage_hold
+
+    room = _room(tmp_path)
+    _write(room, [])
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "codex")
+    monkeypatch.setattr(jack, "_stop_timeout", lambda: jack.MARGIN)
+    outage_hold.record(room, 1, "hold")
+    assert execute("post", room, "{}") == ""
+    assert outage_hold.read(room)["state"] == "hold"

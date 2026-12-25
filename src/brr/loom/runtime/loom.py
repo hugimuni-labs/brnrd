@@ -2139,6 +2139,10 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # requested handover (prefer) still sends seated bodies away.
     handed = _handed_away(home, facts) and pin is None
     fenced = (_lease_lost(home, facts) or handed) and pin is None
+    from . import outage_hold
+    outage = outage_hold.read(room)
+    if outage.get("gen") == gen and outage.get("state") == "end":
+        fenced = True
     default = choice or ("fake", "haiku")
     shell, core = lease.get("shell", default[0]), lease.get("core", default[1])
     # A park consumes no fuel; retain the post-exit reading through its TTL.
@@ -3860,6 +3864,8 @@ def _hand_drained(x, command, step):
 
 def _hand_release(x, command, step):
     from brr import pause
+    from . import outage_hold
+    outage_hold.clear(x.room)
     # A body gone with its call paused: nobody is left to resume it.
     pause.release_all(x.room / "port")
     x.facts = _release(x.home, x.facts, x.o.strand, x.c.thread, x.o.gen)
@@ -3875,6 +3881,13 @@ HANDS = {
 @stage_counted("execute")
 def _execute_body(home, bodies, facts, o, c):
     """Perform what the table decided: each command's declared hand, in order."""
+    from . import outage_hold
+    room = home.room(o.strand)
+    outage = outage_hold.read(room)
+    if outage.get("gen") == o.gen and outage.get("state") == "hold":
+        if not (o.closed or o.away or o.handed):
+            return facts
+        outage_hold.record(room, o.gen, "end")
     empty = c.empty or {}
     x = _Run(home, bodies, facts, o, c, home.room(o.strand), {
         "strand": o.strand, "gen": o.gen, "shell": c.shell, "core": c.core, "pid": c.pid, "code": None,
@@ -4686,6 +4699,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
     finally:
         if router is not None and getattr(router, "lease_lane", None) is not None:
             router._fence_local()
+            router._finish_outage(resume=False)
             router.lease_lane.close()
         if router is not None and getattr(router, "speaker", None) is not None:
             router.speaker.settle(SPEECH_SETTLE)

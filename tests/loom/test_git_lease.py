@@ -429,3 +429,15 @@ def test_restart_promise_keeps_deadline_and_same_install_recovers_immediately(pa
     assert a.view('inbox')['ttl'] == 180
     assert a.renew(recovered, 180) is not None
     assert a.view('inbox')['ttl'] == 180
+
+
+def test_acquire_with_held_generation_at_floor_renews_without_predecessor(pair):
+    a, _, clock, _, remote = pair
+    first = a.acquire("inbox", "aaaa", 180)
+    before = _remote_sha(remote, "refs/leases/inbox")
+    clock.now += 60
+    renewed = a.acquire("inbox", "aaaa", 180, floor=first.gen)
+    assert renewed.gen == first.gen
+    assert renewed.until == clock.now + 180
+    assert _remote_sha(remote, "refs/leases/inbox") != before
+    assert a.predecessor.get("inbox") is None

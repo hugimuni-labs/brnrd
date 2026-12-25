@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 from brr.daemon2.leases import Lease
 
+from .gitlease import Predecessor
+
 
 @dataclass(frozen=True)
 class Result:
@@ -22,6 +24,8 @@ class Result:
     graced: bool = False
     contested: bool = False
     error: Exception | None = None
+    predecessor: Predecessor | None = None
+    observed: Predecessor | None = None
 
 
 class LeaseLane:
@@ -85,6 +89,7 @@ class LeaseLane:
                 job()
                 continue
             lease, ttl, floor, operate, release_to = job
+            acquiring = operate and lease is None and release_to is None
             try:
                 if release_to is not None:
                     self.gate.release(lease, preferred=release_to, ttl=ttl)
@@ -99,6 +104,9 @@ class LeaseLane:
                     lease, lease is not None and self.gate.authorize(lease), caught,
                     graced=lease is not None and lease.what in self.gate.graced,
                     contested=lease is not None and self.gate.contested(lease.holder),
+                    predecessor=self.gate.predecessor.get(lease.what)
+                    if acquiring and lease is not None else None,
+                    observed=self.gate.predecessor_from(self.gate.view("inbox")),
                 )
             except Exception as exc:
                 result = Result(None, False, False, error=exc)
