@@ -456,6 +456,15 @@ final class AppModel {
         catch { pushNote = Self.alertsOff }
     }
 
+    private func requestAlertPermission() async -> Bool {
+        #if DEBUG
+        if Self.held && ProcessInfo.processInfo.arguments.contains("-deny-alert-permission") {
+            return false
+        }
+        #endif
+        return (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true
+    }
+
     func setAlerts(_ enabled: Bool) async {
         guard !alertsChanging, let token else { return }
         alertsChanging = true
@@ -463,7 +472,7 @@ final class AppModel {
         pushNote = nil
         if enabled {
             guard agreed,
-                  (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true,
+                  await requestAlertPermission(),
                   self.token == token, agreed else {
                 pushNote = Self.alertsOff
                 return
