@@ -1,6 +1,6 @@
-# The harnesses setup offers, best first: one bundled body folder per line, fake left out.
+# The harnesses setup offers, best first: one offered body folder per line.
 # A person reorders them, or switches one off, in loom/preferences.toml (bodies.order).
-# tests/test_loom_body_order.py fails when a body folder is missing here.
+# tests/test_loom_body_order.py checks coverage of the setup offer.
 claude
 codex
 grok

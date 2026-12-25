@@ -74,7 +74,7 @@ def hook_config():
             "trigger": trigger,
             "action": {"type": "command", "command": shlex.join([*command, event])},
             # Kiro hook schema: 0 disables the command timeout.
-            # https://kiro.dev/docs/hooks/#hook-file-schema
+            # https://kiro.dev/docs/hooks/
             "timeout": 60 if event == "capture" else 0,
         }
         for trigger, event in (
