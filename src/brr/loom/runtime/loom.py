@@ -1937,7 +1937,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
         cause = "failed"
         data = lease.data
         pin = (data["shell"], data["core"], data.get("tank") or ("key" if source == "API credits" else ""))
-        fallback = _pin_fallback(facts, thread, pin, source, ending)
+        fallback = _pin_fallback(home, facts, thread, pin, source, ending)
     for letter in letters:
         ident, author = letter.id, str(letter.data.get("from", ""))
         if cause == "failed" and failure_origin == "home" and ident not in failure_letters:
@@ -1946,9 +1946,9 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             if author.startswith(("p-", "person:")) and channel:
                 _start_failed_notice(home, facts, thread, gen, letter, channel)
             continue
-        if fallback and author.startswith(("p-", "person:")):
+        if fallback:
             channel = channels.get(ident)
-            if channel:
+            if channel and author.startswith(("p-", "person:")):
                 notice(home, facts, "start-failed", f"{thread}:{ident}",
                        "The pinned body couldn't start." + _body_origin(facts, strand, gen),
                        "Your message stays queued on this thread.",

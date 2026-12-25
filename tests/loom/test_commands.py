@@ -596,13 +596,9 @@ def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp
         composer.says("one-shot", "second", "wake claude/fable")
         wait_until(lambda: rested(4), 15, loom.dump)
         ident = composer.says("arrival", "second", "please answer this letter")
-        wait_until(lambda: rested(7), 25, loom.dump)
+        wait_until(lambda: rested(6), 25, loom.dump)
         leases = [f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "second"]
-        first, pin, fallback = leases[-3:]
-        assert (first.data["core"], first.data["tank"]) == ("opus", "key")
-        first_end = next(f for f in loom.facts() if f.kind == "attempt.ended"
-                         and f.data["strand"] == first.data["strand"])
-        assert first_end.data["dispositions"][0]["reason"] == "first failed attempt"
+        pin, fallback = leases[-2:]
         assert (pin.data["core"], pin.data["tank"]) == ("opus", "key")
         assert fallback.data["core"] == "fable"
         reason = "seat pin failed to start: claude/opus@key: Credit balance is too low"
@@ -615,8 +611,173 @@ def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp
         assert {"id": ident, "outcome": "retry", "reason": "seat pin failed to start"} in ended.data["dispositions"]
 
         composer.says("next", "second", "please answer another letter")
-        wait_until(lambda: rested(8), 15, loom.dump)
+        wait_until(lambda: rested(7), 25, loom.dump)
         assert _leases(loom, "second")[-1] == ("claude", "fable")
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+@pytest.mark.parametrize("author, error, failures", [
+    ("person", "Credit balance is too low", 1),
+    ("thread", "Credit balance is too low", 1),
+    ("person", "startup refused", 2),
+])
+def test_failed_key_pin_falls_back_with_original_letter(tmp_path, monkeypatch, author, error, failures):
+    import sys
+    from pathlib import Path
+
+    from brr.loom.runtime import usage
+    from brr.loom.runtime.project import fold
+
+    home = _home(tmp_path, monkeypatch)
+    home.fuel.write_text("100")
+    claude = home.root / "loom/bodies/claude"
+    (claude / "tanks").write_text("plan\nnative\nkey env=ANTHROPIC_API_KEY\n")
+    with (home.root / "loom/config.toml").open("a") as stream:
+        stream.write('\ncredit_key = "env: TANK_KEY"\n')
+    monkeypatch.setenv("TANK_KEY", "sk-test-key")
+    fake = Path(usage.__file__).parent / "bodies/fake/run"
+    sent = tmp_path / "sent-letter"
+    (claude / "run").write_text(
+        f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\n"
+        "if sys.argv[2] == 'opus':\n"
+        f"    sys.exit({error!r})\n"
+        "if os.environ['BRNRD_THREAD'] == 'inbox':\n"
+        "    from brr.loom.runtime.fakebody import Ctx\n"
+        "    ctx = Ctx(Path(sys.argv[1]))\n"
+        "    trigger = next((letter for letter in ctx.owed()\n"
+        "                    if letter.body.strip() == 'forward to second'), None)\n"
+        f"    sent = Path({str(sent)!r})\n"
+        "    if trigger is not None and not sent.exists():\n"
+        "        ident = ctx.send('thread:second', 'please answer this letter', cite=trigger.id)\n"
+        "        sent.write_text(ident)\n"
+        f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
+    )
+    self_repo = home.root / "self"
+    seat = self_repo / "threads/second/seat"
+
+    def pin(body):
+        seat.write_text(f"body: {body}\n")
+        git(self_repo, "add", "threads/second/seat")
+        git(self_repo, "commit", "-m", f"Seat second on {body}")
+
+    pin("claude/fable")
+
+    loom = Loom(home.root)
+    composer = _Composer(loom.home)
+
+    def rested(count):
+        facts = loom.facts()
+        return (sum(f.kind == "lease" and f.data["thread"] == "second" for f in facts) == count
+                and "second" not in fold(facts).holder)
+
+    loom.start()
+    try:
+        composer.says("working", "second", "establish a working seat")
+        wait_until(lambda: rested(1), 25, loom.dump)
+        pin("claude/opus@key")
+        if author == "person":
+            ident = composer.says("arrival", "second", "please answer this letter")
+        else:
+            composer.says("forward", "inbox", "forward to second")
+            wait_until(sent.is_file, 25, loom.dump)
+            ident = sent.read_text()
+        wait_until(lambda: rested(2 + failures), 25, loom.dump)
+        leases = [f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "second"]
+        assert [(lease.data["core"], lease.data.get("tank")) for lease in leases[1:-1]] == [
+            ("opus", "key")
+        ] * failures
+        if failures == 2:
+            first = next(f for f in loom.facts() if f.kind == "attempt.ended"
+                         and f.data["strand"] == leases[1].data["strand"])
+            assert {"id": ident, "outcome": "retry", "reason": "first failed attempt"} in first.data["dispositions"]
+        pin, fallback = leases[-2:]
+        assert (pin.data["core"], pin.data["tank"]) == ("opus", "key")
+        assert fallback.data["core"] == "fable"
+        reason = f"seat pin failed to start: claude/opus@key: {error}"
+        assert reason in fallback.data["body_source"]
+        wake = loom.home.room(fallback.data["strand"]) / "port/wake.md"
+        assert reason in wake.read_text()
+        assert ident in wake.read_text()
+        ended = next(f for f in loom.facts() if f.kind == "attempt.ended"
+                     and f.data["strand"] == pin.data["strand"])
+        assert {"id": ident, "outcome": "retry", "reason": "seat pin failed to start"} in ended.data["dispositions"]
+
+        composer.says("next", "second", "please answer another letter")
+        wait_until(lambda: rested(3 + failures), 25, loom.dump)
+        assert _leases(loom, "second")[-1] == ("claude", "fable")
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+@pytest.mark.parametrize("eligible", [True, False])
+def test_fresh_key_pin_uses_measured_spend_fallback(tmp_path, monkeypatch, eligible):
+    import sys
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from brr.loom.runtime import usage
+
+    home = _home(tmp_path, monkeypatch)
+    home.fuel.write_text("100")
+    bodies = home.root / "loom/bodies"
+    (bodies / "claude/tanks").write_text("plan\nnative\nkey env=ANTHROPIC_API_KEY\n")
+    with (home.root / "loom/config.toml").open("a") as stream:
+        stream.write('\ncredit_key = "env: TANK_KEY"\n')
+    monkeypatch.setenv("TANK_KEY", "sk-test-key")
+    fake = Path(usage.__file__).parent / "bodies/fake/run"
+    (bodies / "claude/run").write_text(
+        f"#!{sys.executable}\nimport os, sys\n"
+        "if sys.argv[2] == 'opus':\n"
+        "    sys.exit('Credit balance is too low')\n"
+        f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
+    )
+    (bodies / "codex/run").write_text(fake.read_text())
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex", "grok", "vibe"])
+    (home.root / "loom/preferences.toml").write_text(
+        'spend.burn = ["vibe", "grok", "codex"]\nspend.keep = "claude"\n'
+    )
+    gauge = home.root / "loom/usage/codex.json"
+    gauge.parent.mkdir(exist_ok=True)
+    now = time.time()
+    gauge.write_text(json.dumps({"at": now, "windows": [{
+        "name": "week", "left_pct": 35 if eligible else 0,
+        "resets_at": datetime.fromtimestamp(now + 86400, timezone.utc).isoformat(),
+    }]}))
+    self_repo = home.root / "self"
+    (self_repo / "threads/second/seat").write_text("body: claude/opus@key\n")
+    git(self_repo, "add", "threads/second/seat")
+    git(self_repo, "commit", "-m", "Pin fresh thread to Opus on credits")
+
+    loom = Loom(home.root)
+    ident = _Composer(loom.home).says("arrival", "second", "please answer this letter")
+
+    def ended():
+        return [f.data for f in loom.facts()
+                if f.kind == "attempt.ended" and f.data["thread"] == "second"]
+
+    loom.start()
+    try:
+        wait_until(lambda: len(ended()) >= 2, 30, loom.dump)
+        if eligible:
+            assert _leases(loom, "second") == [("claude", "opus"), ("codex", "")]
+            assert ended()[0]["dispositions"] == [
+                {"id": ident, "outcome": "retry", "reason": "seat pin failed to start"},
+            ]
+            lease = next(f for f in loom.facts()
+                         if f.kind == "lease" and f.data["thread"] == "second" and f.data["shell"] == "codex")
+            assert lease.data["tank"] == "plan"
+            assert lease.data["body_source"] == "seat pin failed to start: claude/opus@key: Credit balance is too low"
+            assert ident in (loom.home.room(lease.data["strand"]) / "port/wake.md").read_text()
+        else:
+            assert _leases(loom, "second") == [("claude", "opus")] * 2
+            assert [attempt["dispositions"][0]["reason"] for attempt in ended()] == [
+                "first failed attempt", "failure message owed to author",
+            ]
     finally:
         loom.halt()
         kill_bodies(loom)
