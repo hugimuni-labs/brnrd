@@ -3349,7 +3349,7 @@ def _next_wake(home, facts, state, thread: str) -> str:
         wake.append(f"the timed letter at {next_time:%Y-%m-%d %H:%MZ}{beside_z(next_time, '%Y-%m-%d %H:%M')}")
     drive = next_pass(home, facts, now)
     if drive:
-        wake.append(f"{drive:%H:%MZ}{beside_z(drive)} (morning pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
+        wake.append(f"{drive:%H:%MZ}{beside_z(drive)} (pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
     return ", or ".join([*wake, "the next letter"])
 
 
@@ -3364,7 +3364,7 @@ def pace_shell(facts, config, thread: str) -> str:
     """The shell a thread's initiative is priced on.
 
     Its latest lease's shell, else the configured body before the first slash.
-    The morning pass and a park's pace both use this, so a share of 0 lands
+    The pass and a park's pace both use this, so a share of 0 lands
     on the same engine.
     """
     shell = next((str(f.data["shell"]) for f in reversed(kind_facts(facts, "lease"))
@@ -3373,7 +3373,7 @@ def pace_shell(facts, config, thread: str) -> str:
 
 
 def _turn_pace(home, facts, config):
-    """``pace(thread)`` for a park's turn and the morning pass.
+    """``pace(thread)`` for a park's turn and the pass.
 
     The week's pace when the shell that thread runs on is inside its initiative
     share, else ``""``. The shell is :func:`pace_shell`. The share is that shell's.

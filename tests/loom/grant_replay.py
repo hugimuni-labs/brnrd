@@ -381,6 +381,7 @@ def _build(root: Path, case: str, env: dict[str, str]) -> str:
     # A fresh home's morning pass is already due, and it would start a second
     # body on the inbox. This run is one named case.
     set_value(root, "pass_hour", "off")
+    set_value(root, "pass_quiet_hours", "off")
     readme = MISSING_README if case == "missing" else f"---\nid: {THREAD}\nstatus: open\ntense: plan\n---\n# Replay\n"
     write_thread(root, THREAD, readme, THREAD, wait="0")
     if case == "missing":
