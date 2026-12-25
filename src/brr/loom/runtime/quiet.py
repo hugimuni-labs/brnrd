@@ -103,7 +103,7 @@ def _thread_states(rows) -> dict[str, tuple[str, Fact | None, Fact | None]]:
     return states
 
 
-def _edges(facts) -> dict[tuple[str, str], int]:
+def _edges(facts) -> dict[tuple[str, str], tuple[int, str]]:
     return cached_projection(facts, "rest-letter-edges", (), _latest_edges,
                              kinds=("letter", "lease", "router"))
 
