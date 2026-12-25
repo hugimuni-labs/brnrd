@@ -390,21 +390,40 @@ def judge(payload: dict, room: Path, owed: tuple[str, ...] = (), walled: bool | 
                 "store one for this call with brnrd runtime mark",
                 'brnrd runtime mark "look · the Docs page"'))
         return Decision("pass", mark)
+    if tool == "apply_patch":
+        from .patch import paths
+
+        try:
+            files = paths(args)
+        except ValueError as exc:
+            return Decision("refuse", None, f"Could not parse apply_patch: {exc}")
+        cwd = payload.get("cwd")
+        base = room / cwd if isinstance(cwd, str) and cwd else room
+        for path in files:
+            try:
+                target = (base / path).resolve()
+            except (OSError, RuntimeError, ValueError):
+                return Decision("refuse", None, f"Could not resolve apply_patch path ({path})")
+            if not _inside(str(target), room):
+                return _outside_write(tool, path)
+        return Decision("pass")
     if not walled:
         return Decision("pass")
     if tool in FILE_WRITES:
         path = str(args.get("file_path") or args.get("notebook_path") or "")
-        if _inside(path, room):
-            return Decision("pass")
-        return Decision("refuse", None, _fix(
-            f"{tool} writes outside the room ({path})",
-            "write it through a marked shell command",
-            f'BRNRD_SAY="change · {path} · l-3 · restore it" <command>'))
+        return Decision("pass") if _inside(path, room) else _outside_write(tool, path)
     if tool in LOOKS:
         # The host for a fetch, nothing for a search: the query is the call's argument.
         what = host(str(args.get("url") or "")) if tool == "WebFetch" else ""
         return Decision("pass", Mark("look", what, " ".join(owed), "", ("what", "for")))
     return Decision("pass")
+
+
+def _outside_write(tool: str, path: str) -> Decision:
+    return Decision("refuse", None, _fix(
+        f"{tool} writes outside the room ({path})",
+        "write it through a marked shell command",
+        f'BRNRD_SAY="change · {path} · l-3 · restore it" <command>'))
 
 
 def rule(decision: Decision, room: Path) -> Decision:
