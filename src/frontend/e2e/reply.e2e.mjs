@@ -455,7 +455,18 @@ for (const width of [390, 1440]) {
 			}
 			await letter.locator('[data-about-dot]').waitFor();
 			await meets(id, 'folded');
-			await letter.locator('.more').click();
+			// read before the next frame: the rail is long enough the moment the message unfolds
+			const short = await letter.evaluate(async (el) => {
+				el.querySelector('.more').click();
+				for (let i = 0; i < 20; i++) await null;
+				if (!el.querySelector('.say[aria-expanded="true"]')) return 'not unfolded yet';
+				const hook = el.querySelector('[data-about-dot]');
+				const end =
+					hook.getBoundingClientRect().bottom +
+					parseFloat(getComputedStyle(hook, '::after').height);
+				return Math.max(0, Math.round(el.closest('.you').getBoundingClientRect().bottom - end));
+			});
+			if (short !== 0) wrong.push(`${id}, as it unfolds: the rail is short by ${short}`);
 			await letter.locator('.say[aria-expanded="true"]').waitFor();
 			ok((await letter.boundingBox()).height > height, 'taller than the screen');
 			await meets(id, 'unfolded');

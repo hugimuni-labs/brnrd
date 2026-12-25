@@ -3642,10 +3642,10 @@ html.phone-board body {
 /* In the chat (reply-look): no dot. A line leaves the message's time at its left, turns down the gutter and runs into
    the box's left edge, which takes the same colour: one line from the message to the box, at every width. The gutter
    is 20 px wide at 390 and at 1440, and the box's left edge stands where it starts (Composer.svelte, `pointed`). The
-   chat's list is at least as tall as its pane, and the line is as long as the list is (YouAndMe.svelte measures it),
-   so it reaches the box from any message, however tall; `overflow-y: clip` ends it at the list's end (it makes no
-   scroll container, so the pane's scrollHeight and any sticky child are untouched). Letters in a thread column carry
-   the dot only. */
+   chat's list is at least as tall as its pane, and the line is longer than any list, so it reaches the box from any
+   message, however tall, in the same frame the message unfolds (a measured length came a frame late);
+   `overflow-y: clip` ends it at the list's end (it makes no scroll container, so the pane's scrollHeight and any sticky
+   child are untouched). Letters in a thread column carry the dot only. */
 .brd .you {
 	overflow-y: clip;
 }
@@ -3678,7 +3678,7 @@ html.phone-board body {
 	left: -1px;
 	top: 100%;
 	width: 1px;
-	height: var(--list-height);
+	height: 1000000px;
 	background: var(--dot, #171717);
 }
 /* the message answered: its own rule takes the line's colour */
