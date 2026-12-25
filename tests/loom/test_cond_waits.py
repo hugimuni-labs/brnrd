@@ -351,10 +351,8 @@ from pathlib import Path
 from brr.loom.runtime.fakebody import Ctx
 ctx = Ctx(Path(sys.argv[1]))
 for letter in ctx.owed():
-    if "A moment to look up." in letter.body:
-        part = Path({str(woken)!r} + ".part")
-        part.write_text(letter.body)
-        part.rename({str(woken)!r})
+    if letter.id.startswith("loom/cond-"):
+        ctx.handoff({str(woken)!r}, ctx.wake())
     ctx.send("thread:inbox", note="the pass", re=letter.id)
 ''')
     loom = Loom(root)
@@ -368,7 +366,7 @@ for letter in ctx.owed():
             _arm_pass(monkeypatch)
         wait_until(woken.exists, 20, loom.dump)
         text = woken.read_text()
-        assert text.startswith("A quiet moment." if fixed_hour else "It has been quiet for ")
+        assert ("\nA quiet moment." if fixed_hour else "\nIt has been quiet for ") in text
         assert "Is there a move from here I would sign?" in text
         if not fixed_hour:
             assert any(row.id == quiet_id for row in loom.facts())
