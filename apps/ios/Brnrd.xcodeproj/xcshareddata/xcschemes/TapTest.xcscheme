@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion = "1500" version = "1.7">
+   <BuildAction buildImplicitDependencies = "YES">
+      <BuildActionEntries>
+         <BuildActionEntry buildForTesting = "YES" buildForRunning = "NO" buildForProfiling = "NO" buildForArchiving = "NO" buildForAnalyzing = "NO">
+            <BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "E00000000000000000000002" BuildableName = "Brnrd.app" BlueprintName = "Brnrd" ReferencedContainer = "container:Brnrd.xcodeproj"/>
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
    <TestAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "" selectedLauncherIdentifier = "Xcode.IDEFoundation.Launcher.PosixSpawn" shouldUseLaunchSchemeArgsEnv = "YES">
       <Testables>
          <TestableReference skipped = "NO">
             <BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "E00000000000000000000004" BuildableName = "TapTest.xctest" BlueprintName = "TapTest" ReferencedContainer = "container:Brnrd.xcodeproj">
             </BuildableReference>
+         </TestableReference>
+         <TestableReference skipped = "NO">
+            <BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "E00000000000000000000005" BuildableName = "AlertTests.xctest" BlueprintName = "AlertTests" ReferencedContainer = "container:Brnrd.xcodeproj"/>
          </TestableReference>
       </Testables>
    </TestAction>

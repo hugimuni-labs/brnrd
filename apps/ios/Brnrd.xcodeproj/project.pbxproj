@@ -21,6 +21,7 @@
 		B20000000000000000000001 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* ShareViewController.swift */; };
 		B30000000000000000000001 /* Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C00000000000000000000005 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B40000000000000000000001 /* TapTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000001 /* TapTest.swift */; };
+		B50000000000000000000001 /* AlertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000001 /* AlertTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -30,6 +31,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = E00000000000000000000003;
 			remoteInfo = Share;
+		};
+		D00000000000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E00000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E00000000000000000000002;
+			remoteInfo = Brnrd;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -67,7 +75,9 @@
 		C00000000000000000000004 /* Brnrd.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Brnrd.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C00000000000000000000005 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A40000000000000000000001 /* TapTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapTest.swift; sourceTree = "<group>"; };
+		A50000000000000000000001 /* AlertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertTests.swift; sourceTree = "<group>"; };
 		C00000000000000000000006 /* TapTest.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TapTest.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C00000000000000000000007 /* AlertTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AlertTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -134,6 +144,7 @@
 				C00000000000000000000004 /* Brnrd.app */,
 				C00000000000000000000005 /* Share.appex */,
 				C00000000000000000000006 /* TapTest.xctest */,
+				C00000000000000000000007 /* AlertTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -142,6 +153,7 @@
 			isa = PBXGroup;
 			children = (
 				A40000000000000000000001 /* TapTest.swift */,
+				A50000000000000000000001 /* AlertTests.swift */,
 			);
 			path = TapTest;
 			sourceTree = "<group>";
@@ -200,6 +212,22 @@
 			productReference = C00000000000000000000006 /* TapTest.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		E00000000000000000000005 /* AlertTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = H00000000000000000000054 /* Build configuration list for PBXNativeTarget "AlertTests" */;
+			buildPhases = (
+				F00000000000000000000041 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D00000000000000000000004 /* PBXTargetDependency */,
+			);
+			name = AlertTests;
+			productName = AlertTests;
+			productReference = C00000000000000000000007 /* AlertTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -233,6 +261,7 @@
 				E00000000000000000000002 /* Brnrd */,
 				E00000000000000000000003 /* Share */,
 				E00000000000000000000004 /* TapTest */,
+				E00000000000000000000005 /* AlertTests */,
 			);
 		};
 /* End PBXProject section */
@@ -289,6 +318,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F00000000000000000000041 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B50000000000000000000001 /* AlertTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -296,6 +333,11 @@
 			isa = PBXTargetDependency;
 			target = E00000000000000000000003 /* Share */;
 			targetProxy = D00000000000000000000001 /* PBXContainerItemProxy */;
+		};
+		D00000000000000000000004 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E00000000000000000000002 /* Brnrd */;
+			targetProxy = D00000000000000000000003 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -457,6 +499,22 @@
 			};
 			name = Debug;
 		};
+		H00000000000000000000068 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 4T53KHM395;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = fr.hugimuni.brnrd.alerttests;
+				PRODUCT_NAME = AlertTests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Brnrd.app/Brnrd";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		H00000000000000000000067 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -465,6 +523,22 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = fr.hugimuni.brnrd.taptest;
 				PRODUCT_NAME = TapTest;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		H00000000000000000000069 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 4T53KHM395;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = fr.hugimuni.brnrd.alerttests;
+				PRODUCT_NAME = AlertTests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Brnrd.app/Brnrd";
+				BUNDLE_LOADER = "$(TEST_HOST)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -506,6 +580,15 @@
 			buildConfigurations = (
 				H00000000000000000000066 /* Debug */,
 				H00000000000000000000067 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		H00000000000000000000054 /* Build configuration list for PBXNativeTarget "AlertTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				H00000000000000000000068 /* Debug */,
+				H00000000000000000000069 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

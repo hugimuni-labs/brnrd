@@ -18,20 +18,13 @@ final class TapTest: XCTestCase {
 }
 
 extension TapTest {
-    func testDenyingPushPermissionLeavesAlertsOff() {
+    func testPushAlertsStartOff() {
         let app = XCUIApplication(bundleIdentifier: "fr.hugimuni.brnrd")
-        app.launchArguments = ["-held-session", "-look", "settings", "-deny-alert-permission"]
+        app.launchArguments = ["-held-session", "-look", "settings"]
         app.launch()
 
         let toggle = app.switches["Push alerts"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-        XCTAssertEqual(toggle.value as? String, "0")
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-
-        XCTAssertTrue(
-            app.staticTexts["Alerts could not be switched on."].waitForExistence(timeout: 10),
-            app.debugDescription
-        )
         XCTAssertEqual(toggle.value as? String, "0")
     }
 }
