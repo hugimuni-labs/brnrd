@@ -335,7 +335,7 @@ async function railMeetsBox(D, id, scope) {
 			return {
 				// the rail's x: the hook's padding box, plus its left
 				railX: h.left + parseFloat(getComputedStyle(hook).borderLeftWidth) + parseFloat(rail.left),
-				railTop: h.top + h.height,
+				railEnd: h.bottom + parseFloat(rail.height),
 				you: r('.you'),
 				compose: r('#compose'),
 				box: r('#compose .say-wrap'),
@@ -350,6 +350,10 @@ async function railMeetsBox(D, id, scope) {
 	ok(
 		m.you.bottom >= m.compose.top - 1,
 		`the rail runs down to the write area: ${m.you.bottom} against ${m.compose.top}`
+	);
+	ok(
+		m.railEnd >= m.you.bottom - 1,
+		`the rail reaches the end of the chat's list: ${m.railEnd} against ${m.you.bottom}`
 	);
 	ok(m.stub.top <= m.compose.top + 1, `the stub reaches over the box's padding: ${m.stub.top}`);
 	ok(m.stub.bottom >= m.box.top - 1, 'the stub reaches the box');
@@ -411,6 +415,62 @@ for (const width of [390, 1440]) {
 		await scope.locator(`article[data-letter="${MINE}"]`).waitFor();
 		equal(await fold.count(), 0);
 		equal(await far.locator('[data-about-dot]').count(), 1, 'the dot stays');
+		equal(D.errors.length, 0, D.errors.join('\n'));
+	});
+}
+
+// A message taller than the screen, answered: the rail keeps its hold on the box as the message unfolds and folds
+// again, and when the messages below it come out of their one row.
+for (const width of [390, 1440]) {
+	test(`at ${width} the rail reaches the box from a message taller than the screen, folded or not`, async (t) => {
+		const phone = width === 390;
+		const height = phone ? 844 : 900;
+		const parts = farTalk();
+		const tall = Array.from({ length: 90 }, (_, i) => `Line ${i} of a long message.`).join('\n');
+		for (const row of parts['conversation/0'])
+			if (row.id === MINE || row.id === 'out-105') row.body = tall;
+		const D = await open({
+			parts: reindex(parts),
+			viewport: { width, height },
+			hasTouch: phone
+		});
+		t.after(() => D.close());
+		if (phone) await openChat(D);
+		const pane = phone ? '.conversation-sheet' : '.desk-chat';
+		const scope = D.page.locator(pane);
+		const wrong = [];
+		const meets = async (id, state) => {
+			await scope.locator('.messages').evaluate((el) => (el.scrollTop = el.scrollHeight));
+			await shot(D, `tall-${width}-${id}-${state.replaceAll(' ', '-')}`);
+			await railMeetsBox(D, id, pane).catch((e) => wrong.push(`${id}, ${state}: ${e.message}`));
+		};
+		for (const id of [MINE, 'out-105']) {
+			const letter = scope.locator(`article[data-letter="${id}"]`);
+			await letter.waitFor();
+			await letter.scrollIntoViewIfNeeded();
+			if (phone) await swipe(D, letter);
+			else {
+				await letter.hover();
+				await letter.getByRole('button', { name: 'Reply to this message' }).click();
+			}
+			await letter.locator('[data-about-dot]').waitFor();
+			await meets(id, 'folded');
+			await letter.locator('.more').click();
+			await letter.locator('.say[aria-expanded="true"]').waitFor();
+			ok((await letter.boundingBox()).height > height, 'taller than the screen');
+			await meets(id, 'unfolded');
+			if (id !== MINE) {
+				await scope.locator('.fold').click();
+				await scope.locator(`article[data-letter="${MINE}"]`).waitFor();
+				await meets(id, 'unfolded with the messages below it shown');
+			}
+			await letter.locator('.more').click();
+			await letter.locator('.say[aria-expanded="false"]').waitFor();
+			await meets(id, 'folded again');
+			await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
+			await D.page.locator('#compose:not(.about)').waitFor();
+		}
+		equal(wrong.length, 0, wrong.join('\n'));
 		equal(D.errors.length, 0, D.errors.join('\n'));
 	});
 }
