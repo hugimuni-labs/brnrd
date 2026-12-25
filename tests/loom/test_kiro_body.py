@@ -69,7 +69,7 @@ import sys
 
 assert sys.argv[1:] == ["--event", "stop"]
 assert json.load(sys.stdin)["session_id"] == "same-session"
-marker = Path("seen")
+marker = Path(__file__).with_name("seen")
 print(json.dumps({} if marker.exists() else {"decision": "block", "reason": "next wake"}))
 marker.touch()
 """)
