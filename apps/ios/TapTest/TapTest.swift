@@ -28,7 +28,10 @@ extension TapTest {
         XCTAssertEqual(toggle.value as? String, "0")
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
 
-        XCTAssertTrue(app.staticTexts["Alerts could not be switched on."].waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            app.staticTexts["Alerts could not be switched on."].waitForExistence(timeout: 10),
+            app.debugDescription
+        )
         XCTAssertEqual(toggle.value as? String, "0")
     }
 }
