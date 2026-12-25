@@ -16,6 +16,10 @@ leaf in its live park).
 and any of its live parks waits on a letter. Parks outlive wakes, so the park need not
 have been written in the current one.
 
+A rest older than a day is history, not news: only a park written or an exit within the
+last 24 hours is told. A settled child thread (closed, and not reopened since) is never
+owed words and gets no notice.
+
 The notice is a loom letter to the opener, and its id derives from the child, the rest
 state (the park's wish, wait and reading verbatim, or the exit's cause) and the debt it
 answers (the opener's latest letter to the child, or the rest moment when the opener
@@ -107,6 +111,37 @@ def _edges(facts) -> dict[tuple[str, str], int]:
 def _states(facts) -> dict[str, tuple[str, Fact | None, Fact | None]]:
     return cached_projection(facts, "rest-thread-states", (), _thread_states,
                              kinds=("body.started", "attempt.ended", "lease", "router"))
+
+
+HISTORY = timedelta(hours=24)
+
+
+def _news(at: object, now: datetime) -> bool:
+    """A rest within the last day; an older rest is history, not news."""
+    try:
+        return _dt(str(at)) >= now - HISTORY
+    except (TypeError, ValueError):
+        return False
+
+
+def _settled_threads(rows) -> set[str]:
+    """Threads closed and not reopened since: never owed words."""
+    closed: dict[str, str] = {}
+    for fact in kind_facts(rows, "thread.closed"):
+        thread = str(fact.data.get("thread") or "")
+        if thread:
+            closed[thread] = max(closed.get(thread, ""), str(fact.at))
+    reopened: dict[str, str] = {}
+    for fact in kind_facts(rows, "thread.reopened"):
+        thread = str(fact.data.get("thread") or "")
+        if thread:
+            reopened[thread] = max(reopened.get(thread, ""), str(fact.at))
+    return {thread for thread, at in closed.items() if reopened.get(thread, "") < at}
+
+
+def _settled(facts) -> set[str]:
+    return cached_projection(facts, "rest-settled-threads", (), _settled_threads,
+                             kinds=("thread.closed", "thread.reopened"))
 
 
 def _owed(edges: dict, opener: str, child: str) -> bool:
@@ -226,6 +261,7 @@ def _rest_candidates(home, facts, now: datetime | None = None):
     states = _states(facts)
     edges = _edges(facts)
     writers = sender_threads(facts)
+    settled = _settled(facts)
     open_threads: set[str] | None = None
 
     def open_work(thread: str) -> bool:
@@ -243,6 +279,8 @@ def _rest_candidates(home, facts, now: datetime | None = None):
 
     out = []
     for child, opener in children.items():
+        if child in settled:
+            continue
         state = states.get(child)
         start = state[2] if state else None
         park = parks.get(child)
@@ -252,8 +290,8 @@ def _rest_candidates(home, facts, now: datetime | None = None):
             reading = str(read.get("reading") or "")
             owed_id = _owed_by(edges, opener, child) or str(read.get("at") or "")
             subject = f"{child}:park:{wish.id}:{on}:{reading}:{owed_id}"
-            if not _loom_soon(read, now) and opener_ready(opener) \
-                    and _owed(edges, opener, child):
+            if not _loom_soon(read, now) and _news(read.get("at"), now) \
+                    and opener_ready(opener) and _owed(edges, opener, child):
                 what = (
                     f"Thread {child}, opened by you, came to rest at {read.get('at') or ''}.\n"
                     f"It parked on: {reading}\n"
@@ -270,8 +308,8 @@ def _rest_candidates(home, facts, now: datetime | None = None):
             cause = str(end.data.get("cause") or "")
             owed_id = _owed_by(edges, opener, child) or str(end.id)
             subject = f"{child}:exit:{cause}:{owed_id}"
-            if not opener_ready(opener) or not _owed(edges, opener, child) \
-                    or not open_work(child):
+            if not _news(end.at, now) or not opener_ready(opener) \
+                    or not _owed(edges, opener, child) or not open_work(child):
                 continue
             code = end.data.get("code")
             what = (

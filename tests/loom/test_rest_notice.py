@@ -278,3 +278,98 @@ elif own == "child":
         loom.halt()
         kill_bodies(loom)
     assert not loom.errors
+
+
+def test_an_old_rest_or_a_settled_child_gets_no_notice_and_a_fresh_rest_gets_one(tmp_path):
+    """Only rests within the last day count, and a settled thread is never owed words."""
+    from datetime import datetime, timedelta, timezone
+
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger import append
+
+    root = tmp_path / "home"
+    init_self(root, person="test")
+    write_thread(root, "opener", "Opener", "opener", wait="0")
+    for name in ("old", "settled", "fresh"):
+        write_thread(
+            root, name,
+            f"---\nid: {name}\nstatus: open\ntense: plan\nopened-by: thread:opener\n---\n# {name}\n",
+            name, wait="0",
+        )
+    home = Home(root)
+    now = datetime.now(timezone.utc)
+    two_days = (now - timedelta(days=2)).isoformat()
+    an_hour = (now - timedelta(hours=1)).isoformat()
+    append(home, Fact(kind="attempt.ended", by="loom:test", at=two_days,
+                      id="attempt.ended:old:1",
+                      data={"strand": "s-aaaa-old", "gen": 1, "thread": "old",
+                            "cause": "idle", "code": 0}))
+    append(home, Fact(kind="wish", by="loom:test", at=two_days, id="w-old1",
+                      data={"wish": "w-old1", "from": "resident", "thread": "old",
+                            "line": "child work", "says": []}))
+    append(home, Fact(kind="thread.closed", by="loom:test", at=an_hour,
+                      id="thread.closed:settled:1", data={"thread": "settled"}))
+    append(home, Fact(kind="attempt.ended", by="loom:test", at=an_hour,
+                      id="attempt.ended:settled:1",
+                      data={"strand": "s-aaaa-settled", "gen": 1, "thread": "settled",
+                            "cause": "settled", "code": 0}))
+    append(home, Fact(kind="wish", by="loom:test", at=an_hour, id="w-settled1",
+                      data={"wish": "w-settled1", "from": "resident", "thread": "settled",
+                            "line": "child work", "says": []}))
+    parked = root / "opener-parked"
+    marker = root / "opener-noticed"
+    bodies(root, f'''import subprocess, sys
+from pathlib import Path
+from brr.loom.runtime.fakebody import Ctx
+from brr.loom.runtime.home import atomic_write
+ctx = Ctx(Path(sys.argv[1]))
+own = ctx.thread
+parked, marker = Path({str(parked)!r}), Path({str(marker)!r})
+def verb(*args):
+    proc = subprocess.run([sys.executable, "-m", "brr.loom.runtime", *args, "--room", str(ctx.room)],
+                          capture_output=True, text=True, env=ctx.env)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+if own == "opener":
+    for letter in ctx.owed():
+        if letter.id.startswith("loom/rest-"):
+            atomic_write(marker, letter.body)
+            ctx.send("thread:opener", note="seen notice", re=letter.id)
+        else:
+            wish = verb("wish", "new", "--line", "hear from child", "--say", letter.id)
+            verb("wish", wish, "--read", "waiting: the child's report", "--wait", "letter:any")
+            ctx.send("thread:opener", note="parked", re=letter.id)
+            atomic_write(parked, wish)
+elif own == "fresh":
+    for letter in ctx.owed():
+        ctx.send("thread:fresh", note="the report as a note", re=letter.id)
+        wish = verb("wish", "new", "--line", "child work", "--say", letter.id)
+        verb("wish", wish, "--read", "waiting: the merge", "--wait", "pr:hugimuni-labs/brnrd#1")
+ctx.jack("stop")
+''')
+    inject_letter(root, to="thread:opener", body="park and rest")
+    loom = Loom(root)
+    loom.start()
+    try:
+        wait_until(parked.exists, 20, loom.dump)
+
+        def opener_rested():
+            facts = loom.facts()
+            writers = sender_threads(facts)
+            return any(f.kind == "attempt.ended"
+                       and writers.get(str(f.data.get("strand"))) == "opener" for f in facts)
+
+        wait_until(opener_rested, 20, loom.dump)
+        inject_letter(root, to="thread:fresh", body="go")
+        wait_until(marker.exists, 20, loom.dump)
+        facts = read_facts(loom.home)
+        notices = [f for f in facts if f.id.startswith("loom/rest-")]
+        assert len(notices) == 1 and notices[0].data["to"] == "thread:opener"
+        body = notices[0].data["body"]
+        assert "Thread fresh, opened by you" in body
+        assert "Thread old" not in body and "Thread settled" not in body
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
