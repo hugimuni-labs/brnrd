@@ -142,3 +142,139 @@ def test_a_child_that_parks_on_ci_gets_no_notice(tmp_path):
         loom.halt()
         kill_bodies(loom)
     assert not loom.errors
+
+
+def test_an_opener_woken_between_park_and_rest_is_still_told_once(tmp_path):
+    """Parks outlive wakes: a woken opener that rests without re-parking still hears of the rest."""
+    root = _home(tmp_path)
+    parked = root / "opener-parked"
+    rested = root / "opener-rested"
+    done = root / "child-done"
+    marker = root / "opener-noticed"
+    bodies(root, f'''import subprocess, sys, time
+from pathlib import Path
+from brr.loom.runtime.fakebody import Ctx
+from brr.loom.runtime.home import atomic_write
+ctx = Ctx(Path(sys.argv[1]))
+own = ctx.thread
+parked, rested, done, marker = map(Path, {[str(parked), str(rested), str(done), str(marker)]!r})
+def verb(*args):
+    proc = subprocess.run([sys.executable, "-m", "brr.loom.runtime", *args, "--room", str(ctx.room)],
+                          capture_output=True, text=True, env=ctx.env)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+if own == "opener":
+    for letter in ctx.owed():
+        if letter.id.startswith("loom/rest-"):
+            atomic_write(marker, letter.body)
+            ctx.send("thread:opener", note="seen notice", re=letter.id)
+        elif not parked.exists():
+            wish = verb("wish", "new", "--line", "hear from child", "--say", letter.id)
+            verb("wish", wish, "--read", "waiting: the child's report", "--wait", "letter:any")
+            ctx.send("thread:child", "go", cite=letter.id)
+            ctx.send("thread:opener", note="dispatched", re=letter.id)
+            atomic_write(parked, wish)
+        else:
+            ctx.send("thread:opener", note="unrelated read", re=letter.id)
+            atomic_write(rested, "1")
+    ctx.jack("stop")
+elif own == "child":
+    for letter in ctx.owed():
+        while not rested.exists():
+            time.sleep(0.05)
+        ctx.send("thread:child", note="the report as a note", re=letter.id)
+        wish = verb("wish", "new", "--line", "child work", "--say", letter.id)
+        verb("wish", wish, "--read", "waiting: the merge", "--wait", "pr:hugimuni-labs/brnrd#3")
+        atomic_write(done, "1")
+    ctx.jack("stop")
+''')
+    inject_letter(root, to="thread:opener", body="start the child")
+    loom = Loom(root)
+    loom.start()
+    try:
+        wait_until(parked.exists, 20, loom.dump)
+        inject_letter(root, to="thread:opener", body="an unrelated letter")
+        wait_until(rested.exists, 20, loom.dump)
+        wait_until(done.exists, 20, loom.dump)
+        wait_until(marker.exists, 20, loom.dump)
+        facts = read_facts(loom.home)
+        notices = [f for f in facts if f.id.startswith("loom/rest-")]
+        assert len(notices) == 1 and notices[0].data["to"] == "thread:opener"
+        body = notices[0].data["body"]
+        assert "child" in body and "came to rest" in body
+        assert "waiting: the merge" in body
+        writers = sender_threads(facts)
+        starts = [f for f in facts if f.kind == "body.started"
+                  and writers.get(str(f.data.get("strand"))) == "opener"]
+        assert len(starts) >= 3
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+def test_a_second_brief_and_a_second_rest_with_the_same_park_words_is_told_again(tmp_path):
+    """One notice per rest per owed letter: a second brief earns a second notice."""
+    root = _home(tmp_path)
+    wish_file = root / "child-wish"
+    count_file = root / "child-rests"
+    first = root / "notice-1"
+    second = root / "notice-2"
+    bodies(root, f'''import subprocess, sys
+from pathlib import Path
+from brr.loom.runtime.fakebody import Ctx
+from brr.loom.runtime.home import atomic_write
+ctx = Ctx(Path(sys.argv[1]))
+own = ctx.thread
+wish_file, count_file, first, second = map(Path, {[str(wish_file), str(count_file), str(first), str(second)]!r})
+def verb(*args):
+    proc = subprocess.run([sys.executable, "-m", "brr.loom.runtime", *args, "--room", str(ctx.room)],
+                          capture_output=True, text=True, env=ctx.env)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+if own == "opener":
+    for letter in ctx.owed():
+        if letter.id.startswith("loom/rest-"):
+            if not first.exists():
+                atomic_write(first, letter.body)
+                ctx.send("thread:child", "second brief", cite=letter.id)
+            else:
+                atomic_write(second, letter.body)
+            ctx.send("thread:opener", note="seen notice", re=letter.id)
+        else:
+            wish = verb("wish", "new", "--line", "hear from child", "--say", letter.id)
+            verb("wish", wish, "--read", "waiting: the child's report", "--wait", "letter:any")
+            ctx.send("thread:child", "first brief", cite=letter.id)
+            ctx.send("thread:opener", note="dispatched", re=letter.id)
+    ctx.jack("stop")
+elif own == "child":
+    for letter in ctx.owed():
+        ctx.send("thread:child", note="the report as a note", re=letter.id)
+        if wish_file.exists():
+            wish = wish_file.read_text().strip()
+        else:
+            wish = verb("wish", "new", "--line", "child work", "--say", letter.id)
+            atomic_write(wish_file, wish)
+        verb("wish", wish, "--read", "waiting: the merge", "--wait", "pr:hugimuni-labs/brnrd#1")
+        n = int(count_file.read_text()) if count_file.exists() else 0
+        atomic_write(count_file, str(n + 1))
+    ctx.jack("stop")
+''')
+    inject_letter(root, to="thread:opener", body="start the child")
+    loom = Loom(root)
+    loom.start()
+    try:
+        wait_until(first.exists, 30, loom.dump)
+        wait_until(second.exists, 30, loom.dump)
+        facts = read_facts(loom.home)
+        notices = [f for f in facts if f.id.startswith("loom/rest-")]
+        assert len(notices) == 2
+        assert notices[0].id != notices[1].id
+        assert all(f.data["to"] == "thread:opener" for f in notices)
+        assert "waiting: the merge" in notices[0].data["body"]
+        assert "waiting: the merge" in notices[1].data["body"]
+        assert count_file.read_text().strip() == "2"
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors

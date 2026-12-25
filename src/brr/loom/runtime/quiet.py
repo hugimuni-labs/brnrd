@@ -12,9 +12,15 @@ busy home (about 25 rests a day here), the property is narrowed to the deadlock 
 describes: the opener is itself at rest on a wait a letter would answer (a ``letter:``
 leaf in its live park).
 
-The notice is a loom letter to the opener, and its id derives from the child and the
-rest state (the park's wish, wait and reading verbatim, or the exit's cause), so one rest
-writes one notice and a changed park writes another. Writing it is the record "told".
+"At rest" is the opener's own state: its latest body event is an exit (or it has none),
+and any of its live parks waits on a letter. Parks outlive wakes, so the park need not
+have been written in the current one.
+
+The notice is a loom letter to the opener, and its id derives from the child, the rest
+state (the park's wish, wait and reading verbatim, or the exit's cause) and the debt it
+answers (the opener's latest letter to the child, or the rest moment when the opener
+never wrote one), so one rest writes one notice per owed letter. Writing it is the
+record "told".
 """
 
 from __future__ import annotations
@@ -54,17 +60,17 @@ def _opened_by(home) -> dict[str, str]:
     return children
 
 
-def _latest_edges(rows) -> dict[tuple[str, str], int]:
-    """(sender thread, to thread) -> position of the latest letter between them."""
+def _latest_edges(rows) -> dict[tuple[str, str], tuple[int, str]]:
+    """(sender thread, to thread) -> (position, id) of the latest letter between them."""
     writers = sender_threads(rows)
-    latest: dict[tuple[str, str], int] = {}
+    latest: dict[tuple[str, str], tuple[int, str]] = {}
     index = 0
     for fact in kind_facts(rows, "letter"):
         sender = writers.get(str(fact.data.get("from") or ""))
         to = str(fact.data.get("to") or "")
         if sender is None or not to.startswith("thread:"):
             continue
-        latest[(sender, to.removeprefix("thread:"))] = index
+        latest[(sender, to.removeprefix("thread:"))] = (index, str(fact.id))
         index += 1
     return latest
 
@@ -108,7 +114,13 @@ def _owed(edges: dict, opener: str, child: str) -> bool:
     child_to_opener = edges.get((child, opener))
     if child_to_opener is None:
         return True
-    return opener_to_child is not None and opener_to_child > child_to_opener
+    return opener_to_child is not None and opener_to_child[0] > child_to_opener[0]
+
+
+def _owed_by(edges: dict, opener: str, child: str) -> str | None:
+    """The id of the opener's latest letter to the child: the debt a notice answers."""
+    edge = edges.get((opener, child))
+    return edge[1] if edge is not None else None
 
 
 def _parked_now(read: dict, start: Fact | None) -> bool:
@@ -174,6 +186,19 @@ def _parks(found: dict, facts) -> dict[str, tuple[object, dict]]:
     return latest
 
 
+def _letter_parks(found: dict, facts) -> dict[str, list[tuple[object, dict]]]:
+    """thread -> every live park of its that waits on a letter."""
+    from .waits import closed_parks, live_rows, park_thread
+    gone = closed_parks(facts)
+    out: dict[str, list[tuple[object, dict]]] = {}
+    for wish, read in live_rows(found, facts):
+        if gone(read) or not _letter_wait(read):
+            continue
+        thread = park_thread(wish, read, facts)
+        out.setdefault(thread, []).append((wish, read))
+    return out
+
+
 def _wait_text(read: dict) -> str:
     wait = read.get("wait") or {}
     on = str(wait.get("on") or "")
@@ -188,19 +213,17 @@ def _write(home, facts, child: str, opener: str, subject: str, what: str, advice
     notice(home, facts, "rest", subject, what, advice, thread=opener)
 
 
-def observe_rests(home, facts, armed: bool, now: datetime | None = None):
-    """Tell an opener once when its child rests while it is owed words and itself parked on a letter wait."""
-    if not armed:
-        return facts
-    from .home import notice_id
+def _rest_candidates(home, facts, now: datetime | None = None, by_child: bool = False):
+    """(child, opener, subject, what, advice) for every rest due a notice, in ledger order."""
     from .waits import park_thread
     from .wishes import told
     children = _opened_by(home)
     if not children:
-        return facts
+        return []
     now = now or datetime.now(timezone.utc)
     found = told(facts)
     parks = _parks(found, facts)
+    letter_parks = _letter_parks(found, facts)
     states = _states(facts)
     edges = _edges(facts)
     writers = sender_threads(facts)
@@ -212,15 +235,19 @@ def observe_rests(home, facts, armed: bool, now: datetime | None = None):
             open_threads = {wish.thread for wish in found.values() if wish.open}
         return thread in open_threads
 
-    def opener_ready(opener: str) -> bool:
-        park = parks.get(opener)
-        if park is None:
-            return False
-        _owish, oread = park
+    def opener_ready(opener: str, child: str) -> bool:
+        """At rest now, with any live park on a letter (a park outlives its wake)."""
         state = states.get(opener)
-        start = state[2] if state else None
-        return _parked_now(oread, start) and _letter_wait(oread)
+        if state is not None and state[0] != "end":
+            return False
+        waiting = letter_parks.get(opener)
+        if not waiting:
+            return False
+        if by_child:
+            return any(park_thread(wish, read, facts) == child for wish, read in waiting)
+        return True
 
+    out = []
     for child, opener in children.items():
         state = states.get(child)
         start = state[2] if state else None
@@ -229,10 +256,10 @@ def observe_rests(home, facts, armed: bool, now: datetime | None = None):
             wish, read = park
             on = str((read.get("wait") or {}).get("on") or "")
             reading = str(read.get("reading") or "")
-            subject = f"{child}:park:{wish.id}:{on}:{reading}"
-            ident = notice_id("rest", subject)
-            if not _known(facts, ident) and not _loom_soon(read, now) \
-                    and opener_ready(opener) and _owed(edges, opener, child):
+            owed_id = _owed_by(edges, opener, child) or str(read.get("at") or "")
+            subject = f"{child}:park:{wish.id}:{on}:{reading}:{owed_id}"
+            if not _loom_soon(read, now) and opener_ready(opener, child) \
+                    and _owed(edges, opener, child):
                 what = (
                     f"Thread {child}, opened by you, came to rest at {read.get('at') or ''}.\n"
                     f"It parked on: {reading}\n"
@@ -241,15 +268,15 @@ def observe_rests(home, facts, armed: bool, now: datetime | None = None):
                 note = _last_note(facts, writers, child)
                 if note:
                     what += f"\nIts last note: {note}"
-                _write(home, facts, child, opener, subject, what,
-                       f"You are owed words there: write it a letter, or let it rest.")
+                out.append((child, opener, subject, what,
+                            "You are owed words there: write it a letter, or let it rest."))
             continue
         if state is not None and state[0] == "end":
             end = state[1]
             cause = str(end.data.get("cause") or "")
-            subject = f"{child}:exit:{cause}"
-            ident = notice_id("rest", subject)
-            if _known(facts, ident) or not opener_ready(opener) or not _owed(edges, opener, child) \
+            owed_id = _owed_by(edges, opener, child) or str(end.id)
+            subject = f"{child}:exit:{cause}:{owed_id}"
+            if not opener_ready(opener, child) or not _owed(edges, opener, child) \
                     or not open_work(child):
                 continue
             code = end.data.get("code")
@@ -260,6 +287,18 @@ def observe_rests(home, facts, armed: bool, now: datetime | None = None):
             note = _last_note(facts, writers, child)
             if note:
                 what += f"\nIts last note: {note}"
-            _write(home, facts, child, opener, subject, what,
-                   "You are owed words there: send it a letter or start it again.")
+            out.append((child, opener, subject, what,
+                        "You are owed words there: send it a letter or start it again."))
+    return out
+
+
+def observe_rests(home, facts, armed: bool, now: datetime | None = None):
+    """Tell an opener once when its child rests while it is owed words and itself at rest on a letter wait."""
+    if not armed:
+        return facts
+    from .home import notice_id
+    for child, opener, subject, what, advice in _rest_candidates(home, facts, now):
+        ident = notice_id("rest", subject)
+        if not _known(facts, ident):
+            _write(home, facts, child, opener, subject, what, advice)
     return facts
