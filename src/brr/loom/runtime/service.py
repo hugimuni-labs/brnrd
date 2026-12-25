@@ -246,7 +246,7 @@ def _windows(home: Path, shell: str) -> list[dict] | None:
         from brr.copilot_body import find_binary
         found = find_binary()
     else:
-        found = shutil.which(shell)
+        found = shutil.which("kiro-cli" if shell == "kiro" else shell)
     if found is None:
         return None
     from . import usage

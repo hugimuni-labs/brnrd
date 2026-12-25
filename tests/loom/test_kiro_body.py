@@ -1,0 +1,82 @@
+"""Exercise the Kiro subprocess boundary with fixtures based on the CLI docs."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from brr.loom.runtime import adapters
+
+
+RUN = Path(adapters.__file__).parent / "bodies" / "kiro" / "run"
+
+
+def executable(path, script):
+    path.write_text(f"#!{sys.executable}\n" + script)
+    path.chmod(0o755)
+    return path
+
+
+def test_kiro_pre_hook_turns_jack_denial_into_exit_two(tmp_path):
+    jack = executable(tmp_path / "jack", """
+import json
+import sys
+
+assert sys.argv[1:] == ["--event", "pre"]
+event = json.load(sys.stdin)
+assert event["tool_name"] == "Bash"
+assert event["tool_input"] == {"command": "git push"}
+print(json.dumps({"hookSpecificOutput": {
+    "permissionDecision": "deny", "permissionDecisionReason": "guarded"
+}}))
+""")
+    call = {"tool_name": "run_command", "tool_input": {"command": "git push"}}
+    result = subprocess.run(
+        [sys.executable, RUN, "hook", "pre"], input=json.dumps(call),
+        text=True, capture_output=True, env=dict(os.environ, BRNRD_JACK=str(jack)),
+        check=False,
+    )
+    assert result.returncode == 2
+    assert result.stderr.strip() == "guarded"
+
+
+def test_kiro_wrapper_resumes_same_session_until_jack_allows_stop(tmp_path):
+    (tmp_path / "tmp").mkdir()
+    wake = tmp_path / "wake"
+    wake.write_text("first wake")
+    executable(tmp_path / "kiro-cli", """
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+resuming = "--resume-id" in sys.argv
+assert sys.argv[sys.argv.index("--model") + 1] == "model-id"
+assert sys.stdin.read() == ("next wake" if resuming else "first wake")
+if resuming:
+    assert sys.argv[sys.argv.index("--resume-id") + 1] == "same-session"
+hooks = json.loads(Path(".kiro/hooks/brnrd.json").read_text())["hooks"]
+stop = next(h for h in hooks if h["trigger"] == "Stop")
+subprocess.run(stop["action"]["command"], shell=True, check=True,
+               input=json.dumps({"session_id": "same-session"}), text=True)
+print(json.dumps({"type": "fixture"}))
+""")
+    jack = executable(tmp_path / "jack", """
+import json
+from pathlib import Path
+import sys
+
+assert sys.argv[1:] == ["--event", "stop"]
+assert json.load(sys.stdin)["session_id"] == "same-session"
+marker = Path("seen")
+print(json.dumps({} if marker.exists() else {"decision": "block", "reason": "next wake"}))
+marker.touch()
+""")
+    env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+               BRNRD_JACK=str(jack), BRNRD_WAKE=str(wake), BRNRD_CORE="")
+    result = subprocess.run([sys.executable, RUN, tmp_path, "model-id"],
+                            env=env, text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout.splitlines()) == 2
+    assert not (tmp_path / ".kiro/hooks/brnrd.json").exists()

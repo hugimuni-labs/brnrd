@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Run Kiro V3 with a jack bridge and resume when the stop jack returns a wake."""
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+from brr.loom.runtime.port import wake_parts
+
+
+def jack(event, payload):
+    result = subprocess.run(
+        [os.environ["BRNRD_JACK"], "--event", event],
+        input=json.dumps(payload), text=True, stdout=subprocess.PIPE, check=True,
+    )
+    return json.loads(result.stdout or "{}")
+
+
+def tool_hook(event, payload):
+    name = payload["tool_name"]
+    inputs = payload["tool_input"]
+    if not isinstance(inputs, dict):
+        raise ValueError("Kiro tool input must be an object")
+    if name == "run_command":
+        if not isinstance(inputs.get("command"), str) or not inputs["command"].strip():
+            raise ValueError("Kiro shell call has no command")
+        name = "Bash"
+    elif name.startswith("mcp_"):
+        name = "mcp__" + name.removeprefix("mcp_")
+    elif event == "pre":
+        # Until other native tools have explicit guard mappings, use the shell.
+        print("Use run_command for this operation.", file=sys.stderr)
+        return 2
+    translated = dict(payload, tool_name=name, tool_input=inputs)
+    if event == "post":
+        translated["tool_response"] = payload.get("tool_response", payload.get("tool_result"))
+    reply = jack(event, translated)
+    specific = reply.get("hookSpecificOutput", {})
+    if event == "pre":
+        if reply.get("decision") == "block" or specific.get("permissionDecision") == "deny":
+            print(specific.get("permissionDecisionReason") or reply.get("reason") or "Denied by brnrd.",
+                  file=sys.stderr)
+            return 2
+        if "updatedInput" in specific:
+            print(json.dumps({"hookSpecificOutput": specific}))
+            return 0
+    if specific.get("additionalContext"):
+        print(specific["additionalContext"])
+    return 0
+
+
+def hook(event):
+    try:
+        payload = json.load(sys.stdin)
+        if event == "capture":
+            session = payload.get("session_id")
+            if isinstance(session, str) and session:
+                Path(os.environ["BRNRD_KIRO_SESSION"]).write_text(session)
+            return 0
+        return tool_hook(event, payload)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as exc:
+        print(f"brnrd Kiro {event}: {exc}", file=sys.stderr)
+        return 2 if event == "pre" else 1
+
+
+def hook_config():
+    command = [sys.executable, str(Path(__file__).resolve()), "hook"]
+    return {"version": "v1", "hooks": [
+        {
+            "name": f"brnrd-{trigger}",
+            "trigger": trigger,
+            "action": {"type": "command", "command": shlex.join([*command, event])},
+            "timeout": 0,
+        }
+        for trigger, event in (
+            ("Stop", "capture"),
+            ("PreToolUse", "pre"), ("PostToolUse", "post"),
+        )
+    ]}
+
+
+def run_turn(command, room, env, prompt):
+    # A file keeps stdin finite and avoids deadlock with a full stdout pipe.
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=env["TMPDIR"]) as instruction:
+        instruction.write(prompt)
+        instruction.seek(0)
+        failed = False
+        with subprocess.Popen(command, cwd=room, env=env, stdin=instruction,
+                              stdout=subprocess.PIPE, text=True, encoding="utf-8") as child:
+            for line in child.stdout:
+                print(line, end="", flush=True)
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    failed = True
+                    continue
+                if not isinstance(record, dict) or record.get("type") == "runError":
+                    failed = True
+            return child.wait() or int(failed)
+
+
+def run(room, model):
+    core, occasion = wake_parts(os.environ)
+    prompt = "\n\n".join(filter(None, (core, occasion)))
+    command = ["kiro-cli", "chat", "--v3", "--no-interactive",
+               "--output-format", "stream-json", "--trust-tools=run_command"]
+    if model:
+        command.extend(["--model", model])
+    directory = room / ".kiro" / "hooks"
+    directory.mkdir(parents=True, exist_ok=True)
+    config = directory / "brnrd.json"
+    with tempfile.TemporaryDirectory(prefix="kiro-", dir=room / "tmp") as scratch:
+        session_file = Path(scratch) / "session"
+        env = dict(os.environ, BRNRD_KIRO_SESSION=str(session_file), TMPDIR=scratch)
+        with config.open("x", encoding="utf-8") as output:
+            json.dump(hook_config(), output)
+        try:
+            session = ""
+            while True:
+                session_file.unlink(missing_ok=True)
+                args = [*command, "--resume-id", session] if session else command
+                status = run_turn(args, room, env, prompt)
+                if status:
+                    return status
+                seen = session_file.read_text() if session_file.is_file() else ""
+                if not seen or (session and session != seen):
+                    print("Kiro did not report the expected session ID.", file=sys.stderr)
+                    return 1
+                session = seen
+                reply = jack("stop", {"session_id": session, "cwd": str(room),
+                                      "stop_hook_active": False})
+                if reply.get("decision") != "block":
+                    return 0
+                prompt = reply["reason"]
+        finally:
+            config.unlink()
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "hook":
+        raise SystemExit(hook(sys.argv[2]))
+    raise SystemExit(run(Path(sys.argv[1]).resolve(), sys.argv[2]))

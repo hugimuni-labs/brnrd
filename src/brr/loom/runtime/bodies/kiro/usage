@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+from brr.loom.runtime.usage import print_windows
+
+print_windows([], error="Kiro subscription quota has not been measured")
