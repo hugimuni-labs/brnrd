@@ -213,9 +213,8 @@ def _write(home, facts, child: str, opener: str, subject: str, what: str, advice
     notice(home, facts, "rest", subject, what, advice, thread=opener)
 
 
-def _rest_candidates(home, facts, now: datetime | None = None, by_child: bool = False):
+def _rest_candidates(home, facts, now: datetime | None = None):
     """(child, opener, subject, what, advice) for every rest due a notice, in ledger order."""
-    from .waits import park_thread
     from .wishes import told
     children = _opened_by(home)
     if not children:
@@ -235,17 +234,12 @@ def _rest_candidates(home, facts, now: datetime | None = None, by_child: bool = 
             open_threads = {wish.thread for wish in found.values() if wish.open}
         return thread in open_threads
 
-    def opener_ready(opener: str, child: str) -> bool:
+    def opener_ready(opener: str) -> bool:
         """At rest now, with any live park on a letter (a park outlives its wake)."""
         state = states.get(opener)
         if state is not None and state[0] != "end":
             return False
-        waiting = letter_parks.get(opener)
-        if not waiting:
-            return False
-        if by_child:
-            return any(park_thread(wish, read, facts) == child for wish, read in waiting)
-        return True
+        return bool(letter_parks.get(opener))
 
     out = []
     for child, opener in children.items():
@@ -258,7 +252,7 @@ def _rest_candidates(home, facts, now: datetime | None = None, by_child: bool = 
             reading = str(read.get("reading") or "")
             owed_id = _owed_by(edges, opener, child) or str(read.get("at") or "")
             subject = f"{child}:park:{wish.id}:{on}:{reading}:{owed_id}"
-            if not _loom_soon(read, now) and opener_ready(opener, child) \
+            if not _loom_soon(read, now) and opener_ready(opener) \
                     and _owed(edges, opener, child):
                 what = (
                     f"Thread {child}, opened by you, came to rest at {read.get('at') or ''}.\n"
@@ -276,7 +270,7 @@ def _rest_candidates(home, facts, now: datetime | None = None, by_child: bool = 
             cause = str(end.data.get("cause") or "")
             owed_id = _owed_by(edges, opener, child) or str(end.id)
             subject = f"{child}:exit:{cause}:{owed_id}"
-            if not opener_ready(opener, child) or not _owed(edges, opener, child) \
+            if not opener_ready(opener) or not _owed(edges, opener, child) \
                     or not open_work(child):
                 continue
             code = end.data.get("code")
