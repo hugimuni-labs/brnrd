@@ -532,13 +532,16 @@ def test_wake_word_refuses_codex_core_on_a_chatgpt_login(tmp_path, monkeypatch):
     assert not loom.errors
 
 
-@pytest.mark.parametrize("author", ["person", "thread"])
-def test_failed_key_pin_falls_back_on_first_start_with_original_letter(tmp_path, monkeypatch, author):
+@pytest.mark.parametrize("author, error, failures", [
+    ("person", "Credit balance is too low", 1),
+    ("thread", "Credit balance is too low", 1),
+    ("person", "startup refused", 2),
+])
+def test_failed_key_pin_falls_back_with_original_letter(tmp_path, monkeypatch, author, error, failures):
     import sys
     from pathlib import Path
 
     from brr.loom.runtime import usage
-    from brr.loom.runtime.ledger import inject_letter
     from brr.loom.runtime.project import fold
 
     home = _home(tmp_path, monkeypatch)
@@ -549,20 +552,17 @@ def test_failed_key_pin_falls_back_on_first_start_with_original_letter(tmp_path,
         stream.write('\ncredit_key = "env: TANK_KEY"\n')
     monkeypatch.setenv("TANK_KEY", "sk-test-key")
     fake = Path(usage.__file__).parent / "bodies/fake/run"
+    sent = tmp_path / "sent-letter"
     (claude / "run").write_text(
-        f"#!{sys.executable}\nimport os, subprocess, sys\nfrom pathlib import Path\n"
+        f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\n"
         "if sys.argv[2] == 'opus':\n"
-        "    sys.exit('Credit balance is too low')\n"
-        "if sys.argv[2] == 'echo' and os.environ['BRNRD_THREAD'] == 'second':\n"
+        f"    sys.exit({error!r})\n"
+        "if os.environ['BRNRD_THREAD'] == 'inbox':\n"
         "    from brr.loom.runtime.fakebody import Ctx\n"
         "    ctx = Ctx(Path(sys.argv[1]))\n"
-        "    letter, = ctx.owed()\n"
-        "    assert letter.body.strip() == 'okay molt to fable, thanks, it was a great session'\n"
-        "    ctx.send('thread:second', note='acknowledged', re=letter.id)\n"
-        "    subprocess.run([sys.executable, '-m', 'brr.loom.runtime', 'molt', '--room', str(ctx.room),\n"
-        "                    '--why', 'carry on', '--body', 'claude/fable', '--reason', 'person requested Fable',\n"
-        "                    '--stay'], check=True)\n"
-        "    sys.exit(0)\n"
+        "    if any(letter.body.strip() == 'forward to second' for letter in ctx.owed()):\n"
+        "        ident = ctx.send('thread:second', 'please answer this letter')\n"
+        f"        Path({str(sent)!r}).write_text(ident)\n"
         f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
     )
     self_repo = home.root / "self"
@@ -573,7 +573,7 @@ def test_failed_key_pin_falls_back_on_first_start_with_original_letter(tmp_path,
         git(self_repo, "add", "threads/second/seat")
         git(self_repo, "commit", "-m", f"Seat second on {body}")
 
-    pin("claude/echo")
+    pin("claude/fable")
 
     loom = Loom(home.root)
     composer = _Composer(loom.home)
@@ -585,33 +585,28 @@ def test_failed_key_pin_falls_back_on_first_start_with_original_letter(tmp_path,
 
     loom.start()
     try:
-        inject_letter(home.root, to="thread:second", sender="p-ada",
-                      body="okay molt to fable, thanks, it was a great session")
-        wait_until(lambda: rested(2), 25, loom.dump)
+        composer.says("working", "second", "establish a working seat")
+        wait_until(lambda: rested(1), 25, loom.dump)
         pin("claude/opus@key")
-        composer.says("later", "second", "another question after resting")
-        wait_until(lambda: rested(3), 15, loom.dump)
-        assert _leases(loom, "second") == [("claude", "echo"), ("claude", "fable"), ("claude", "fable")]
-
-        # An explicit one-shot wake clears the continuation, exposing the pin.
-        composer.says("one-shot", "second", "wake claude/fable")
-        wait_until(lambda: rested(4), 15, loom.dump)
         if author == "person":
             ident = composer.says("arrival", "second", "please answer this letter")
         else:
-            from brr.loom.runtime.ledger import append
-
-            ident = "s-test/arrival"
-            append(loom.home, Fact(kind="letter", by="s-test", id=ident, data={
-                "id": ident, "to": "thread:second", "from": "thread:inbox",
-                "body": "please answer this letter",
-            }))
-        wait_until(lambda: rested(6), 15, loom.dump)
+            composer.says("forward", "inbox", "forward to second")
+            wait_until(sent.is_file, 25, loom.dump)
+            ident = sent.read_text()
+        wait_until(lambda: rested(2 + failures), 25, loom.dump)
         leases = [f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "second"]
+        assert [(lease.data["core"], lease.data.get("tank")) for lease in leases[1:-1]] == [
+            ("opus", "key")
+        ] * failures
+        if failures == 2:
+            first = next(f for f in loom.facts() if f.kind == "attempt.ended"
+                         and f.data["strand"] == leases[1].data["strand"])
+            assert {"id": ident, "outcome": "retry", "reason": "first failed attempt"} in first.data["dispositions"]
         pin, fallback = leases[-2:]
         assert (pin.data["core"], pin.data["tank"]) == ("opus", "key")
         assert fallback.data["core"] == "fable"
-        reason = "seat pin failed to start: claude/opus@key: Credit balance is too low"
+        reason = f"seat pin failed to start: claude/opus@key: {error}"
         assert reason in fallback.data["body_source"]
         wake = loom.home.room(fallback.data["strand"]) / "port/wake.md"
         assert reason in wake.read_text()
@@ -621,7 +616,7 @@ def test_failed_key_pin_falls_back_on_first_start_with_original_letter(tmp_path,
         assert {"id": ident, "outcome": "retry", "reason": "seat pin failed to start"} in ended.data["dispositions"]
 
         composer.says("next", "second", "please answer another letter")
-        wait_until(lambda: rested(7), 15, loom.dump)
+        wait_until(lambda: rested(3 + failures), 25, loom.dump)
         assert _leases(loom, "second")[-1] == ("claude", "fable")
     finally:
         loom.halt()

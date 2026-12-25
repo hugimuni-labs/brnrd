@@ -919,6 +919,8 @@ def failed_at_start(data):
 
 def _pin_fallback(home, facts, thread, pin, source, ending=None):
     """A credit refusal or two startup failures make an alternative eligible."""
+    from brr.runner_failures import CREDIT_BALANCE_TOO_LOW
+
     from .ledger import LedgerView, kind_facts
     from .usage import dry_until_for
 
@@ -955,7 +957,7 @@ def _pin_fallback(home, facts, thread, pin, source, ending=None):
                     return None
                 failures.append(ended)
                 tail = str(ended.get("evidence", {}).get("tail") or "")
-                credit_refused = tank == "key" and "credit balance is too low" in tail.casefold()
+                credit_refused = tank == "key" and CREDIT_BALANCE_TOO_LOW in tail.casefold()
             elif finished:
                 return None
         if not same_body and finished:
@@ -977,10 +979,13 @@ def _pin_fallback(home, facts, thread, pin, source, ending=None):
     if not credit_refused:
         return None
     if funded is None:
-        funded = next(((shell, "", "plan") for shell in installed_shells(home)
-                       if dry_until_for(home, shell, tank="plan") is None), None)
-    if funded is None:
-        return None
+        try:
+            shell = spend_choice(home, paced=False)
+        except ValueError:
+            return None
+        if shell is None:
+            return None
+        funded = (shell, "", "plan")
     shell, core, tank = funded
     tail = " ".join(failures[-1]["evidence"]["tail"].split())
     return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {tail}", tank
