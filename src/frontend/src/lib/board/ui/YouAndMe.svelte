@@ -30,8 +30,6 @@
 	}: { letters: Letter[]; events?: Activity[]; loading?: boolean } = $props();
 	const b = board();
 	let list = $state<HTMLDivElement>();
-	// the list's own height, kept as it grows: the answered message's rail is that long, and the list's end cuts it
-	let listHeight = $state(0);
 	const phone = $derived(b.phone);
 	const callTrace = $derived(b.inspected ? null : b.activeCallTrace);
 	// The chat's own page has a letter's words without the ledger's ids (plain.py for_person), so the same heading
@@ -395,8 +393,6 @@
 	class="you"
 	class:traced={phone && trace.hasLinks}
 	bind:this={list}
-	bind:clientHeight={listHeight}
-	style:--list-height={listHeight + 'px'}
 	style:--trace-gutter={gutterWidth + 'px'}
 	style:--dither-edge={EDGE}
 	style:--dither-haze={HAZE}
