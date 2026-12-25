@@ -1,20 +1,4 @@
 import Foundation
-import UserNotifications
-
-/// Categories match the server's APNs payload (`brnrd.reply`, `brnrd.yes-no`, `brnrd.open`).
-enum Notifications {
-    static func registerCategories() {
-        let reply = UNTextInputNotificationAction(
-            identifier: "reply", title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message"
-        )
-        let message = UNNotificationCategory(identifier: "brnrd.reply", actions: [reply], intentIdentifiers: [])
-        let yes = UNNotificationAction(identifier: "yes", title: "Yes", options: [])
-        let no = UNNotificationAction(identifier: "no", title: "No", options: [])
-        let question = UNNotificationCategory(identifier: "brnrd.yes-no", actions: [yes, no], intentIdentifiers: [])
-        let open = UNNotificationCategory(identifier: "brnrd.open", actions: [], intentIdentifiers: [])
-        UNUserNotificationCenter.current().setNotificationCategories([message, question, open])
-    }
-}
 
 enum Alerts {
     static var on: Bool {

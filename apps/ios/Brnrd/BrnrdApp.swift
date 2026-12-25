@@ -20,7 +20,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        Notifications.registerCategories()
         #if DEBUG
         MainActor.assumeIsolated { ServiceWorkerProbe.startIfAsked() }
         #endif

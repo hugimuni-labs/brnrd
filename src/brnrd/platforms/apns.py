@@ -1,4 +1,4 @@
-"""Best-effort APNs alerts for board calls and older loom chat letters."""
+"""Best-effort APNs alerts for board calls."""
 
 from __future__ import annotations
 
@@ -24,14 +24,6 @@ log = logging.getLogger(__name__)
 _HOSTS = {
     "production": "https://api.push.apple.com",
     "sandbox": "https://api.sandbox.push.apple.com",
-}
-# The alert says only what kind of letter waits. Its text never goes to Apple:
-# the app fetches it over the authenticated API when opened.
-_CATEGORIES = {
-    "letter": ("brnrd.reply", "New message"),
-    "question": ("brnrd.open", "brnrd has a question"),
-    "yes_no": ("brnrd.yes-no", "brnrd has a question"),
-    "delivery": ("brnrd.open", "Work is ready"),
 }
 
 
@@ -75,16 +67,6 @@ def send_board_alerts(factory, settings, account_id: str, events: list[tuple[str
 def _provider_token(team_id: str, key_id: str, key_b64: str, period: int) -> str:
     return jwt.encode({"iss": team_id, "iat": period * 1800}, base64.b64decode(key_b64, validate=True),
                       algorithm="ES256", headers={"kid": key_id})
-
-
-def send_letter(factory, settings, account_id: str, letter) -> None:
-    category, body = _CATEGORIES[letter.kind]
-    payload = {
-        "aps": {"alert": {"title": "brnrd", "body": body}, "category": category, "sound": "default"},
-        "letter_id": letter.letter_id,
-        **({"ref": letter.ref} if letter.ref else {}),
-    }
-    send_payload(factory, settings, account_id, payload)
 
 
 def send_payload(factory, settings, account_id: str, payload: dict) -> None:

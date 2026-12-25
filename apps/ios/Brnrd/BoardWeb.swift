@@ -72,12 +72,6 @@ final class BoardHost: NSObject {
         web.load(URLRequest(url: Thing.page(thing, on: API.host)))
     }
 
-    /// A letter or wish an alert named, opened by the board itself: in the conversation or in its thread.
-    func show(thing: String) {
-        guard Thing.safe(thing) else { return }
-        run("b.openThing(thing)", ["thing": thing])
-    }
-
     func showAlert(kind: String, ref: String) {
         guard Thing.safe(ref) else { return }
         run("await b.openAlert(kind, ref)", ["kind": kind, "ref": ref])

@@ -6,19 +6,16 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from .. import home_access
-from ..auth import Principal, account_id_from_session_cookie, get_db, release_read, require_ios, token_expired
+from ..auth import Principal, account_id_from_session_cookie, get_db, require_daemon, require_ios, token_expired
 from ..models import IOSDevice, Token
-from ..platforms import apns
-from .daemons import admit_ios_alert
 
 router = APIRouter(tags=["ios"])
 
@@ -119,38 +116,10 @@ def unregister_device(principal: Principal = Depends(require_ios), db: Session =
     return Response(status_code=204)
 
 
-class OutboundLetter(BaseModel):
-    """Which letter waits, never its text: the alert is generic and the app fetches the letter."""
-
-    letter_id: str = Field(min_length=1, max_length=128)
-    kind: Literal["letter", "question", "yes_no", "delivery"] = "letter"
-    ref: str | None = Field(default=None, max_length=128)
-
-
-def _session_live():
-    """Still able to take an alert. NULL ``expires_at`` is non-expiring, as ``token_expired``.
-
-    A set expiry uses the same SQL bound ``register_device`` already writes.
-    """
-    return or_(Token.expires_at.is_(None), Token.expires_at > datetime.now(timezone.utc))
-
-
-@router.post("/v1/daemons/loom/ios-notifications", status_code=202)
-def notify_ios(letter: OutboundLetter, request: Request, background: BackgroundTasks,
-               principal: Principal = Depends(admit_ios_alert), db: Session = Depends(get_db)):
-    """Queue an alert; ``devices`` tells the relay whether to keep calling for this account."""
-    account_id = principal.account_id
-    devices = db.scalar(
-        select(func.count()).select_from(IOSDevice).join(Token, IOSDevice.session_id == Token.id)
-        .where(Token.account_id == account_id, Token.kind == Token.KIND_IOS, Token.revoked.is_(False),
-               _session_live())
-    ) or 0
-    release_read(db, principal)
-    db.rollback()
-    if devices:
-        background.add_task(apns.send_letter, request.app.state.SessionLocal,
-                            request.app.state.settings, account_id, letter)
-    return JSONResponse({"devices": devices}, status_code=202, background=background)
+@router.post("/v1/daemons/loom/ios-notifications", status_code=204)
+def ignore_legacy_ios_notification(_principal: Principal = Depends(require_daemon)):
+    """Older relays may still report chat letters. Only stored board calls trigger APNs."""
+    return Response(status_code=204)
 
 
 class ComputerPair(BaseModel):

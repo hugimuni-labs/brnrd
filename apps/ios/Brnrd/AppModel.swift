@@ -343,46 +343,13 @@ final class AppModel {
         }
     }
 
-    /// An answer typed into the alert itself (Reply, Yes, No): it goes without opening the app.
-    func reply(_ text: String, to letter: String?) async {
-        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let token, !body.isEmpty else { return }
-        guard agreed else {
-            pushNote = "The reply was not sent. Open brnrd and agree to where messages go first."
-            return
-        }
-        do {
-            _ = try await API(token: token).sendLetter(text: body, re: letter)
-        } catch let failure as API.Failure where failure.unauthorized {
-            signedOut()
-        } catch {
-            pushNote = "Could not send the reply from the alert."
-        }
-    }
-
-    /// A tapped alert opens what it is about on the board: the work it delivered, or its letter.
-    func act(on response: UNNotificationResponse) async {
-        guard Alerts.on, agreed else { return }
+    /// Open the board call named by a generic alert.
+    func act(on response: UNNotificationResponse) {
         let info = response.notification.request.content.userInfo
-        if let kind = info["kind"] as? String, let ref = info["ref"] as? String {
-            start()
-            board?.showAlert(kind: kind, ref: ref)
-            return
-        }
-        let letter = info["letter_id"] as? String
-        let ref = info["ref"] as? String
-        if response.actionIdentifier == "reply" {
-            await reply((response as? UNTextInputNotificationResponse)?.userText ?? "", to: letter)
-            return
-        }
-        if response.actionIdentifier == "yes" || response.actionIdentifier == "no" {
-            await reply(response.actionIdentifier, to: letter)
-            return
-        }
-        let delivered = response.notification.request.content.categoryIdentifier == "brnrd.open"
-        guard let thing = (delivered ? ref : nil) ?? letter else { return }
+        guard Alerts.on, agreed, response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let kind = info["kind"] as? String, let ref = info["ref"] as? String else { return }
         start()
-        board?.show(thing: thing)
+        board?.showAlert(kind: kind, ref: ref)
     }
 
     /// Files shared from another app wait in the app group until the app is open, then go to the board's write box.
