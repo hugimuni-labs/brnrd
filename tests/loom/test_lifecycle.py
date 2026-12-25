@@ -439,7 +439,7 @@ def test_wake_naming_no_enabled_body_is_refused_with_the_list(tmp_path, monkeypa
         wait_until(lambda: any(m["re"] == "telegram:42:nope" for m in home.sent), 10, loom.dump)
         refused = next(m for m in home.sent if m["re"] == "telegram:42:nope")
         assert ("No body 'codex' here. Bodies and cores: claude (echo, fable, haiku, opus, sonnet); "
-                "spare (any core it takes). Nothing was started.") in refused["body"]
+                "kiro (any core it takes); spare (any core it takes). Nothing was started.") in refused["body"]
         assert "wake spare: spare session 70%" in refused["body"]
         time.sleep(0.5)
         assert not _started(loom)
@@ -462,7 +462,8 @@ def test_wake_with_its_core_apart_by_a_space_is_refused_with_the_list(tmp_path, 
         wait_until(lambda: any(m["re"] == "telegram:42:spaced" for m in home.sent), 10, loom.dump)
         refused = next(m for m in home.sent if m["re"] == "telegram:42:spaced")
         assert ("Invalid body argument; use wake <shell>[/<core>]. Bodies and cores: "
-                "claude (echo, fable, haiku, opus, sonnet); spare (any core it takes).") in refused["body"]
+                "claude (echo, fable, haiku, opus, sonnet); "
+                "kiro (any core it takes); spare (any core it takes).") in refused["body"]
         time.sleep(0.5)
         assert not _started(loom)
         assert _leases(loom) == [(1, "claude", "echo")]

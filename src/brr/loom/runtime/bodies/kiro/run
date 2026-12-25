@@ -73,7 +73,9 @@ def hook_config():
             "name": f"brnrd-{trigger}",
             "trigger": trigger,
             "action": {"type": "command", "command": shlex.join([*command, event])},
-            "timeout": 0,
+            # Kiro hook schema: 0 disables the command timeout.
+            # https://kiro.dev/docs/hooks/#hook-file-schema
+            "timeout": 60 if event == "capture" else 0,
         }
         for trigger, event in (
             ("Stop", "capture"),
@@ -95,9 +97,8 @@ def run_turn(command, room, env, prompt):
                 try:
                     record = json.loads(line)
                 except ValueError:
-                    failed = True
                     continue
-                if not isinstance(record, dict) or record.get("type") == "runError":
+                if isinstance(record, dict) and record.get("type") == "runError":
                     failed = True
             return child.wait() or int(failed)
 
@@ -109,14 +110,16 @@ def run(room, model):
                "--output-format", "stream-json", "--trust-tools=run_command"]
     if model:
         command.extend(["--model", model])
+    # The room container holds the self and project checkouts as siblings.
     directory = room / ".kiro" / "hooks"
     directory.mkdir(parents=True, exist_ok=True)
     config = directory / "brnrd.json"
     with tempfile.TemporaryDirectory(prefix="kiro-", dir=room / "tmp") as scratch:
         session_file = Path(scratch) / "session"
         env = dict(os.environ, BRNRD_KIRO_SESSION=str(session_file), TMPDIR=scratch)
-        with config.open("x", encoding="utf-8") as output:
-            json.dump(hook_config(), output)
+        pending = Path(scratch) / config.name
+        pending.write_text(json.dumps(hook_config()), encoding="utf-8")
+        pending.replace(config)
         try:
             session = ""
             while True:

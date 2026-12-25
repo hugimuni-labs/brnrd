@@ -7,6 +7,8 @@ import subprocess
 import sys
 
 from brr.loom.runtime import adapters
+from brr.loom.runtime.home import Home
+from brr.loom.runtime.loom import _wake_body
 
 
 RUN = Path(adapters.__file__).parent / "bodies" / "kiro" / "run"
@@ -43,6 +45,9 @@ print(json.dumps({"hookSpecificOutput": {
 
 def test_kiro_wrapper_resumes_same_session_until_jack_allows_stop(tmp_path):
     (tmp_path / "tmp").mkdir()
+    config = tmp_path / ".kiro/hooks/brnrd.json"
+    config.parent.mkdir(parents=True)
+    config.write_text("stale config from a killed wrapper")
     wake = tmp_path / "wake"
     wake.write_text("first wake")
     executable(tmp_path / "kiro-cli", """
@@ -60,6 +65,8 @@ hooks = json.loads(Path(".kiro/hooks/brnrd.json").read_text())["hooks"]
 stop = next(h for h in hooks if h["trigger"] == "Stop")
 subprocess.run(stop["action"]["command"], shell=True, check=True,
                input=json.dumps({"session_id": "same-session"}), text=True)
+if not resuming:
+    print("Kiro CLI banner")
 print(json.dumps({"type": "fixture"}))
 """)
     jack = executable(tmp_path / "jack", """
@@ -78,5 +85,17 @@ marker.touch()
     result = subprocess.run([sys.executable, RUN, tmp_path, "model-id"],
                             env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
-    assert len(result.stdout.splitlines()) == 2
-    assert not (tmp_path / ".kiro/hooks/brnrd.json").exists()
+    assert result.stdout.splitlines() == [
+        "Kiro CLI banner", '{"type": "fixture"}', '{"type": "fixture"}',
+    ]
+    assert not config.exists()
+
+def test_draft_kiro_can_be_named_without_being_in_the_default_order(tmp_path):
+    home = Home(tmp_path, "aaaa")
+    assert "kiro" not in adapters.body_order(home)
+    assert adapters.resolve(home, "kiro") == RUN.parent
+    leased = ("claude", "opus")
+    assert _wake_body(home, [], "inbox", leased, ("wake", "kiro", "")) == ("kiro", "", "")
+    assert _wake_body(home, [], "inbox", leased, ("wake", "kiro", "model-id")) == (
+        "kiro", "model-id", "",
+    )

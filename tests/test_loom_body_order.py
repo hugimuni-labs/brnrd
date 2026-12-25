@@ -13,10 +13,10 @@ from brr.loom.runtime.home import Home
 def test_every_bundled_body_is_ranked_in_the_order_file():
     """9987: a harness added as a body folder but missing from bodies/order fails here, not in setup.
 
-    A provider is not a harness: it is off until its key is named, so it is not ranked.
+    Providers are enabled by key, and draft Kiro is available by explicit name.
     """
     bodies = Path(adapters.__file__).parent / "bodies"
-    registry = {p.name for p in bodies.iterdir() if p.is_dir() and (p / "run").is_file()} - {"fake", *providers.PROVIDERS}
+    registry = {p.name for p in bodies.iterdir() if p.is_dir() and (p / "run").is_file()} - {"fake", "kiro", *providers.PROVIDERS}
     order = adapters.default_order()
     assert len(order) == len(set(order)), "a harness is ranked twice"
     assert set(order) == registry
@@ -39,14 +39,14 @@ def test_setup_lists_found_harnesses_best_first_and_a_typed_order_is_kept(tmp_pa
     out = capsys.readouterr().out
     assert "1. claude" in out and "2. codex" in out and "3. vibe" in out and "grok: " in out
     assert adapters.default_body(home) == "vibe"
-    assert adapters.body_order(home) == ["vibe", "claude", "grok", "agy", "copilot", "opencode", "kiro"]  # uninstalled harnesses stay ranked
+    assert adapters.body_order(home) == ["vibe", "claude", "grok", "agy", "copilot", "opencode"]  # uninstalled harnesses stay ranked
     assert "then claude when vibe is out of fuel or missing" in out
     # Run again: the person's order is the list, codex shown off; Enter keeps all of it.
     monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
     setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert out.index("1. vibe") < out.index("2. claude") < out.index("3. codex") and "(off)" in out
-    assert adapters.body_order(home) == ["vibe", "claude", "grok", "agy", "copilot", "opencode", "kiro"] and adapters.default_body(home) == "vibe"
+    assert adapters.body_order(home) == ["vibe", "claude", "grok", "agy", "copilot", "opencode"] and adapters.default_body(home) == "vibe"
 
 
 def test_a_preferred_body_that_cannot_run_falls_to_the_next_on_the_list(tmp_path):

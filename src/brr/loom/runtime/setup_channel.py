@@ -1076,7 +1076,7 @@ def _has_binary(shell):
     if shell == 'copilot':
         from brr.copilot_body import find_binary
         return bool(find_binary())
-    return bool(shutil.which("kiro-cli" if shell == "kiro" else shell))
+    return bool(shutil.which(shell))
 
 
 def _say_install(shell: str, doing: bool = False) -> None:
