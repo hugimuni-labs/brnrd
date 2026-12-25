@@ -18,6 +18,7 @@ MARK = "\n  e.g. "
 FLAGS: dict[str, list[tuple[str, str]]] = {
     "update": [("--why", 'update hold --why "waiting for my local change to be ready"')],
     "send": [
+        ("a note is read by nobody", 'send --re <letter id> --to thread:<thread> "the words"'),
         ("--forward", "send --re <letter id> --to thread:<thread> --forward"),
         ("--off-topic", "send --re <letter id> --off-topic"),
         ("--note", 'send --re <letter id> --to thread:<thread> --note "what you did"'),

@@ -778,6 +778,23 @@ def _refuse_unopened(room: Path, re: str) -> None:
         + ". It is part of the letter: open it, then send again (a second send goes as written).")
 
 
+def _words_owed_at_thread(letter: Fact | None, own: str, writers: dict[str, str],
+                          letters: dict[str, Fact]) -> str | None:
+    """The thread address a letter's answer is owed at, or None when no thread is.
+
+    The same walk ``owners.reply_address`` makes for the reply address shown on the letter's line:
+    the sender strand's thread, then a notice's ``about``. A channel or ``-`` returns None."""
+    seen = set()
+    while letter is not None and letter.id not in seen:
+        seen.add(letter.id)
+        sender = writers.get(letter.by.removeprefix("strand:"))
+        if sender and sender != own:
+            return f"thread:{sender}"
+        about = letter.data.get("about")
+        letter = letters.get(about) if isinstance(about, str) else None
+    return None
+
+
 def _newest_router(facts) -> tuple[int, str] | None:
     """The newest router gen this ledger shows, and the install that holds it."""
     from .ledger import kind_facts
@@ -1049,6 +1066,21 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             letters = letter_index(facts)
             if re and re not in letters:
                 re = _letter_re(letters, re)
+    if note is not None and re and not is_channel(to):
+        from .ledger import read_kinds
+        from .project import sender_threads
+        writers = sender_threads(read_kinds(home, ("router", "lease")))
+        own = writers.get(sender)
+        if own is not None and own != thread_of(to):
+            reply = _words_owed_at_thread(letters.get(re), own, writers, letters)
+            if reply == to:
+                raise PortError(
+                    f"send: a note is read by nobody; {to} is waiting for words; "
+                    "send the same call without --note, the words as the body")
+            if reply is not None:
+                raise PortError(
+                    f"send: a note is read by nobody; {reply} is waiting for words; "
+                    f"send the letter to {reply} without --note, the words as the body")
     if chatter is not None:
         from .dispositions import resolve_or_refuse
         named = []
