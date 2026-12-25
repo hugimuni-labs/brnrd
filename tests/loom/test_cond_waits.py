@@ -190,7 +190,9 @@ def test_quiet_pass_fires_once_per_home_body_start(ledger, monkeypatch):
     assert told(home, due - timedelta(seconds=1)) == []
     [first] = told(home, due)
     assert first.data["to"] == "thread:inbox"
-    assert "Last person letter: 5h ago. Last home body ended: 4h ago." in first.data["body"]
+    assert first.data["body"].startswith(
+        "It has been quiet for 4h. Last person letter: 5h ago. Last home body ended: 4h ago."
+    )
     assert told(home, due + timedelta(minutes=1)) == []
     assert conditions.next_pass(home, read_facts(home), due) is None
     restart = due + timedelta(minutes=2)
@@ -267,17 +269,18 @@ def test_the_morning_pass_fires_once_at_or_after_the_hour_to_the_home_thread(led
     [letter] = told(home, _utc(8, 0))
     assert letter.data["to"] == "thread:inbox", "the home thread, not the parker's"
     body = letter.data["body"]
-    assert body.startswith(f"pass: {day}.")
-    assert "Read the last pass's line and check it." in body
-    assert "What move from here would change the outcome?" in body
-    assert "Write one line saying what you picked and why." in body
-    assert "week 90% left, 40% of it to go" in body
+    assert letter.id == notice_id("cond", f"pass-due|{day}")
+    assert body.startswith("A quiet moment. Last person letter:")
+    assert "week 90% left, 40% of it to go.\nA moment to look up." in body
+    assert "Is there a move from here I would sign?" in body
+    assert "If there is not, one line saying what the route waits on is a whole answer." in body
+    assert "Things in reach, not a list to work through:" in body
     assert "move one" in body and "move two" in body and "move three" in body
     assert "move four" not in body
     assert told(home, _utc(23, 30)) == [], "one notice for the local date"
     tomorrow = _local(8, days=1).date().isoformat()
     [again] = told(home, _utc(8, days=1))
-    assert again.id != letter.id and again.data["body"].startswith(f"pass: {tomorrow}.")
+    assert again.id == notice_id("cond", f"pass-due|{tomorrow}")
 
 
 def test_a_late_first_tick_fires_for_today_and_a_missed_day_is_not_made_up(ledger, monkeypatch):
@@ -287,12 +290,11 @@ def test_a_late_first_tick_fires_for_today_and_a_missed_day_is_not_made_up(ledge
     today = _local(15).date().isoformat()
     [letter] = told(home, _utc(15))
     assert letter.data["to"] == "thread:inbox"
-    assert letter.data["body"].startswith(f"pass: {today}.")
+    assert letter.id == notice_id("cond", f"pass-due|{today}")
     missed = _local(9, days=1).date().isoformat()
     later = _local(9, days=2).date().isoformat()
     [again] = told(home, _utc(9, days=2))
-    assert again.data["body"].startswith(f"pass: {later}.")
-    assert missed not in again.data["body"]
+    assert again.id == notice_id("cond", f"pass-due|{later}")
     assert notice_id("cond", f"pass-due|{missed}") not in {f.id for f in read_facts(home)}
     assert told(home, _utc(12, days=2)) == []
 
@@ -349,7 +351,7 @@ from pathlib import Path
 from brr.loom.runtime.fakebody import Ctx
 ctx = Ctx(Path(sys.argv[1]))
 for letter in ctx.owed():
-    if letter.body.startswith("pass:"):
+    if "A moment to look up." in letter.body:
         part = Path({str(woken)!r} + ".part")
         part.write_text(letter.body)
         part.rename({str(woken)!r})
@@ -366,8 +368,8 @@ for letter in ctx.owed():
             _arm_pass(monkeypatch)
         wait_until(woken.exists, 20, loom.dump)
         text = woken.read_text()
-        assert text.startswith("pass:")
-        assert "What move from here would change the outcome?" in text
+        assert text.startswith("A quiet moment." if fixed_hour else "It has been quiet for ")
+        assert "Is there a move from here I would sign?" in text
         if not fixed_hour:
             assert any(row.id == quiet_id for row in loom.facts())
     finally:
@@ -457,4 +459,4 @@ def test_a_quiet_stop_names_the_fixed_pass_that_will_wake_the_resident(ledger, m
     assert told(home, wake - timedelta(seconds=1)) == []
     [letter] = told(home, wake)
     assert letter.data["to"] == "thread:inbox"
-    assert letter.data["body"].startswith(f"pass: {wake.astimezone().date().isoformat()}.")
+    assert letter.id == notice_id("cond", f"pass-due|{wake.astimezone().date().isoformat()}")

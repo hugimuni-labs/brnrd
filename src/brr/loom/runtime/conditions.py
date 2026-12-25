@@ -213,7 +213,9 @@ def _pass_readings(facts, now: datetime) -> str:
         at = _instant(row.at) if row else None
         return _age(at, now) + " ago" if at is not None else "unknown"
 
-    return f"Last person letter: {elapsed(person)}. Last home body ended: {elapsed(ended)}."
+    ended_at = _instant(ended.at) if ended else None
+    quiet = f"It has been quiet for {_age(ended_at, now)}." if ended_at else "A quiet moment."
+    return f"{quiet} Last person letter: {elapsed(person)}. Last home body ended: {elapsed(ended)}."
 
 
 def _local_now(now: datetime) -> datetime:
@@ -221,7 +223,7 @@ def _local_now(now: datetime) -> datetime:
     return datetime.fromtimestamp(now.timestamp()).astimezone()
 
 
-def _pass_lines(home, facts) -> str:
+def _pass_lines(home, facts) -> tuple[str, list[str]]:
     """The week's pace for the home thread's shell, then up to three candidate moves.
 
     Either helper failing still leaves the pass: the schedule only opens the door.
@@ -231,19 +233,17 @@ def _pass_lines(home, facts) -> str:
     from .config import load_config
     from .home import HOME_THREAD
     from .loom import _log, _turn_pace
-    lines: list[str] = []
     try:
         said = _turn_pace(home, facts, load_config(home.root))(HOME_THREAD)
     except Exception as exc:  # noqa: BLE001 - the pass is the notice; the pace is an extra line
         _log(home, f"pass: pace skipped ({type(exc).__name__}: {exc})")
         said = ""
-    if said:
-        lines.append(said)
     try:
-        lines.extend(idle.candidates(home, facts, HOME_THREAD)[:3])
+        candidates = idle.candidates(home, facts, HOME_THREAD)[:3]
     except Exception as exc:  # noqa: BLE001 - same: a candidate failure must not swallow the pass
         _log(home, f"pass: candidates skipped ({type(exc).__name__}: {exc})")
-    return "\n".join(lines)
+        candidates = []
+    return said, candidates
 
 
 def _has_fact(facts):
@@ -326,11 +326,18 @@ def pass_due(home, facts, now: datetime, has_fact) -> list[Firing]:
     if schedule is None or now < schedule[1]:
         return []
     key, _ = schedule
-    day = _local_now(now).date().isoformat()
-    what = (f"pass: {day}. Read the last pass's line and check it. "
-            "Where are we? What do the person and I need most now? What move from here would change the outcome? "
-            "Take it or say what it waits on. Write one line saying what you picked and why.")
-    lines = "\n".join(filter(None, (_pass_readings(facts, now), _pass_lines(home, facts))))
+    readings = _pass_readings(facts, now)
+    pace, candidates = _pass_lines(home, facts)
+    if pace:
+        readings = f"{readings} {pace.rstrip('.')}."
+    what = (
+        f"{readings}\n"
+        "A moment to look up. Where are we? What do the person and I need most now? "
+        "Is there a move from here I would sign?\n"
+        "If there is, I take it and note in one line why. "
+        "If there is not, one line saying what the route waits on is a whole answer."
+    )
+    lines = "\n".join(["Things in reach, not a list to work through:", *candidates]) if candidates else ""
     return [Firing("pass-due", key, HOME_THREAD, what, lines)]
 
 
