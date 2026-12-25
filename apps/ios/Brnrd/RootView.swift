@@ -199,7 +199,16 @@ struct RootView: View {
     private var settingsSheet: some View {
         NavigationStack {
             Form {
-                if Alerts.on {
+                Section {
+                    Toggle("Push alerts", isOn: Binding(
+                        get: { model.alertsOn },
+                        set: { enabled in Task { await model.setAlerts(enabled) } }
+                    ))
+                    .disabled(model.alertsChanging)
+                } footer: {
+                    Text("Apple delivers a generic alert when you have a question or work to review. brnrd sends Apple this device’s push token and the alert type and item ID.")
+                }
+                if model.alertsOn {
                     Section {
                         Toggle("Quiet hours", isOn: $model.quietOn)
                         Stepper("From \(model.quietStart):00", value: $model.quietStart, in: 0...23)
@@ -226,7 +235,8 @@ struct RootView: View {
                         model.settings = false
                         model.openOutside(API.host.appendingPathComponent("privacy"))
                     }
-                    Button("Withdraw AI consent") { model.withdraw() }
+                    Button("Withdraw AI consent") { Task { await model.withdraw() } }
+                        .disabled(model.alertsChanging)
                     if model.appleLinked {
                         AppleAccountDeletion(model: model)
                     } else {

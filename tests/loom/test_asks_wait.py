@@ -185,6 +185,15 @@ def test_an_ask_says_where_it_went(ledger):
     command(home, seat, "settle", "mid", "--why", "split done")
     out = cli(["ask", "Keep going?", "--for", wish, "--room", str(leaf)])
     assert out.returncode == 0 and "on the board only" in out.stderr
+    from brr.loom.runtime.board import Parts
+
+    board = Parts(home, lambda: load_config(home.root))
+    board.step()
+    ref = next(w.id for w in wishes(read_facts(home)).values() if w.line == "Keep going?")
+    assert board.parts["index"]["ios_alerts"][ref] == {"kind": "ask", "thread": "leaf", "wish": ref}
+    assert cli(["ask", "Keep going?", "--for", wish, "--room", str(leaf)]).returncode == 0
+    board.step()
+    assert set(board.parts["index"]["ios_alerts"]) == {ref}
     (home.root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
     (home.root / "self/people/ada").mkdir(parents=True)
     (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')

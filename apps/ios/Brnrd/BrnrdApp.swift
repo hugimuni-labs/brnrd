@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        let quiet = await MainActor.run { Quiet.covers(Date()) }
+        let quiet = await MainActor.run { !Alerts.on || Quiet.covers(Date()) }
         return quiet ? [] : [.banner, .sound]
     }
 

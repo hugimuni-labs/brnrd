@@ -1,5 +1,6 @@
 """Exercise the iPhone handshake and push registration at their HTTP entry points."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
@@ -259,3 +260,50 @@ def test_a_device_held_by_another_accounts_live_session_is_refused(client):
         db.get(Token, held.session_id).expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
         db.commit()
     assert client.put("/v1/loom/ios-device", headers=other, json=body).status_code == 204
+
+
+def test_committed_board_alerts_are_deduplicated_and_account_scoped(client, monkeypatch):
+    account, daemon, _ = brnrd_repo_and_daemon(client)
+    other_account = brnrd_account_headers(client.app, github_id="308", email="other@example.com")
+    phone, other_phone = _signed_in(client, account), _signed_in(client, other_account)
+    for headers, token in [(phone, "aa"), (other_phone, "bb")]:
+        result = client.put("/v1/loom/ios-device", headers=headers,
+                            json={"device_token": token, "environment": "sandbox"})
+        assert result.status_code == 204, result.text
+    calls = _record_apns(monkeypatch)
+
+    def publish(revision, refs):
+        index = {"v": 1, "ios_alerts": {
+            ref: {"kind": kind, "wish": "w-question", "thread": "inbox", "line": "private text"}
+            for ref, kind in refs
+        }}
+        index["parts"] = {"thread/inbox": "ready"}
+        payload = {
+            "keys": ["index", "thread/inbox"],
+            "parts": {
+                "index": {"hash": revision, "part": index},
+                "thread/inbox": {"hash": "ready", "part": {"id": "inbox"}},
+            },
+        }
+        result = client.put("/v1/daemons/loom/parts", headers=daemon, json=payload)
+        assert result.status_code == 200, result.text
+
+    refs = [("w-question", "ask"), ("wish.result:delivered", "delivery")]
+    publish("one", refs)
+    publish("retry", refs)
+    assert [str(call.url).rsplit("/", 1)[-1] for call in calls] == ["aa", "aa"]
+    for request, (ref, kind) in zip(calls, refs):
+        payload = json.loads(request.content)
+        assert set(payload) == {"aps", "ref", "kind"}
+        assert (payload["ref"], payload["kind"]) == (ref, kind)
+        assert b"private text" not in request.content
+
+    assert client.delete("/v1/loom/ios-device", headers=phone).status_code == 204
+    publish("withdrawn", [("w-withdrawn", "ask")])
+    assert len(calls) == 2
+
+    assert client.put("/v1/loom/ios-device", headers=phone,
+                      json={"device_token": "aa", "environment": "sandbox"}).status_code == 204
+    assert client.delete("/v1/loom/ios-session", headers=phone).status_code == 204
+    publish("signed-out", [("w-signed-out", "ask")])
+    assert len(calls) == 2

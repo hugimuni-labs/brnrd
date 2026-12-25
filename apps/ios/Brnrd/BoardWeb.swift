@@ -78,6 +78,11 @@ final class BoardHost: NSObject {
         run("b.openThing(thing)", ["thing": thing])
     }
 
+    func showAlert(kind: String, ref: String) {
+        guard Thing.safe(ref) else { return }
+        run("await b.openAlert(kind, ref)", ["kind": kind, "ref": ref])
+    }
+
     /// Files shared to brnrd from another app go into the conversation's write box, where he adds words and sends.
     func hand(_ files: [(name: String, mime: String, data: Data)]) {
         guard !files.isEmpty else { return }

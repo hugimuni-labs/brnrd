@@ -1137,6 +1137,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 if note is not None:
                     raise PortError("send --answered: a note has no words to be the receipt")
                 answer = {"kind": "letter", "ref": letter_id, "delivered": True}
+                if is_channel(to):
+                    answer["ios_alert"] = True
                 from .needs import refuse_held
                 from .wishes import wishes as fold
                 held_wish = fold([*facts, stamp, *need_rows]).get(stamp.data["wish"])

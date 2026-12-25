@@ -678,6 +678,37 @@ export class Board {
 		if (!card) return void this.openCall(call, thread);
 		card.scrollIntoView({ block: 'end', behavior: 'instant' });
 	}
+	alertNotice = $state('');
+	alertDelivery = $state<string | null>(null);
+	async openAlert(kind: string, ref: string): Promise<void> {
+		const navigation = ++this.#navigation;
+		await this.load();
+		if (navigation !== this.#navigation) return;
+		this.alertDelivery = null;
+		const target = this.store.index?.ios_alerts?.[ref];
+		const thread = this.model?.threads.find((row) => row.id === target?.thread);
+		const call = thread?.board?.calls?.find(
+			(row) =>
+				!row.closed &&
+				!row.stale &&
+				(kind === 'ask'
+					? row.kind === 'ask' && row.wish === ref
+					: row.kind === 'verdict' && row.delivery_id === ref)
+		);
+		if (!target || target.kind !== kind || !thread || !call) {
+			this.alertNotice = 'This alert is no longer waiting for you.';
+			return;
+		}
+		this.alertNotice = '';
+		const item = kind === 'ask' ? ref + ':ask' : ref;
+		const request = { key: callKey(call), thread: thread.id, wish: call.wish, item };
+		this.callTrace = request;
+		if (kind === 'delivery') {
+			this.alertDelivery = ref;
+			await this.openDelivery(thread.id, this.callTrace!, call.at);
+		} else await this.openThing(call.wish, thread.id, item);
+	}
+
 	async openThing(
 		raw: string,
 		column?: string,

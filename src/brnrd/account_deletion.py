@@ -55,6 +55,7 @@ from .models import (
     TelegramHold,
     GitHubInstallation,
     GitHubInstalledRepo,
+    IOSAlert,
     LivePage,
     LivePageVersion,
     LoomPart,
@@ -228,6 +229,7 @@ def delete_account(db: Session, settings: Settings, account: Account) -> Deletio
         _in(LoomPart.daemon_id, daemon_ids),
         _in(LoomPart.repo_id, repo_ids),
     )
+    db.execute(delete(IOSAlert).where(IOSAlert.account_id == account_id))
     db.execute(delete(ViewSeen).where(ViewSeen.account_id == account_id))
     # Every way in goes, so the same GitHub id (or, later, address) signs up
     # to a fresh account rather than reaching the tombstone.

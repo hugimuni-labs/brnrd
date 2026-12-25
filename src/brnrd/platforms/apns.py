@@ -1,10 +1,11 @@
-"""Best-effort APNs alerts for outbound loom letters."""
+"""Best-effort APNs alerts for board calls and older loom chat letters."""
 
 from __future__ import annotations
 
 import base64
 import binascii
 import logging
+import re
 import time
 from functools import lru_cache
 
@@ -12,10 +13,12 @@ import httpx
 import jwt
 from cryptography.exceptions import UnsupportedAlgorithm
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .. import home_access
 from ..auth import token_expired
-from ..models import IOSDevice, Token
+from ..models import IOSAlert, IOSDevice, Token
 
 log = logging.getLogger(__name__)
 _HOSTS = {
@@ -32,6 +35,42 @@ _CATEGORIES = {
 }
 
 
+def claim_board_alerts(db, account_id: str, index, held) -> list[tuple[str, str]]:
+    """Claim only events whose thread part is held at the index's revision."""
+    if not isinstance(index, dict):
+        return []
+    alerts, hashes = index.get("ios_alerts"), index.get("parts")
+    if not isinstance(alerts, dict) or not isinstance(hashes, dict):
+        return []
+    events = []
+    for ref, row in alerts.items():
+        if not isinstance(row, dict) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", ref):
+            continue
+        kind = row.get("kind")
+        if not (kind == "ask" and ref.startswith("w-")
+                or kind == "delivery" and ref.startswith("wish.result:")):
+            continue
+        key = f"thread/{row.get('thread')}"
+        if key in held and hashes.get(key) == held[key].hash:
+            events.append((ref, kind))
+    if not events:
+        return []
+    insert = postgres_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    statement = insert(IOSAlert).on_conflict_do_nothing().returning(IOSAlert.ref)
+    claimed = set(db.scalars(statement, [{"account_id": account_id, "ref": ref} for ref, _ in events]))
+    return [(ref, kind) for ref, kind in events if ref in claimed]
+
+
+def send_board_alerts(factory, settings, account_id: str, events: list[tuple[str, str]]) -> None:
+    for ref, kind in events:
+        body = "brnrd has a question" if kind == "ask" else "Work is ready"
+        send_payload(factory, settings, account_id, {
+            "aps": {"alert": {"title": "brnrd", "body": body}, "sound": "default"},
+            "kind": kind,
+            "ref": ref,
+        })
+
+
 @lru_cache(maxsize=4)
 def _provider_token(team_id: str, key_id: str, key_b64: str, period: int) -> str:
     return jwt.encode({"iss": team_id, "iat": period * 1800}, base64.b64decode(key_b64, validate=True),
@@ -39,6 +78,16 @@ def _provider_token(team_id: str, key_id: str, key_b64: str, period: int) -> str
 
 
 def send_letter(factory, settings, account_id: str, letter) -> None:
+    category, body = _CATEGORIES[letter.kind]
+    payload = {
+        "aps": {"alert": {"title": "brnrd", "body": body}, "category": category, "sound": "default"},
+        "letter_id": letter.letter_id,
+        **({"ref": letter.ref} if letter.ref else {}),
+    }
+    send_payload(factory, settings, account_id, payload)
+
+
+def send_payload(factory, settings, account_id: str, payload: dict) -> None:
     credentials = (settings.apns_team_id, settings.apns_key_id, settings.apns_private_key_b64)
     if not all((*credentials, settings.apns_topic)):
         return
@@ -60,12 +109,6 @@ def send_letter(factory, settings, account_id: str, letter) -> None:
         log.warning("APNs credentials could not be loaded")
         return
 
-    category, body = _CATEGORIES[letter.kind]
-    payload = {
-        "aps": {"alert": {"title": "brnrd", "body": body}, "category": category, "sound": "default"},
-        "letter_id": letter.letter_id,
-        **({"ref": letter.ref} if letter.ref else {}),
-    }
     headers = {
         "authorization": f"bearer {provider}",
         "apns-topic": settings.apns_topic,

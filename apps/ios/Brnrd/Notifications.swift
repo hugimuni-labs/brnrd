@@ -16,11 +16,11 @@ enum Notifications {
     }
 }
 
-/// Alerts stay off until HugiMuni has a basis for sending a device's push token to Apple's push service in the US
-/// (brnrd.dev/privacy, docs/legal/art-30-record.md). While off, the app never asks for notification permission and
-/// never asks Apple for a push token, so there is no token to store or send. Turning them on is a new build.
 enum Alerts {
-    static let on = false
+    static var on: Bool {
+        get { UserDefaults.standard.bool(forKey: "alerts.optIn") }
+        set { UserDefaults.standard.set(newValue, forKey: "alerts.optIn") }
+    }
 }
 
 enum Quiet {

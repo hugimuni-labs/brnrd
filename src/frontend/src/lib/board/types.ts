@@ -399,6 +399,7 @@ export type Activity = {
 };
 
 export type Index = {
+	ios_alerts?: Record<string, { kind: 'ask' | 'delivery'; thread: string; wish: string }>;
 	reply_times?: DailyTiming[];
 	drafts?: Draft[];
 	closed_drafts?: string[];

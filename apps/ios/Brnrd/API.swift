@@ -146,6 +146,10 @@ struct API {
         )
     }
 
+    func unregisterDevice() async throws {
+        let _: Empty = try await send("DELETE", "/v1/loom/ios-device")
+    }
+
     func signOut() async throws {
         let _: Empty = try await send("DELETE", "/v1/loom/ios-session")
     }

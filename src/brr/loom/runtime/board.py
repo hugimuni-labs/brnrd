@@ -314,6 +314,27 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
     return calls
 
 
+def ios_alerts(home, threads, raw, facts, main):
+    """Opaque targets for calls the account holder can resolve on this board."""
+    from .verbs_wishes import _ask_recipient
+
+    alerts = {}
+    for thread in threads:
+        for call in (thread.get("board") or {}).get("calls") or ():
+            if call.get("closed") or call.get("stale"):
+                continue
+            if (wish := raw.get(call["wish"])) is None:
+                continue
+            if call["kind"] == "ask" and wish.sender == "resident" and call.get("actionable"):
+                head = _ask_recipient(home, facts, main, wish.thread, wish.parent, call["waits"])
+                if head == "operator" or head.startswith("person:"):
+                    alerts[wish.id] = {"kind": "ask", "thread": thread["id"], "wish": wish.id}
+            elif call["kind"] == "verdict" and wish.sender == "person" and (ref := call.get("delivery_id")):
+                if any(r.get("delivery_id") == ref and r.get("ios_alert") for r in wish.results):
+                    alerts[ref] = {"kind": "delivery", "thread": thread["id"], "wish": wish.id}
+    return alerts
+
+
 def goal_held(wish, told: dict) -> str:
     """The goal an ask holds up: the first ``wish --goal`` on it or up its parents; ``""`` for none."""
     seen = set()
@@ -1870,6 +1891,7 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     found = told_of(facts)
     owners = {t["id"]: {"opened-by": t.get("opened_by"), "status": t.get("status")} for t in threads}
     index["goals"] = goal_progress(active_goals(home), found, waits_on(found, owners), facts=facts)
+    index["ios_alerts"] = ios_alerts(home, threads, raw, facts, main)
     parts["index"] = index
     lap("index")
     return parts
