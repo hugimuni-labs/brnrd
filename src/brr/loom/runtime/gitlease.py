@@ -33,7 +33,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from brr.daemon2.leases import Lease
 
@@ -52,6 +52,12 @@ def boot_clock() -> float:
     if sys.platform.startswith("linux"):
         return time.clock_gettime(time.CLOCK_BOOTTIME)
     return time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
+class Predecessor(NamedTuple):
+    holder: str
+    gen: int
+    released: bool
 
 
 class Unreachable(RuntimeError):
@@ -100,6 +106,7 @@ class GitLeaseAuthority:
         self.graced: set[str] = set()
         self.before_yield: Callable[[], None] = lambda: None
         self.prior: dict[str, tuple[str, str]] = {}  # what -> (holder, ledger) we took over
+        self.predecessor: dict[str, Predecessor | None] = {}
 
     # -- local plumbing -------------------------------------------------
 
@@ -254,8 +261,14 @@ class GitLeaseAuthority:
         never below ``floor`` (the gens a single-machine home already used)."""
         if not holder or ttl <= 0:
             raise ValueError("holder and positive ttl required")
-        if what in self.held and self.held[what][0].holder == holder:
-            return self.renew(self.held[what][0], ttl)
+        self.predecessor.pop(what, None)
+        held = self.held.get(what)
+        if held is not None and held[0].holder == holder:
+            if held[0].gen >= floor:
+                return self.renew(held[0], ttl)
+            # The router already fenced this generation. A fresh acquisition
+            # must consume the current ref and honor the new generation floor.
+            self._drop(what)
         try:
             self.poll()
         except Unreachable:
@@ -278,9 +291,6 @@ class GitLeaseAuthority:
             return None
         gen = max(int(current.get("gen", 0)) + 1 if current else 1, floor)
         expected = current["sha"] if current else ""
-        # Whose ledger a new holder must have read before it grants.
-        self.prior[what] = ((current.get("holder", ""), current.get("ledger", ""))
-                            if current else ("", ""))
         try:
             sha, t_send = self._push(what, {"holder": holder, "gen": gen, "ttl": ttl,
                                             "released": False, "protocol_floor": self.protocol,
@@ -290,10 +300,21 @@ class GitLeaseAuthority:
         if not sha:
             self.seen.pop(LEASES + what, None)  # re-read before believing anything
             return None
+        # Whose ledger a new holder must have read before it grants.
+        self.prior[what] = ((current.get("holder", ""), current.get("ledger", ""))
+                            if current else ("", ""))
+        self.predecessor[what] = self.predecessor_from(current)
         lease = Lease(what, holder, gen, t_send + ttl, tuple(sorted(capabilities or ())))
         self.held[what] = (lease, sha, t_send + ttl)
         self.graced.discard(what)
         return lease
+
+    @staticmethod
+    def predecessor_from(row: dict | None) -> Predecessor | None:
+        if (row and row.get("holder") and isinstance(row.get("gen"), int)
+                and isinstance(row.get("released"), bool)):
+            return Predecessor(row["holder"], row["gen"], row["released"])
+        return None
 
     def promise_restart(self, lease: Lease, ttl: float) -> bool:
         """Extend only the remote promise, never this process's authority."""

@@ -31,7 +31,7 @@ def hook(event, timeout):
 
 
 stop = int(os.environ.get("BRNRD_STOP_TIMEOUT") or float(os.environ["BRNRD_WAIT"]) + 60)
-hooks = [*hook("start", 60), *hook("pre", 60), *hook("post", 60), *hook("stop", stop)]
+hooks = [*hook("start", 60), *hook("pre", 60), *hook("post", stop), *hook("stop", stop)]
 os.execvp("codex", ["codex", "exec", "--ignore-user-config", *model,
                     "--dangerously-bypass-approvals-and-sandbox",
                     "--dangerously-bypass-hook-trust", "--json",

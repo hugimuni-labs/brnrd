@@ -390,3 +390,78 @@ def test_restart_logs_outcome(router, monkeypatch, outcome):
     assert len(lines) == 1
     assert lines[0].startswith(f'restart lease: {outcome} (')
     assert lines[0].endswith('s)')
+
+
+@pytest.mark.parametrize("predecessor", ["same", "released", "peer"])
+def test_strict_outage_holds_until_cas_predecessor_is_known(router, tmp_path, predecessor):
+    from brr.loom.runtime import outage_hold
+    from brr.loom.runtime.bodies import Observation
+    from brr.loom.runtime.loom import _execute_body
+
+    r = router
+    r.gate.strict = True
+    install = r.home.install_id()
+    strand = f"s-{install}-work"
+    room = r.home.room(strand)
+    (room / "port").mkdir(parents=True)
+    data = {"thread": "work", "strand": strand, "gen": 1, "shell": "codex"}
+    append(r.home, Fact(kind="lease", by=f"loom:{install}",
+                        data={**data, "router_gen": r.lease.gen, "install": install}))
+    append(r.home, Fact(kind="body.started", by=f"loom:{install}",
+                        data={"strand": strand, "gen": 1, "shell": "codex", "core": "",
+                              "pid": 42, "readme": "", "lstart": ""}))
+    original_git = r.gate.git
+    offline = True
+
+    def git(args):
+        if offline and args[0] == "ls-remote":
+            return subprocess.CompletedProcess(args, 128, "", "Could not resolve host: github.com")
+        return original_git(args)
+
+    r.gate.git = git
+    old = r.gate_lease
+    r.start_lease_lane()
+    for now in (160, 220):
+        r.gate.clock.now = now
+        r.keep()
+        completion(r)
+        r.begin_tick(read_facts(r.home))
+        assert not r._lane_graced and r.armed()
+
+    if predecessor == "released":
+        assert r.gate.release(old)
+    local = r.lease
+    r.gate.clock.now = 270
+    r.begin_tick(read_facts(r.home))
+    assert not r.armed() and not r.authority.authorize(local)
+    assert outage_hold.read(room)["state"] == "hold"
+    facts = read_facts(r.home)
+    exited = Observation(strand, 1, False, False, "ok", now=270, fenced=True)
+    assert _execute_body(r.home, {}, facts, exited, None) is facts
+    assert not [f for f in read_facts(r.home) if f.kind == "attempt.ended"]
+
+    completion(r)
+    r.begin_tick(read_facts(r.home))
+
+    offline = False
+    if predecessor == "peer":
+        peer_home = Home(tmp_path / "peer", install="bbbb")
+        (peer_home.root / "loom").mkdir(parents=True)
+        (peer_home.root / "loom/config.toml").write_text(
+            f'lease_remote = "{tmp_path / "remote.git"}"\nlease_mode = "strict"\n'
+        )
+        peer = Router(peer_home)
+        peer.gate.clock = Clock()
+        assert peer.gate.acquire("inbox", "bbbb", 180) is None
+        peer.gate.clock.now = 291
+        intervening = peer.gate.acquire("inbox", "bbbb", 180)
+        assert intervening is not None
+        assert peer.gate.release(intervening)
+
+    r.gate.clock.now = 311
+    r.begin_tick(read_facts(r.home))
+    completion(r)
+    r.begin_tick(read_facts(r.home))
+    assert r.armed()
+    assert r.gate_lease.gen > old.gen
+    assert outage_hold.read(room).get("state") == (None if predecessor == "same" else "end")

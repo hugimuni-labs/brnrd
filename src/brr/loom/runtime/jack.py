@@ -550,13 +550,14 @@ def _stop_footer(text: str, *, resting: bool) -> str:
     return keep
 
 
-def _poll(room: Path, stdin_text: str = '') -> str:
+def _poll(room: Path, stdin_text: str = '', *, ceiling: float | None = None) -> str:
     from .usage import dry_until_for
     home = home_of_room(room)
     shell = os.environ.get("BRNRD_BODY_SHELL")
     begun = time.monotonic()
     # Leave before the shell kills this hook: a killed hook ends the body.
-    ceiling = begun + max(_stop_timeout() - MARGIN, 0.0)
+    if ceiling is None:
+        ceiling = begun + max(_stop_timeout() - MARGIN, 0.0)
     wait = _wait(room, stdin_text)
     deadline = ceiling if wait is None else min(begun + wait, ceiling)
     parked = released = False
@@ -575,6 +576,8 @@ def _poll(room: Path, stdin_text: str = '') -> str:
     from .ledger import release_reader
     release_reader(home_of_room(room))
     while True:
+        if shell in {"claude", "codex"} and _wait_outage(room, ceiling) == "end":
+            return ""
         order = _order(room)
         if _state(room).get("reincarnated") or order == "end":
             return ""
@@ -1934,6 +1937,24 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
     return text, True
 
 
+def _wait_outage(room: Path, deadline: float) -> str:
+    """Wait outside all ledger and hook state locks."""
+    from . import outage_hold
+
+    state = outage_hold.read(room).get("state", "")
+    if state != "hold":
+        return state
+    from .ledger import release_reader
+    release_reader(home_of_room(room))
+    while state == "hold":
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or _order(room) == "end":
+            return "end"
+        time.sleep(min(0.25, remaining))
+        state = outage_hold.read(room).get("state", "")
+    return state
+
+
 def execute(event: str, room: Path, stdin_text: str) -> str:
     """Return the hook's stdout. Raise on trouble; ``run`` turns that into fail-open."""
     room = Path(room)
@@ -1949,6 +1970,12 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                 _soft(room, _confirm_run_block, room, event, stdin_text)
                 _soft(room, _confirm_pending_runs, room, stdin_text, event == "stop")
     shell = os.environ.get("BRNRD_BODY_SHELL")
+    outage_ceiling = None
+    if event in {"post", "stop"} and shell in {"claude", "codex"}:
+        outage_ceiling = time.monotonic() + max(_stop_timeout() - MARGIN, 0)
+        if _wait_outage(room, outage_ceiling) == "end":
+            return ""
+
     if event in {"pre", "post"} and shell in {"grok", "vibe"}:
         # Grok calls the jack directly; Vibe's adapter also translates, so
         # this shared normalization must be idempotent. Every reader below
@@ -1970,6 +1997,11 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Not a boundary: letters wait for the call's result. A delegate's
         # call is guarded too, since the act is the strand's.
         said, refuse = _guard_warnings(room, "pre", stdin_text)
+        if shell in {"claude", "codex"}:
+            from . import outage_hold
+            if outage_hold.read(room).get("state") == "end":
+                refuse = True
+                said = "Inbox authority passed through another lease. End this attempt."
         guard_refused = refuse
         _soft(room, _read, room)
         first, first_refuse = _first_word(room, stdin_text, refuse=True)
@@ -2164,7 +2196,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     out = _stop_block(room, text, plan, notices=not running) or _rest_hold(room, parsed, running=running)
     resting = not out
     if resting:
-        out = _poll(room, stdin_text)
+        out = _poll(room, stdin_text, ceiling=outage_ceiling)
     if out:
         out = _soft(room, _attach_runs, room, out, parsed.gen, stdin_text, default=out)
         _opened(room)
