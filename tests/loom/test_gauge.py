@@ -9,6 +9,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import gauge, selfrepo, tooltrace
 from brr.loom.runtime.jack import execute
@@ -31,7 +33,10 @@ def _git(repo: Path, *args: str) -> None:
     assert done.returncode == 0, done.stderr
 
 
-def test_a_wake_reports_each_part_and_the_parts_sum_to_what_was_delivered(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy_cut", [False, True])
+def test_a_wake_reports_each_part_and_the_parts_sum_to_what_was_delivered(
+    tmp_path: Path, legacy_cut: bool,
+) -> None:
     home = tmp_path / "home"
     init = subprocess.run([sys.executable, "-m", "brr.loom.runtime", "init", "--home", str(home)],
                           cwd=ROOT, env=_env(), capture_output=True, text=True)
@@ -39,6 +44,16 @@ def test_a_wake_reports_each_part_and_the_parts_sum_to_what_was_delivered(tmp_pa
     thread = home / "self" / "threads" / "w-1"
     thread.mkdir(parents=True)
     (thread / "README.md").write_text("---\nid: w-1\nstatus: open\ntense: plan\n---\n# Headline\n\n## People\nnot the people block\n")
+    if legacy_cut:
+        with (thread / "README.md").open("a") as readme:
+            readme.write("## Now\n" + "A long line with café on it.\n" * 2000)
+        recipe = home / "self" / "core" / "loom" / "wake"
+        current = "[Cut {{}} of {size} README bytes ({limit}-byte budget). Whole on disk.]"
+        legacy = ("[the wake cut {{}} of this README's {size} bytes from its end to fit the "
+                  "{limit}-byte budget; the file is whole on disk: trim it]")
+        original = recipe.read_text()
+        assert current in original
+        recipe.write_text(original.replace(current, legacy))
     _git(home / "self", "add", "-A")
     _git(home / "self", "commit", "-m", "thread")
     clone = selfrepo.room(home, "seeded")
@@ -57,6 +72,12 @@ def test_a_wake_reports_each_part_and_the_parts_sum_to_what_was_delivered(tmp_pa
     assert {"core", "briefing", "held", "readme", "tree", "people", "occasion"} <= set(got["parts"])
     assert "recipe" not in got["parts"]
     assert got["parts"]["occasion"] > len("a letter with a heading")
+
+    if legacy_cut:
+        assert b"[Cut " in delivered
+        start = delivered.index(b"## threads/w-1/README.md\n")
+        end = delivered.index(b". Whole on disk.]\n", start) + len(b". Whole on disk.]\n")
+        assert got["parts"]["readme"] == end - start
 
 
 def test_a_recipe_that_names_no_parts_is_one_lump_never_a_zero(tmp_path: Path) -> None:
