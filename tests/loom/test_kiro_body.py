@@ -90,11 +90,17 @@ marker.touch()
     ]
     assert not config.exists()
 
-def test_draft_kiro_can_be_named_without_being_in_the_default_order(tmp_path):
+def test_draft_kiro_is_in_wake_refusals_only_when_its_cli_is_installed(tmp_path, monkeypatch):
     home = Home(tmp_path, "aaaa")
     assert "kiro" not in adapters.body_order(home)
     assert adapters.resolve(home, "kiro") == RUN.parent
     leased = ("claude", "opus")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    refusal = ("wake", "missing", "")
+    assert "kiro (any core it takes)" not in _wake_body(home, [], "inbox", leased, refusal)
+
+    executable(tmp_path / "kiro-cli", "")
+    assert "kiro (any core it takes)" in _wake_body(home, [], "inbox", leased, refusal)
     assert _wake_body(home, [], "inbox", leased, ("wake", "kiro", "")) == ("kiro", "", "")
     assert _wake_body(home, [], "inbox", leased, ("wake", "kiro", "model-id")) == (
         "kiro", "model-id", "",
