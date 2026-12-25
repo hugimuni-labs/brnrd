@@ -917,9 +917,10 @@ def failed_at_start(data):
             and classify_failure(detail=evidence.get("tail")) not in {HOST_SUSPENDED, TRANSPORT_ERROR})
 
 
-def _pin_fallback(facts, thread, pin, source, ending=None):
-    """Two consecutive startup failures on the pin make its last working alternative eligible."""
+def _pin_fallback(home, facts, thread, pin, source, ending=None):
+    """A credit refusal or two startup failures make an alternative eligible."""
     from .ledger import LedgerView, kind_facts
+    from .usage import dry_until_for
 
     # An omitted tank and @plan both boot the subscription.
     pin_choice = (pin[0], pin[1], pin[2] or "plan")
@@ -930,6 +931,8 @@ def _pin_fallback(facts, thread, pin, source, ending=None):
         ends[(ending["strand"], ending["gen"])] = ending
     failures = []
     completed = None
+    funded = None
+    credit_refused = False
     for fact in reversed(history):
         data = fact.data
         if data.get("thread") != thread:
@@ -946,22 +949,41 @@ def _pin_fallback(facts, thread, pin, source, ending=None):
         finished = (ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}
                     and (ended.get("code") in (None, 0) or ended.get("evidence", {}).get("reads")))
         same_body = (choice[0], choice[1], tank or "plan") == pin_choice
-        if same_body and len(failures) < 2:
+        if same_body and len(failures) < 2 and not credit_refused:
             if data.get("body_source") == source:
                 if not failed_at_start(ended):
                     return None
                 failures.append(ended)
+                tail = str(ended.get("evidence", {}).get("tail") or "")
+                credit_refused = tank == "key" and "credit balance is too low" in tail.casefold()
             elif finished:
                 return None
-        if completed is None and not same_body and finished:
-            completed = choice
-        if len(failures) == 2 and completed is not None:
+        if not same_body and finished:
+            if completed is None:
+                completed = choice
+            if funded is None and tank != "key":
+                funded = choice
+        if credit_refused and funded is not None:
+            shell, core, tank = funded
+            if dry_until_for(home, shell, tank=tank) is None:
+                break
+            funded = None
+        if not credit_refused and len(failures) == 2 and completed is not None:
             last = failures[0]
             tail = " ".join(str(last.get("evidence", {}).get("tail") or "").split())
             why = tail or f"exit {last.get('code')}"
             shell, core, tank = completed
             return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {why}", tank
-    return None
+    if not credit_refused:
+        return None
+    if funded is None:
+        funded = next(((shell, "", "plan") for shell in installed_shells(home)
+                       if dry_until_for(home, shell, tank="plan") is None), None)
+    if funded is None:
+        return None
+    shell, core, tank = funded
+    tail = " ".join(failures[-1]["evidence"]["tail"].split())
+    return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {tail}", tank
 
 
 def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None):
@@ -984,7 +1006,7 @@ def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None)
         boot_shell, boot_core, source, boot_tank = boot
         if source != "back on the plan":
             effective_tank = "key" if source == "API credits" else boot_tank
-            fallback = _pin_fallback(facts, thread, (boot_shell, boot_core, effective_tank), source)
+            fallback = _pin_fallback(home, facts, thread, (boot_shell, boot_core, effective_tank), source)
             if fallback:
                 return fallback
         reason = core_refusal(shell, core) or check_tank(home, shell, tank)

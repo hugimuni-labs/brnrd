@@ -532,7 +532,8 @@ def test_wake_word_refuses_codex_core_on_a_chatgpt_login(tmp_path, monkeypatch):
     assert not loom.errors
 
 
-def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp_path, monkeypatch):
+@pytest.mark.parametrize("author", ["person", "thread"])
+def test_failed_key_pin_falls_back_on_first_start_with_original_letter(tmp_path, monkeypatch, author):
     import sys
     from pathlib import Path
 
@@ -595,14 +596,19 @@ def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp
         # An explicit one-shot wake clears the continuation, exposing the pin.
         composer.says("one-shot", "second", "wake claude/fable")
         wait_until(lambda: rested(4), 15, loom.dump)
-        ident = composer.says("arrival", "second", "please answer this letter")
-        wait_until(lambda: rested(7), 25, loom.dump)
+        if author == "person":
+            ident = composer.says("arrival", "second", "please answer this letter")
+        else:
+            from brr.loom.runtime.ledger import append
+
+            ident = "s-test/arrival"
+            append(loom.home, Fact(kind="letter", by="s-test", id=ident, data={
+                "id": ident, "to": "thread:second", "from": "thread:inbox",
+                "body": "please answer this letter",
+            }))
+        wait_until(lambda: rested(6), 15, loom.dump)
         leases = [f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "second"]
-        first, pin, fallback = leases[-3:]
-        assert (first.data["core"], first.data["tank"]) == ("opus", "key")
-        first_end = next(f for f in loom.facts() if f.kind == "attempt.ended"
-                         and f.data["strand"] == first.data["strand"])
-        assert first_end.data["dispositions"][0]["reason"] == "first failed attempt"
+        pin, fallback = leases[-2:]
         assert (pin.data["core"], pin.data["tank"]) == ("opus", "key")
         assert fallback.data["core"] == "fable"
         reason = "seat pin failed to start: claude/opus@key: Credit balance is too low"
@@ -615,7 +621,7 @@ def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp
         assert {"id": ident, "outcome": "retry", "reason": "seat pin failed to start"} in ended.data["dispositions"]
 
         composer.says("next", "second", "please answer another letter")
-        wait_until(lambda: rested(8), 15, loom.dump)
+        wait_until(lambda: rested(7), 15, loom.dump)
         assert _leases(loom, "second")[-1] == ("claude", "fable")
     finally:
         loom.halt()
