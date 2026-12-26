@@ -1621,8 +1621,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     # the tree is what gives way to the topic heads.
     limit = wake_budget()
     held = fit_held(goal_rows, ask_rows, queue_rows, limit // HELD_SHARE)
-    # What each limb last did (notes.hands_section): the record of what worked, read before the
-    # engine's manual is believed about this body's hands.
+    # The hands that blocked in the last day and have not worked since (notes.hands_section).
     hands = ""
     if home is not None:
         from .notes import hands_section
