@@ -89,6 +89,9 @@ class WishState:
         # Letters a wish cited on a trimmed checkpoint before they folded:
         # resolved when the letter folds later in the same batch.
         self._pending_refs: set[str] = set()
+        # Every letter this ledger holds, by its id: ``letters(cid)`` is the fact or None
+        # (``RouterState.letter``). With it a miss in the bounded index is settled at once.
+        self.letters = None
         self._seen_re: dict[str, str] = {}
         self._places: dict[str, int] = {}
         self.replies_to: dict[str, list[str]] = {}
@@ -254,6 +257,8 @@ class WishState:
         if cid in self.valid_refs:
             return True
         if self._seen_trimmed:
+            if self.letters is not None:
+                return self.letters(cid) is not None
             raise Fallback("wish verdict requires a letter outside the checkpoint")
         return False
 
@@ -307,11 +312,16 @@ class WishState:
         if meta is None:
             meta = self._seen.get(cid)
         # A miss in a bounded checkpoint is either a historical letter or a
-        # forward reference to one later in this batch (a wish is often
-        # written a second before its letter). Hold it as pending; ingest
-        # falls back only if the letter does not fold in the same batch.
+        # forward reference (a wish is often written a moment before its letter,
+        # and a read can land between the two). The whole ledger's letters tell
+        # which: a letter in none of them is not written yet, the state a full
+        # replay has here too, and ``_letter`` fills it in when it folds. Without
+        # them, hold it as pending: ingest falls back unless this batch has it.
         if meta is None and self._seen_trimmed:
-            self._pending_refs.add(cid)
+            if self.letters is None:
+                self._pending_refs.add(cid)
+            elif (letter := self.letters(cid)) is not None:
+                meta = _letter_meta(letter)
         self.speak[cid] = list(meta) if meta is not None else [False, "", False, ""]
 
     def _candidate_meta(self, cid: str):
