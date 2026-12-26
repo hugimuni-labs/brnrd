@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime import lifecycle, loom, threads
+from brr.loom.runtime import lifecycle, loom, threads, usage
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.selfrepo import git, init_self
@@ -169,3 +169,70 @@ def test_cold_opener_loads_history_only_for_its_children(tmp_path, monkeypatch):
     assert [{k: v for k, v in row.items() if k != "now"} for row in children] == [
         {k: v for k, v in row.items() if k != "now"} for row in filtered
     ]
+
+
+def _seated(tmp_path, count):
+    init_self(tmp_path)
+    repo = tmp_path / "self"
+    for n in range(count):
+        _write(repo, f"t{n:03d}", _readme(f"t{n:03d}"))
+        # Two bytes a letter: the batch is cut by bytes, not by characters.
+        (repo / f"threads/t{n:03d}/seat").write_text(f"note: é{n}\nbody: claude/core{n}\n", encoding="utf-8")
+    _commit(repo, 2)
+    _cold()
+    return Home(tmp_path)
+
+
+def _processes(monkeypatch):
+    import subprocess
+    started, real = [], subprocess.Popen.__init__
+
+    def init(self, argv, *args, **kwargs):
+        started.append(argv)
+        real(self, argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", init)
+    return started
+
+
+def test_a_cold_table_starts_no_process_per_child(tmp_path, monkeypatch):
+    """640 children cost one ``git cat-file`` each: 7 s of the first boundary after a reload."""
+    home = _seated(tmp_path, THREADS)
+    started = _processes(monkeypatch)
+    rows = {row["thread"]: row for row in threads.thread_table(home, [], "thread:work")}
+    assert len(rows) == THREADS and len(started) < 15, started
+    kept = threads._ROWS[home.root / "self"]
+    assert [kept[f"t{n:03d}"][1][1] for n in range(THREADS)] == [f"claude/core{n}" for n in range(THREADS)]
+
+
+def test_the_loom_reads_mains_history_ahead_of_the_first_boundary(tmp_path, monkeypatch):
+    import threading
+    home, readers, real = _seated(tmp_path, THREADS), [], threads._history
+
+    def history(*args):
+        readers.append(threading.current_thread())
+        return real(*args)
+
+    monkeypatch.setattr(threads, "_history", history)
+    monkeypatch.setattr(loom._StartLane, "warm", lambda lane, warm=loom._StartLane.warm: (warm(lane), lanes.append(lane)))
+    lanes, stop = [], threading.Event()
+
+    def ticked(*args, **kwargs):
+        lanes[0].executor.submit(int).result(30)  # the worker is past the read
+        assert len(threads.thread_table(home, [], "thread:work")) == THREADS
+        stop.set()
+
+    monkeypatch.setattr(loom, "tick_once", ticked)
+    monkeypatch.setattr(usage, "reading", lambda *args, **kwargs: None)  # no provider is asked
+    loom.run(home.root, stop=stop, tick=0.01)
+    assert stop.is_set() and [t is threading.main_thread() for t in readers] == [False]
+
+
+def test_a_history_that_cannot_be_read_ahead_leaves_the_loom_running(tmp_path, monkeypatch):
+    home = _seated(tmp_path, 1)
+    monkeypatch.setattr(threads, "warm_main_rows", lambda home: 1 / 0)
+    lane = loom._StartLane(home)
+    lane.warm()
+    assert lane.executor.submit(int).result(30) == 0
+    lane.close({})
+    assert "main's history was not read ahead" in (home.root / "loom/loom.log").read_text()

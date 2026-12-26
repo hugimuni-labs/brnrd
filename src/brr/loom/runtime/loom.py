@@ -1458,6 +1458,23 @@ class _StartLane:
         self.strand = strand
         self.job = self.executor.submit(self._run, strand, thread, gen, observation, context, rows)
 
+    def warm(self):
+        """As the loom comes up: main's history, read here before a boundary needs it on the tick.
+
+        Cold, the inbox's first boundary after a reload held the tick for 10 s (2026-12-26).
+        """
+        self.executor.submit(self._warm)
+
+    def _warm(self):
+        from .start_deadline import start_deadline
+        from .threads import warm_main_rows
+
+        try:
+            with start_deadline():
+                warm_main_rows(self.home)
+        except Exception as exc:  # noqa: BLE001 - the table then reads it itself, late but right
+            _log(self.home, f"main's history was not read ahead: {exc}")
+
     def ask(self, name, read):
         """On the worker: ``read(facts, step)`` run by the tick, or what it raised.
 
@@ -5104,6 +5121,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .reap import Reaper
         reaper = Reaper(home, _log)
         router.start_lane = _StartLane(home)
+        router.start_lane.warm()
         from .sampler import Sampler
         sampler = Sampler(home, _log)
         from .cpu import CpuWatch

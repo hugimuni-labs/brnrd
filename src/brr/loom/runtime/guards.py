@@ -160,9 +160,9 @@ def _texts(self_repo: Path) -> tuple[str, dict[str, str]]:
     return tip, {ident: batch[blob] for ident, blob in names if blob in batch}
 
 
-def _git_batch(repo: Path, blobs: list[str]) -> dict[str, str]:
-    proc = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, input=("\n".join(blobs) + "\n").encode(),
-                          capture_output=True, timeout=60)
+def _git_batch(repo: Path, blobs: list[str], run=subprocess.run, env=None) -> dict[str, str]:
+    proc = run(["git", "cat-file", "--batch"], cwd=repo, input=("\n".join(blobs) + "\n").encode(),
+               capture_output=True, timeout=60, env=env)
     out, found, at = proc.stdout, {}, 0
     while at < len(out):
         end = out.index(b"\n", at)
