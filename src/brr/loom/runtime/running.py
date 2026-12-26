@@ -20,6 +20,13 @@ A process is the body's when any of these holds:
   the call returns, a ``nohup sleep &`` it started is orphaned with a dead
   session leader, so only its environment or its cwd still names the body.
 
+A gate holder is the process a slot record names (``holder`` in
+``slot-<n>.json``), never a command line that happens to contain the word.
+It is left out while the pid it watches is still alive, or that pid is a run
+this body recorded: ending the holder frees a slot the command still uses.
+A holder whose watched process is gone, and was not such a run, stays listed.
+It is what keeps the slot, and nothing of this body is using it.
+
 The hook's own process chain is skipped, and so is every other hook of this
 body still running, such as a delegate's ``subagent-stop`` carrying its report:
 the room's jack script records its pid as it starts (``hooks``). A failed read
@@ -352,8 +359,66 @@ def hooks(room, procs) -> set[int]:
     return found
 
 
+def _run_pids(home, strand: str, facts) -> set[int]:
+    """Pids of runs this body recorded. A holder watching one is not a stray."""
+    try:
+        install = home.install_id()
+    except Exception:
+        install = None
+    pids: set[int] = set()
+    for fact in facts:
+        if fact.kind != "run":
+            continue
+        data = fact.data
+        if data.get("strand") != strand or data.get("install") not in (None, install):
+            continue
+        try:
+            pid = int(data.get("pid"))
+        except (TypeError, ValueError):
+            continue
+        if pid > 1:
+            pids.add(pid)
+    return pids
+
+
+def _spared_holders(found, run_pids: set[int]) -> set[int]:
+    """Holders the section must not offer to kill.
+
+    The slot record names the holder and the pid it watches. A reused pid,
+    started after ``since``, is not that holder. A holder stays out while the
+    watched pid is alive, or is one of ``run_pids``. A lingerer of anything
+    else stays in the list: the slot it keeps has nobody behind it."""
+    from .gate import _who, folder
+
+    by_pid = {proc.pid: proc for proc in found}
+    if not by_pid:
+        return set()
+    try:
+        records = list(folder().glob("slot-*.json"))
+    except OSError:
+        return set()
+    spared: set[int] = set()
+    for path in records:
+        data = _who(path)
+        try:
+            holder = int(data.get("holder"))
+            watched = int(data.get("pid"))
+            since = float(data.get("since"))
+        except (TypeError, ValueError):
+            continue
+        proc = by_pid.get(holder)
+        if proc is None or watched <= 1:
+            continue
+        if proc.started_at is not None and proc.started_at > since + 1.0:
+            continue
+        if pause.process_gone(watched) and watched not in run_pids:
+            continue
+        spared.add(holder)
+    return spared
+
+
 def members(body: int, procs, *, room=None, excluded=(), body_start: float | None = None,
-            helper_patterns=(), hooks=()) -> list:
+            helper_patterns=(), hooks=(), run_pids=()) -> list:
     """``procs`` still running for the body, its hook chains and jobs/senses left out."""
     by_pid = {p.pid: p for p in procs}
     try:
@@ -418,6 +483,17 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
         found = {pid: by_pid[pid] for pid in grown}
     out = list(found.values())
     out.sort(key=lambda p: (p.started_at is None, p.started_at or 0.0, p.pid))
+    pids: set[int] = set()
+    for pid in run_pids:
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError):
+            continue
+        if pid > 1:
+            pids.add(pid)
+    spared = _spared_holders(out, pids)
+    if spared:
+        out = [proc for proc in out if proc.pid not in spared]
     return out
 
 
@@ -450,7 +526,8 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
     patterns = helpers(home, shell) if shell else ()
     procs = pause.list_all_processes()
     found = [p for p in members(pid, procs, room=room, excluded=excluded, body_start=body_start,
-                                helper_patterns=patterns, hooks=hooks(room, procs))
+                                helper_patterns=patterns, hooks=hooks(room, procs),
+                                run_pids=_run_pids(home, strand, facts))
              if not pause.process_gone(p.pid) and not _zombie(p.pid)]
     if not found:
         return ""
