@@ -17,8 +17,8 @@ landing that disagrees with the wake.
 
 import os
 import subprocess
+import re
 import sys
-import time
 
 ROOM = 8192
 FIELDS = ("stands", "next", "now", "stake")
@@ -104,15 +104,12 @@ def goals_at(tip, repo=None):
         if not all(isinstance(data.get(field), str) and data[field] for field in FIELDS):
             continue
         name = path.rsplit("/", 1)[-1][:-3]
-        changed = git("log", "-1", "--format=%ct", tip, "--", f":(literal){path}", repo=repo)
-        stamp = changed.stdout.decode().strip()
-        days = int((time.time() - int(stamp)) // 86400) if stamp else 0
-        unmoved = f" · unmoved {days}d" if days >= 3 else ""
+        next_step = " ".join(data["next"].split())
+        stake = re.split(r"[.!?;](?:\s|$)", " ".join(data["stake"].split()), maxsplit=1)[0]
         found.append(
-            f"goal {name}: {data['stands']} · next: {data['next']} · stake: {data['stake']}{unmoved}\n"
+            f"goal {name}: next: {next_step} · stake: {stake}\n"
             f"  mine · now: {data['now']}\n"
-            f"  no open attempt: what are we trying, and what do we expect? "
-            f"wish <w-id> --goal {name} --because … --expect … --by … --cost …"
+            "  no open attempt: wish --goal …"
         )
     if not found:
         return ""

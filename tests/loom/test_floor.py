@@ -69,14 +69,14 @@ def test_an_attempt_row_names_who_it_waits_on_and_the_now_line_does_not():
 def test_a_floor_past_the_budget_names_the_cuts():
     now = "N" * 400
     goal = (
-        f"goal earning: one · next: two · stake: three\n  mine · now: {now}\n"
-        "  trying · w-try: the entry · expects a submission · by 01-08 · cost a day"
+        f"goal earning: next: two · stake: three\n  mine · now: {now}\n"
+        "  trying · w-try: by 2027-01-08"
         " · waits on operator: w-ask\n"
         "  yours · w-ask: a key · since 2026-12-14\n"
     )
     pile = "pile: 12 open wishes · untouched >30d 4\n  w-loose 40d somewhere"
     held = fit_held([goal, pile], ["ask w-1 · a key"], ["held w-q · work\n  1. [open] a row\n"], 80)
-    for line in (now, "goal earning:", "  mine · now:", "  trying · w-try:", "waits on operator: w-ask"):
+    for line in (now, "goal earning:", "  mine · now:", "  trying · w-try: by 2027-01-08 · waits on operator: w-ask"):
         assert line in held
     assert "yours ·" not in held
     assert "pile:" not in held
@@ -197,6 +197,9 @@ def test_the_exit_3_retry_holds_the_floor(tmp_path, monkeypatch):
     append(home, Fact(kind="wish", id="w-held", by="person:test",
                       data={"wish": "w-held", "from": "person", "thread": thread,
                             "line": "keep the goal", "says": [{"letter": "p-test/one"}]}))
+    append(home, Fact(kind="wish.goal", id="try-held", by="strand:s-aaaa-floor",
+                      data={"wish": "w-held", "goal": "earning", "by": "2027-01-08T16:00:00Z",
+                            "expect": "a submission", "because": "the goal", "cost": "a day"}))
     clone = selfrepo.room(tmp_path, "s-aaaa-floor")
     seen: list = []
     real_fit = selfrepo.fit_held
@@ -223,6 +226,7 @@ def test_the_exit_3_retry_holds_the_floor(tmp_path, monkeypatch):
     assert [limit for limit, _ in seen] == [None, 0]
     assert now in seen[1][1] and "goal earning:" in seen[1][1]
     wake = out.getvalue()
+    assert "  trying · w-held: by 2027-01-08" in wake
     assert now in wake and "goal earning:" in wake and "  mine · now:" in wake
 
 
@@ -339,3 +343,62 @@ def test_an_attempt_link_past_the_room_is_refused(tmp_path, monkeypatch, capsys)
     assert "open attempts: earning 1\n" in err
     assert "trim" not in err.lower() and "reduce" not in err.lower()
     assert not any(fact.kind == "wish.goal" for fact in read_facts(home))
+
+
+
+def test_seeded_wake_folds_only_a_now_this_seat_already_saw(tmp_path):
+    from brr.loom.runtime import loom
+    from brr.loom.runtime.lifecycle import main_tip
+    from brr.loom.runtime.ledger import inject_letter
+
+    init_home(tmp_path)
+    home = Home(tmp_path)
+    repo = tmp_path / "self"
+    thread = home.main_thread()
+    strand = "s-aaaa-floor"
+    note = "2026-12-26. " + "The new direction stays whole on its first wake. " * 8
+    commit_goal(repo, note)
+    for ident, line in (("w-pick", "Write the plan"), ("w-park", "Wait for the result")):
+        letter = inject_letter(tmp_path, to=f"thread:{thread}", body=line)
+        append(home, Fact(kind="wish", id=ident, by="person:test", data={
+            "wish": ident, "from": "person", "thread": thread, "line": line,
+            "says": [{"letter": letter}]}))
+        append(home, Fact(kind="wish.pick", by=f"strand:{strand}", data={"wish": ident, "why": line}))
+    condition = "at:2099-01-08T16:00:00Z"
+    append(home, Fact(kind="wish.read", by=f"strand:{strand}", data={
+        "wish": "w-park", "reading": "waiting: the result", "by": f"strand:{strand}",
+        "wait": {"on": condition}, "thread": thread}))
+    append(home, Fact(kind="wish.goal", by=f"strand:{strand}", data={
+        "wish": "w-park", "goal": "earning", "by": "2099-01-08T16:00:00Z",
+        "expect": "a completed report", "because": "the goal", "cost": "a day"}))
+    clone = selfrepo.room(tmp_path, strand)
+    port = clone.parent / "port"
+    port.mkdir(exist_ok=True)
+
+    def wake():
+        out = StringIO()
+        assert selfrepo.run_wake(clone, thread, stdout=out, sizes=port / "sizes.json") == 0
+        text = out.getvalue()
+        held = text.split("## Held\n", 1)[1].split("\n## ", 1)[0]
+        print(f"Held: {len(('## Held\n' + held).encode())} bytes")
+        return text, held
+
+    first, held = wake()
+    assert note.strip() in held
+    assert f"trying · w-park: by 2099-01-08 · waits on {condition}" in held
+    assert "a completed report" not in held
+    decision = f"picked w-pick: Write the plan · w-park parked on {condition}"
+    assert f"## Current decision\n{decision}" in first
+    assert loom._held_boundary(home, read_facts(home), loom.main_snapshot(home), thread)["held_next"].startswith(decision)
+    loom._record_sizes(home, clone.parent, strand, 1, thread, first, goals_tip=main_tip(repo))
+
+    _, repeat = wake()
+    assert "2026-12-26 · unchanged, whole in goals/" in repeat
+    assert note.strip() not in repeat
+    assert len(repeat.encode()) < len(held.encode())
+
+    changed = "2026-12-27. The route has changed."
+    commit_goal(repo, changed)
+    _, revised = wake()
+    assert changed in revised
+    assert "unchanged, whole in goals/" not in revised
