@@ -1319,7 +1319,9 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str,
         env["BRNRD_THREAD"] = thread
         env["BRNRD_BODY_SHELL"] = shell
         from brr.runner_cores import shell_version
-        env["BRNRD_BODY_CLI_VERSION"] = shell_version(shell, timeout=remaining(2.0)) or ""
+        version_wait = remaining(2.0)
+        version = shell_version(shell, timeout=version_wait) if version_wait < 2 else shell_version(shell)
+        env["BRNRD_BODY_CLI_VERSION"] = version or ""
         env["BRNRD_TANK"] = tank
         env["BRNRD_BODY_JACK"] = (Path(argv[0]).parent / "jack").read_text().strip()
         remaining()
