@@ -68,6 +68,9 @@ PROSE = (timedelta(hours=24), timedelta(days=3), timedelta(days=7))
 EVERY = 60
 #: Seconds between polls of every open pull request a thread claimed (``loom/prs.json``).
 PRS_EVERY = 300
+#: What a body may do with a default that ran out.
+CARRY_OUT = ("If it is inside your grant, carry it out now and say so on the thread; a merge, money beyond your "
+             "budget or an outward act is never defaulted: re-ask")
 #: Wish states a ``wish:`` wait resolves on.
 SETTLED = {"delivered", "accepted", "dropped", "expired", "answered"}
 
@@ -196,11 +199,56 @@ def answer_shape(text: str | None, now: datetime) -> str:
 def answer_waits(found):
     """Open non-reply asks enter the same observer as parked wishes."""
     for ask in found.values():
-        if not ask.open or ask.sender != "resident" or ask.answered_by == "reply":
+        if not ask.open or ask.sender != "resident":
+            continue
+        if ask.answered_by == "reply":
+            if ask.merges:
+                yield ask, {"at": ask.born, "wait": {"on": "pr:" + ask.merges}, "closes_ask": True}
             continue
         kind, sep, ref = ask.answered_by.partition(":")
         on = {"merge": "pr", "date": "at"}.get(kind, kind) + sep + ref
         yield ask, {"at": ask.born, "wait": {"on": on}, "closes_ask": True}
+
+
+def default_waits(found, facts) -> list[tuple]:
+    """Open asks whose asker said what happens with no answer: each wakes its thread once, when that is due.
+
+    The date is the ask's own. A park on the ask may carry it too (``ask --default-at`` parks the parent),
+    and then that park's notice is the one; but a park is replaced by the next park on its wish, and one
+    parent holds one park, so the ask still has its date when the park is gone."""
+    asks = [ask for ask in found.values() if ask.default_at and ask.open and ask.sender == "resident"]
+    if not asks:
+        return []
+    from .ledger import kind_facts
+    parked = {read["wait"].get("on") for _wish, read in unresolved(found, facts)
+              if read["wait"].get("default") is not None}
+    lapsed = {f.data["wish"]: f.at for f in kind_facts(facts, "ask.answer") if f.data["as"] == "lapsed"}
+    rows = []
+    for ask in asks:
+        since = ask.stamps[-1]["at"] if ask.stamps else ask.born
+        if f"wish:{ask.id}" not in parked and lapsed.get(ask.id, "") < since:
+            until = _iso(datetime.fromtimestamp(ask.default_due, timezone.utc))
+            rows.append((ask, {"at": since, "writer": "default", "reading": ask.line, "default_of": ask.id,
+                               "wait": {"on": f"wish:{ask.id}", "until": until, "default": ask.default}}))
+    return rows
+
+
+def _tell_default(home, facts, ask, read, now: datetime) -> None:
+    """The date passed with the ask still open: its thread is told what it said it would do."""
+    from .home import notice_id
+    from .ledger import append
+    from .loom import notice
+    from .trust import answer_fact
+    until = parse_instant(read["wait"]["until"])
+    if until is None or until > now:
+        return
+    key = subject(ask, read)
+    if notice(home, facts, "default", key,
+              f"default due on {ask.id}: nobody answered by {ask.default_at}. You said you would then: "
+              f"{ask.default}. The ask: {ask.line}",
+              f"{CARRY_OUT}. Then close it: wish {ask.id} --drop \"<what you did>\". It shows as owed until it is "
+              f"closed or restated (wish {ask.id} --line \"<the whole ask>\")", thread=ask.thread):
+        append(home, answer_fact(f"loom:{home.install_id()}", ask.id, "lapsed", notice_id("default", key)))
 
 
 def board_press(ident: str, data: dict) -> bool:
@@ -687,9 +735,7 @@ def _job_head(home, path: Path, pid: int) -> str:
 def _advice(wish, read, resolved: bool, said: str = "") -> str:
     wait = read["wait"]
     if not resolved and wait.get("default") is not None:
-        return (f"nobody answered by {wait['until']}. Your rec was: {wait['default']}. If it is inside "
-                "your grant, carry it out now and say so on the thread; a merge, money beyond your "
-                "budget or an outward act is never defaulted: re-ask")
+        return (f"nobody answered by {wait['until']}. Your rec was: {wait['default']}. {CARRY_OUT}")
     if wait.get("on") is None:
         nxt = PROSE[min(int(wait.get("step") or 1), len(PROSE) - 1)]
         return (f"re-check {wait.get('step', 1)} of a prose park. If the loom can watch the "
@@ -809,7 +855,7 @@ class _Pending:
         self.due = []
         self.first = True
         self.retry = set()
-        for wish, read in [*unresolved(found, facts), *answer_waits(found)]:
+        for wish, read in [*unresolved(found, facts), *answer_waits(found), *default_waits(found, facts)]:
             key = wish.id if read.get("closes_ask") else subject(wish, read)
             self.rows[key] = (wish, read)
             on = str(read["wait"].get("on") or "")
@@ -893,7 +939,7 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
         rows = pending.candidates(facts, forge or {}, now)
     else:
         pending = None
-        rows = [*unresolved(found, facts), *answer_waits(found)]
+        rows = [*unresolved(found, facts), *answer_waits(found), *default_waits(found, facts)]
     if not rows:
         return facts
     from functools import cache
@@ -905,6 +951,9 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
     # The pending index outlives a close (it rebuilds on wish facts), so judge it here too.
     gone = closed_parks(facts)
     for wish, read in rows:
+        if read.get("default_of"):
+            _tell_default(home, facts, wish, read, now)
+            continue
         if not read.get("closes_ask") and gone(read):
             continue
         if read.get("closes_ask"):

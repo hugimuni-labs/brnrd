@@ -24,6 +24,9 @@ class RaiseError(ValueError):
 
 #: How long an ask's line may be: it is shown in lists, notices and the write box, never in place of the letter.
 LINE_CHARS = 160
+#: The shortest line that still says what it asks about ("Which port?"). Of 252 asks in the first home's ledger
+#: two were shorter, "Drop them?" and "Which one?"; the shortest others are 12 ("Members: ok?") and 19 (2026-12-26).
+LINE_FLOOR = 11
 _ITEM = re.compile(r"(?:[-*+•]|\d{1,3}[.)])\s+")
 _ASKED = re.compile(r"\?[\"'”’)\]*_`]*(?=\s|$)")
 _SENTENCE = re.compile(r"(?<=[!?])\s+|(?<=\w{3}\.)\s+(?=[^a-z])")
@@ -75,6 +78,48 @@ def ask_line(body: str) -> str:
         cut = first[:room + 1]
         first = (cut.rsplit(None, 1)[0] if " " in cut else cut[:room]).rstrip(" ,;:") + "…"
     return first + tail()
+
+
+def alone(line: str) -> str:
+    """``line`` when it can be read alone; refused when it is too short to name what it asks about.
+
+    An ask is read in lists, days after its letter. A number is a name: "Merge #12?" passes."""
+    said = " ".join((line or "").split())
+    if len(said) < LINE_FLOOR and not re.search(r"\d", said):
+        raise ValueError(f"the ask would read, whole, \"{said}\": in a list nobody can tell what it is about. "
+                         "Put the thing asked about in the question itself, "
+                         "e.g. \"Drop the 25 Time Machine snapshots?\"")
+    return line
+
+
+_PULL = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)|(?<![\w/.-])((?:[\w.-]+/)?[\w.-]+)?#(\d+)\b")
+#: "Merge #12?", "May I merge it?", "ready for you to merge", "Your merge publishes it"; not "merged", "do not merge".
+_MERGE = re.compile(r"(?<!not )(?<!n't )(?<!n’t )\bmerge\b", re.IGNORECASE)
+_READY = re.compile(r"\bready for (?:you to|your) merge\b", re.IGNORECASE)
+_TWO = re.compile(r"\band (?:who|what|which|when|where|how|may|shall|should|can|could|do|does|will)\b|\(\+\d+ more\)",
+                  re.IGNORECASE)
+
+
+def merge_of(line: str, kind: str | None, repo) -> str:
+    """``owner/repo#N`` when the ask is one question, whether to merge one pull request; else "".
+
+    ``repo(number)`` names the repo of a bare ``#N``. The kind says it is a merge; without one the words must:
+    the question itself, or a sentence that opens with it. An ask that asks a second thing is not over when
+    the pull request is merged, so it gets none."""
+    line = line or ""
+    named = {(m[1] or m[3] or "", m[2] or m[4]) for m in _PULL.finditer(line)}
+    if len({number for _, number in named}) != 1 or line.count("?") > 1 or _TWO.search(line):
+        return ""
+    if kind != "merge" and not _READY.search(line) and not any(
+            _MERGE.search(s) and (s.rstrip().endswith("?") or _MERGE.match(s)) for s in _SENTENCE.split(line)):
+        return ""
+    number = next(iter(named))[1]
+    said = max((name for name, _ in named), key=len)
+    owner = said if "/" in said else repo(number) or ""
+    # "brnrd#12" says which repo; a different one with the same number is not it.
+    if "/" not in owner or said and owner != said and owner.rpartition("/")[2] != said:
+        return ""
+    return f"{owner}#{number}"
 
 
 def _links(data: dict) -> list[str]:
@@ -292,7 +337,7 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
     ``ask_for``, else the thread's only open person wish; the home thread
     relays for every thread, so it always names ``--for``.
     """
-    from .verbs_wishes import wish_fact
+    from .verbs_wishes import _repo, wish_fact
     from .wishes import steer_candidates, wishes
     if not questions(body) or thread is None:
         return None
@@ -309,8 +354,10 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
                 + (f"name one: {named}" if rows else "name it with --for <w-id>")
                 + ", or --chatter if it asks nothing")
         parent = rows[0].id
-    fact = wish_fact(facts, by=by, ident="new", line=ask_line(body), thread=thread,
+    fact = wish_fact(facts, by=by, ident="new", line=alone(ask_line(body)), thread=thread,
                      sender="resident", parent=parent)
+    if merges := merge_of(fact.data["line"], None, lambda number: _repo(facts, number)):
+        fact.data["merges"] = merges
     if choices:
         fact.data["choices"] = list(choices)
     return fact

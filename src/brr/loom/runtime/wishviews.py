@@ -17,7 +17,7 @@ from datetime import datetime
 from brr.daemon2.facts import Fact
 
 from .factcodec import encoded
-from .wishes import RELAYS, Say, Wish, _person, boot_install, delivery_id, read_says
+from .wishes import RELAYS, Say, Wish, _person, boot_install, delivery_id, fold_ask, read_says
 
 VERSION = 3
 TRIMMED_VERSION = 4
@@ -287,6 +287,7 @@ class WishState:
         wish.answered_by = d.get("answered_by") or wish.answered_by
         if d.get("choices"):
             wish.choices = [str(c) for c in d["choices"]]
+        fold_ask(wish, d)
         wish.verdict = None
         for say in says:
             self._reference_letter(say.letter)

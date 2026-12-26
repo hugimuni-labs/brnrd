@@ -1,5 +1,6 @@
 """Asks are a pull (requests R4): every open ask is live, moved or stale, said
-at the boundary in one ``asks:`` band.
+at the boundary in one ``asks:`` band. One whose default came due is owed, and
+stays first in the band until it is closed or restated.
 
 All derived at every render. The band is news only when it changes
 (design.md §4 of threads/requests in the self). A person's order is the
@@ -76,7 +77,7 @@ def band_line(facts, found: dict, thread: str, main: str, room: Path | None = No
     The jack ignores the active rows’ ages when detecting a change."""
     from .wishes import _short
     now = now or datetime.fromtimestamp(time.time(), timezone.utc)
-    order = {"stale": 0, "moved": 1, "live": 2}
+    order = {"owed": -1, "stale": 0, "moved": 1, "live": 2}
     asks = thread_asks(found, thread, main)
     if not asks:
         return ""
@@ -91,13 +92,16 @@ def band_line(facts, found: dict, thread: str, main: str, room: Path | None = No
             active.append(ask)
     raised = last_raises(facts, room, {ask.id for ask in active}) if room is not None and active else {}
     relevant = facts if _projects(facts) else kind_facts(facts, *MOVES)
-    rows = [(ask, *flavour(relevant, ask, found, room, closed, raised=raised)) for ask in active]
+    rows = [(ask, "owed", f"default due since {ask.default_at}: {_short(ask.default, 80)}; close or restate it")
+            if 0 < ask.default_due <= at else
+            (ask, *flavour(relevant, ask, found, room, closed, raised=raised)) for ask in active]
     rows.sort(key=lambda row: order[row[1]])
-    for ask, kind, why in rows[:BAND]:
+    shown = max(BAND, sum(row[1] == "owed" for row in rows))
+    for ask, kind, why in rows[:shown]:
         where = f" on {ask.thread}" if thread == main else ""
         what = f" ({why})" if why else f" blocks {ask.parent}" if ask.parent else ""
         items.append(f'{ask.id} {kind}{what}{where} "{_short(ask.line, 50)}" {_age(ask.born or ask.at, now)}')
-    more = f" · +{len(rows) - BAND} more: brnrd runtime asks" if len(rows) > BAND else ""
+    more = f" · +{len(rows) - shown} more: brnrd runtime asks" if len(rows) > shown else ""
     return "asks: " + " · ".join(items) + more
 
 

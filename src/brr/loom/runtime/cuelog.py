@@ -61,12 +61,13 @@ NAMED = (
     ("keep going", re.compile(r"^keep going on what you ")),
     ("before resting, name", re.compile(r"^(?!Before).* · before resting, name what you ")),
     ("rest price", re.compile(r"^(?:rest price: |held next: rest costs |rest costs )")),
+    ("old asks", re.compile(r"^asks too old to wait on: ")),
     ("held next", re.compile(r"^held next: ")),
     ("long wait", re.compile(r"^this wait idles ")),
     ("over budget", re.compile(r"^budget: ")),
 )
 #: Cues whose instructions run over several lines, up to the next blank one.
-_LONG = frozenset(("steps left", "open work", "README", "context mark", "session processes", "receipts"))
+_LONG = frozenset(("steps left", "open work", "README", "context mark", "session processes", "receipts", "old asks"))
 #: Lines about the call in hand, or under a named cue as its own instructions.
 _NOT = re.compile(r"^(?:now: |note \(|<!-- |owed: |gone: |status: |wakes at: |opened: |idle: |runs? |refused|no mark|"
                   r"the wall held|asks: |goal |people: |stream|New since the last held stop|Rest held on |- |\* )")
@@ -198,7 +199,7 @@ def deeds(facts, landed=()) -> dict[str, list[tuple[float, str, str]]]:
             name = "letter"
         elif fact.kind == "wish":
             begun.setdefault(strand, []).append((at, f"wish:{d.get('wish')}"))
-            name = "ask" if d.get("rec") or d.get("answered_by") else ""
+            name = "ask" if d.get("from") == "resident" else ""
         elif fact.kind == "wish.goal" and d.get("expect"):
             name = "attempt"
         elif fact.kind == "run":

@@ -313,7 +313,7 @@ def test_first_web_question_refusal_gives_a_runnable_reply(web, onboarding):
         for flags, words, message in (
             (["--for", ask.id], body, "no disposition yet"),
             (["--wish", parent, "--no-need", "--for", parent], body, "an ask needs the wish it unblocks"),
-            (["--for", parent], "Test?", "no disposition yet"),
+            (["--for", parent], "Which test first?", "no disposition yet"),
         ):
             refused = cli([*args, *flags, words])
             assert refused.returncode == 1 and message in refused.stderr, refused.stderr
