@@ -736,6 +736,9 @@ OPEN_NEEDS_WISH = ('send: opening a thread needs the wish behind it: '
                    '--wish <id> | --wish new:"<line>"')
 
 
+_URL = r"(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>`]+"
+
+
 # Match protected Markdown before scanning for bare paths.
 _SELF_MENTIONS = re.compile(
     r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n"
@@ -743,39 +746,46 @@ _SELF_MENTIONS = re.compile(
     r"|(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
     r"|\[[^\]\n]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]\n]*\])"
     r"|^ {0,3}\[[^\]\n]+\]:[^\n]*"
-    r"|(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>`]+"
+    rf"|{_URL}"
     r"|(?<![\w/.:@~%-])(?P<path>INDEX\.md|(?:threads|goals|topics|memory)/"
     r"(?:[\w.-]+/)*[\w.-]*[\w-]/?)(?![\w/-])",
     re.MULTILINE | re.DOTALL,
 )
-_PRIVATE_PATH = re.compile(r"(?<![\w.-])people/(?:[\w.-]+/)*[\w.-]*[\w-]/?")
+_PRIVATE_PATH = re.compile(r"(?<![\w/.:@~%-])people/(?:[\w.-]+/)*[\w.-]*[\w-]/?")
 
 
-def forge_paths(home, body: str) -> str:
+def forge_paths(home, body: str, *, markdown: bool) -> str:
     """Render channel letters using the canonical self's landed tree."""
     from urllib.parse import quote
 
-    from .selfrepo import forge_threads, git
+    from .selfrepo import forge_threads, git, is_git
 
-    private = _PRIVATE_PATH.search(body)
-    if private:
-        raise PortError(f"send: {private[0]} is private to the self")
     mentions = [m for m in _SELF_MENTIONS.finditer(body) if m["path"]]
-    if not mentions:
+    private = dict.fromkeys(m[0].rstrip("/") for m in
+                            _PRIVATE_PATH.finditer(re.sub(_URL, " ", body)))
+    if not mentions and not private:
         return body
     repo = home.root / "self"
-    threads = forge_threads(repo)
-    if not threads:
+    if not is_git(repo):
         return body
-    paths = dict.fromkeys(m["path"].rstrip("/") for m in mentions)
+    threads = forge_threads(repo) if mentions else None
+    paths = dict.fromkeys(m["path"].rstrip("/") for m in mentions) if threads else {}
+    candidates = paths.keys() | private.keys()
+    if not candidates:
+        return body
     listing = git(repo, "--literal-pathspecs", "ls-tree", "-tz", "--full-tree",
-                  "refs/heads/main", "--", *paths, check=False)
+                  "refs/heads/main", "--", *sorted(candidates), check=False)
     kinds = {}
     if listing.returncode == 0:
         for entry in listing.stdout.rstrip("\0").split("\0"):
             if entry:
                 metadata, path = entry.split("\t", 1)
                 kinds[path] = metadata.split()[1]
+    for path in private:
+        if path in kinds:
+            raise PortError(f"send: {path} is private to the self")
+    if not threads:
+        return body
     urls = {}
     base = threads.removesuffix("/threads")
     for path in paths:
@@ -789,7 +799,8 @@ def forge_paths(home, body: str) -> str:
         label = mention["path"]
         url = urls.get(label.rstrip("/"))
         if url:
-            body = body[:mention.start()] + f"[{label}]({url})" + body[mention.end():]
+            link = f"[{label}]({url})" if markdown else url
+            body = body[:mention.start()] + link + body[mention.end():]
     return body
 
 
@@ -999,7 +1010,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         if body_choice is not None or repo_sources or spend:
             raise PortError(opening_only)
         try:
-            channel_parts(to, home)
+            carrier, chat = channel_parts(to, home)
         except ValueError as exc:
             from .ledger import read_facts
             from .project import sender_threads
@@ -1014,7 +1025,13 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             # letter's words are its schema (kind and refs), and a file is a message of its own.
             raise PortError(f"send: the body is empty; nothing goes to {to}. A body read from "
                             "a file or a command is checked to be there in the same call")
-        body = forge_paths(home, body)
+        from .connector import instances
+        kind_of_carrier = instances(home).get(carrier)
+        platform = (chat or "").partition(":")[0]
+        markdown = kind_of_carrier == "web" or (
+            kind_of_carrier == "relay" and platform in {"loom", "github"}
+        )
+        body = forge_paths(home, body, markdown=markdown)
     else:
         thread = thread_of(to)
         if home.routable(thread):

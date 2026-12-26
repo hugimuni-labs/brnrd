@@ -23,11 +23,14 @@ FORGE = "https://github.com/example/self"
      "~~~\nthreads/work/README.md\n~~~", None, None, True),
     ("threads/work/local.md and threads/work/local.md", None, "threads/work/local.md", True),
     ("threads/work/README.md", None, None, False),
+    ("See https://www.linkedin.com/people/xyz", None, None, True),
+    ("Support young people/families", None, None, True),
 ])
 def test_send_self_links(person, body, expected, warning, remote):
     home, seat = person
+    (home.root / "loom/config.toml").write_text('connectors = ["mine=web"]\n')
     repo = home.root / "self"
-    for path in ("INDEX.md", "goals/plan.md", "topics/letters.md", "memory/stance.md"):
+    for path in ("INDEX.md", "goals/plan.md", "topics/letters.md", "memory/stance.md", "people/xyz"):
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("# Fixture\n")
@@ -50,11 +53,34 @@ def test_send_self_links(person, body, expected, warning, remote):
 @pytest.mark.parametrize("body", [
     "people/ada/channels.toml",
     "`people/ada/channels.toml`",
-    "[private](https://github.com/example/self/blob/main/people/ada/channels.toml)",
+    "[private](people/ada/channels.toml)",
 ])
 def test_send_refuses_private_paths(person, body):
-    _, seat = person
+    home, seat = person
+    commit(home.root / "self", "land private fixture")
     result = cli(["send", "--room", str(seat), "--to", "channel:mine/42", "--chatter", body])
     assert result.returncode == 1
     assert "people/ada/channels.toml is private to the self" in result.stderr
     assert not list((seat / "port/out").glob("*.md"))
+
+
+@pytest.mark.parametrize("kind,chat,markdown", [
+    ("relay", "loom:ada", True),
+    ("relay", "github:42", True),
+    ("relay", "telegram:42", False),
+    ("relay", "whatsapp:42", False),
+    ("telegram", "42", False),
+    ("fake", "42", False),
+])
+def test_send_uses_the_recipient_carriers_link_format(person, kind, chat, markdown):
+    home, seat = person
+    (home.root / "loom/config.toml").write_text(f'connectors = ["mine={kind}"]\n')
+    git(home.root / "self", "remote", "add", "origin", FORGE + ".git")
+    path = "threads/work/README.md"
+    result = cli(["send", "--room", str(seat), "--to", f"channel:mine/{chat}", "--chatter", path])
+    assert result.returncode == 0, result.stderr
+    [out] = (seat / "port/out").glob("*.md")
+    url = f"{FORGE}/blob/main/{path}"
+    assert parse_frontmatter(out.read_text())["body"].strip() == (
+        f"[{path}]({url})" if markdown else url
+    )
