@@ -304,9 +304,9 @@ def test_cross_thread_ask_links_and_must_be_dispositioned_in_a_reply(ledger, exp
     _prepare(home, strand, "other", 1, [letter], sender_threads(facts), facts, "hand")
     wake = (other / "port/wake.md").read_text()
     assert "unsettled asks carried by the letter this person replied to:" in wake
-    assert "recent open asks raised to this person (last 7 days):" in wake
-    row = next(row for row in wake.splitlines() if row.startswith(f"  {ask.id} · thread:work"))
-    assert " · raised " in row and f' ago · "{ask.line}"' in row
+    # The one open ask is the carried one: it is listed there and not again as a recent raise.
+    assert "recent open asks raised to this person" not in wake
+    assert sum(row.strip().startswith(f"{ask.id} · ") for row in wake.splitlines()) == 1
 
     refused = command(home, other, "send", "--re", reply, "--to", TO, "--chatter", "A clean setup.", ok=False)
     assert f"--not-answer {ask.id}" in refused
@@ -319,6 +319,29 @@ def test_cross_thread_ask_links_and_must_be_dispositioned_in_a_reply(ledger, exp
         append(home, fact_from_port(sent(other, settled), strand, 1))
         assert wishes(read_facts(home))[ask.id].open
         command(home, other, "send", "--re", reply, "--to", TO, "--chatter", "I'll send the recording.")
+
+
+def test_an_ask_the_replied_letter_carries_is_not_also_a_recent_raise(ledger, monkeypatch):
+    from brr.loom.runtime import raises, wishes as wishes_module
+    from brr.loom.runtime.loom import _reply_context
+    from brr.loom.runtime.wishes import Wish
+
+    home, seat = ledger
+    carried = Wish("w-carried", thread="work", sender="resident", line="Merge it?")
+    reply = inject_letter(home.root, to="thread:work", body="Hm.", re="s-aaaa-test/sent")
+    facts = read_facts(home)
+    letter = next(f for f in facts if f.id == reply)
+    rows = ["recent open asks raised to this person (last 7 days):",
+            '  w-carried · thread:work · raised 5m ago · "Merge it?"']
+    monkeypatch.setattr(wishes_module, "wishes", lambda facts: {carried.id: carried})
+    monkeypatch.setattr(raises, "unsettled", lambda *a: [carried])
+    monkeypatch.setattr(raises, "recent_by_person", lambda home, facts, found, people: {p: rows for p in people})
+    context = _reply_context(facts, "work", [letter], seat)[reply]
+    assert context.count("w-carried") == 1 and "recent open asks" not in context
+    rows.append('  w-other · thread:work · raised 9m ago · "Ship it?"')
+    context = _reply_context(facts, "work", [letter], seat)[reply]
+    assert context.count("w-carried") == 1 and context.count("w-other") == 1
+    assert context.index("unsettled asks carried") < context.index("recent open asks raised") < context.index("w-other")
 
 
 def test_recent_asks_are_ranked_by_raise_across_only_that_persons_channels(ledger):

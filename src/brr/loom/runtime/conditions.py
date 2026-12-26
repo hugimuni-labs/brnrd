@@ -284,10 +284,7 @@ def _pass_schedule(home, facts, now: datetime, has_fact):
             ended = _last_home_body(facts, "body.exited")
             started_at = _instant(start.at)
             ended_at = _instant(ended.at) if ended else None
-            running = ended_at is None or ended_at < started_at or (
-                ended_at == started_at and (ended.data.get("strand"), ended.data.get("gen"))
-                != (start.data.get("strand"), start.data.get("gen"))
-            )
+            running = _home_runs(facts)
             fuel = None
             if not running and shell:
                 fuel = reading(home, shell, cached_only=True)
@@ -316,6 +313,28 @@ def next_pass(home, facts, now: datetime) -> datetime | None:
     """The drive's next pass, due immediately if the threshold already passed."""
     schedule = _pass_schedule(home, facts, now, _has_fact(facts))
     return max(now, schedule[1]) if schedule else None
+
+
+def pass_after_rest(home, facts, now: datetime) -> timedelta | None:
+    """How long after the running home body rests its quiet pass comes, or None.
+
+    While that body runs the pass counts from its end, so :func:`next_pass` names an
+    instant that moves with the clock; a line shown at boundaries says the interval."""
+    schedule = _pass_schedule(home, facts, now, _has_fact(facts))
+    if schedule and schedule[0].startswith("quiet|") and _home_runs(facts):
+        return schedule[1] - now
+    return None
+
+
+def _home_runs(facts) -> bool:
+    """Whether the home thread's last body started and has not ended."""
+    start, ended = _last_home_body(facts, "body.started"), _last_home_body(facts, "body.exited")
+    if start is None:
+        return False
+    if ended is None or _instant(ended.at) < _instant(start.at):
+        return True
+    return _instant(ended.at) == _instant(start.at) and (
+        (ended.data.get("strand"), ended.data.get("gen")) != (start.data.get("strand"), start.data.get("gen")))
 
 
 def pass_due(home, facts, now: datetime, has_fact) -> list[Firing]:

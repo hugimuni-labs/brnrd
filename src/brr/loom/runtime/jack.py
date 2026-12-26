@@ -190,6 +190,45 @@ def _ageless(line: str) -> str:
     return _AGE.sub("", line)
 
 
+_TICK = r"(?:<1 min|\d+h \d+ min|\d+h|\d+ min)"
+_BODY = re.compile(rf" \(for {_TICK}(?:, long)?\)| for {_TICK}| \(long\)| \(dip \d+ since [\d:]+Z\)"
+                   r"|(?<=\()dip \d+ since [\d:]+Z; |(?<=swap) [\d.]+ of [\d.]+ \w+")
+
+
+def _steady(line: str) -> str:
+    """A ``body:`` line without its counters: a minute passing, a dip counted or swap
+    moving is not news; a degraded state entered, or its kind changing, is."""
+    return _BODY.sub("", line)
+
+
+_ASK_HEADS = ("  unsettled asks carried by the letter this person replied to:",
+              "  recent open asks raised to this person")
+_ASK_AGE = re.compile(r' · (?:raised \S+ ago|\S+)(?= · ")')
+
+
+def _asks_once(unit: list[str], seen: dict[str, str]) -> list[str]:
+    """A letter's unit with each ask block an earlier letter already showed cut to one line.
+
+    The key is the block without its ages; ``seen`` maps it to the letter it was shown with."""
+    ident = _ITEM_LINE.match(unit[0]).group(1)
+    out, i = [unit[0]], 1
+    while i < len(unit):
+        j = i + 1
+        if unit[i].startswith(_ASK_HEADS):
+            while j < len(unit) and unit[j].startswith("    "):
+                j += 1
+            key = _ASK_AGE.sub("", "\n".join(unit[i:j]))
+            if key in seen:
+                line = f"  open asks: unchanged since {seen[key]}"
+                out.extend([] if line in out else [line])
+                i = j
+                continue
+            seen[key] = ident
+        out.extend(unit[i:j])
+        i = j
+    return out
+
+
 def _slot(key: str) -> str:
     """The place a line holds: a line that changed in place (``body:``, ``asks:``,
     one ``opened:`` thread, the session pace) is said anew, never also as gone."""
@@ -207,8 +246,8 @@ def _slot(key: str) -> str:
 
 
 def _news(text: str, state: dict, plan_changed: bool, *,
-          letters_only: bool = False) -> tuple[str, list[str], list[str]]:
-    """The boundary minus what an earlier boundary already said: (news, said, told).
+          letters_only: bool = False) -> tuple[str, list[str], list[str], dict[str, str]]:
+    """The boundary minus what an earlier boundary already said: (news, said, told, asks).
 
     The wake shows everything; a post shows a line only when it is new, the
     status line only when the plan moved, and an owed letter only the first
@@ -217,8 +256,9 @@ def _news(text: str, state: dict, plan_changed: bool, *,
     shown here; one ``owed:`` line names the ones still owed from before.
     """
     header = _HEADER_LINE.search(text)
+    asks = dict(state.get("asks_said") or {})
     if header is None:
-        return "", [], []
+        return "", [], [], asks
     units: list[list[str]] = []
     for line in text[header.end():].splitlines():
         if line.startswith("  ") and units:
@@ -244,13 +284,14 @@ def _news(text: str, state: dict, plan_changed: bool, *,
             if item.group(1) in known:
                 skipped.append(item.group(1))
             else:
-                letters.extend(unit)
+                letters.extend(_asks_once(unit, asks))
             continue
         if letters_only:
             continue
         status = unit[0].startswith("status:")
         key = ("status: · plan " + unit[0].partition(" · plan ")[2] if status
-               else _ageless(unit[0]) if unit[0].startswith(("opened: ", "asks: ")) else "\n".join(unit))
+               else _ageless(unit[0]) if unit[0].startswith(("opened: ", "asks: "))
+               else _steady("\n".join(unit)) if unit[0].startswith("body: ") else "\n".join(unit))
         said.append(key)
         if (plan_changed if status else key not in before):
             body.extend(unit)
@@ -262,7 +303,7 @@ def _news(text: str, state: dict, plan_changed: bool, *,
                 if not letters_only and key not in said and _slot(key) not in slots
                 and not key.startswith(("status:", *footer_prefixes)))
     if not body and not letters:
-        return "", said, told
+        return "", said, told, asks
     shown = [item.group(1) for line in letters if (item := _ITEM_LINE.match(line))]
     owed = (["owed: " + " ".join(skipped) + " (shown before)"] if skipped and not letters_only else []) \
         + (["owed:"] if letters else [])
@@ -272,7 +313,7 @@ def _news(text: str, state: dict, plan_changed: bool, *,
         # A status line at the foot shows only when its text changed since it was last shown.
         footer = [line for line in body if line.startswith(footer_prefixes)]
         body = [line for line in body if not line.startswith(footer_prefixes)]
-    return "\n".join([head, *body, *owed, *letters, *footer, ""]), said, told
+    return "\n".join([head, *body, *owed, *letters, *footer, ""]), said, told, asks
 
 
 def attend_letters(room: Path) -> str:
@@ -287,11 +328,11 @@ def attend_letters(room: Path) -> str:
     if not unshown:
         return ""
     known.update(set(parsed.ids) - unshown | answered(room))
-    news, _, _ = _news(text, {"told": known}, False, letters_only=True)
+    news, _, _, asks = _news(text, {"told": known, "asks_said": state.get("asks_said")}, False, letters_only=True)
     if news:
         shown = parse_boundary(news)
         _shown(room, shown, _boundary_reading(room, "attend"), shown.ids)
-        _set_state(room, told=sorted(set(state.get("told", [])) | set(shown.ids)))
+        _set_state(room, told=sorted(set(state.get("told", [])) | set(shown.ids)), asks_said=asks)
         news = _with(news, _kits_in_letters(room, news))
     return news
 
@@ -313,8 +354,8 @@ def _stop_news(room: Path, text: str, parsed: Boundary, dropped: str | None = No
                                  if not line.startswith("<!-- rest price: "))
     plan = next((line.partition(" · plan ")[2] for line in text.splitlines()
                  if line.startswith("status:")), "")
-    news, said, told = _news(text, state, plan != state.get("plan", ""))
-    _set_state(room, said=said, told=told, plan=plan)
+    news, said, told, asks = _news(text, state, plan != state.get("plan", ""))
+    _set_state(room, said=said, told=told, plan=plan, asks_said=asks)
     header = _HEADER_LINE.search(text)
     if not news and parsed.ids and header:
         news = (f"<!-- port {header.group(1)} gen {header.group(2)} · {clock()} · owed  -->\n"
@@ -1833,7 +1874,7 @@ def _lib_changes(room: Path) -> str:
 SPOKEN = 400
 
 
-def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "") -> str:
+def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "", remind: bool = False) -> str:
     """A person's owed letter as speech: who, where, when, their words, and the send that answers.
 
     The clock is the backstop, never the headline: a body hears a person talking
@@ -1841,6 +1882,7 @@ def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "") -
     boundary or an earlier refusal showed the letter whole) the words shrink to
     their head: the status line, not the letter again. ``mark`` leads the send when a
     refusal holds the body for this letter: the line runs as printed (seen-marks, qfbik).
+    ``remind`` is the one line a pre says once the letter has waited ten minutes.
     """
     reply = letter.reply if letter is not None else ""
     who = (letter.sender if letter is not None else "").split(":", 1)[-1].removeprefix("p-") or "someone"
@@ -1860,6 +1902,8 @@ def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "") -
     send = f'brnrd runtime send --re {ident} --to {reply} "…"' if reply and reply != "-" else ""
     if send and mark and reply.startswith("channel:"):
         send = f"{mark} {send}"
+    if remind:
+        return f"{who} still waiting {age // 60} min" + (": " + send if send else "")
     tail = f"live chat, {who} is waiting for you" if where else f"{who} is waiting for you"
     if age > 60:
         tail += f", no word back for {age} s"
@@ -1876,32 +1920,22 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
         # A missing/corrupt clock must not bypass the independent act guards.
         return "", False
     done = answered(room)
-    late = []
     waiting = []
     letters = {letter.id: letter for letter in parsed.letters}
     for ident, at in parsed.first_words.items():
         if ident in done or ident not in parsed.ids:
             continue
-        age = max(0, int(time.time() - datetime.fromisoformat(at).timestamp()))
-        waiting.append((ident, age))
-        if age > 60:
-            late.append((ident, age))
-    # A pre is not a boundary: it speaks only once the clock runs, and words a refusal must carry.
-    spoken = waiting if not refuse else late
-    # A start or post shows the letter whole in its own block; a pre shows no letters,
-    # so a refusal is where the words come whole, once.
-    heard = set(_state(room).get("heard") or ())
-    refused = set(_state(room).get("first_word_refused", []))
-    marks = {}
-    if refuse:
-        from .verbs_loom import ready_mark
-        marks = {ident: ready_mark(room, ident) for ident, age in late if age > 120 and ident not in refused}
-    text = "\n".join(_speech(letters.get(ident), ident, age, not refuse or ident in heard, marks.get(ident, ""))
-                     for ident, age in spoken)
-    if refuse and spoken and not heard.issuperset(ident for ident, _ in spoken):
-        _set_state(room, heard=sorted(heard | {ident for ident, _ in spoken}))
+        waiting.append((ident, max(0, int(time.time() - datetime.fromisoformat(at).timestamp()))))
+    # Each letter is spoken once; ``spoken`` holds its stage: 0 said, 1 reminded past ten minutes.
+    spoken = dict(_state(room).get("spoken") or {})
+    stages = dict(spoken)
     if not refuse:
-        return text, False
+        # A start or post shows the letter whole in its own block, so the speech is its head.
+        lines = [_speech(letters.get(ident), ident, age, True) for ident, age in waiting if ident not in spoken]
+        stages.update((ident, int(age > 600)) for ident, age in waiting if ident not in spoken)
+        if stages != spoken:
+            _set_state(room, spoken=stages)
+        return "\n".join(lines), False
     tool = ""
     try:
         payload = json.loads(stdin_text or "{}")
@@ -1921,9 +1955,24 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
     # Reading what the person sent, a photo included, is how a reply starts: never held for one.
     reading = tool == "Read" or (len(words) >= 3 and Path(words[0]).name == "brnrd"
                                  and words[1:3] == ["runtime", "letter"])
-    if sending or reading:
-        return text, False
-    overdue = [ident for ident, age in late if age > 120 and ident not in refused]
+    refused = set(_state(room).get("first_word_refused", []))
+    overdue = [ident for ident, age in waiting
+               if age > 120 and ident not in refused and not sending and not reading]
+    # A pre is not a boundary and shows no letters: it speaks only the words a refusal
+    # must carry, whole, and one line once a letter has waited ten minutes. A send is the answer.
+    from .verbs_loom import ready_mark
+    lines = []
+    for ident, age in waiting:
+        if ident in overdue:
+            lines.append(_speech(letters.get(ident), ident, age, False, ready_mark(room, ident)))
+        elif age > 600 and spoken.get(ident, 0) < 1 and not sending:
+            lines.append(_speech(letters.get(ident), ident, age, remind=True))
+        else:
+            continue
+        stages[ident] = int(age > 600)
+    if stages != spoken:
+        _set_state(room, spoken=stages)
+    text = "\n".join(lines)
     if not overdue:
         return text, False
     from .grants import refused as record_refusal
@@ -2118,7 +2167,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             _shown(room, parsed, boundary, parsed.ids)
         _over(room, next((line for line in text.splitlines() if line.startswith("budget: ")), ""))
         _set_state(room, plan=plan,
-                   **dict(zip(("said", "told"), _news(text, {}, True)[1:])))
+                   **dict(zip(("said", "told", "asks_said"), _news(text, {}, True)[1:])))
         text = "".join(line for line in text.splitlines(keepends=True)
                        if not line.startswith("<!-- rest price: "))
         return _clocked(text if text.endswith("\n") else text + "\n")
@@ -2139,7 +2188,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             _set_state(room, left_said=left)
         # Every line is news the first time it appears; only the status line waits on the plan.
         dropped = _undelivered(room, stdin_text)
-        news, said, told = _news(text, state, plan_changed)
+        news, said, told, asks = _news(text, state, plan_changed)
         with _state_lock(room) as locked:
             if locked:
                 runs_text, runs_ids, _expect = _soft(room, _run_report, room, "post", stdin_text,
@@ -2147,7 +2196,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                 _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped), runs_ids)
             else:
                 runs_text, runs_ids = "", []
-        boundary = _boundary_reading(room, "post", said=said, told=told)
+        boundary = _boundary_reading(room, "post", said=said, told=told, asks_said=asks)
         if not news:
             if parsed.ids:
                 _shown(room, parsed, boundary, [])
