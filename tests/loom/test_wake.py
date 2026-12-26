@@ -952,7 +952,7 @@ def test_wake_opens_with_held_goals_and_queue(tmp_path):
     wake = out.getvalue()
     beginning, held = wake.split("## Held\n", 1)
     assert "## memory/stance.md" in beginning
-    assert held.index("goal launch: First draft") < held.index('held w-held')
+    assert held.index("goal launch: next: Get a read · stake: Ship this week") < held.index('held w-held')
     assert wake.index("## Held\n") < wake.index(f"## threads/{thread}/README.md") < wake.index("## Letters\n")
     assert json.loads(sizes.read_text())["parts"]["held"] > 0
 
@@ -992,9 +992,9 @@ def test_crowded_inbox_wake_keeps_goals_and_only_the_newest_asks(tmp_path, monke
     assert selfrepo.run_wake(clone, thread, stdout=out) == 0
     held = out.getvalue().split("## Held\n", 1)[1].split("\n## ", 1)[0]
     rows = held.splitlines()
-    assert rows[0].startswith("goal launch: First draft")
+    assert rows[0].startswith("goal launch: next: Get a read · stake: Ship this week")
     assert rows[1] == "  mine · now: Send to the team", "the goal's branch, under it (linking step 5)"
-    assert rows[2].startswith("  no open attempt: what are we trying"), "a goal with no attempt asks for one"
+    assert rows[2].startswith("  no open attempt: wish --goal"), "a goal with no attempt asks for one"
     rows = rows[2:]
     assert [row.split()[3] for row in rows[1:4]] == ["w-ask-15", "w-ask-14", "w-ask-13"]
     assert all(len(row.split(" · ")[2]) == 120 for row in rows[1:4])

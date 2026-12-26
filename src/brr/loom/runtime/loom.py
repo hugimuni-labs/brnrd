@@ -462,7 +462,7 @@ def _cut_letters(home, strand, gen, rows, folder):
     return out
 
 
-def _record_sizes(home, room, strand, gen, thread, wake, facts=None):
+def _record_sizes(home, room, strand, gen, thread, wake, facts=None, *, goals_tip=""):
     """``wake.sizes``, the wake gauge's fact for this boot; a failure costs the fact, never the wake."""
     try:
         sizes = json.loads((room / "port" / "sizes.json").read_text())
@@ -474,6 +474,8 @@ def _record_sizes(home, room, strand, gen, thread, wake, facts=None):
         data = {"thread": thread, "strand": strand, "gen": gen,
                 "budget": int(os.environ.get("LOOM_BUDGET_BYTES") or 24000),
                 "total": total, "parts": parts}
+        if goals_tip:
+            data["goals_tip"] = goals_tip
         if sizes.get("folded"):
             data["folded"] = list(sizes["folded"])
         if sizes.get("foldable"):
@@ -924,8 +926,12 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     if source.startswith(PIN_FALLBACK):
         part += f"\n{source}.\n"
     core_path = room / "port" / "core.md"
-    occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
-                           repo_file, core_path, facts=facts, revision=revision, carry=handover)
+    from .home import one_main
+    from .lifecycle import main_tip
+    with one_main():
+        goals_tip = main_tip(home.root / "self")
+        occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
+                               repo_file, core_path, facts=facts, revision=revision, carry=handover)
     # The core rides in a body's system slot, where automated turns and
     # compaction do not wear it down. wake.md stays whole, so a body that
     # reads only BRNRD_WAKE never loses it. An older recipe writes no core.
@@ -942,8 +948,8 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     core, occasion = _wake_opening(core, occasion, gone, carry, cost,
                                   owed=owed or amended, hand=jack == "hand",
                                   live_letter=live_letter)
-    _record_sizes(home, room, strand, gen, thread, core + occasion, facts=facts)
     write_wake(room, core, built, occasion)
+    _record_sizes(home, room, strand, gen, thread, core + occasion, facts=facts, goals_tip=goals_tip)
     from .threads import thread_table
     from .runs import in_flight_lines
     state = fold(facts)
@@ -3279,9 +3285,37 @@ def _held_boundary(home, facts, main, thread):
     moves = _available_moves(found, heads, facts, thread)
     rest_price = f"{lapsing_fuel(home)} · {len(moves)} movable rows"
     blocker = _goal_blocker(home, found, heads, thread, facts=facts)
+    if parked := _parked_decision(found, heads, facts, thread, blocker):
+        blocker = parked
     row = moves[0] if moves else f"rest costs {rest_price}"
     held_next = f"{blocker} · then {row}" if blocker and moves else " · ".join(filter(None, (blocker, row)))
     return {"held_next": held_next, "rest_price": rest_price if moves else ""}
+
+
+def _parked_decision(found, heads, facts, thread, blocker):
+    """Keep the queue's parked lead as context for the seat's actual decision."""
+    from .queues import queues
+    from .waits import unresolved
+    from .wishes import _short
+
+    local = {ident: wish for ident, wish in found.items() if wish.thread == thread or ident in heads}
+    queue = queues(local, heads)
+    parks = {wish.id: read for wish, read in unresolved(found, facts)}
+    top = queue.next.id if queue.next else ""
+    if top not in parks:
+        top = next((ident for ident in parks if f" · {ident} waits on " in blocker), "")
+    if not top:
+        return ""
+    read = parks[top]
+    wait = read["wait"].get("on") or read["reading"].removeprefix("waiting:").strip()
+    picks = [w for w in (*queue.mine, *queue.idle) if w.pick and w.id not in parks and w.id not in queue.blocked]
+    if picks:
+        picked = max(picks, key=lambda w: w.pick["at"])
+        day = picked.pick["at"][5:10]
+        choice = f"picked {day} {picked.id}: {_short(picked.pick['why'] or picked.line, 160)}"
+    else:
+        choice = "no pick recorded"
+    return f"{choice} · parked: {top} waits on {wait}"
 
 
 def _available_moves(found, heads, facts, thread):
