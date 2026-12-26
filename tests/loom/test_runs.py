@@ -2035,3 +2035,33 @@ def test_a_rest_price_notice_does_not_spend_the_first_stop_of_a_run_in_flight(
         assert "w-free can move and codex has 35% left" in second["reason"]
     finally:
         _kill(pid)
+
+
+@pytest.mark.parametrize("cause", ["idle", "reincarnated"])
+def test_attempt_end_preserves_unopened_scratch_for_a_detached_run(ledger, tmp_path, monkeypatch, cause):
+    from brr.loom.runtime import reap
+    from brr.loom.runtime.loom import _end_attempt
+
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    scratch = seat / "tmp" / "input"
+    scratch.parent.mkdir(exist_ok=True)
+    scratch.write_text("still here")
+    # Simulate the open-file probe when no scratch path is open or in argv.
+    monkeypatch.setattr(reap, "held_under", lambda _: set())
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n"
+              "print((pathlib.Path(sys.argv[2]) / 'tmp' / 'input').read_text())\n")
+    info = _parse(command(home, seat, "run", "--", sys.executable, "-c", script,
+                          str(release), str(seat)))
+    try:
+        _end_attempt(home, read_facts(home), seat.name, "work", 1, 0, [], cause)
+        release.touch()
+        _, result = _wait_result(home, info["run"])
+        assert result["code"] == 0, result["tail"]
+        assert result["tail"] == ["still here"]
+        _end_attempt(home, read_facts(home), seat.name, "work", 2, 0, [], "idle")
+        assert not scratch.exists()
+    finally:
+        _kill(int(info["pid"]))

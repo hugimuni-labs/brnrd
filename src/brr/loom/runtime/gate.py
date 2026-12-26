@@ -202,6 +202,29 @@ def _slots(root: Path, want: int) -> list[int]:
     return sorted(found | set(range(want)))
 
 
+def long_holds(now: float | None = None) -> list[str]:
+    """Report slots held for at least 30 minutes, ignoring stale slot records."""
+    root = folder()
+    now = time.time() if now is None else now
+    lines = []
+    try:
+        with (root / "admit").open("rb") as admit:
+            fcntl.flock(admit, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            for index in _slots(root, 0):
+                with (root / f"slot-{index}").open("rb") as slot:
+                    try:
+                        fcntl.flock(slot, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        holder = _who(root / f"slot-{index}.json")
+                        since = holder.get("since")
+                        label = holder.get("label")
+                        if isinstance(since, (int, float)) and label and now - since >= 30 * 60:
+                            lines.append(f"heavy gate: {label} · holding for {_age(now - since)}")
+    except OSError:
+        pass  # The boundary can try again if admission is busy or unavailable.
+    return lines
+
+
 def take(root: Path, want: int, me: dict) -> tuple[int | None, list[dict]]:
     """One admission: ``(fd, [])`` with a slot below ``want`` locked, or ``(None, holders)``.
 

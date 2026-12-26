@@ -278,6 +278,12 @@ def _exit_code(home: Home, meta: dict) -> int | None:
         return 125
 
 
+def room_has_in_flight_run(home: Home, strand: str) -> bool:
+    """A detached run can still open scratch in the room that launched it."""
+    return any(meta.get("strand") == strand and _exit_code(home, meta) is None
+               for meta in active(home))
+
+
 def result(home: Home, meta: dict) -> dict | None:
     """``{"rid", "code", "at", "tail", "log", "name"}`` once ended, else None."""
     code = _exit_code(home, meta)
@@ -900,7 +906,7 @@ def main(argv: list[str]) -> int:
                 heavy = (gate.heavy(shlex.join(command), gate.patterns(home.root))
                          if gate.limit(home.root) > 0 else None)
                 if heavy:
-                    take = gate.invocation(home.root, f"{heavy} from {by.removeprefix('strand:')}", "$$")
+                    take = gate.invocation(home.root, f"{rid} {heavy} from {by.removeprefix('strand:')}", "$$")
                     script = ["/bin/sh", "-c", _GATED, "brnrd run", str(exit_path), take]
                 else:
                     script = ["/bin/sh", "-c", _RUN, "brnrd run", str(exit_path)]

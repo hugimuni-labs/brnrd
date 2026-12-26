@@ -2037,7 +2037,9 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                              f"failed attempt limit or no opener: {failure or tail}"})
     try:
         from .reap import clear_scratch
-        clear_scratch(room)
+        from .runs import room_has_in_flight_run
+        if not room_has_in_flight_run(home, strand):
+            clear_scratch(room)
     except Exception as exc:  # noqa: BLE001 - leftover scratch beats an attempt that never ends
         _log(home, f"scratch {strand}: {type(exc).__name__}: {exc}")
     facts.append(_record(home, "attempt.ended", {
@@ -3343,8 +3345,9 @@ def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
 
 
 def _runs_in_flight(home, facts, thread):
+    from .gate import long_holds
     from .runs import in_flight_lines
-    return in_flight_lines(home, facts, thread)
+    return in_flight_lines(home, facts, thread) + long_holds()
 
 
 def _opened_since(home, facts, state, strand, gen, thread) -> float:
