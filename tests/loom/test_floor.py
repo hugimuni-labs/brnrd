@@ -358,13 +358,14 @@ def test_seeded_wake_folds_only_a_now_this_seat_already_saw(tmp_path):
     strand = "s-aaaa-floor"
     note = "2026-12-26. " + "The new direction stays whole on its first wake. " * 8
     commit_goal(repo, note)
+    picks = {}
     for ident, line in (("w-pick", "Write the plan"), ("w-park", "Wait for the result")):
         letter = inject_letter(tmp_path, to=f"thread:{thread}", body=line)
         append(home, Fact(kind="wish", id=ident, by="person:test", data={
             "wish": ident, "from": "person", "thread": thread, "line": line,
             "says": [{"letter": letter}]}))
-        append(home, Fact(kind="wish.pick", at="2026-12-23T12:00:00Z", by=f"strand:{strand}",
-                          data={"wish": ident, "why": line}))
+        picks[ident] = append(home, Fact(kind="wish.pick", by=f"strand:{strand}",
+                                  data={"wish": ident, "why": line}))
     condition = "at:2099-01-08T16:00:00Z"
     append(home, Fact(kind="wish.read", by=f"strand:{strand}", data={
         "wish": "w-park", "reading": "waiting: the result", "by": f"strand:{strand}",
@@ -388,7 +389,8 @@ def test_seeded_wake_folds_only_a_now_this_seat_already_saw(tmp_path):
     assert note.strip() in held
     assert f"trying · w-park: by 2099-01-08 · waits on {condition}" in held
     assert "a completed report" not in held
-    decision = f"picked 12-23 w-pick: Write the plan · parked: w-park waits on {condition}"
+    pick_day = picks["w-pick"].at[5:10]
+    decision = f"picked {pick_day} w-pick: Write the plan · parked: w-park waits on {condition}"
     assert f"## Current decision\n{decision}" in first
     assert loom._held_boundary(home, read_facts(home), loom.main_snapshot(home), thread)["held_next"].startswith(decision)
     loom._record_sizes(home, clone.parent, strand, 1, thread, first, goals_tip=main_tip(repo))
