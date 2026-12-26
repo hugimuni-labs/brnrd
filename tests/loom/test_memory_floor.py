@@ -1,16 +1,24 @@
 """Under memory pressure a second worker body waits; the inbox and a first worker start (memory.py)."""
 
+import json
+import os
+import signal
 import time
+from types import SimpleNamespace
 
 import pytest
 
+from brr.loom.runtime import loom as loom_module
 from brr.loom.runtime import memory
+from brr.loom.runtime.health import body_line
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import inject_letter, read_facts
 from brr.loom.runtime.loom import MEMORY_WORD
+from brr.loom.runtime.selfrepo import _commit, git
 
 from _step import Loom, wait_until, write_thread
 
+MB = 1024 ** 2
 GB = 1024 ** 3
 
 
@@ -19,6 +27,10 @@ def kernel(monkeypatch):
     read = {"now": (memory.CRITICAL, (4 * GB, 1 * GB))}
     monkeypatch.setattr(memory, "reading", lambda: read["now"])
     monkeypatch.setattr(memory, "EVERY", 0.0)
+    monkeypatch.setattr(memory, "footprints", lambda: [
+        ("/L/CoreSimulator/Volumes/iOS/usr/libexec/backboardd", 1100 * MB),
+        ("/L/CoreSimulator/Devices/A/data/SpringBoard", 1000 * MB),
+        ("/Applications/Safari.app/Contents/MacOS/Safari", 600 * MB), ("/bin/zsh", 3 * MB)])
     memory._LAST.clear()
     return read
 
@@ -73,12 +85,105 @@ def test_at_critical_the_inbox_and_a_first_worker_start_and_a_second_worker_wait
         assert _starts(looming, "two") == 0
         [pending] = [f for f in looming.facts() if f.kind == "body.pending" and f.data.get("why")]
         assert pending.data["why"].startswith("memory pressure critical; swap 1024 of 4096 MB used")
+        [line] = [body_line(looming.facts(), Home(root).install_id())]
+        assert "swap 1024 of 4096 MB used; held by CoreSimulator 2100 MB (2), Safari 600 MB for" in line
         kernel["now"] = (memory.WARN, (4 * GB, 2 * GB))
         wait_until(lambda: _starts(looming, "two") == 1
                    and any(f.kind == "loom.recovered" for f in looming.facts()), 15, looming.dump)
     finally:
         looming.halt()
     assert not looming.errors
+
+
+def test_under_pressure_queued_workers_start_one_after_another_oldest_first(tmp_path, kernel):
+    """No reading changes here: each start follows only the end of the worker before it."""
+    root = tmp_path / "home"
+    names = ["one", "two", "three", "four"]
+    for name in names:
+        write_thread(root, name, f"# {name}", "hold", wait="0")
+    looming = Loom(root, tick=0.02)
+    looming.start()
+
+    def pid(thread):
+        facts = looming.facts()
+        on = {f.data["strand"] for f in facts if f.kind == "lease" and f.data.get("thread") == thread}
+        return next(f.data["pid"] for f in facts if f.kind == "body.started" and f.data["strand"] in on)
+
+    def leased(thread):
+        return any(f.kind == "lease" and f.data.get("thread") == thread for f in looming.facts())
+    try:
+        for name in names:
+            inject_letter(root, to=f"thread:{name}", body="work")
+            wait_until(lambda: leased(name), 10, looming.dump)
+        wait_until(lambda: _starts(looming, "one") == 1, 10, looming.dump)
+        for ended, starts in zip(names, names[1:]):
+            time.sleep(0.3)  # several ticks: the queue holds while the worker lives
+            assert _starts(looming, starts) == 0
+            # Settled first, so the ended thread does not queue again behind the others.
+            readme = root / "self/threads" / ended / "README.md"
+            readme.write_text(readme.read_text().replace("status: open", "status: settled"))
+            git(root / "self", "add", "threads")
+            _commit(root / "self", f"Settle {ended}.\n\nLoom-Label: taint=0; audience=self\n")
+            os.killpg(pid(ended), signal.SIGKILL)
+            wait_until(lambda: _starts(looming, starts) == 1, 15, looming.dump)
+        assert not any(f.kind == "loom.recovered" and f.data.get("step") == "memory" for f in looming.facts())
+    finally:
+        looming.halt()
+    assert not looming.errors
+
+
+@pytest.fixture
+def crew(tmp_path, monkeypatch, kernel):
+    """Threads with a jack state each; ``live`` says which hold a body, the rest wait."""
+    root = tmp_path / "home"
+    (root / "loom").mkdir(parents=True)
+    (root / "loom/install-id").write_text("ab12\n")
+    (root / "loom/config.toml").write_text("")
+    (root / "self/threads/inbox").mkdir(parents=True)
+    home = Home(root)
+    holder = {name: (f"s-ab12-{name}00", 1) for name in ("inbox", "one", "two", "three")}
+    live = {"inbox", "one", "two"}
+    for strand, _gen in holder.values():
+        (home.room(strand) / "port").mkdir(parents=True)
+    monkeypatch.setattr(loom_module, "fold", lambda facts: SimpleNamespace(holder=holder))
+    monkeypatch.setattr(loom_module, "body_alive", lambda room: room.name[7:-2] in live)
+
+    def jack(name, **state):
+        (home.room(holder[name][0]) / "port/jack-state.json").write_text(json.dumps(state))
+
+    def left():
+        loom_module._yield_turn(home, [])
+        return sorted(p.parent.parent.name[7:-2] for p in root.glob("rooms/*/port/displaced"))
+    return jack, left, live
+
+
+def test_resting_workers_leave_for_one_that_waits_and_the_inbox_stays(crew):
+    jack, left, _live = crew
+    old = time.time() - 600
+    for name in ("inbox", "one", "two"):
+        jack(name, held_at=old, turn_open=False)
+    assert left() == ["one", "two"]
+
+
+@pytest.mark.parametrize("state", [
+    {"turn_open": True}, {"held_at": 1.0, "turn_open": True}, {"held_at": "now", "turn_open": False}])
+def test_nobody_leaves_while_a_worker_works_or_has_only_just_stopped(crew, state):
+    jack, left, _live = crew
+    jack("one", held_at=time.time() - 600, turn_open=False)
+    jack("two", **{**state, **({"held_at": time.time()} if state.get("held_at") == "now" else {})})
+    assert left() == []
+
+
+def test_nobody_leaves_with_no_one_waiting_or_no_pressure(crew, kernel):
+    jack, left, live = crew
+    for name in ("one", "two"):
+        jack(name, held_at=time.time() - 600, turn_open=False)
+    live.add("three")
+    jack("three", held_at=time.time() - 600, turn_open=False)
+    assert left() == []
+    live.discard("three")
+    kernel["now"] = (memory.NORMAL, (4 * GB, 1 * GB))
+    assert left() == []
 
 
 def test_a_person_held_by_the_floor_hears_one_word_per_episode(tmp_path, monkeypatch, kernel):
@@ -104,7 +209,7 @@ def test_a_person_held_by_the_floor_hears_one_word_per_episode(tmp_path, monkeyp
         assert word.data["to"] == "fake" and MEMORY_WORD in word.data["body"]
         [held] = [f for f in looming.facts() if f.kind == "letter" and f.id.startswith("loom/memory-held-")]
         assert held.data["to"] == "thread:inbox"
-        assert "Thread two resumes when memory pressure clears (memory pressure critical" in held.data["body"]
+        assert "Thread two starts when the live worker ends or memory pressure clears (memory pressure critical" in held.data["body"]
         assert "brnrd runtime threads --force two" in held.data["body"]
         assert _starts(looming, "two") == 0
     finally:
@@ -143,7 +248,26 @@ def test_status_names_the_hold(tmp_path, kernel, capsys):
     write_thread(root, "work", "# work", "quit-now", wait="0")
     kernel["now"] = (memory.WARN, (8 * GB, 7 * GB))
     service._print_status(state="running", pid=1, home=root)
-    assert "held: memory pressure warn, swap 7.0 GB, no second worker body starts" in capsys.readouterr().out
+    assert "held: memory pressure warn, swap 7.0 GB, workers start one at a time; held by CoreSimulator 2100 MB (2), Safari 600 MB" in capsys.readouterr().out
     kernel["now"] = (memory.WARN, (4 * GB, int(3.8 * GB)))
     service._print_status(state="running", pid=1, home=root)
     assert "held:" not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(memory.sys.platform != "darwin", reason="libproc is darwin's")
+def test_footprints_reads_this_process_and_no_arguments():
+    memory._LAST.clear()
+    found = memory.footprints()
+    assert any(size > 5 * MB for _path, size in found)
+    assert all(path == "" or path.startswith("/") for path, _size in found)
+
+
+def test_holders_groups_helpers_drops_small_ones_and_never_raises(monkeypatch):
+    monkeypatch.setattr(memory, "footprints", lambda: [
+        ("/S/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc/x", 2400 * MB),
+        ("/S/WebKit.framework/XPCServices/com.apple.WebKit.GPU.xpc/x", 100 * MB),
+        ("/Applications/Chrome.app/C/Frameworks/Chrome Helper.app/C/MacOS/Chrome Helper", 300 * MB),
+        ("/Applications/Chrome.app/C/MacOS/Chrome", 200 * MB), ("", 900 * MB), ("/bin/zsh", 5 * MB)])
+    assert memory.holders() == "WebKit pages 2500 MB (2), Chrome 500 MB (2)"
+    monkeypatch.setattr(memory, "footprints", lambda: 1 / 0)
+    assert memory.holders() == ""

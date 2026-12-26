@@ -164,7 +164,8 @@ def body_line(facts, install: str, now: float | None = None) -> str:
             if reading:
                 detail = reading[1]
         elif step in {"disk", "memory"}:
-            detail = error.partition(": ")[2].split(": no new body", 1)[0] or detail
+            detail = error.partition(": ")[2]
+            detail = re.split(": (?:no new body|workers start)", detail, maxsplit=1)[0] or cause(error, str(data.get("where") or ""))
             detail = detail.removeprefix("memory ")
         elif step == "board":
             detail = error or detail

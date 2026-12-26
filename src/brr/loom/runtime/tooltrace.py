@@ -11,7 +11,8 @@ one page can be counted across rooms. The append is one write and never raises: 
 costs nothing, a slowed or failed hook costs the body. The file rotates to
 ``tools.jsonl.1`` past ``CAP`` bytes, so a room holds at most twice that.
 
-A start carries ``w`` when the call produces (an edit, a commit, a letter);
+A start carries ``w`` when the call produces (an edit, a commit, a letter) and
+``sim`` when its command, read whole, can boot an iOS simulator;
 an end carries ``out``, the bytes the call brought back. ``reads`` folds the
 two into the gauge's reads before a body's first line.
 
@@ -150,6 +151,15 @@ def _masked(text: str) -> str:
                         else m[0], text)
 
 
+_SIM_RE = re.compile(r"\bsimctl\s+boot(?:status)?\b|\bxcodebuild\b.*\btest(?:-without-building)?\b"
+                     r"|\bflutter\s+(?:run|drive|emulators)\b|\bopen\b.*\bSimulator\b", re.S)
+
+
+def boots_simulator(command: object) -> bool:
+    """Whether a shell command, read whole, can leave an iOS simulator booted."""
+    return isinstance(command, str) and _SIM_RE.search(command) is not None
+
+
 def cmd_of(command: object) -> str:
     """A command's first line, a heredoc's body cut, secrets masked."""
     if not isinstance(command, str) or not command.strip():
@@ -260,6 +270,8 @@ def note(room: Path, stdin_text: str, phase: str = "post") -> None:
         if phase == "pre":
             if tool == "Bash" and isinstance(given, dict):
                 row["cmd"] = cmd_of(given.get("command"))
+            if tool in SHELL_TOOLS and isinstance(given, dict) and boots_simulator(given.get("command")):
+                row["sim"] = 1  # ``cmd`` is cut; a body's end reads this (simulators.py)
             named = blobs_named(room, given)
             if named:
                 row["blobs"] = named

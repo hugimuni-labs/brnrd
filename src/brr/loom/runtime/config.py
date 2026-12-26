@@ -140,12 +140,12 @@ KEYS: tuple[Key, ...] = (
         "is degraded, reaps rooms at once and prunes package caches."),
     Key("memory_floor", "choice", "on",
         "on: while macOS reports memory pressure critical, or warn with more than memory_swap_gb "
-        "of swap used, the loom is degraded and starts no new body (a wanted one waits, live ones "
-        "are untouched). "
+        "of swap used, the loom is degraded and worker threads take turns: a wanted one starts "
+        "when no other worker is live, and a live one at rest leaves for it. The inbox always starts. "
         "off: bodies start whatever the pressure. Elsewhere it reads nothing.",
         choices=("on", "off")),
     Key("memory_swap_gb", "positive", 6.0,
-        "GB of swap used past which a warn pressure holds new bodies (memory_floor). An absolute "
+        "GB of swap used past which a warn pressure makes workers take turns (memory_floor). An absolute "
         "amount: macOS grows its swap total on demand, so a share of it is nearly always high."),
     Key("max_held", "positive", None,
         "Most live bodies this install keeps warm, the home thread's not counted. Past it, the "

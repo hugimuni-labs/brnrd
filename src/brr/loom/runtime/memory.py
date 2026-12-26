@@ -1,4 +1,4 @@
-"""The memory floor: under memory pressure the loom starts no new body.
+"""The memory floor: under memory pressure worker bodies take turns, one at a time.
 
 On 2026-10-31 an 8 GB iMac hung with 8.7 GB of swap and was hard-rebooted;
 every new body is another few hundred MB on a machine already paging. On
@@ -10,9 +10,11 @@ no fork. The floor holds at critical, and at warn once more than
 the 8 GB iMac (2026-11-01) and held every start at 3.3-3.8 GB of a 4 GB total;
 the 10-31 hang came at 8.7 GB. :func:`pressed` is what a start reads, and only while another
 worker body is live (the inbox and a first worker always start): a wanted body records
-``body.pending`` and waits, a parked one stays parked, a live one is untouched,
-and an operator's ``--force`` still starts (bodies.py). :class:`MemoryFloor`'s
-step raises :class:`MemoryPressure` for the loop's guard, which writes
+``body.pending`` and starts, oldest lease first, once no other worker is live, whether
+or not the pressure cleared; a live one that only rests in its stop hook leaves for
+it (loom.py, ``_yield_turn``); a parked one stays parked, and an operator's
+``--force`` still starts (bodies.py). :func:`holders` names what holds the memory.
+:class:`MemoryFloor`'s step raises :class:`MemoryPressure` for the loop's guard, which writes
 ``loom.degraded`` for ``memory`` and, past its delay, one notice; clear pressure
 recovers it. ``memory_floor = "off"`` turns it off; elsewhere it reads nothing.
 """
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import re
 import sys
 import time
 from pathlib import Path
@@ -30,19 +33,22 @@ NORMAL, WARN, CRITICAL = 1, 2, 4
 SWAP_GB = 6.0
 #: Seconds between kernel reads; a start inside that reads the last one.
 EVERY = 5.0
+#: How many holders a reading names, and the least MB worth naming.
+TOP, LEAST_MB = 5, 100
 
 
 class MemoryPressure(Exception):
     """The kernel's pressure past the floor; ``grade`` is 1 at critical."""
 
-    def __init__(self, level: int, swap: tuple[int, int] | None):
+    def __init__(self, level: int, swap: tuple[int, int] | None, top: str = ""):
         name = {WARN: "warn", CRITICAL: "critical"}.get(level, str(level))
         held = (f"; swap {swap[1] >> 20} of {swap[0] >> 20} MB used" if swap and swap[0] else "")
-        super().__init__(f"memory pressure {name}{held}: no new body starts until it clears")
+        super().__init__(f"memory pressure {name}{held}{f'; held by {top}' if top else ''}"
+                         ": workers start one at a time until it clears")
         self.level, self.swap, self.grade = level, swap, int(level >= CRITICAL)
         swapped = f", swap {swap[1] / (1 << 30):.1f} GB" if swap else ""
         #: What ``brnrd loom status`` and setup's finale say while the floor holds.
-        self.held = f"memory pressure {name}{swapped}, no second worker body starts"
+        self.held = f"memory pressure {name}{swapped}, workers start one at a time" + (f"; held by {top}" if top else "")
 
 
 class _XswUsage(ctypes.Structure):
@@ -76,13 +82,65 @@ def reading() -> tuple[int, tuple[int, int] | None] | None:
         return None
 
 
+class _Rusage(ctypes.Structure):  # struct rusage_info_v0
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(name, ctypes.c_uint64) for name in (
+        "user", "system", "idle_wakeups", "interrupt_wakeups", "pageins", "wired", "resident",
+        "footprint", "started", "exited")]
+
+
+def footprints() -> list[tuple[str, int]]:
+    """``(executable path, bytes)`` for each process this user may read; [] off darwin.
+
+    The physical footprint counts compressed and swapped pages. The resident size does
+    not: on 2026-12-26 a Safari page holding 2,403 MB was 12 MB resident. The kernel is
+    asked for the path alone, never the arguments, which can carry a body's prompt.
+    """
+    if sys.platform != "darwin":
+        return []
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    pids = (ctypes.c_int * (lib.proc_listallpids(None, 0) + 64))()
+    count = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+    found, usage, path = [], _Rusage(), ctypes.create_string_buffer(4096)
+    for pid in pids[:max(count, 0)]:
+        if lib.proc_pid_rusage(pid, 0, ctypes.byref(usage)) == 0:  # another user's process refuses
+            size = lib.proc_pidpath(pid, path, len(path))
+            found.append((path.raw[:max(size, 0)].decode(errors="replace"), usage.footprint))
+    return found
+
+
+def _name(path: str) -> str:
+    """One name for a program and its helpers: a simulator, WebKit's pages, an app, or the file."""
+    if "CoreSimulator" in path or ".simruntime/" in path:
+        return "CoreSimulator"
+    if "com.apple.WebKit" in path:
+        return "WebKit pages"
+    app = re.search(r"/([^/]+)\.app/", path)
+    name = app[1] if app else path.rpartition("/")[2]
+    return re.sub(r"[^\w .+-]", "", name)[:24].strip()
+
+
+def holders() -> str:
+    """The most memory held, by program: ``CoreSimulator 2100 MB (190), Safari 614 MB``; never raises."""
+    try:
+        total: dict[str, list[int]] = {}
+        for path, size in footprints():
+            if name := _name(path):
+                row = total.setdefault(name, [0, 0])
+                row[0], row[1] = row[0] + size, row[1] + 1
+    except Exception:  # a name for the reader, never what stops a start
+        return ""
+    top = sorted(total.items(), key=lambda item: -item[1][0])[:TOP]
+    return ", ".join(f"{name} {size >> 20} MB" + (f" ({count})" if count > 1 else "")
+                     for name, (size, count) in top if size >> 20 >= LEAST_MB)
+
+
 def judge(read, swap_gb: float = SWAP_GB) -> MemoryPressure | None:
     """The floor's verdict on one reading: critical holds, warn holds with more than ``swap_gb`` swapped."""
     if read is None:
         return None
     level, swap = read
     full = bool(swap and swap[1] > swap_gb * (1 << 30))
-    return MemoryPressure(level, swap) if level >= CRITICAL or level >= WARN and full else None
+    return MemoryPressure(level, swap, holders()) if level >= CRITICAL or level >= WARN and full else None
 
 
 _LAST: dict[str, tuple[float, MemoryPressure | None]] = {}
