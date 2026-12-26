@@ -19,6 +19,7 @@ class Item:
     consequence: str
     action: str
     letter: bool = False
+    hold: str = ""  # the stop section (jack._stop_block) that says this row in full
 
 
 def owed_letters(parsed, done):
@@ -94,17 +95,17 @@ def collect(room: Path, *, state=None, said=()):
     for letter in letters:
         action = "record a note" if letter.reply == "-" else f"reply to {letter.reply}"
         items.append(Item("required" if done is not None else "unknown", letter.id, source,
-                          "reply owed" if done is not None else "reply unverified", action, True))
+                          "reply owed" if done is not None else "reply unverified", action, True, hold="owed letters"))
 
     pending = observe("outbox", lambda: sorted((room / "port/out").glob("*.md")), [])
     if pending:
         items.append(Item("waiting", f"{len(pending)} queued writes", "port/out",
                           "ledger may lag", "check drain before repeating"))
     for ident, why in observe("left?", lambda: jack._pending_lefts(room, text), []):
-        items.append(Item("required", f"{ident} · {why}", "boundary", "steps due", "restate --left"))
+        items.append(Item("required", f"{ident} · {why}", "boundary", "steps due", "restate --left", hold="steps left"))
     plan = status.partition(" · plan ")[2]
     if observe("plan", lambda: jack._end_miss(room, plan)):
-        items.append(Item("required", plan, "boundary", "open work", "record a disposition"))
+        items.append(Item("required", plan, "boundary", "open work", "record a disposition", hold="open work"))
     for line in lines:
         if jack._said_key(line) in said:
             continue
@@ -115,38 +116,45 @@ def collect(room: Path, *, state=None, said=()):
         elif line.startswith("held next: "):
             decision, _, rest = line.removeprefix("held next: ").partition("rest costs ")
             if decision := decision.removesuffix(" · "):
-                items.append(Item("current", decision, "boundary", "recorded next move", "review current work"))
+                items.append(Item("current", decision, "boundary", "recorded next move", "review current work",
+                                  hold="held move"))
             if rest:
-                items.append(Item("optional", rest, "boundary", "cost of resting", "weigh remaining fuel"))
+                items.append(Item("optional", rest, "boundary", "cost of resting", "weigh remaining fuel", hold="held move"))
         elif line.startswith("asks: "):
             items.append(Item("judgment", line, "boundary", "decision pending", "review next move"))
 
     for name in observe("room", lambda: reap.loose(room), []):
-        items.append(Item("required", name, "room root", "loose file", "move or discard"))
+        items.append(Item("required", name, "room root", "loose file", "move or discard",
+                          hold="left in room"))
     for line in state.get("left") or []:
-        items.append(Item("judgment", line.partition("; ")[0], "last room check", "may be stale", "verify checkout"))
+        items.append(Item("judgment", line.partition("; ")[0], "last room check", "may be stale", "verify checkout",
+                          hold="left in room"))
     items.append(Item("unknown", "remote refs, session processes, path guards and wake size",
                       "outside preview", "live status unverified", "see stop diagnostics"))
     for command in observe("paused calls", lambda: _pauses(room), []):
-        items.append(Item("required", command, PAUSED_CONTROL_NAME, "call suspended", "resume or drop"))
+        items.append(Item("required", command, PAUSED_CONTROL_NAME, "call suspended", "resume or drop",
+                          hold="paused call"))
     if thread:
         for key in observe("receipts", lambda: cites.uncited(
                 room, thread, room.name, float(state.get("booted_at") or 0)), []):
-            items.append(Item("required", key, "channel sends", "receipt due", "record under ## Misses"))
+            items.append(Item("required", key, "channel sends", "receipt due", "record under ## Misses",
+                              hold="receipts"))
         goals = observe("goals", lambda: jack._goal_miss(room, parsed, thread=thread), "")
         for goal in goals.splitlines()[1:]:
-            items.append(Item("judgment", goal, "goal cue", "unresolved", "record a goal decision"))
+            items.append(Item("judgment", goal, "goal cue", "unresolved", "record a goal decision", hold="goals"))
     else:
         items.append(_unknown("boundary", "no thread for goals or receipts"))
     for act in state.get("readme_acts") or []:
-        items.append(Item("judgment", act, "jack-state", "handover reminder", "update thread README"))
+        items.append(Item("judgment", act, "jack-state", "handover reminder", "update thread README",
+                          hold="README"))
     due = observe("context", lambda: jack._due_mark(state))
     if "context" in state and due is not None:
         threshold = (int(state["mark_at"]) + reincarnate.REARM
                      if state.get("mark_at") is not None else reincarnate.MARK)
         items.append(Item("judgment" if due else "optional",
                           f"context {state['context']} · next mark {threshold}", "jack-state",
-                          "context mark reached" if due else "context in use", "consider hold or molt"))
+                          "context mark reached" if due else "context in use", "consider hold or molt",
+                          hold="context mark"))
     else:
         items.append(_unknown("jack-state", "context unavailable"))
     if observe("ledger", lambda: jack._rendered_before_ledger(room)):
@@ -156,14 +164,17 @@ def collect(room: Path, *, state=None, said=()):
     return version, tuple(items)
 
 
-def render(snapshot, *, expand=False):
+def render(snapshot, *, expand=False, below=()):
+    """``below``: the holds the same block says in full; their rows are counted here, not repeated."""
     source, items = snapshot
     out = [f"STOP PREVIEW · read only · {source}"]
     for group in ("required", "current", "waiting", "judgment", "optional", "unknown"):
-        rows = [item for item in items if item.group == group]
+        found = [item for item in items if item.group == group]
+        rows = [item for item in found if item.hold not in below]
         if group == "current" and not rows:
             continue
-        out.append(f"{group.upper()} · {len(rows)}")
+        out.append(f"{group.upper()} · {len(rows)}"
+                   + (f" · {len(found) - len(rows)} in full below" if len(found) > len(rows) else ""))
         hidden = 0
         for index, item in enumerate(rows):
             if index >= 8 and not expand and not item.letter and group != "unknown":
@@ -175,8 +186,9 @@ def render(snapshot, *, expand=False):
     return "\n".join(out)
 
 
-def first_stop(room, state):
-    return render(collect(room, state=state, said=state.get("said") or ()))
+def first_stop(room, state, holds=()):
+    # The held move is the block's last line (jack._stop_footer).
+    return render(collect(room, state=state, said=state.get("said") or ()), below=(*holds, "held move"))
 
 
 def main(argv):

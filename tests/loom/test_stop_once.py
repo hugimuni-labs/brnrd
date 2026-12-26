@@ -68,6 +68,11 @@ def test_seven_holds_arrive_as_one_block(body, monkeypatch):  # noqa: F811
                  "w-free can move and codex has 99% left", "context 300k", f"next boot of {thread}",
                  "Before resting: published since the last change"):
         assert reason.count(hold) == 1, hold
+    # The preview counts what a section says in full, and repeats none of it.
+    preview = reason.partition("STOP PREVIEW")[2].partition("\n\n")[0]
+    assert "REQUIRED · 0 · 2 in full below" in preview
+    for row in ("p-test/abcde", "plan 0/1", "earning", "published", "context 300000"):
+        assert row not in preview, row
     # The README is asked for after everything whose clearing would ask for it again.
     assert reason.index("Before resting: published") > reason.index(f"next boot of {thread}")
     assert "Do this one last" in reason
@@ -100,7 +105,12 @@ def test_a_second_stop_with_nothing_changed_repeats_no_price_and_no_held_move(bo
     # A call in between shows none of it again either, and forgets nothing.
     assert jack.execute("post", room, "{}") == ""
     assert "rest price" not in _stop(room)
-    # A held move that changed is said, once.
+    # A held move that changed is said, once, also in the block of a first stop.
+    jack._set_state(room, stops=0, stop_blocks=0)
+    _boundary(room, [_letter()], **{**named, "held_next": "w-first · Read it"})
+    held = _stop(room)
+    assert "STOP PREVIEW" in held and held.count("w-first · Read it") == 1, held
+    jack._set_state(room, stop_blocks=0)
     _boundary(room, **{**named, "held_next": "w-next · Merge it"})
     assert _stop(room).count("w-next · Merge it") == 1
     assert "w-next" not in _stop(room)

@@ -2384,7 +2384,7 @@ def _rest_hold(room: Path, parsed: Boundary, *, running: bool = False, beside: b
     if beside:
         _set_state(room, rest_held={"gen": parsed.gen, "wishes": [*held_wishes, free[0]]})
         return name, text
-    preview = _first_preview(room, state)
+    preview = _first_preview(room, state, [name])
     since = _holds_since(room, [name])
     _working(room, rest_held={"gen": parsed.gen, "wishes": [*held_wishes, free[0]]})
     return _json({"decision": "block", "reason": "\n\n".join(filter(None, (since, text, preview)))})
@@ -2455,11 +2455,11 @@ def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
 STOP = "Rest held on {n}. Clear each, then stop. Full list repeated at each stop until cleared."
 
 
-def _first_preview(room: Path, state: dict) -> str:
+def _first_preview(room: Path, state: dict, holds: list[str]) -> str:
     if state.get("stops") != 1:
         return ""
     from .stop_preview import first_stop
-    return _soft(room, first_stop, room, state, default="Stop preview unavailable")
+    return _soft(room, first_stop, room, state, holds, default="Stop preview unavailable")
 
 
 def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> str:
@@ -2529,8 +2529,9 @@ def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> st
     if len(named) > 1 and named[-1][0] == "README":
         named[-1] = ("README", named[-1][1] + "\nDo this one last: an act after it asks again.")
     sections = [section for _, section in named]
-    since = _holds_since(room, [name for name, _ in named])
-    preview = _first_preview(room, state)
+    names = [name for name, _ in named]
+    since = _holds_since(room, names)
+    preview = _first_preview(room, state, names)
     news = _stop_news(room, text, parsed) if parsed.ids else ""
     boundary = _boundary_reading(room, "stop")
     if parsed.ids:
