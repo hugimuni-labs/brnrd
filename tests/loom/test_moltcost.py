@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -443,7 +444,9 @@ def test_molt_clause_totals_seconds_and_says_how_many_are_unknown():
     )
 
 
-def test_the_next_wake_opens_on_the_last_molt_line(tmp_path: Path) -> None:
+def test_the_next_wake_opens_on_the_last_molt_line(tmp_path: Path, monkeypatch) -> None:
+    from brr.loom.runtime.loom import _build_wake, _wake_opening
+
     home = tmp_path / "home"
     init = subprocess.run(
         [sys.executable, "-m", "brr.loom.runtime", "init", "--home", str(home)],
@@ -486,7 +489,7 @@ def test_the_next_wake_opens_on_the_last_molt_line(tmp_path: Path) -> None:
     owed, part = tmp_path / "owed.json", tmp_path / "part"
     owed.write_text("[]")
     part.write_text("loom part\n")
-    carry = "Molted at 01:00Z. Carried across:\n" + "carry payload " * 390 + "last line\n"
+    carry = "Molted at 01:00Z. Carried across:\n" + "carry payload " * 390 + "\n## Tree\nlast line\n"
     core, sizes, out = tmp_path / "core.md", tmp_path / "sizes.json", tmp_path / "out"
     with out.open("w") as stdout:
         assert (
@@ -504,12 +507,42 @@ def test_the_next_wake_opens_on_the_last_molt_line(tmp_path: Path) -> None:
         )
     text = out.read_text()
     assert text.startswith(moltcost.line(reading) + "\n")
+    assert "## Loom\n" + carry in text
     assert text.count(carry) == 1
     assert text.count("carry payload") == 390
     got = json.loads(sizes.read_text())
     delivered = core.read_bytes() + out.read_bytes()
     assert got["total"] == len(delivered)
     assert sum(got["parts"].values()) == got["total"]
+
+    cost = moltcost.line(reading)
+    header, _, payload = carry.partition("\n")
+    _, quiet = _wake_opening(core.read_text(), text, header, payload, cost, owed=False, hand=False)
+    assert quiet.startswith(cost + "\n" + carry)
+    assert quiet.count(carry) == 1
+    assert quiet.count("carry payload") == 390
+
+    letter = {"id": "p-test/abcde", "from": "person:p-test", "body": "An owed reply."}
+    owed.write_text(json.dumps([letter]))
+    out_with_mail = io.StringIO()
+    assert selfrepo.run_wake(clone, "w-1", owed, loom_part=part, core=core,
+                             stdout=out_with_mail, carry=carry) == 0
+    _, with_mail = _wake_opening(
+        core.read_text(), out_with_mail.getvalue(), header, payload, cost,
+        owed=True, hand=False, live_letter=letter["id"],
+    )
+    assert with_mail.startswith("## Letters\n")
+    assert with_mail.index("An owed reply.") < with_mail.index(cost + "\n" + carry)
+    assert with_mail.count(carry) == 1
+    assert with_mail.count("carry payload") == 390
+
+    # A carry larger than the variable wake budget survives the minimal path.
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "3000")
+    fallback = _build_wake(stored, reading["strand"], reading["gen"], clone, "w-1", [],
+                           part.read_text(), owed, part, None, core, carry=carry)
+    assert "Minimal wake: the recipe could not build this one (wake exited 3:" in fallback
+    assert fallback.count(carry) == 1
+    assert fallback.count("carry payload") == 390
 
 
 def test_a_quiet_molt_opens_on_the_carry_and_the_room_follows_it():

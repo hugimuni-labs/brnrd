@@ -1722,8 +1722,15 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
                 measured["folded"] = folded
             Path(sizes).write_text(json.dumps(measured), encoding="utf-8")
         if proc.returncode == 0 and carry:
-            receipt = cost + "\n" if cost else ""
-            output = receipt + carry + output.removeprefix(receipt)
+            # Keep the recorded wake in recipe order. The body-facing opening
+            # moves the carry forward after the recipe has built the other parts.
+            before_letters, letters, after = output.partition("\n## Letters\n")
+            above, loom, below = before_letters.rpartition("\n## Loom\n")
+            if loom:
+                output = above + loom + carry + below + letters + after
+            else:
+                receipt = cost + "\n" if cost else ""
+                output = receipt + carry + output.removeprefix(receipt)
         (stdout or sys.stdout).write(output)
         return proc.returncode
     finally:

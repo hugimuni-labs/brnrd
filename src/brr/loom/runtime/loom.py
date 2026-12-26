@@ -470,7 +470,7 @@ def _record_sizes(home, room, strand, gen, thread, wake, facts=None):
         parts = dict(sizes["parts"])
         # Account for any bytes added after the recipe measured the wake.
         if extra := total - sum(parts.values()):
-            parts["carry"] = extra
+            parts["opening"] = extra
         data = {"thread": thread, "strand": strand, "gen": gen,
                 "budget": int(os.environ.get("LOOM_BUDGET_BYTES") or 24000),
                 "total": total, "parts": parts}
