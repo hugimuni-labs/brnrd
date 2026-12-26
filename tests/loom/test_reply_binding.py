@@ -309,27 +309,3 @@ def test_pending_send_rechecks_authority_after_selecting_letter(home, monkeypatc
     router.speak_out(facts)
     assert router.lease is None
     assert not (home.root / "loom/channel-fake.jsonl").exists()
-
-
-def test_a_letter_to_a_person_names_self_files_by_forge_url(home):
-    """Live, 2026-10-27: Telegram linked a bare threads/wait-on/design.md as
-    the website design.md; the letter now carries the forge URL instead."""
-    import subprocess
-    from brr.loom.runtime.port import write_send
-    room = home.room(READER)
-    clone = room / "self"
-    for path in ("threads/wait-on/design.md", "people/ada/notes.md"):
-        (clone / path).parent.mkdir(parents=True, exist_ok=True)
-        (clone / path).write_text("x\n")
-    subprocess.run(["git", "init", "-q", str(clone)], check=True)
-    subprocess.run(["git", "-C", str(clone), "remote", "add", "origin",
-                    "git@github.com:acme/self.git"], check=True)
-    (room / "port/out").mkdir(parents=True, exist_ok=True)
-    url = "https://github.com/acme/self/tree/main/threads/wait-on/design.md"
-    write_send(room, to=CHANNEL, sender=READER, body=(
-        "The design is at threads/wait-on/design.md. Also `threads/wait-on/design.md`,\n"
-        f"{url}, threads/wait-on/, people/ada/notes.md and src/brr/port.py:177 stay."))
-    sent, = (room / "port/out").glob("*.md")
-    body = sent.read_text()
-    assert f"The design is at {url}. Also {url},\n{url}, https://github.com/acme/self/tree/main/threads/wait-on," in body
-    assert "people/ada/notes.md and src/brr/port.py:177 stay." in body

@@ -17,7 +17,7 @@ FORGE = "https://github.com/example/self"
     ("INDEX.md goals/plan.md topics/letters.md memory/stance.md",
      " ".join(f"[{path}]({FORGE}/blob/main/{path})" for path in
               ("INDEX.md", "goals/plan.md", "topics/letters.md", "memory/stance.md")), None, True),
-    ("https://example.com/?path=threads/work/README.md [here](threads/work/README.md)",
+    ("https://example.com/?path=threads/work/README.md [here](threads/work/README.md) src/brr/port.py:177",
      None, None, True),
     ("`threads/work/README.md`\n\n```text\nthreads/work/README.md\n```\n"
      "~~~\nthreads/work/README.md\n~~~", None, None, True),
