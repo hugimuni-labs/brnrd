@@ -5,6 +5,7 @@ real hook on a room seeded with the notes they raised, triggers as they stood th
 """
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -80,7 +81,9 @@ ACTS = [
 
 
 def _raised(room, command: str, session: str) -> list[str]:
-    said = _context(execute("pre", room, _call(command, session=session)))
+    """The notes the hook shows at a call, one that it goes on to refuse for its mark included."""
+    out = execute("pre", room, _call(command, session=session))
+    said = _context(out) or (json.loads(out)["hookSpecificOutput"].get("permissionDecisionReason", "") if out else "")
     return [ln for ln in said.splitlines() if ln.startswith("note (")]
 
 
