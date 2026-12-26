@@ -330,7 +330,7 @@ _ERROR = re.compile(
 # Lines no program writes to say it failed: an example, a usage text, the engine's own words, a table
 # row, a commit, a printed list.
 _NOT_AN_ERROR = re.compile(
-    r"e\.g\.|usage:|<|exit code \d+$|command failed with no output|override:|[0-9a-f]{7,40}\s|[\[{(](?!eval\))", re.I)
+    r"e\.g\.|usage:|<|exit code \d+$|command failed with no output|override:|[0-9a-f]{7,40}\s|[\[{(](?!eval\)|Errno )", re.I)
 _SHELL_SAYS = re.compile(r"(?:\(eval\)|zsh|bash|sh|dash)(?::|\s)")
 _NAMED = re.compile(r"([\w.+-]+): ")
 _EXCEPTION = re.compile(r"[\w.]*(?:Error|Exception)\b")
@@ -365,9 +365,10 @@ def refusal(key: str, done: Act, text: str) -> str:
         named = _NAMED.match(line)
         if not alone or named and (named[1] in _TOOLS or named[1] in others):
             continue
-        if _EXCEPTION.match(line) and not _RUNS_PYTHON.fullmatch(key):
+        raised = _EXCEPTION.match(line)
+        if raised and not _RUNS_PYTHON.fullmatch(key):
             continue
-        if _ERROR.search(line):
+        if raised or _ERROR.search(line):
             return line[:200]
     return ""
 

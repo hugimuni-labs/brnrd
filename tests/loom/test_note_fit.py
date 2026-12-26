@@ -84,6 +84,11 @@ def _raised(room, command: str, session: str) -> list[str]:
     return [ln for ln in said.splitlines() if ln.startswith("note (")]
 
 
+def _fail(room, command: str, printed: str) -> None:
+    execute("post", room, _call(f"{MARK}=look {command}", event="PostToolUseFailure",
+                                error="Exit code 1\n" + printed))
+
+
 def test_the_inbox_calls_raise_no_note_and_every_irreversible_act_still_does(tmp_path, monkeypatch):
     home, room = _body(tmp_path, monkeypatch, SEED)
     try:
@@ -119,7 +124,7 @@ def test_a_phrase_goes_on_from_its_command_and_a_read_is_named_only_when_spelled
     assert not hit("gh pr merge", "cat > f <<'EOF'\ngh pr merge 12\nEOF")
 
 
-@pytest.mark.parametrize("command, printed", [
+NOT_A_BLOCK = [
     # The samples of 2026-12-26, each with a call that leaves it.
     ("gh pr checks 12", "Link liveness (full sweep)\tskipping\t0\thttps://github.com/o/r/actions/runs/1/job/2"),
     ("gh pr view 12; ls /x/*.toml", "(eval):1: no matches found: /x/*.toml"),
@@ -131,22 +136,23 @@ def test_a_phrase_goes_on_from_its_command_and_a_read_is_named_only_when_spelled
     ("sh loop.sh", "json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)"),
     # Another command ran beside the hand and the line is not signed: whose it is, nobody can say.
     ("gh pr view 12 && ./deploy", "connection refused"),
-])
-def test_a_line_that_is_not_the_hands_own_refusal_is_no_block(tmp_path, monkeypatch, command, printed):
+]
+
+
+def test_a_line_that_is_not_the_hands_own_refusal_is_no_block(tmp_path, monkeypatch):
     home, room = _body(tmp_path, monkeypatch, SEED)
     try:
         execute("start", room, "{}")
-        execute("post", room, _call(f"{MARK}=look {command}", event="PostToolUseFailure", error="Exit code 1\n" + printed))
-        record = notes.hands(room)
-        assert "blocked" not in str(record), record
+        for i, (command, printed) in enumerate(NOT_A_BLOCK):
+            _fail(room, command, printed)
+            assert "blocked" not in str(notes.hands(room)), command
+            assert "last blocked" not in _context(execute("pre", room, _call(command, session=f"next{i}")))
         assert notes.blocked_since(room, 0) == []
-        said = _context(execute("pre", room, _call(command, session="next")))
-        assert "last blocked" not in said
     finally:
         _kill(read_facts(home))
 
 
-@pytest.mark.parametrize("command, printed, key, line", [
+A_BLOCK = [
     ("gh pr view 12", "HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry gh auth login", "gh",
      "HTTP 401: Bad credentials (https://api.github.com/graphql)"),
     ("gh pr view 12 && ./deploy", "GraphQL: Resource not accessible by integration", "gh",
@@ -157,12 +163,17 @@ def test_a_line_that_is_not_the_hands_own_refusal_is_no_block(tmp_path, monkeypa
      "no such wish w-1. Fix: name an open one"),
     ("scw container container get x", "(eval):1: command not found: scw", "scw", "(eval):1: command not found: scw"),
     ("python3 x.py | tail -3", "Traceback (most recent call last):\nValueError: bad", "python3", "ValueError: bad"),
-])
-def test_a_block_keeps_the_hands_own_error_line(tmp_path, monkeypatch, command, printed, key, line):
+    ("brnrd runtime run -- x", "[Errno 1] Operation not permitted: '/h/.limit.lock'\n  e.g. brnrd runtime run -- <command>",
+     "brnrd", "[Errno 1] Operation not permitted: '/h/.limit.lock'"),
+]
+
+
+def test_a_block_keeps_the_hands_own_error_line(tmp_path, monkeypatch):
     home, room = _body(tmp_path, monkeypatch, SEED)
     try:
-        execute("post", room, _call(f"{MARK}=look {command}", event="PostToolUseFailure", error="Exit code 1\n" + printed))
-        assert notes.hands(room)[key]["error"] == line
+        for command, printed, key, line in A_BLOCK:
+            _fail(room, command, printed)
+            assert notes.hands(room)[key]["error"] == line
     finally:
         _kill(read_facts(home))
 
