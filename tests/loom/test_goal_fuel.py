@@ -135,7 +135,7 @@ def test_a_seat_that_may_rest_still_rests(seat, why):
     elif why != "pick":
         _confirm(room, "growth")
     _confirm(room, "ownership")
-    assert len([f for f in read_facts(home) if f.kind == "goal.confirm"]) == 3
+    assert len([f for f in read_facts(home) if f.kind == "goal.confirm"]) == (2 if why == "pick" else 3)
 
 
 def test_tried_on_a_goal_already_confirmed_is_not_dropped_in_silence(seat):

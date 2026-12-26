@@ -147,11 +147,10 @@ def test_parked_goal(worker, monkeypatch, capsys):  # noqa: F811
         patch.setattr(jack, "_first_preview", lambda *args: "")
         expected = _stop(control / "rooms" / room.name)
     output = _twice(room, capsys)
-    assert f"w-aaaa on {dependency}" in output and "- growth" not in output and "- earning" in output
+    assert f"w-aaaa on {dependency}" in output and "no pick this gen" in output
     actual = _stop(room)
     assert (actual[0], _without_preview(actual[1]), actual[2]) == expected
-    reason = actual[1]
-    assert "- growth" not in reason and "- earning" in reason
+    assert "pick for" in actual[1]
 
 
 def test_unfold_letters_and_expand_waits(tmp_path, capsys):

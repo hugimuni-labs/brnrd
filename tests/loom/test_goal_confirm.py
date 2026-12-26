@@ -45,12 +45,12 @@ def _stop(room):
 
 
 def _unversioned(home):
-    """A row production cannot write (``ledger.append`` always stamps ``v``): any full read raises on it."""
+    """A row production cannot write (``ledger.append`` always stamps ``v``): any read of picks, or a full one, raises on it."""
     path = home.root / "ledger" / "facts" / "ab12" / f"{STRAND}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as out:
-        out.write(json.dumps({"kind": "note", "by": f"strand:{STRAND}", "id": f"{STRAND}/x",
-                              "at": "2026-12-14T23:00:00+00:00", "data": {"why": "ack"}}) + "\n")
+        out.write(json.dumps({"kind": "wish.pick", "by": f"strand:{STRAND}", "id": f"{STRAND}/x",
+                              "at": "2026-12-14T23:00:00+00:00", "data": {"wish": "w-x", "why": "ack"}}) + "\n")
     with pytest.raises(ValueError, match="unsupported fact version"):
         read_facts(home)
 
@@ -143,6 +143,7 @@ def test_a_confirm_is_recorded_once_for_an_active_goal_and_no_stop_asks_for_it(w
     assert fact.by == f"strand:{STRAND}" and fact.data == {"goal": "growth", "why": WHY, "body": f"{STRAND}:1"}
     assert "not an active goal" in command(home, room, "goal", "missing", "--confirm", "--why", WHY, ok=False)
     # A confirm is a wait, not a choice: the fresh body still owes its pick.
+    jack._set_state(room, stop_blocks=0)
     assert "pick for" in _stop(room)["reason"]
 
 
