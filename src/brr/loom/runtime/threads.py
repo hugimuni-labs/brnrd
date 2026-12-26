@@ -53,25 +53,42 @@ def _body_choice(seat: str) -> str:
 def _newest(repo, tip: str, fmt: str, *how: str) -> dict[str, str]:
     """For each thread README, ``fmt`` of the newest commit ``how`` lists it under.
 
-    Read as git writes it, one commit at a time: the pass grows with history, so
-    each commit is a progress point and no timeout ends a pass still moving.
+    On the tick each commit is a progress point. A start worker has a
+    deadline and spools the output so git cannot hold it past that deadline.
     """
     argv = ['git', '-c', 'core.quotepath=off', 'log', f'--format=@{fmt}', '--name-only', *how,
             tip, '--', _READMES_SPEC]
+    from .start_deadline import remaining
+
     found, value = {}, ''
+
+    def read(lines):
+        nonlocal value
+        for line in lines:
+            line = line.rstrip('\n')
+            if line.startswith('@'):
+                value = line[1:]
+                progressed()
+            elif line:
+                found.setdefault(line, value)
+
     with tempfile.TemporaryFile('w+') as errors:
-        with subprocess.Popen(argv, cwd=repo, env=_env_without_pin(), stdout=subprocess.PIPE,
-                              stderr=errors, text=True) as proc:
-            for line in proc.stdout:
-                line = line.rstrip('\n')
-                if line.startswith('@'):
-                    value = line[1:]
-                    progressed()
-                elif line:
-                    found.setdefault(line, value)
-        if proc.returncode:
+        timeout = remaining()
+        if timeout is None:
+            with subprocess.Popen(argv, cwd=repo, env=_env_without_pin(), stdout=subprocess.PIPE,
+                                  stderr=errors, text=True) as proc:
+                read(proc.stdout)
+            code = proc.returncode
+        else:
+            with tempfile.TemporaryFile('w+') as output:
+                proc = subprocess.run(argv, cwd=repo, env=_env_without_pin(), stdout=output,
+                                      stderr=errors, text=True, timeout=timeout)
+                output.seek(0)
+                read(output)
+            code = proc.returncode
+        if code:
             errors.seek(0)
-            raise SelfError(f"git log ({repo}) -> {proc.returncode}: {errors.read().strip()}")
+            raise SelfError(f"git log ({repo}) -> {code}: {errors.read().strip()}")
     return found
 
 

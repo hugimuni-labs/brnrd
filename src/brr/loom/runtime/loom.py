@@ -1307,6 +1307,8 @@ def _end_group(pid: int, *, home: Home | None = None, strand: str = "", path: st
 
 def _spawn(room: Path, argv: list[str], shell: str, thread: str,
            tank: str = "plan") -> tuple[subprocess.Popen, object]:
+    from .start_deadline import remaining
+
     log = open(room / "port" / "body.log", "ab")
     # Acquire before publishing a start: the first tick must see the lock.
     # pass_fds carries it through exec; only the child retains it afterwards.
@@ -1317,9 +1319,10 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str,
         env["BRNRD_THREAD"] = thread
         env["BRNRD_BODY_SHELL"] = shell
         from brr.runner_cores import shell_version
-        env["BRNRD_BODY_CLI_VERSION"] = shell_version(shell) or ""
+        env["BRNRD_BODY_CLI_VERSION"] = shell_version(shell, timeout=remaining(2.0)) or ""
         env["BRNRD_TANK"] = tank
         env["BRNRD_BODY_JACK"] = (Path(argv[0]).parent / "jack").read_text().strip()
+        remaining()
         proc = measured_popen(
             argv, cwd=room / "self", env=env, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
@@ -1351,6 +1354,8 @@ class _StartLane:
         self.stopping = threading.Event()
 
     def submit(self, strand, thread, gen, choice, observation, context):
+        if self.stopping.is_set():
+            return
         self.strand = strand
         self.job = self.executor.submit(self._run, strand, thread, gen, choice, observation, context)
 
@@ -1372,12 +1377,35 @@ class _StartLane:
         return self.reader.now(home)
 
     def _run(self, strand, thread, gen, choice, observation, context):
+        from .start_deadline import start_deadline
+
         home, bodies = self.home, {}
         try:
-            _start(home, strand, thread, gen, bodies, [], choice,
-                   reader=self, starting=(self, observation, context))
+            with start_deadline():
+                _start(home, strand, thread, gen, bodies, [], choice,
+                       reader=self, starting=(self, observation, context))
         except Exception as exc:
             _log(home, f"start {strand}: background start failed: {exc}")
+            body = bodies.get(strand)
+            if body is not None and body.proc is not None:
+                # A child whose start receipt failed must not keep running.
+                # This is our own unreaped child in its own session.
+                if body.proc.poll() is None:
+                    try:
+                        os.killpg(body.proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                try:
+                    body.proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass  # The tick keeps the handle until it can collect it.
+                else:
+                    body.close_log()
+                    bodies.pop(strand)
+        finally:
+            # Release the projection on this thread too: dropping it can walk
+            # enough Python objects to be noticeable on the tick.
+            self.shared = self.reader = None
         return bodies
 
     def collect(self, bodies):
@@ -1441,6 +1469,9 @@ def _start(home: Home, strand: str, thread: str, gen: int,
             worker, o, c = starting
 
         def still_startable():
+            from .start_deadline import remaining
+
+            remaining()
             if worker.stopping.is_set():
                 return None
             try:
@@ -3766,6 +3797,8 @@ def _failed(x, exc):
 
 
 def _hand_prepare(x, command, step):
+    from .start_deadline import StartTimeout
+
     c = x.c
     if _refuse_author(x.home, x.facts, c.thread):
         return False
@@ -3781,6 +3814,9 @@ def _hand_prepare(x, command, step):
         policy = _policy(x.home, c.thread)
         if policy is not None:
             atomic_write(x.room / "port/policy", policy + "\n")
+    except StartTimeout as exc:
+        _log(x.home, f"start {x.o.strand}: {exc}")
+        return False
     except RoomStartDeferred:
         return False
     except Exception as exc:
@@ -4685,6 +4721,7 @@ def _reexec(bodies, inputs, speaker=None, *, router=None) -> bool:
             return False
     lane = getattr(router, "start_lane", None)
     if lane is not None:
+        lane.stopping.set()
         lane.collect(bodies)
         if lane.job is not None:
             return False

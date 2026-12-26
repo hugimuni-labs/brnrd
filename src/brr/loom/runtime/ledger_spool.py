@@ -204,6 +204,7 @@ def submit(home, fact):
     request is safe to replay at the next start.
     """
     from .ledger import LedgerConflict, _content
+    from .start_deadline import remaining
     key = hashlib.sha256((fact.id + "\n" + _content(fact)).encode()).hexdigest()
     root = _root(home)
     request, receipt = root / "pending" / (key + ".json"), root / "receipts" / (key + ".json")
@@ -221,6 +222,7 @@ def submit(home, fact):
     pause = threading.Event()
     no_lane_since = None
     while True:
+        remaining()
         try:
             result = json.loads(receipt.read_text())
         except FileNotFoundError:
@@ -240,7 +242,7 @@ def submit(home, fact):
                     raise TimeoutError(
                         f"ledger owner holds {root / 'writer.lock'} without a writer lane "
                         f"and did not commit {fact.id}")
-            pause.wait(0.02)
+            pause.wait(remaining(0.02))
             continue
         if "error" in result:
             raise ValueError(result["error"])

@@ -87,3 +87,53 @@ def test_tick_observes_other_work_while_a_successor_takes_over(tmp_path, monkeyp
             os.close(fd)
         for body in bodies.values():
             body.close_log()
+
+
+def test_start_deadline_releases_a_worker_waiting_on_a_subprocess(tmp_path, monkeypatch):
+    import sys
+
+    from brr.loom.runtime import start_deadline, tally
+
+    home = _seed(tmp_path)
+    strand = "s-aaaa-next"
+    _add(home, "lease", {"thread": "work", "strand": strand, "gen": 1,
+                         "shell": "fake", "core": "echo"})
+    locks = []
+    _patches(monkeypatch, locks)
+    entered = threading.Event()
+
+    def prepare(*args, **kwargs):
+        entered.set()
+        tally.measured_run([sys.executable, "-c", "import time; time.sleep(30)"])
+
+    monkeypatch.setattr(loom, "_prepare", prepare)
+    monkeypatch.setattr(start_deadline, "START_TIMEOUT", 3)
+    router, bodies = Router(home), {}
+    router.start_lane = loom._StartLane(home)
+    try:
+        loom.tick_once(home, bodies, "fake", "echo", router)
+        assert entered.wait(10)
+        router.start_lane.job.result(timeout=6)
+        router.start_lane.collect(bodies)
+        assert strand not in bodies
+        assert router.start_lane.reader is None and router.start_lane.shared is None
+        assert not any(f.kind == "body.started" and f.data.get("strand") == strand
+                       for f in read_facts(home))
+    finally:
+        router.start_lane.close(bodies)
+        for fd in locks:
+            os.close(fd)
+
+
+def test_start_deadline_releases_a_worker_waiting_for_a_ledger_receipt(tmp_path, monkeypatch):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime import ledger_spool, start_deadline
+
+    home = _seed(tmp_path)
+    monkeypatch.setattr(ledger_spool, "active", lambda _: True)
+    monkeypatch.setattr(ledger_spool, "draining", lambda _: True)
+    monkeypatch.setattr(start_deadline, "START_TIMEOUT", 0.1)
+    fact = Fact(kind="lease", by="loom:aaaa",
+                data={"thread": "work", "strand": "s-aaaa-next", "gen": 1})
+    with start_deadline.start_deadline(), pytest.raises(start_deadline.StartTimeout):
+        ledger_spool.submit(home, fact)

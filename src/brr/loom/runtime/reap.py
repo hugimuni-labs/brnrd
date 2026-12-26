@@ -562,10 +562,12 @@ def busy(rooms: Path, timeout: float = 300, *, own_lock_fd: int | None = None) -
     caller on the start path passes a few seconds, since a hung ``lsof``
     (a dead mount, swap) would hold the tick.
     """
+    from .start_deadline import remaining
+
     prefix = str(rooms.resolve()) + os.sep
     plain = str(rooms) + os.sep
     fields = "-Fn" if own_lock_fd is None else "-Ffn"
-    out = subprocess.run(["lsof", "-n", "-w", fields], capture_output=True, text=True, timeout=timeout).stdout
+    out = subprocess.run(["lsof", "-n", "-w", fields], capture_output=True, text=True, timeout=remaining(timeout)).stdout
     if not out:
         raise OSError("lsof printed nothing")
     if own_lock_fd is not None:
@@ -582,7 +584,7 @@ def busy(rooms: Path, timeout: float = 300, *, own_lock_fd: int | None = None) -
                 names.append(line)
         out = "\n".join(names)
     out += subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True,
-                          check=True, timeout=min(timeout, 60)).stdout
+                          check=True, timeout=remaining(min(timeout, 60))).stdout
     return {match for base in {prefix, plain}
             for match in re.findall(re.escape(base) + r"([^/\s]+)", out)}
 
