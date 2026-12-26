@@ -1295,7 +1295,7 @@ def insert_topics(prompt: str, section: str) -> str:
 
 
 def wake_sizes(recipe_sizes: Path, wake: str, *, briefing: str, generated: str,
-               held: str = "", legacy_letters: bool = False,
+               held: str = "", goals: str = "", legacy_letters: bool = False,
                receipt_edits: tuple[tuple[int, int, int], ...] = ()) -> dict:
     """Bytes per part of a delivered wake, and its ``total``, measured on ``wake``.
 
@@ -1314,6 +1314,8 @@ def wake_sizes(recipe_sizes: Path, wake: str, *, briefing: str, generated: str,
         named = None
     if held:
         parts["held"] = size(held)
+    if goals:
+        parts["goals"] = size(goals)
     rest = total - sum(parts.values())
     if isinstance(named, dict) and all(isinstance(v, int) and v >= 0 for v in named.values()) \
             and not any(key in parts for key in named):
@@ -1482,13 +1484,16 @@ def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: P
     return core, occasion
 
 
-def goal_rows_for(home, thread: str, told, waits, facts, *, expand=False) -> list[str]:
-    """Goal rows for Held, plus the home thread's pile. The pile is not part of the floor."""
+def goal_rows_for(home, thread: str, told, waits, facts, *, expand=False, goals=True) -> list[str]:
+    """Goal rows for Held, plus the home thread's pile. The pile is not part of the floor.
+
+    Without ``goals``, the pile alone: the wake prints the goals whole elsewhere (review.py)."""
     from .idle import goal_lines, pile_lines
     from .ledger import kind_facts
     previous_tip = next((f.data.get("goals_tip", "") for f in reversed(kind_facts(facts, "wake.sizes"))
                          if f.data.get("thread") == thread), "")
-    rows = goal_lines(home, told=told, waits=waits, facts=facts, previous_tip=previous_tip, expand=expand)
+    rows = goal_lines(home, told=told, waits=waits, facts=facts, previous_tip=previous_tip,
+                      expand=expand) if goals else []
     if thread == home.main_thread():
         if pile := pile_lines(told):
             rows.append("\n".join(pile))
@@ -1551,8 +1556,12 @@ def wishes_foldable(thread: str, section: str) -> int:
 
 
 
-def wake_reads(home, facts, thread: str, *, revision: str = "", names=None):
+def wake_reads(home, facts, thread: str, *, revision: str = "", names=None, fresh: bool = False,
+               molted: bool = False):
     """Everything ``run_wake`` takes from the ledger, as plain text and rows.
+
+    ``fresh``: a body's start, where the home thread reads its goals whole (review.py).
+    ``molted``: it was handed a carry, and is asked for a pick.
 
     Apart from the recipe, so a start's worker can have it read on the tick's view.
     """
@@ -1595,16 +1604,21 @@ def wake_reads(home, facts, thread: str, *, revision: str = "", names=None):
         lines = [grant.line() for grant in rows if grant.thread in relevant]
         grants = GRANTS_TITLE + "".join(line + "\n" for line in lines[:WAKE_MAX])
         grants += "Check current scope with brnrd runtime grant --list.\n"
+    goals = ""
+    if fresh and thread == home.main_thread():
+        from . import review
+        from .idle import goal_lines
+        goals = review.section(goal_lines(home, told=told, waits=waits, facts=facts, whole=True), molted=molted)
     return SimpleNamespace(
         shell=lease_shell(facts, thread), section=section, decision=decision, compact_decision=compact_decision,
         open_wishes=sorted(w.id for w in told.values() if w.thread == thread and w.open),
-        goal_rows=goal_rows_for(home, thread, told, waits, facts, expand=True),
-        compact_goals=goal_rows_for(home, thread, told, waits, facts),
+        goal_rows=goal_rows_for(home, thread, told, waits, facts, expand=True, goals=not goals),
+        compact_goals=goal_rows_for(home, thread, told, waits, facts, goals=not goals),
         ask_rows=standing_ask_rows(told, waits, thread, names),
         queue_rows=held_rows_for(told, waits, thread, home.main_thread()),
         # Already written, at the previous wake's first act. Reserved so the recipe
         # leaves room for the line the body actually receives.
-        cost=wake_line(facts, thread), grants=grants, words=words_section(facts, thread))
+        cost=wake_line(facts, thread), grants=grants, words=words_section(facts, thread), goals=goals)
 
 
 def _readme_hidden(clone: Path, thread: str, output: str) -> int:
@@ -1662,7 +1676,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     if core is not None:
         env["LOOM_CORE"] = str(core)
     from .wishes import insert_wishes
-    section = decision = compact_decision = cost = grants = words = shell = ""
+    section = decision = compact_decision = cost = grants = words = goals = shell = ""
     goal_rows, compact_goals, ask_rows, queue_rows = [], [], [], []
     try:
         home = home_of_room(clone.parent)
@@ -1678,6 +1692,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             reads = wake_reads(home, facts, thread, revision=revision, names=env_names)
         shell, section, cost, grants = reads.shell, reads.section, reads.cost, reads.grants
         words = reads.words  # A person's own words: reserved, and never folded or cut.
+        goals = reads.goals  # Never cut either, and outside the budget, as the core is: the README keeps its room.
         decision, compact_decision = reads.decision, reads.compact_decision
         goal_rows, compact_goals = reads.goal_rows, reads.compact_goals
         ask_rows, queue_rows = reads.ask_rows, reads.queue_rows
@@ -1692,7 +1707,12 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     # Reserve what the loom adds before the recipe fits its tree/README to the budget:
     # the tree is what gives way to the topic heads.
     limit = wake_budget()
-    held = fit_held(goal_rows, ask_rows, queue_rows, limit // HELD_SHARE)
+    def held_part(rows, **cut) -> str:
+        if goals and not (rows or ask_rows or queue_rows):
+            return ""  # The goals are printed above: nothing is left to hold, and no line says there are none.
+        return fit_held(rows, ask_rows, queue_rows, limit // HELD_SHARE, **cut)
+
+    held = held_part(goal_rows)
     # The hands that blocked in the last day and have not worked since (notes.hands_section).
     hands = ""
     if home is not None:
@@ -1741,7 +1761,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         if proc.returncode == 3:
             # Over budget: the loom's own parts give way before the wake is refused.
             # Each is whole one command away; a refused wake costs the person a letter.
-            hard = fit_held(compact_goals, ask_rows, queue_rows, limit // HELD_SHARE, queue_limit=0)
+            hard = held_part(compact_goals, queue_limit=0)
             if hands:
                 hands = ""
                 folded.append("hands")
@@ -1803,10 +1823,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             if core is not None and Path(core).is_file():
                 with open(core, "a", encoding="utf-8") as handle:
                     handle.write(briefing)
-                if decision or words or held or grants or hands:
-                    output = insert_briefing(output, decision + words + held + grants + hands)
+                if decision or words or goals or held or grants or hands:
+                    output = insert_briefing(output, decision + words + goals + held + grants + hands)
             else:
-                output = insert_briefing(output, briefing + decision + words + held + grants + hands)
+                output = insert_briefing(output, briefing + decision + words + goals + held + grants + hands)
         if proc.returncode == 0 and section:
             output = insert_wishes(output, section)
         if proc.returncode == 0 and topics:
@@ -1817,7 +1837,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             kept = Path(core).read_text(encoding="utf-8") if core is not None and Path(core).is_file() else ""
             generated = section + topics + decision + words + grants + hands + ((cost + "\n") if cost else "")
             measured = wake_sizes(
-                Path(sizes), kept + output, briefing=briefing, generated=generated, held=held,
+                Path(sizes), kept + output, briefing=briefing, generated=generated, held=held, goals=goals,
                 legacy_letters=legacy_letters, receipt_edits=tuple(receipt_edits))
             if carry:
                 measured["parts"]["carry"] = carry_bytes

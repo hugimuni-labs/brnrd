@@ -348,8 +348,10 @@ def _read_goals(repo, tip: str) -> list[dict[str, str]]:
 
 def goal_lines(home, now: float | None = None, *, told=None, waits=None,
                repo=None, tip: str | None = None, facts=None,
-               previous_tip: str = "", expand: bool = False) -> list[str]:
+               previous_tip: str = "", expand: bool = False, whole: bool = False) -> list[str]:
     """Read landed goals. Age follows the last commit that touched each file.
+
+    ``whole`` folds nothing: a fresh body's reading (review.py, :func:`goal_tree`).
 
     ``repo`` and ``tip`` read a commit other than the home self's main. The landing
     measures the tree about to leave, not the one already on main.
@@ -398,13 +400,16 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None,
             date = re.match(r"\d{4}-\d{2}-\d{2}", note)
             day = date[0] if date else datetime.fromtimestamp(int(changed), timezone.utc).date().isoformat()
             note = f"{day} · unchanged, whole in goals/"
-        stake = re.split(r"[.!?;](?:\s|$)", " ".join(goal["stake"].split()), maxsplit=1)[0]
+        stake = " ".join(goal["stake"].split())
+        if not whole:
+            stake = re.split(r"[.!?;](?:\s|$)", stake, maxsplit=1)[0]
         next_step = " ".join(goal["next"].split())
         from .cues import tried_line
         tried = tried_line(facts, name, now) if facts is not None else ""
         lines.append("\n".join([
             f"goal {name}: next: {next_step} · stake: {stake}{unmoved}",
-            *goal_tree(dict(goal, now=note), compact=True, expand=expand, now=now, resolved=resolved),
+            *goal_tree(dict(goal, now=note), compact=not whole, expand=expand, now=now, resolved=resolved,
+                       whole=whole),
             *([tried] if tried else []),
         ]))
     return lines
@@ -422,25 +427,36 @@ def _attempt_wait(goal: dict, attempt: dict) -> str:
     return " · waits on " + " · ".join(parts)
 
 
-def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=()) -> list[str]:
+#: The compact cuts of :func:`goal_tree` and what each becomes in a whole one, in characters:
+#: a title, a judged title, an ask or expectation, a verdict.
+WHOLE = {50: 110, 40: 80, 70: 600, 60: 240}
+
+
+def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=(), whole=False) -> list[str]:
     """A goal's branches at a decision moment (linking step 5): what waits on the person, what is mine,
     and what we are trying with what we expect (threads/attempts).
 
     ``yours``: its open asks, oldest first, at most three. ``mine``: the first runnable step, else the
     goal's ``now``. ``overdue`` and ``trying``: every unjudged attempt with its expectation and date,
     and who it waits on when an ask or a park says so. ``judged``: the last three verdicts and the
-    score. A delivery is not listed: it is output, not progress.
+    score. A delivery is not listed: it is output, not progress. ``whole`` lists every ask, and keeps
+    whole what a choice turns on: expectations and waits. Costs go, titles and verdicts keep their first words.
     """
-    from .wishes import _short
+    from .wishes import _short as short
+
+    def _short(text, size):
+        return short(text, WHOLE.get(size, size) if whole else size)
+
     out = []
     asks = sorted(goal.get("asks") or (), key=lambda a: (a["at"], a["wish"]))
-    for ask in asks[:3]:
+    shown = asks if whole else asks[:3]
+    for ask in shown:
         out.append(f"  yours · {ask['wish']}: {_short(ask['line'], 70)} · since {ask['at'][:10]}")
-    if len(asks) > 3:
-        out.append(f"  yours · +{len(asks) - 3} more open asks: brnrd runtime asks")
+    if len(asks) > len(shown):
+        out.append(f"  yours · +{len(asks) - len(shown)} more open asks: brnrd runtime asks")
     if (move := goal.get("move")) and (not compact or expand):
         out.append(f"  mine · ready {move['wish']}: {move['step']}")
-    if compact or not move:
+    if compact or whole or not move:
         out.append(f"  mine · now: {goal['now']}")
     for t in goal.get("trying") or ():
         moved = f" · moved {t['moved']}× before judging" if t["moved"] else ""
@@ -465,10 +481,10 @@ def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=()) ->
             continue
         if t["overdue"]:
             out.append(f"  overdue · {t['wish']}: {_short(t['line'], 50)} · expected {_short(t['expect'], 70)}"
-                       f" · by {t['by'][5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop{wait}")
+                       f" · by {t['by'][0 if whole else 5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop{wait}")
         else:
             out.append(f"  trying · {t['wish']}: {_short(t['line'], 50)} · expects {_short(t['expect'], 70)}"
-                       f" · by {t['by'][5:10]} · cost {_short(t['cost'], 40)}{moved}{wait}")
+                       f" · by {t['by'][0 if whole else 5:10]}{'' if whole else ' · cost ' + _short(t['cost'], 40)}{moved}{wait}")
     for j in goal.get("judged") or ():
         came = "came true" if j["hit"] else "did not come true"
         sent = f"delivered {j['sent'][5:10]}, " if j.get("sent") else ""

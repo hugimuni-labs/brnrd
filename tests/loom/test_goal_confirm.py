@@ -1,4 +1,4 @@
-"""The home thread's body gets one goal cue. One act clears that body only."""
+"""``goal --confirm`` records a wait, and refuses one on a stuck goal. No stop asks for it."""
 from pathlib import Path
 
 import json
@@ -45,12 +45,12 @@ def _stop(room):
 
 
 def _unversioned(home):
-    """A row production cannot write (``ledger.append`` always stamps ``v``): any full read raises on it."""
+    """A row production cannot write (``ledger.append`` always stamps ``v``): any read of picks, or a full one, raises on it."""
     path = home.root / "ledger" / "facts" / "ab12" / f"{STRAND}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as out:
-        out.write(json.dumps({"kind": "note", "by": f"strand:{STRAND}", "id": f"{STRAND}/x",
-                              "at": "2026-12-14T23:00:00+00:00", "data": {"why": "ack"}}) + "\n")
+        out.write(json.dumps({"kind": "wish.pick", "by": f"strand:{STRAND}", "id": f"{STRAND}/x",
+                              "at": "2026-12-14T23:00:00+00:00", "data": {"wish": "w-x", "why": "ack"}}) + "\n")
     with pytest.raises(ValueError, match="unsupported fact version"):
         read_facts(home)
 
@@ -97,16 +97,13 @@ def _next_gen(room, home):
     _lease(home, "inbox", 2)
 
 
-def test_a_cue_needs_a_trigger_a_text_and_a_demand():
-    assert cues.cue(cues.TRIGGER, "make a move, or", cues.DEMAND) == f"make a move, or {cues.DEMAND}"
-    assert refusals.VERB["goal"] == cues.DEMAND
-    for args in (("", "growth", cues.DEMAND), ("fired", "", cues.DEMAND), ("fired", "growth", "  ")):
-        try:
-            cues.cue(*args)
-        except ValueError as exc:
-            assert "trigger" in str(exc)
-        else:
-            raise AssertionError(args)
+def _molt(home, gen, room=None):
+    """The seat's body of ``gen`` hands a carry to the next one, whose lease (and boundary) this writes."""
+    append(home, Fact(kind="reincarnate", by=f"strand:{STRAND}", data={
+        "strand": STRAND, "gen": gen, "why": "Carried across the molt.", "carry": "Next: sweep the yard."}))
+    _lease(home, "inbox", gen + 1)
+    if room is not None:
+        (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, gen + 1, "inbox", [], set(), {}))
 
 
 def test_a_worker_body_with_the_same_goals_is_not_held(worker):
@@ -117,11 +114,10 @@ def test_a_worker_body_with_the_same_goals_is_not_held(worker):
     _goal(home, "earning", "no invoice yet", "one paid invoice")
     commit(home.root / "self", "goals")
     reason = _stop(room)["reason"]
-    assert "goals for" not in reason
-    assert cues.DEMAND not in reason
-    # A worker's stop decides from its own thread and never reads the ledger for goals.
+    assert "pick for" not in reason
+    # A worker's stop decides from its own thread and never reads the ledger for a pick.
     _unversioned(home)
-    assert "goals for" not in _stop(room)["reason"]
+    assert "pick for" not in _stop(room)["reason"]
     log = room / "port" / "reincarnate-errors.log"
     assert not log.exists() or "unsupported fact version" not in log.read_text()
 
@@ -140,78 +136,24 @@ def test_a_goal_read_that_raises_never_takes_the_home_stop_down(worker, monkeypa
     held = _stop(room)
     assert held["decision"] == "block"
     assert "owed letters" in held["reason"] and "p-test/first" in held["reason"]
-    assert "goals for" not in held["reason"]
+    assert "pick for" not in held["reason"]
     assert "unsupported fact version" in (room / "port" / "reincarnate-errors.log").read_text()
 
 
-@pytest.mark.parametrize("act", ["pick", "goal", "judged", "confirm"])
-def test_each_goal_needs_its_own_act_and_the_next_gen_starts_over(worker, act, monkeypatch):
+def test_a_confirm_is_recorded_once_for_an_active_goal_and_no_stop_asks_for_it(worker, monkeypatch):
     room, home = _setup(worker, monkeypatch)
-    body = f"{STRAND}:1"
-    ids = {"growth": "w-aaaa", "earning": "w-bbbb"}
-    links = {goal: _attempt(home, wish, goal, 5) for goal, wish in ids.items()}
-    first = _stop(room)
-    assert first["decision"] == "block"
-    lines = first["reason"].splitlines()
-    lead = next(line for line in lines if line.startswith(f"goals for {body}. "))
-    # The real acts lead; the confirm is the last of them, and the line ends on it.
-    assert lead.index('--pick "<why>"') < lead.index("--goal <goal> --because") < lead.index(
-        "a judgement of one due") < lead.index(cues.DEMAND)
-    assert lead.endswith(cues.DEMAND)
-    at = lines.index(lead)
-    assert sorted(lines[at + 1:at + 3]) == ["- earning · next: one paid invoice", "- growth · next: 3 paying"]
-    assert first["reason"].count(cues.DEMAND) == 1
-    assert "stuck" not in first["reason"]
-
-    by = f"strand:{STRAND}"
-
-    def act_on(goal):
-        wish = ids[goal]
-        if act == "pick":
-            append(home, Fact(kind="wish.pick", by=by, data={"wish": wish, "why": WHY}))
-        elif act == "goal":
-            _attempt(home, wish, goal, 0, by=by)
-        elif act == "judged":
-            append(home, Fact(kind="wish.judged", by=by, data={
-                "wish": wish, "of": links[goal], "verdict": "keep", "came": "the route", "hit": False}))
-        else:
-            if goal == "growth":
-                assert "--confirm --why" in command(home, room, "goal", "growth", "--confirm", ok=False)
-            assert command(home, room, "goal", goal, "--confirm", "--why", WHY) == goal
-            assert command(home, room, "goal", goal, "--confirm", "--why", WHY) == goal
-
-    act_on("growth")
-    left = _stop(room)["reason"]
-    assert "- earning · next" in left and "- growth" not in left
-    assert left.count(cues.DEMAND) == 1
-    act_on("earning")
+    _attempt(home, "w-aaaa", "growth", 5)
     assert cues.DEMAND not in _stop(room)["reason"]
-    if act == "confirm":
-        held = [fact for fact in read_facts(home) if fact.kind == "goal.confirm"]
-        assert len(held) == 2
-        growth = next(fact for fact in held if fact.data["goal"] == "growth")
-        assert growth.by == by and growth.at and growth.data["why"] == WHY and growth.data["body"] == body
-        assert "not an active goal" in command(
-            home, room, "goal", "missing", "--confirm", "--why", WHY, ok=False)
-    _next_gen(room, home)
-    again = _stop(room)
-    assert f"goals for {STRAND}:2. {cues.ACTS} {cues.DEMAND}" in again["reason"]
-    assert again["reason"].count(cues.DEMAND) == 1
+    assert refusals.VERB["goal"] == cues.DEMAND
+    assert "--confirm --why" in command(home, room, "goal", "growth", "--confirm", ok=False)
+    for _ in range(2):
+        assert command(home, room, "goal", "growth", "--confirm", "--why", WHY) == "growth"
+    fact, = [fact for fact in read_facts(home) if fact.kind == "goal.confirm"]
+    assert fact.by == f"strand:{STRAND}" and fact.data == {"goal": "growth", "why": WHY, "body": f"{STRAND}:1"}
+    assert "not an active goal" in command(home, room, "goal", "missing", "--confirm", "--why", WHY, ok=False)
 
 
-def test_an_attempt_linked_to_one_goal_clears_that_goal_only(worker, monkeypatch):
-    room, home = _setup(worker, monkeypatch)
-    _attempt(home, "w-aaaa", "growth", 0, by=f"strand:{STRAND}")
-    reason = _stop(room)["reason"]
-    assert "- earning" in reason and "- growth" not in reason
-    # A pick of a wish linked to no goal clears neither.
-    _attempt(home, "w-bbbb", "earning", 5)
-    _wish(home, "w-cccc")
-    append(home, Fact(kind="wish.pick", by=f"strand:{STRAND}", data={"wish": "w-cccc", "why": WHY}))
-    assert "- earning" in _stop(room)["reason"]
-
-
-def test_a_stuck_goal_cannot_be_confirmed_and_its_row_says_so(worker, monkeypatch):
+def test_a_stuck_goal_cannot_be_confirmed(worker, monkeypatch):
     room, home = _setup(worker, monkeypatch)
     _attempt(home, "w-aaaa", "growth", 9, judged=8)
     refusal = command(home, room, "goal", "growth", "--confirm", "--why", WHY, ok=False)
@@ -222,17 +164,12 @@ def test_a_stuck_goal_cannot_be_confirmed_and_its_row_says_so(worker, monkeypatc
     assert not [fact for fact in read_facts(home) if fact.kind == "goal.confirm"]
     never = command(home, room, "goal", "earning", "--confirm", "--why", WHY, ok=False)
     assert "goal earning" in never and "no open attempt ever" in never
-    reason = _stop(room)["reason"]
-    assert f"- growth · stuck: no open attempt since {_when(8)[:10]}, a confirm is refused · next: 3 paying" in reason
-    assert "- earning · stuck: no open attempt ever" in reason
-    assert cues.ACTS in reason and reason.count(cues.DEMAND) == 1
 
 
 def test_a_confirm_is_accepted_with_an_open_attempt(worker, monkeypatch):
     room, home = _setup(worker, monkeypatch)
     _attempt(home, "w-aaaa", "growth", 20)
     assert command(home, room, "goal", "growth", "--confirm", "--why", WHY) == "growth"
-    assert "- growth" not in _stop(room)["reason"]
 
 
 def test_a_confirm_is_accepted_within_three_days_of_a_verdict(worker, monkeypatch):

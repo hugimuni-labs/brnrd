@@ -28,7 +28,7 @@ from pathlib import Path
 
 #: The wake's parts by heading, in the order the recipe and the loom print them. The
 #: thread's README (``README``) and notes (``notes``) stand for their path headings.
-PARTS = ("core/identity.md", "memory/stance.md", "loom briefing", "Standing words", "Held", "Grants",
+PARTS = ("core/identity.md", "memory/stance.md", "loom briefing", "Standing words", "Goals, whole", "Held", "Grants",
          "Hands (blocked in the last day)", "README", "notes", "Wishes", "Queues", "Topics close to this wake",
          "Tree", "People", "Topics", "Loom", "Letters")
 #: What the next letter brings, and the fill cut from the bottom by design.
@@ -122,6 +122,8 @@ def sections(text: str) -> dict[str, str]:
 #: A body's upkeep does not change them, so the next boot is measured with them as received.
 ADDED = ("loom briefing", "Standing words", "Held", "Grants", "Hands (blocked in the last day)", "Wishes", "Queues",
          "Topics close to this wake")
+#: A fresh body's goals (review.py): received at every start like the parts above, but outside the budget.
+GOALS = "Goals, whole"
 
 
 def readme_rows(shown: str, disk: str) -> dict[str, tuple[str, int, int]]:
@@ -373,14 +375,15 @@ def _measure(room: Path, thread: str, part: str | None = None):
     if before is not None and _minimal(room):
         before.refused = "minimal wake"
     now, wake, around = next_wake(room, thread, disk, size, foldable(room), part)
-    kept = [name for name in ADDED if before is not None and name in before.parts]
+    outside = before.parts[GOALS][0] if before is not None and GOALS in before.parts else 0
+    kept = [name for name in (*ADDED, GOALS) if before is not None and name in before.parts]
     if not now.refused:
         now.parts.update({name: before.parts[name] for name in kept})
         if around < size and "Wishes" in kept:
             now.parts["Wishes"] = (before.parts["Wishes"][0] - (size - around), "folded")
             kept.remove("Wishes")
-        now.total += around
-    return before, now, wake_budget() + core_room(clone), kept, split(wake, thread, tuple(sections(disk))).get("Tree", "")
+        now.total += around + outside
+    return before, now, wake_budget() + core_room(clone) + outside, kept, split(wake, thread, tuple(sections(disk))).get("Tree", "")
 
 
 def _minimal(room: Path) -> bool:

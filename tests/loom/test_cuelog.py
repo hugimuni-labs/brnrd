@@ -14,7 +14,7 @@ from brr.loom.runtime import cuelog, cues, cuesessions, gauge, jack, usage
 from brr.loom.runtime.home import home_of_room
 from brr.loom.runtime.ledger import append, kind_facts, read_facts
 from brr.loom.runtime.port import render_boundary
-from test_goal_confirm import _goal, _lease
+from test_goal_confirm import _goal, _lease, _molt
 from test_jack import STRAND, _letter
 from test_never_quit import worker  # noqa: F401
 from test_next_boot import _land, _row, body  # noqa: F401
@@ -25,7 +25,8 @@ assert Path(cuelog.__file__).resolve().is_relative_to(Path(__file__).resolve().p
 
 SEAT = "s-ae66-seat00"
 RESET = "2027-01-02 12:00Z"
-GOALS = f"goals for {SEAT}:7. {cues.ACTS} {cues.DEMAND}\n- earning · next: one paid invoice"
+# The per-stop question as bodies read it until 2026-12-26: the gauge still names it in old sessions.
+GOALS = f"goals for {SEAT}:7. Which matters most now, and what is its next move? or {cues.DEMAND}\n- earning · next: one paid invoice"
 HEAD = "now: 2026-12-26 15:09Z\n" + jack.STOP.format(n="1 thing")
 CAN_MOVE = ("Rest held: w-big can move and codex has 94% left. Before stopping, decide what most needs to move "
             'across the goals you hold. Take that step, or record why it must wait with `brnrd runtime rest --why "<reason>"`.')
@@ -55,7 +56,8 @@ def test_every_hold_of_a_real_stop_is_a_named_cue_and_the_body_sees_nothing_new(
     root, room, thread, rows = body
     home = home_of_room(room)
     monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
-    _lease(home, thread, 1)
+    _lease(home, thread, 0)
+    _molt(home, 0)
     _goal(home, "earning", "no invoice yet", "one paid invoice")
     commit(root / "self", "goals")
     _land(root, room, thread, rows + _row(6, 2000))
@@ -73,7 +75,7 @@ def test_every_hold_of_a_real_stop_is_a_named_cue_and_the_body_sees_nothing_new(
     assert (code, out) == (0, printed[0]), "recording changed what the body reads"
     (fact,) = _shown(room)
     assert fact["event"] == "stop" and fact["gen"] == 1
-    held = {"letter", "goals question", "open work", "can move", "context mark", "next boot", "README"}
+    held = {"letter", "pick", "open work", "can move", "context mark", "next boot", "README"}
     assert set(fact["asks"]) == held
 
 

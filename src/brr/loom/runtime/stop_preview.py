@@ -139,11 +139,10 @@ def collect(room: Path, *, state=None, said=()):
                 room, thread, room.name, float(state.get("booted_at") or 0)), []):
             items.append(Item("required", key, "channel sends", "receipt due", "record under ## Misses",
                               hold="receipts"))
-        goals = observe("goals", lambda: jack._goal_miss(room, parsed, thread=thread), "")
-        for goal in goals.splitlines()[1:]:
-            items.append(Item("judgment", goal, "goal cue", "unresolved", "record a goal decision", hold="goals"))
+        if observe("pick", lambda: jack._pick_miss(room, parsed, thread=thread), ""):
+            items.append(Item("judgment", "no pick this gen", "ledger", "undecided", "record a pick", hold="pick"))
     else:
-        items.append(_unknown("boundary", "no thread for goals or receipts"))
+        items.append(_unknown("boundary", "no thread for a pick or receipts"))
     for act in state.get("readme_acts") or []:
         items.append(Item("judgment", act, "jack-state", "handover reminder", "update thread README",
                           hold="README"))
