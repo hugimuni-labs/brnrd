@@ -166,22 +166,25 @@ def _rooms_wish(home, seat):
 
 
 def test_a_left_written_from_memory_cannot_drop_his_rows(ledger):
-    # Gen 646 rewrote the left from memory and both of his rows were gone from it.
     home, seat = ledger
     ident, clean, same = _rooms_wish(home, seat)
-    refused = command(home, seat, "wish", ident, "--left", "measure the rooms folder", "--left", "report", ok=False)
-    assert "drops 2 waiting row(s)" in refused
-    assert f"rooms are cleaned when a worker ends ({clean})" in refused and f"({same})" in refused
-    assert wishes(read_facts(home))[ident].left is None
-    # One cited by number, one by his letter's number: carried.
-    # "PR #1" names a pull request, not row 1 (his note on #3072).
-    assert "drops 1" in command(home, seat, "wish", ident, "--left", "PR #1 reaper", "--left", f"reuse ({same})", ok=False)
-    command(home, seat, "wish", ident, "--left", "row #1 reaper for finished rooms", "--left", f"room reuse on molt ({same})")
-    # `same` restates a left that carries them; a met row no longer needs a citation.
-    command(home, seat, "wish", ident, "--left", "same")
-    command(home, seat, "wish", ident, "--need", "1", "--met", "letter:x")
-    command(home, seat, "wish", ident, "--left", "row #2 room reuse on molt")
-    assert "drops 1" in command(home, seat, "wish", ident, "--left", "something else", ok=False)
+    steps = ["PR #1 reaper", f"reuse ({same})"]
+    notice = command(home, seat, "wish", ident, "--left", steps[0], "--left", steps[1])
+    first = f"1. [open] rooms are cleaned when a worker ends ({clean})"
+    assert notice.splitlines() == [f"--left kept 1 waiting row(s) on {ident}: {first}", ident]
+    assert wishes(read_facts(home))[ident].left["steps"] == steps
+    assert rows(home, ident)[1]["state"] == "open"
+    assert first in command(home, seat, "wish", ident, "--needs")
+
+    later = inject_letter(home.root, to="thread:work", body="Keep the exit log")
+    command(home, seat, "wish", ident, "--say", later, "--need", "keep the exit log")
+    third = f"3. [open] keep the exit log ({later.rsplit('/', 1)[-1].rsplit(':', 1)[-1]})"
+    notice = command(home, seat, "wish", ident, "--left", "same")
+    assert notice.splitlines() == [f"--left kept 2 waiting row(s) on {ident}: {first} | {third}", ident]
+    assert wishes(read_facts(home))[ident].left["steps"] == steps
+    assert all(row["state"] == "open" for row in rows(home, ident).values())
+    listed = command(home, seat, "wish", ident, "--needs")
+    assert first in listed and third in listed
 
 
 def test_the_inbox_wake_shows_another_threads_rows_with_their_letters(ledger):
