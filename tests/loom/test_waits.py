@@ -445,7 +445,7 @@ def test_wait_flags_need_a_park_and_a_known_grammar(ledger):
 def test_ask_default_at_parks_the_parent_and_wakes_it_with_the_rec(ledger):
     home, seat = ledger
     root = heard(home, seat, "Decide")
-    assert "needs --rec" in command(home, seat, "ask", "Name?", "--for", root, "--default-at", "+1h", ok=False)
+    assert "needs --rec" in command(home, seat, "ask", "Which name?", "--for", root, "--default-at", "+1h", ok=False)
     ask = command(home, seat, "ask", "Which name?", "--for", root, "--rec", "Call it loom",
                   "--default-at", "+1h")
     read = view(home, root).reads[-1]

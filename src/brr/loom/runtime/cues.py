@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timezone
 
 from .refusals import MARK
 
@@ -170,7 +171,7 @@ def _all_on_one_person(home, facts, rows, found: dict, goal: str, body: str, why
     """Why this confirm is refused, or empty: with it, every active goal would only wait on one person
     while the week's fuel is ahead of pace, and this body tried nothing (w-noz3m01tyukx).
 
-    Rest stays open to a seat whose every goal has an open ask on the board, whose worker is on a goal,
+    Rest stays open to a seat whose every goal has a fresh ask on the board (``unasked.fresh``), whose worker is on a goal,
     or whose fuel is not ahead; and to any seat that says what it tried.
     """
     from . import unasked
@@ -190,14 +191,18 @@ def _all_on_one_person(home, facts, rows, found: dict, goal: str, body: str, why
         return ""
     main = main_snapshot(home)
     from .board import goal_progress
-    asked = {row["id"] for row in goal_progress(rows, found, waits_on(found, main), now=now, facts=facts)
-             if row["asks"]}
-    bare = [name for name in ids if name not in asked and unasked.cited_ask(found, whys[name]) is None]
+    when = None if now is None else datetime.fromtimestamp(now, timezone.utc)
+    asks = {row["id"]: [found[ask["wish"]] for ask in row["asks"]] + unasked.cited_asks(found, whys[row["id"]])
+            for row in goal_progress(rows, found, waits_on(found, main), now=now, facts=facts)}
+    young = unasked.fresh(facts, [ask for some in asks.values() for ask in some], when)
+    bare = [name for name in ids if not any(ask.id in young for ask in asks[name])]
     if not bare or _worker_on_a_goal(home, facts, main, found, set(ids)):
         return ""
     return (
         f"goal {goal}: with this, every active goal ({', '.join(ids)}) only waits on {', '.join(sorted(common))}, "
-        f"and there is fuel for a move ({pace}). No open ask shows them that {', '.join(bare)} waits on them.\n"
+        f"and there is fuel for a move ({pace}). No open ask shows them that {', '.join(bare)} waits on them"
+        + (f" (too old to count: {', '.join(old)})" if (old := [a.id for name in bare for a in asks[name]]) else "")
+        + ".\n"
         "One of these, on any one goal, then this confirm passes or is not needed: "
         'a pick (wish <w-id> --pick "<why>"), an attempt '
         "(wish <w-id> --goal <goal> --because … --expect … --by … --cost …), "

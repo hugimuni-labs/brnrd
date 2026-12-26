@@ -147,6 +147,12 @@ def _wish_arguments(parser):
     _ask_presentation_arguments(parser)
     parser.add_argument("--rec", help="recommendation on the ask being retyped")
     parser.add_argument("id", nargs="?", help="the wish; omitted only with --needs, which then lists every waiting row")
+    parser.add_argument("more", nargs="*", metavar="W-ID", help="with --default-at: more asks that share it")
+    parser.add_argument("--default-at", dest="default_at", metavar="WHEN",
+                        help="on open asks: unless they answer by then, you are woken to do what --default says, "
+                             "and the ask shows as owed until it is closed or restated")
+    parser.add_argument("--default", help="with --default-at: what you do then, e.g. \"close it: <why>\" "
+                                          "(without it, the ask's rec)")
     parser.add_argument("--say", action="append", default=[])
     parser.add_argument("--line")
     parser.add_argument("--parent")
@@ -255,10 +261,51 @@ class SeekFacts:
         return self._facts()[index]
 
 
+def _set_default(home, facts, args, by, thread) -> int:
+    """``wish <ask> [<ask> …] --default-at <when> [--default "<what you do then>"]``: a promise with its date.
+
+    A letter can say "closed on the 26th unless you object" of ten asks at once; this is that, on the asks."""
+    from datetime import datetime, timezone
+
+    from .ids import resolve_wish
+    from .waits import _instant, when
+    allowed = {"id", "more", "default_at", "default", "home", "room"}
+    if extra := sorted(name for name, value in vars(args).items() if name not in allowed and value):
+        raise ValueError(f"--default-at takes no other wish change (given: {', '.join(extra)})")
+    if args.default_at is None or not args.id:
+        raise ValueError("--default and more than one wish go with --default-at <when>")
+    if not by.startswith("strand:"):
+        raise ValueError("--default-at: only a body says what it will do")
+    now = datetime.now(timezone.utc)
+    due = when(args.default_at, now, "--default-at")
+    if _instant(due) <= now:
+        raise ValueError(f"--default-at {due} has passed: do it now, then close the ask (--drop \"<why>\")")
+    found, rows = wishes(facts), []
+    for ident in dict.fromkeys(resolve_wish(found, raw) for raw in (args.id, *args.more)):
+        ask = found[ident]
+        if ask.sender != "resident" or not ask.parent or not ask.open:
+            raise ValueError(f"--default-at: {ident} is not an open ask")
+        if thread not in (ask.thread, home.main_thread()):
+            raise ValueError(f"--default-at: {ident} is an ask of thread:{ask.thread}; only it or the inbox dates it")
+        what = " ".join((args.default if args.default is not None else ask.rec).split())
+        if not what:
+            raise ValueError(f"--default-at: {ident} has no rec, so say what you do then: --default \"close it: <why>\"")
+        fact = wish_fact(facts, by=by, ident=ident)
+        fact.data.update(default_at=due, default=what)
+        rows.append(fact)
+    for fact in rows:
+        append(home, fact)
+        _say([f"{fact.data['wish']}: unless they answer by {due}, you do this: {fact.data['default']}"])
+        print(fact.data["wish"])
+    return 0
+
+
 def cmd_wish(args):
     try:
         home, by, thread = _context(args)
         facts = SeekFacts(home)
+        if args.default_at is not None or args.default is not None or args.more:
+            return _set_default(home, facts, args, by, thread)
         if args.id is None and not args.needs:
             raise ValueError("wish: name the wish (wish <w-id> …); only --needs goes without one")
         if args.id is not None and args.id != "new":
@@ -369,7 +416,8 @@ def cmd_wish(args):
                     data["wait"] = _wait(home, facts, args.id, args.wait, args.until, thread=thread, writer=by)
                     if by.startswith("strand:"):
                         from . import unasked
-                        unasked.check(found, args.id, data["wait"].get("on"), data["reading"], unasked.people(facts))
+                        unasked.check(found, args.id, data["wait"].get("on"), data["reading"], unasked.people(facts),
+                                      facts)
                     _guard_long_park(home, facts, args.id, data["wait"], args.read, thread, by)
             elif args.result is not None:
                 result_kind, sep, ref = args.result.partition(":")
@@ -422,6 +470,13 @@ def cmd_wish(args):
                              says=says, line=args.line,
                              thread=args.thread or (thread if args.id == "new" else None), sender=args.sender,
                              parent=args.parent)
+            if args.line is not None and fact.data["from"] == "resident" and by.startswith("strand:"):
+                from .raises import alone, merge_of
+                alone(args.line)
+                asked = wishes(facts).get(args.id)
+                if asked is not None and asked.answered_by == "reply":
+                    # The line says which merge would answer it, so a new line says it anew.
+                    fact.data["merges"] = merge_of(args.line, asked.kind, lambda number: _repo(facts, number))
         target = fact.data["thread"] if "thread" in fact.data else wishes(facts)[args.id].thread
         # Ending a wish only records the end. A thread folder removed from main must not keep
         # its wishes open for ever; a delivery or a park still needs the thread.
@@ -1321,7 +1376,8 @@ def cmd_ask(args):
         # (thread, parent, line) is reused, and mailed only if no mail for it left.
         same = next((w for w in wishes(facts).values() if w.open and w.sender == "resident"
                      and (w.thread, w.parent, w.line) == (thread, args.wish, args.what)), None)
-        from .waits import answer_shape
+        from .raises import alone, merge_of
+        from .waits import answer_shape, when
         if args.default_at is not None and args.rec is None:
             raise ValueError("ask --default-at needs --rec: the default is what you recommend")
         presentation = _ask_presentation(args, same)
@@ -1332,15 +1388,24 @@ def cmd_ask(args):
             raise ValueError("ask --answered-by press: one button, named by what it does: give it one --choice")
         if shape not in ("reply", "press") and choices:
             raise ValueError(f"ask --answered-by {shape.partition(':')[0]}: the answer is not a reply, so no --choice")
+        if args.default_at is not None:
+            args.default_at = when(args.default_at, datetime.now(timezone.utc), "--default-at")
         if same is None:
+            alone(args.what)
             # The rec rides on the ask itself: a wish.read would read as the person's answer.
             fact = wish_fact(facts, by=by, ident="new", line=args.what, thread=thread,
                              sender="resident", parent=args.wish, rec=args.rec, kind=args.kind)
             if presentation["ask_type"]:
                 fact.data.update(presentation)
             fact.data["answered_by"] = answer_shape(args.answered_by, datetime.fromisoformat(fact.at))
+            if args.answered_by is None and (
+                    merges := merge_of(args.what, args.kind, lambda number: _repo(facts, number))):
+                fact.data["merges"] = merges
+                _say([f"the merge of {merges} answers it too, and wakes you"])
             if choices:
                 fact.data["choices"] = choices
+            if args.default_at is not None:
+                fact.data.update(default_at=args.default_at, default=args.rec)
             from .lifecycle import reopen_for
             from .verbs_loom import _room
             # A body that settled its own thread and asks again holds open work there.
@@ -1369,6 +1434,10 @@ def cmd_ask(args):
                 if choices:
                     restated.data["choices"] = choices
                 append(home, restated)
+            if args.default_at is not None:
+                dated = wish_fact(facts, by=by, ident=ident)
+                dated.data.update(default_at=args.default_at, default=args.rec)
+                append(home, dated)
         # A thread that waits on another must wake it: a wish alone is mail to nobody.
         from .lifecycle import main_snapshot
         from .port import write_send
@@ -1440,7 +1509,8 @@ def _ask_arguments(parser):
                              "--answered-by press, the one button's name (required). A restated ask keeps its "
                              "choices unless new ones are given; they are never cleared")
     parser.add_argument("--default-at", dest="default_at",
-                        help="if nobody answers by then, you are woken to carry out your rec")
+                        help="if nobody answers by then, you are woken to carry out your rec; "
+                             "on asks already open: wish <ask> … --default-at <when>")
     from .trust import ASK_KINDS
     parser.add_argument("--kind", type=lambda kind: "molt" if kind == "reincarnate" else kind, choices=ASK_KINDS,
                         help="the act the ask is for: the row its answer counts in (asks --calibrate)")

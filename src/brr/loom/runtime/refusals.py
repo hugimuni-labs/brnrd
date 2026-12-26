@@ -49,6 +49,7 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
         ("--pin", 'grant --re <letter id> --pin --quote "<their words>"'),
     ],
     "wish": [
+        ("--default", 'wish <ask> <ask> --default-at +2d --default "close it: <why>"'),
         ("--result", 'wish <w-id> --result pr:https://github.com/<owner>/<repo>/pull/<n> --line "what shipped" --deliver'),
         ("--deliver", 'wish <w-id> --result pr:<url> --line "what shipped" --deliver'),
         ("--left none", 'wish <w-id> --result pr:<url> --line "what shipped" --deliver'),

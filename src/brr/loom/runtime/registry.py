@@ -78,9 +78,11 @@ REGISTRY = (
     _kind("body.stopped",      "body",    "strand gen pid why",                               "loom",        "machine", once=True),
     _kind("body.unidentified", "body",    "strand gen pid why",                               "loom",        "machine"),
     _kind("body.exited",       "body",    "strand gen code why? failure_origin? failure_letters?",                             "loom",        "global",  once=True),
-    _kind("wish",              "wish",    "wish says from line thread parent? rec? kind? answered_by? choices? friction? ask_type? steps?",     "strand person loom", "global"),
+    _kind("wish",              "wish",    "wish says from line thread parent? rec? kind? answered_by? choices? friction? ask_type? steps? merges? default_at? default?",     "strand person loom", "global"),
     _kind("ask.presentation",  "wish",    "wish ask_type steps rec",                        "strand person", "global"),
     _kind("ask.deferred",      "wish",    "wish seconds",                                    "loom",        "global"),
+    # The seat was told once that an ask is too old to wait on; ``touched`` is the touch it aged from.
+    _kind("ask.told",          "wish",    "wish touched strand gen",                         "strand",      "global"),
     _kind("ask.answer",        "wish",    "wish as ref",                                      "strand person loom", "global"),
     _kind("wish.read",         "wish",    "wish reading by wait? thread?",                             "strand person loom", "global"),
     _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet? cost? ios_alert?", "strand loom", "global"),
@@ -248,5 +250,7 @@ def admit(fact: Fact) -> None:
             found.append("only an ask carries a rec")
         if "answered_by" in fact.data and fact.data["from"] != "resident":
             found.append("only an ask carries an answer shape")
+        if {"merges", "default_at", "default"} & fact.data.keys() and fact.data["from"] != "resident":
+            found.append("only an ask carries a merge or a default")
     if found:
         raise UndeclaredFact(f"registry refused {fact.id}: " + "; ".join(found))

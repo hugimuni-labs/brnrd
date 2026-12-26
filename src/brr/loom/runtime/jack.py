@@ -2551,6 +2551,7 @@ def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> st
     once = [(name, section) for name, section in (
         ("context mark", _mark_miss(room, state)),
         ("next boot", _soft(room, _boot_miss, room, parsed, state, default="")),
+        ("old asks", _soft(room, _old_asks, room, parsed, state, default="")),
         ("README", _readme_miss(room, state)),
     ) if section] if notices and not (count >= 3 if _hand() else same and held) else []
     if (count >= 3) if _hand() else (same and not once):
@@ -2616,6 +2617,23 @@ def _readme_miss(room: Path, state: dict) -> str:
     _set_state(room, readme_acts=[])
     facts = _soft(room, _readme_facts, room, thread, state, default="")
     return README.format(did=", ".join(did), thread=thread, facts=f"\n  {facts}" if facts else "")
+
+
+#: Seconds between two looks for asks grown too old: an age in days needs no reading at every stop.
+OLD_ASKS_EVERY = 3600.0
+
+
+def _old_asks(room: Path, parsed: Boundary, state: dict) -> str:
+    """At the home thread's stop, the asks to a person that stopped being a reason to wait (unasked.tell_old)."""
+    now = time.time()
+    if not parsed.strand or not parsed.gen or now - float(state.get("old_asks_at") or 0) < OLD_ASKS_EVERY:
+        return ""
+    home = home_of_room(room)
+    if os.environ.get("BRNRD_THREAD") != home.main_thread():
+        return ""
+    from .unasked import tell_old
+    _set_state(room, old_asks_at=now)
+    return tell_old(home, parsed.strand, parsed.gen)
 
 
 def _boot_miss(room: Path, parsed: Boundary, state: dict) -> str:

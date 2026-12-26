@@ -102,7 +102,7 @@ def test_an_unchanged_ask_is_raised_once_a_day_until_the_person_writes(ledger):
     home, seat = ledger
     channel(home)
     person_wish(home, seat, "Ship the parser")
-    first = command(home, seat, "send", "--to", TO, "Merge it?")
+    first = command(home, seat, "send", "--to", TO, "Merge the parser?")
     ask, = asks(home)
     # Linking the ask is a raise of it, never a second ask.
     stderr = command(home, seat, "send", "--to", TO, f"Still: merge it? &{ask.id}", ok=False)
@@ -160,7 +160,7 @@ def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledge
     home, seat = ledger
     channel(home)
     person_wish(home, seat, "Ship the parser")
-    for question in ("Cut alpha?", "Rename bravo?", "Drop charlie?"):
+    for question in ("Cut the alpha?", "Rename bravo?", "Drop charlie?"):
         command(home, seat, "send", "--to", TO, question)
     first, *rest = sorted(asks(home), key=lambda w: w.born)
     assert len(rest) == 2
@@ -196,7 +196,7 @@ def test_a_reply_with_no_verdict_leaves_asks_it_plainly_does_not_answer_open(led
     home, seat = ledger
     channel(home)
     person_wish(home, seat, "Ship the parser")
-    for question in ("Cut alpha?", "Rename bravo?"):
+    for question in ("Cut the alpha?", "Rename bravo?"):
         command(home, seat, "send", "--to", TO, question)
     status = command(home, seat, "send", "--to", TO, "Where it stands.")
     fm = sent(seat, status)
@@ -259,7 +259,7 @@ def test_a_question_names_its_short_replies_with_choice(ledger):
     assert ask.choices == ["merge", "not yet"]
     for refused, why in ((["--choice", "other"], "the card's own button"), (["--choice", " "], "empty"),
                          (["--choice", "x" * 41], "at most 40 characters")):
-        assert why in command(home, seat, "send", "--to", TO, "--for", root, *refused, "Again?", ok=False)
+        assert why in command(home, seat, "send", "--to", TO, "--for", root, *refused, "Ask it once again?", ok=False)
     assert "--choice goes with --for" in command(home, seat, "send", "--to", TO, "--choice", "yes", "Fine?",
                                                  ok=False)
     assert len(asks(home)) == 1

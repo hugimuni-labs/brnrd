@@ -29,7 +29,7 @@ def test_a_default_that_runs_out_writes_the_ask_lapsed_once(ledger):
     [row] = trust.calibrate(read_facts(home)).values()
     assert (row.asks, row.n("lapsed"), row.answered) == (1, 1, 0)
     table = command(home, seat, "asks", "--calibrate", "--days", "7")
-    assert table.startswith("7d, asks with a rec") and "merge" in table and "100%" in table
+    assert table.startswith("7d: 0 of 1 asks answered, 0 read back") and "merge" in table and "100%" in table
     assert "1 lapsed" in command(home, seat, "trust", "--days", "14")
 
 
@@ -41,14 +41,19 @@ def test_a_reply_is_unread_until_the_body_says_took_or_changed(ledger):
     reply = inject_letter(home.root, to="thread:work", body="yes", re=first)
     inject_letter(home.root, to="thread:work", body="no, keep it open", re=second)
     assert trust.outcomes(read_facts(home))[first][0] == "unread"
-    assert "unread" in command(home, seat, "asks", "--calibrate")
+    # An ask with no rec has nothing to take, and is answered all the same (2026-12-26: "0 answered" for 42).
+    bare = command(home, seat, "ask", "Which colour first?", "--for", root)
+    inject_letter(home.root, to="thread:work", body="blue", re=bare)
+    said = "3 of 3 asks answered, 0 read back as took, changed or never"
+    assert command(home, seat, "asks", "--calibrate").startswith(f"30d: {said}\n")
+    assert f"· {said} · 0 lapsed" in command(home, seat, "trust")
     command(home, seat, "wish", first, "--answer", "took")
     command(home, seat, "wish", second, "--answer", "changed")
     assert [(a["wish"], a["as"], a["ref"]) for a in answers(home)][0] == (first, "took", reply)
-    [row] = trust.calibrate(read_facts(home)).values()
+    row = trust.calibrate(read_facts(home))["settle"]
     assert (row.asks, row.answered, row.n("took"), row.n("changed"), len(row.ages)) == (2, 2, 1, 1, 2)
     line = command(home, seat, "trust")
-    assert "took-rec 50% of 2 answered (settle 50% of 2)" in line and "0 unread" in line
+    assert "3 of 3 asks answered, 2 read back as took, changed or never: took-rec 50% (settle 50% of 2)" in line
 
 
 def test_an_answer_needs_an_ask_with_a_rec_and_a_reply(ledger):
@@ -57,14 +62,14 @@ def test_an_answer_needs_an_ask_with_a_rec_and_a_reply(ledger):
     bare = command(home, seat, "ask", "Which colour?", "--for", root)
     assert "has no rec" in command(home, seat, "wish", bare, "--answer", "took", ok=False)
     assert "is not an ask" in command(home, seat, "wish", root, "--answer", "took", ok=False)
-    waiting = command(home, seat, "ask", "Publish?", "--for", root, "--rec", "yes", "--kind", "publish")
+    waiting = command(home, seat, "ask", "Publish 0.9?", "--for", root, "--rec", "yes", "--kind", "publish")
     assert "no reply is bound" in command(home, seat, "wish", waiting, "--answer", "took", ok=False)
     assert cli(["ask", "x", "--room", str(seat), "--for", root, "--kind", "dance"]).returncode == 2
     # A person's verdict on the ask is their answer: accepted takes the rec.
     command(home, seat, "wish", waiting, "--accept", "word", person=True)
     assert trust.outcomes(read_facts(home))[waiting][0] == "took"
     # An ask without a kind still counts, under its own row.
-    nokind = command(home, seat, "ask", "Spend?", "--for", root, "--rec", "yes")
+    nokind = command(home, seat, "ask", "Spend 5 euros?", "--for", root, "--rec", "yes")
     assert view(home, nokind).kind == ""
     assert "(no kind)" in trust.calibrate(read_facts(home))
 

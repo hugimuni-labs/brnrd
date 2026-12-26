@@ -97,6 +97,11 @@ class Wish:
     answered_by: str = "reply"
     # An ask's short replies, named by the resident (ask/send --choice): each is a button that sends its words.
     choices: list[str] = field(default_factory=list)
+    # ``owner/repo#N`` of the pull request a reply ask is about merging: its merge answers the ask too.
+    merges: str = ""
+    # What the asker said happens with no answer, and when. A restated ask drops both.
+    default_at: str = ""
+    default: str = ""
     deferred_until: float = 0
     # The last time a person's letter named the wish (a stamp, or a verdict letter):
     # one after the delivery means they looked, so it stays delivered and never expires.
@@ -126,6 +131,13 @@ class Wish:
     def deferral_line(self) -> str:
         until = datetime.fromtimestamp(self.deferred_until, timezone.utc)
         return f"put off by the person until {until:%Y-%m-%d %H:%M:%SZ}"
+
+    @property
+    def default_due(self) -> float:
+        """When the default falls due, epoch seconds; 0: none set. A person's "later" moves it."""
+        if not self.default_at:
+            return 0.0
+        return max(datetime.fromisoformat(self.default_at.replace("Z", "+00:00")).timestamp(), self.deferred_until)
 
     @property
     def ranked_at(self) -> str:
@@ -192,6 +204,12 @@ EXPIRES = timedelta(days=3)
 SHUT = frozenset({"accepted", "dropped", "expired", "answered"})
 
 
+def fold_ask(wish: Wish, data: dict) -> None:
+    """What one ``wish`` fact says of the ask's own ending; both folds (here, wishviews) call it."""
+    wish.merges = data.get("merges", wish.merges)
+    wish.default_at, wish.default = data.get("default_at") or "", data.get("default") or ""
+
+
 def _person(letter) -> bool:
     # The sender is data.from: the connector writes a person's
     # channel letters, so letter.by is loom:<install> for them.
@@ -252,6 +270,7 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             wish.answered_by = d.get("answered_by") or wish.answered_by
             if d.get("choices"):
                 wish.choices = [str(c) for c in d["choices"]]
+            fold_ask(wish, d)
             wish.verdict = None
         else:
             if ident not in found:
