@@ -2164,7 +2164,10 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     if event == "start":
         from .port import opened_line
         try:
-            startup = (room / "port" / "in" / "start-opened.md").read_text()
+            startup_path = room / "port" / "in" / "start-opened.md"
+            snapshot = startup_path.read_text()
+            startup_path.unlink()
+            startup = snapshot
         except OSError:
             pass
         else:

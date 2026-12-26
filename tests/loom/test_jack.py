@@ -163,6 +163,12 @@ def test_start_folds_old_children_with_prs_but_shows_recently_moved_children(tmp
     for thread in ("recent", "active", "parked", "owed"):
         assert f"opened: {thread}" in shown
 
+    boundary = _write(room, [])
+    (room / "port/in/boundary.md").write_text(boundary + "opened: current working · owed 0\n")
+    shown = execute("start", room, "{}")
+    assert "opened: current" in shown
+    assert "opened: recent" not in shown
+
 
 def test_stop_blocks_while_letters_are_owed(tmp_path):
     room = _room(tmp_path)
