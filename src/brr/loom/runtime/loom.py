@@ -4808,7 +4808,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 health.guard("tick_once", tick_once, home, bodies, adapter, core, router,
                              overrun=router.config.router_ttl,
                              about=lambda: {"bodies": len(bodies)})
-                health.guard("publisher", publisher.step, config, router, backoff=False)
+                health.guard("publisher", publisher.step, config, backoff=False)
                 if pusher is not None:
                     health.guard("parts", pusher.step, config, backoff=False)
                 health.guard("waits", router.watcher.step, config, router.armed(), backoff=False)

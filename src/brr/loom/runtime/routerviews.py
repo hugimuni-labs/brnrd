@@ -1136,7 +1136,7 @@ def forget_shared(home) -> None:
     _SHARED_STATES.pop(str(home.root), None)
 
 
-def retained_shared(home, *, strict=False) -> "SharedFacts | None":
+def retained_shared(home, *, strict=False, states=None) -> "SharedFacts | None":
     """The retained compact state advanced to the ledger tail, else a fresh load.
 
     None means no usable checkpoint: the caller must read the full ledger.
@@ -1147,11 +1147,13 @@ def retained_shared(home, *, strict=False) -> "SharedFacts | None":
     so the caller can defer instead of doing a cold full read.
     With ``strict=True`` a held folder lock raises :class:`LockContended` even
     when a retained view exists, for a caller deciding on its holders.
+    Pass a private ``states`` mapping when the reader runs off the tick.
     """
     from .checkpoint import Fallback as CkFallback
     from .ledger import LockContended
+    states = _SHARED_STATES if states is None else states
     key = str(home.root)
-    shared = _SHARED_STATES.get(key)
+    shared = states.get(key)
     if isinstance(shared, SharedFacts) and not shared.fell_back:
         try:
             if shared.advance(home, blocking=False):
@@ -1163,7 +1165,7 @@ def retained_shared(home, *, strict=False) -> "SharedFacts | None":
     try:
         fresh = load_shared(home, blocking=False)
     except CkFallback:
-        _SHARED_STATES.pop(key, None)
+        states.pop(key, None)
         return None
     except LockContended:
         if strict:
@@ -1171,7 +1173,7 @@ def retained_shared(home, *, strict=False) -> "SharedFacts | None":
         if isinstance(shared, SharedFacts) and not shared.fell_back:
             return shared
         raise
-    _SHARED_STATES[key] = fresh
+    states[key] = fresh
     return fresh
 
 

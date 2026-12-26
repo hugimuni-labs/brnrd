@@ -125,6 +125,9 @@ def board(tmp_path, monkeypatch):
     # Finish both under their stand-ins, before monkeypatch restores the network.
     assert not loom.thread.is_alive(), loom.dump()
     for pusher in pushers:
+        if isinstance(pusher, snapshot.Publisher) and pusher.builder is not None:
+            pusher.builder.join(10)
+            assert not pusher.builder.is_alive()
         if pusher.worker is not None:
             pusher.worker.join(10)
             assert not pusher.worker.is_alive(), pusher.worker.name
@@ -463,9 +466,15 @@ def test_wishes_carry_their_words_results_and_the_answer_newer_than_them(tmp_pat
     assert done["verdict"] == {"as": "accepted", "evidence": "word", "at": "2026-10-19T10:09:00Z"}
 
 
+def _snapshot_cycle(publisher, config):
+    publisher.step(config)
+    publisher.builder.join(10)
+    assert not publisher.builder.is_alive()
+    publisher.step(config)
+
+
 def test_unchanged_inputs_skip_the_assemble_until_reassemble(tmp_path, monkeypatch):
     from brr.loom.runtime.config import load_config
-    from brr.loom.runtime.router import Router
     root = tmp_path / "home"
     write_thread(root, "web", README, "answer-fast", wait="0")
     (root / "loom/gates").mkdir(parents=True)
@@ -477,36 +486,75 @@ def test_unchanged_inputs_skip_the_assemble_until_reassemble(tmp_path, monkeypat
     real = snapshot.assemble
     monkeypatch.setattr(snapshot, "assemble", lambda *a: assembled.append(real(*a)) or assembled[-1])
     home = Home(root)
-    router, config = Router(home), load_config(root)
+    config = load_config(root)
     publisher = snapshot.Publisher(home, lambda *a: None)
-    publisher.step(config, router)
+    _snapshot_cycle(publisher, config)
     assert len(assembled) == 1
     now[0] += snapshot.ASSEMBLE_EVERY
-    publisher.step(config, router)
+    _snapshot_cycle(publisher, config)
     assert len(assembled) == 1
     # A fact moves the ledger's revision: the next step assembles.
     inject_letter(root, to="thread:web", body="hello")
     now[0] += snapshot.ASSEMBLE_EVERY
-    publisher.step(config, router)
+    _snapshot_cycle(publisher, config)
     assert len(assembled) == 2
     # The loom's own lease heartbeat is not a change the board shows.
     append(home, Fact(kind="router.renewed", by="loom", id="router.renewed:test:1:1",
                       data={"install": "test", "gen": 1, "until": now[0] + 60}))
     now[0] += snapshot.ASSEMBLE_EVERY
-    publisher.step(config, router)
+    _snapshot_cycle(publisher, config)
     assert len(assembled) == 2
     # Nothing moves, but the clock-read sections are refreshed every REASSEMBLE.
     now[0] += snapshot.REASSEMBLE
-    publisher.step(config, router)
+    _snapshot_cycle(publisher, config)
     assert len(assembled) == 3
     # The push runs on a worker: joined here, it never outlives this test's stand-in and reaches board.test.
     publisher.worker.join(10)
 
 
-def test_the_publisher_folds_the_readers_view_not_a_copy(tmp_path, monkeypatch):
+def test_a_blocked_build_does_not_hold_the_tick_or_start_a_second_build(tmp_path, monkeypatch):
+    from threading import Event
+
+    from brr.loom.runtime.config import load_config
+
+    root = tmp_path / "home"
+    write_thread(root, "web", README, "answer-fast", wait="0")
+    (root / "loom/gates").mkdir(parents=True)
+    (root / "loom/gates/cloud.json").write_text(json.dumps({"brnrd_url": "https://board.test", "token": "tok"}))
+    monkeypatch.setattr(cloud, "_request", Cloud())
+    now = [1000.0]
+    monkeypatch.setattr(snapshot, "clock", lambda: now[0])
+    entered, release = Event(), Event()
+
+    def assemble(*args):
+        entered.set()
+        assert release.wait(5)
+        return {"v": 1}
+
+    monkeypatch.setattr(snapshot, "assemble", assemble)
+    publisher = snapshot.Publisher(Home(root), lambda *a: None)
+    config = load_config(root)
+    publisher.step(config)
+    builder = publisher.builder
+    try:
+        assert entered.wait(5)
+        now[0] += snapshot.ASSEMBLE_EVERY
+        publisher.step(config)
+        assert publisher.builder is builder and publisher.doc is None
+    finally:
+        release.set()
+        builder.join(5)
+    assert not builder.is_alive()
+    publisher.step(config)
+    assert publisher.doc == {"v": 1}
+    publisher.worker.join(5)
+    if publisher.builder is not None:
+        publisher.builder.join(5)
+
+
+def test_the_publisher_folds_its_own_readers_view(tmp_path, monkeypatch):
     from brr.loom.runtime.config import load_config
     from brr.loom.runtime.ledger import LedgerView
-    from brr.loom.runtime.router import Router
     root = tmp_path / "home"
     write_thread(root, "web", README, "answer-fast", wait="0")
     (root / "loom/gates").mkdir(parents=True)
@@ -516,11 +564,10 @@ def test_the_publisher_folds_the_readers_view_not_a_copy(tmp_path, monkeypatch):
     real = snapshot.assemble
     monkeypatch.setattr(snapshot, "assemble", lambda home, facts, *a: seen.append(facts) or real(home, facts, *a))
     home = Home(root)
-    router = Router(home)
     publisher = snapshot.Publisher(home, lambda *a: None)
-    publisher.step(load_config(root), router)
+    _snapshot_cycle(publisher, load_config(root))
     publisher.worker.join(10)  # joined under the stand-in, as above
-    assert isinstance(seen[0], LedgerView) and seen[0] is router.reader.ordered
+    assert isinstance(seen[0], LedgerView) and seen[0] is publisher.reader.ordered
 
 
 def big_home(root):

@@ -28,7 +28,6 @@ from brr.loom.runtime.config import load_config
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import LedgerReader, append
 from brr.loom.runtime.project import fold
-from brr.loom.runtime.router import Router
 from brr.loom.runtime.routerviews import FullRead, SharedFacts, load_shared
 from brr.loom.runtime.threadviews import Checkpointer
 
@@ -356,12 +355,14 @@ def test_publisher_consumes_compact_state_and_skips_reassemble_on_heartbeat(tmp_
         return doc
 
     monkeypatch.setattr(snapshot, "assemble", spy)
-    router = Router(home)
     publisher = snapshot.Publisher(home, lambda *a: None)
     _clear_caches()
     with monkeypatch.context() as mp:
         _forbid_full(mp)
-        publisher.step(load_config(home.root), router)
+        publisher.step(load_config(home.root))
+        publisher.builder.join(10)
+        assert not publisher.builder.is_alive()
+        publisher.step(load_config(home.root))
     assert isinstance(seen[-1], SharedFacts)
     assert len(assembled) == 1
     # A heartbeat appended after the checkpoint advances the tail but is not a reassemble.
@@ -370,7 +371,10 @@ def test_publisher_consumes_compact_state_and_skips_reassemble_on_heartbeat(tmp_
     now[0] += snapshot.ASSEMBLE_EVERY
     with monkeypatch.context() as mp:
         _forbid_full(mp)
-        publisher.step(load_config(home.root), router)
+        publisher.step(load_config(home.root))
+        publisher.builder.join(10)
+        assert not publisher.builder.is_alive()
+        publisher.step(load_config(home.root))
     assert len(assembled) == 1
     assert isinstance(seen[-1], SharedFacts)
     # A letter moves the compact state's semantic revision and the snapshot reassembles.
@@ -380,7 +384,10 @@ def test_publisher_consumes_compact_state_and_skips_reassemble_on_heartbeat(tmp_
     now[0] += snapshot.ASSEMBLE_EVERY
     with monkeypatch.context() as mp:
         _forbid_full(mp)
-        publisher.step(load_config(home.root), router)
+        publisher.step(load_config(home.root))
+        publisher.builder.join(10)
+        assert not publisher.builder.is_alive()
+        publisher.step(load_config(home.root))
     assert len(assembled) == 2
     assert isinstance(seen[-1], SharedFacts)
     if publisher.worker is not None:
