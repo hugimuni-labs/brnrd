@@ -71,6 +71,29 @@ def test_a_direct_raise_needs_a_verdict_even_without_shared_words(ledger):
     assert sent(seat, result)["not_answer"] == ask
 
 
+def test_with_no_verdict_flag_only_the_direct_raise_is_asked_for(ledger):
+    """12805 stays caught with no flag at all: the ask the answered letter itself raised is listed
+    alone and the reply is refused; the older ask that letter only carried is left open unasked."""
+    home, seat = ledger
+    channel(home)
+    root = person_wish(home, seat, "Ship the parser")
+    old = "w-bbbbbbbbbbbb"
+    append(home, Fact(id=old, kind="wish", by="strand:s-aaaa-test",
+                      at=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), data={
+        "wish": old, "thread": "work", "from": "resident", "parent": root, "line": "Cut alpha?", "says": []}))
+    parent, ask = carried(home, seat, "May I rename it?", raised=True)
+    assert sent(seat, parent)["links"].split() == [ask] and sent(seat, parent)["about"].split() == [old]
+    reply = inject_letter(home.root, to="thread:work", body="Go ahead.", re=parent)
+    before = list((seat / "port/out").iterdir())
+    refused = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "Understood.", ok=False)
+    assert "carried 1 open ask(s)" in refused and "--wish <ask>" in refused and f"--not-answer {ask}" in refused
+    assert [line.split()[0] for line in refused.splitlines() if line.startswith("  w-")] == [ask]
+    assert old not in refused and list((seat / "port/out").iterdir()) == before
+    result = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter",
+                     "--not-answer", ask, "That permission referred to another rename.")
+    assert sorted(sent(seat, result)["not_answer"].split()) == sorted([ask, old])
+
+
 @pytest.mark.parametrize("source", ["rec", "card"])
 def test_distinctive_card_words_require_review(ledger, source):
     home, seat = ledger
