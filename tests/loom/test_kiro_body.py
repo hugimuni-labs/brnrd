@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 from brr.loom.runtime import adapters
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.loom import _wake_body
@@ -20,7 +22,9 @@ def executable(path, script):
     return path
 
 
-def test_kiro_pre_hook_turns_jack_denial_into_exit_two(tmp_path):
+# ``execute_bash`` is the name Kiro 3.14 sent in a live run on 2026-12-26; ``run_command`` is its documented id.
+@pytest.mark.parametrize("native", ["execute_bash", "run_command"])
+def test_kiro_pre_hook_turns_jack_denial_into_exit_two(tmp_path, native):
     jack = executable(tmp_path / "jack", """
 import json
 import sys
@@ -33,7 +37,7 @@ print(json.dumps({"hookSpecificOutput": {
     "permissionDecision": "deny", "permissionDecisionReason": "guarded"
 }}))
 """)
-    call = {"tool_name": "run_command", "tool_input": {"command": "git push"}}
+    call = {"tool_name": native, "tool_input": {"command": "git push"}}
     result = subprocess.run(
         [sys.executable, RUN, "hook", "pre"], input=json.dumps(call),
         text=True, capture_output=True, env=dict(os.environ, BRNRD_JACK=str(jack)),

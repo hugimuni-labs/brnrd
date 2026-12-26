@@ -11,6 +11,11 @@ import tempfile
 from brr.loom.runtime.port import wake_parts
 
 
+#: Kiro 3.14 names its shell tool ``execute_bash`` in hook payloads (read live,
+#: 2026-12-26); ``run_command`` is the id its docs and ``--trust-tools`` use.
+SHELL_TOOLS = frozenset({"execute_bash", "run_command"})
+
+
 def jack(event, payload):
     result = subprocess.run(
         [os.environ["BRNRD_JACK"], "--event", event],
@@ -24,7 +29,7 @@ def tool_hook(event, payload):
     inputs = payload["tool_input"]
     if not isinstance(inputs, dict):
         raise ValueError("Kiro tool input must be an object")
-    if name == "run_command":
+    if name in SHELL_TOOLS:
         if not isinstance(inputs.get("command"), str) or not inputs["command"].strip():
             raise ValueError("Kiro shell call has no command")
         name = "Bash"

@@ -41,7 +41,7 @@ SHELLS = {
     "vibe": {"tool_name": "file_system.bash",
              "tool_input": {"command": "cd /room/brnrd && git diff --stat"}},
     # Native payload also exercised through the wrapper in test_kiro_body.py.
-    "kiro": {"tool_name": "run_command", "tool_input": {"command": "git status"}},
+    "kiro": {"tool_name": "execute_bash", "tool_input": {"command": "git status"}},
 }
 
 
