@@ -727,13 +727,10 @@ def fuel(v: View) -> list[dict]:
 
 def bodies(v: View) -> dict:
     from .adapters import home_body_menu
-    from .ledger import kind_facts
+    # A broken preferences file still falls back to the config's body.
     from .loom import WAKE_VERBS
-
-    models = kind_facts(getattr(v, "facts", None) or (), "seat.model")
-    menu = home_body_menu(v.home, v.cores, fallback=v.config.body, facts=models, include_unavailable=True)
+    menu = home_body_menu(v.home, v.cores, fallback=v.config.body, facts=getattr(v, "facts", None), include_unavailable=True)
     return {**menu, "commands": ["/" + verb for verb in WAKE_VERBS]}
-
 
 def log(v: View) -> list[dict]:
     done_refs = {row["thread"]: {d["ref"] for d in _done(v.texts.get(row["thread"], "")) if "ref" in d}
