@@ -19,9 +19,12 @@ FORGE = "https://github.com/example/self"
               ("INDEX.md", "goals/plan.md", "topics/letters.md", "memory/stance.md")), None, True),
     ("https://example.com/?path=threads/work/README.md [here](threads/work/README.md) src/brr/port.py:177",
      None, None, True),
-    ("`threads/work/README.md`\n\n```text\nthreads/work/README.md\n```\n"
+    ("`cat threads/work/README.md`\n\n```text\nthreads/work/README.md\n```\n"
      "~~~\nthreads/work/README.md\n~~~", None, None, True),
     ("threads/work/local.md and threads/work/local.md", None, "threads/work/local.md", True),
+    ("`threads/work/README.md` and ``INDEX.md``",
+     f"[threads/work/README.md]({FORGE}/blob/main/threads/work/README.md)"
+     f" and [INDEX.md]({FORGE}/blob/main/INDEX.md)", None, True),
     ("threads/work/README.md", None, None, False),
     ("See https://www.linkedin.com/people/xyz", None, None, True),
     ("Support young people/families", None, None, True),
@@ -77,7 +80,7 @@ def test_send_uses_the_recipient_carriers_link_format(person, kind, chat, markdo
     (home.root / "loom/config.toml").write_text(f'connectors = ["mine={kind}"]\n')
     git(home.root / "self", "remote", "add", "origin", FORGE + ".git")
     path = "threads/work/README.md"
-    result = cli(["send", "--room", str(seat), "--to", f"channel:mine/{chat}", "--chatter", path])
+    result = cli(["send", "--room", str(seat), "--to", f"channel:mine/{chat}", "--chatter", f"`{path}`"])
     assert result.returncode == 0, result.stderr
     [out] = (seat / "port/out").glob("*.md")
     url = f"{FORGE}/blob/main/{path}"

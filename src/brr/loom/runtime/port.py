@@ -739,16 +739,19 @@ OPEN_NEEDS_WISH = ('send: opening a thread needs the wish behind it: '
 _URL = r"(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>`]+"
 
 
-# Match protected Markdown before scanning for bare paths.
+_SELF_PATH = r"INDEX\.md|(?:threads|goals|topics|memory)/(?:[\w.-]+/)*[\w.-]*[\w-]/?"
+
+
+# Match fences before code spans. A span containing only one self path is a mention.
 _SELF_MENTIONS = re.compile(
     r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n"
     r".*?(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?=\n|$)|\Z))"
+    rf"|(?<!`)(?P<path_ticks>`+)(?P<code_path>{_SELF_PATH})(?P=path_ticks)(?!`)"
     r"|(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
     r"|\[[^\]\n]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]\n]*\])"
     r"|^ {0,3}\[[^\]\n]+\]:[^\n]*"
     rf"|{_URL}"
-    r"|(?<![\w/.:@~%-])(?P<path>INDEX\.md|(?:threads|goals|topics|memory)/"
-    r"(?:[\w.-]+/)*[\w.-]*[\w-]/?)(?![\w/-])",
+    rf"|(?<![\w/.:@~%-])(?P<path>{_SELF_PATH})(?![\w/-])",
     re.MULTILINE | re.DOTALL,
 )
 _PRIVATE_PATH = re.compile(r"(?<![\w/.:@~%-])people/(?:[\w.-]+/)*[\w.-]*[\w-]/?")
@@ -760,7 +763,8 @@ def forge_paths(home, body: str, *, markdown: bool) -> str:
 
     from .selfrepo import forge_threads, git, is_git
 
-    mentions = [m for m in _SELF_MENTIONS.finditer(body) if m["path"]]
+    mentions = [(m, m["path"] or m["code_path"]) for m in _SELF_MENTIONS.finditer(body)
+                if m["path"] or m["code_path"]]
     private = dict.fromkeys(m[0].rstrip("/") for m in
                             _PRIVATE_PATH.finditer(re.sub(_URL, " ", body)))
     if not mentions and not private:
@@ -769,7 +773,7 @@ def forge_paths(home, body: str, *, markdown: bool) -> str:
     if not is_git(repo):
         return body
     threads = forge_threads(repo) if mentions else None
-    paths = dict.fromkeys(m["path"].rstrip("/") for m in mentions) if threads else {}
+    paths = dict.fromkeys(path.rstrip("/") for _, path in mentions) if threads else {}
     candidates = paths.keys() | private.keys()
     if not candidates:
         return body
@@ -795,8 +799,7 @@ def forge_paths(home, body: str, *, markdown: bool) -> str:
             continue
         browse = base.replace("/tree/main", "/blob/main") if kind == "blob" else base
         urls[path] = f"{browse}/{quote(path)}"
-    for mention in reversed(mentions):
-        label = mention["path"]
+    for mention, label in reversed(mentions):
         url = urls.get(label.rstrip("/"))
         if url:
             link = f"[{label}]({url})" if markdown else url
