@@ -33,7 +33,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from brr.daemon2.facts import Fact
 
-from .ledger import kind_facts
+from .ledger import has_fact, kind_facts
 from .project import cached_projection, sender_threads
 
 
@@ -42,11 +42,7 @@ def _dt(text: str) -> datetime:
 
 
 def _known(facts, ident: str) -> bool:
-    if isinstance(facts, list) and hasattr(facts, "by_id"):
-        return ident in facts.by_id
-    if hasattr(facts, "has_id"):
-        return facts.has_id(ident)
-    return any(fact.id == ident for fact in facts)
+    return has_fact(facts)(ident)
 
 
 def _opened_by(home) -> dict[str, str]:
@@ -64,9 +60,12 @@ def _opened_by(home) -> dict[str, str]:
     return children
 
 
-def _latest_edges(rows) -> dict[tuple[str, str], tuple[int, str]]:
-    """(sender thread, to thread) -> (position, id) of the latest letter between them."""
-    writers = sender_threads(rows)
+def _latest_edges(rows, writers) -> dict[tuple[str, str], tuple[int, str]]:
+    """(sender thread, to thread) -> (position, id) of the latest letter between them.
+
+    ``writers`` is the view's own strand -> thread map: asked of ``rows``, a plain
+    list, it replayed every letter and lease through a fresh fold on each new letter.
+    """
     latest: dict[tuple[str, str], tuple[int, str]] = {}
     index = 0
     for fact in kind_facts(rows, "letter"):
@@ -104,7 +103,8 @@ def _thread_states(rows) -> dict[str, tuple[str, Fact | None, Fact | None]]:
 
 
 def _edges(facts) -> dict[tuple[str, str], tuple[int, str]]:
-    return cached_projection(facts, "rest-letter-edges", (), _latest_edges,
+    return cached_projection(facts, "rest-letter-edges", (),
+                             lambda rows: _latest_edges(rows, sender_threads(facts)),
                              kinds=("letter", "lease", "router"))
 
 

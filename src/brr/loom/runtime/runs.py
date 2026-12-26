@@ -605,7 +605,7 @@ def observe(home: Home, facts, armed: bool = True):
     if not armed:
         return facts
     from .home import notice_id
-    from .ledger import LedgerView
+    from .ledger import has_fact
     from .loom import notice
 
     install = home.install_id()
@@ -648,8 +648,7 @@ def observe(home: Home, facts, armed: bool = True):
             if verdict in {"busy", "done"}:
                 continue
             ident = notice_id("run", rid)
-            known = ident in facts.by_id if isinstance(facts, LedgerView) else any(f.id == ident for f in facts)
-            if not known:
+            if not has_fact(facts)(ident):
                 head = f"run {rid} ended: exit {res['code']} at {res['at']}"
                 if res.get("name"):
                     head += f" · {res['name']}"
