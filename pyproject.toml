@@ -123,6 +123,9 @@ brnrd-console = "brr.operator_console:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+  "timing: the test's whole point is a stated speed budget; select with -m timing",
+]
 
 [tool.ruff]
 # Python's own lint, added 2026-09-12, and scoped to exactly one rule.
