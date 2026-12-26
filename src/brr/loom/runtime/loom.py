@@ -1347,14 +1347,21 @@ class _StartLane:
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="loom-start")
         self.job = None
         self.strand = None
+        self.retry_after = {}
+        self.observed = set()
+        self.needs_tick = False
         self.shared = None
         self.reader = None
         self.stopping = threading.Event()
 
     def submit(self, strand, thread, gen, choice):
-        if self.job is None and not (self.reaper and self.reaper.worker and self.reaper.worker.is_alive()):
-            self.strand = strand
-            self.job = self.executor.submit(self._run, strand, thread, gen, choice)
+        if self.job is not None or (self.reaper and self.reaper.worker and self.reaper.worker.is_alive()):
+            return
+        if time.monotonic() < self.retry_after.get(strand, 0):
+            return
+        self.strand = strand
+        self.needs_tick = False
+        self.job = self.executor.submit(self._run, strand, thread, gen, choice)
 
     def recheck(self, home):
         from .checkpoint import Fallback, checkpoint_exists
@@ -1377,14 +1384,22 @@ class _StartLane:
         home, bodies = self.home, {}
         try:
             _start(home, strand, thread, gen, bodies, [], choice,
-                   reader=self, starting=self.stopping)
+                   reader=self, starting=self)
         except Exception as exc:
             _log(home, f"start {strand}: background start failed: {exc}")
         return bodies
 
     def collect(self, bodies):
         if self.job is not None and self.job.done():
-            bodies.update(self.job.result())
+            started = self.job.result()
+            bodies.update(started)
+            now = time.monotonic()
+            self.retry_after = {strand: at for strand, at in self.retry_after.items() if at > now}
+            if self.needs_tick:
+                self.observed.add(self.strand)
+            elif not started:
+                # A parked or fenced lease must give younger starts a chance.
+                self.retry_after[self.strand] = now + 1
             self.job = self.strand = None
 
     def close(self, bodies):
@@ -1399,8 +1414,12 @@ def _start(home: Home, strand: str, thread: str, gen: int,
            repos: list[tuple[str, str]] | None = None, reader=None,
            lane=None, starting=None) -> list[Fact]:
     """Serialize starts with the operator's explicit gauge override."""
-    if lane is not None and lane.strand == strand:
-        return facts
+    if lane is not None:
+        if lane.strand == strand:
+            return facts
+        if strand not in lane.observed and state_of(facts, strand, gen).name in STARTABLE:
+            lane.submit(strand, thread, gen, choice)
+            return facts
     room = home.room(strand)
     room.mkdir(parents=True, exist_ok=True)
     with (room / ".starting").open("a") as lock:
@@ -1433,42 +1452,49 @@ def _start(home: Home, strand: str, thread: str, gen: int,
             pending = pending_bodies(fold(current).accepted).get(strand)
             if not pending or pending.kind != "body.parked":
                 return current
-        if lane is None and starting is None:
+        if starting is None and (lane is None or strand not in lane.observed):
+            if lane is not None and state_of(current, strand, gen).name in STARTABLE:
+                return current
             return _advance_body(home, strand, thread, gen, bodies, current, choice=choice, force=force)
+        if starting is not None and (starting.stopping.is_set() or
+                                     state_of(current, strand, gen).name not in STARTABLE):
+            return current
         o, c = _observe_body(home, current, strand, thread, gen, bodies, choice=choice, force=force)
         prepares = "prepare" in TABLE[row_for(current, o)].commands
-        if starting is not None:
-            if not prepares or starting.is_set():
-                return current
-
-            def still_startable():
-                if starting.is_set():
-                    return None
-                try:
-                    latest = reader.recheck(home) if hasattr(reader, "recheck") else reader.refresh(home)
-                except LockContended:
-                    return None
-                from .lifecycle import CLOSED, read_thread
-                from .router import pinned_to
-
-                if fold(latest).holder.get(thread) != (strand, gen):
-                    return None
-                state = state_of(latest, strand, gen)
-                if state.name not in STARTABLE or state.released or body_alive(room):
-                    return None
-                if read_thread(home, thread).get("status") in CLOSED:
-                    return None
-                pin = pinned_to(latest, thread, home)
-                if pin is None and _fenced(home, latest) or pin not in (None, home.install_id()):
-                    return None
-                return latest
-
-            return _execute_body(home, bodies, current, o, c, before_spawn=still_startable)
+        if starting is None:
+            lane.observed.discard(strand)
+            if not prepares:
+                return _execute_body(home, bodies, current, o, c)
+            # Its gauge changed between worker and tick. The next tick queues it.
+            return current
         if not prepares:
-            return _execute_body(home, bodies, current, o, c)
-    # The worker acquires the same lock and observes the lease again.
-    lane.submit(strand, thread, gen, choice)
-    return current
+            # Port drains and other reactor transitions stay on the tick.
+            starting.needs_tick = True
+            return current
+
+        def still_startable():
+            if starting.stopping.is_set():
+                return None
+            try:
+                latest = starting.recheck(home)
+            except LockContended:
+                return None
+            from .lifecycle import CLOSED, read_thread
+            from .router import pinned_to
+
+            if fold(latest).holder.get(thread) != (strand, gen):
+                return None
+            state = state_of(latest, strand, gen)
+            if state.name not in STARTABLE or state.released or body_alive(room):
+                return None
+            if read_thread(home, thread).get("status") in CLOSED:
+                return None
+            pin = pinned_to(latest, thread, home)
+            if pin not in (None, home.install_id()) or (pin is None and _fenced(home, latest)):
+                return None
+            return latest
+
+        return _execute_body(home, bodies, current, o, c, before_spawn=still_startable)
 
 
 def _refuse_author(home: Home, facts: list[Fact], thread: str) -> bool:
@@ -4127,6 +4153,8 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
     from .router import install_of
     holders = {strand: (thread, gen) for thread, (strand, gen) in fold(facts).holder.items()}
     observations = observations if observations is not None else {}
+    if lane is not None:
+        lane.observed.intersection_update(holders)
     for strand in observations.keys() - holders.keys():
         del observations[strand]
     now = _live_observation_time()
