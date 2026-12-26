@@ -2477,8 +2477,20 @@ def _memory_hold(home, facts, thread, squeeze, letters):
 def _worker_live(home, facts, strand) -> bool:
     """Another body of this install is live on a thread that is not the inbox."""
     from .router import install_of
-    return any(thread != home.main_thread() and other != strand and install_of(other) == home.install_id()
-               and body_alive(home.room(other)) for thread, (other, _gen) in fold(facts).holder.items())
+    from .tick_inputs import once
+
+    # A worker can exit between the oldest waiting lease and the next one.
+    # Preserve a positive observation until the next pass so the younger lease
+    # cannot take that slot. A negative is never cached: a start may fill it.
+    seen = once("live-workers-under-pressure", home.root, set)
+    if seen - {strand}:
+        return True
+    for thread, (other, _gen) in fold(facts).holder.items():
+        if (thread != home.main_thread() and other != strand
+                and install_of(other) == home.install_id() and body_alive(home.room(other))):
+            seen.add(other)
+            return True
+    return False
 
 
 def _held_dry(room: Path) -> bool:
