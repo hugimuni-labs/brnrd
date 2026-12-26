@@ -547,19 +547,98 @@ def test_a_status_line_shows_only_when_its_text_changed(tmp_path):
         assert line in wake
     call = json.dumps({"tool_name": "Bash"})
     assert execute("post", room, call) == ""
-    # One status line changed: it is shown alone, not the three unchanged ones with it.
+    # A minute passing is not news.
     write(body="body: cpu 39% of a core for 11 min")
+    assert execute("post", room, call) == ""
+    # One status line changed: it is shown alone, not the three unchanged ones with it.
+    write(body="body: cpu 41% of a core for 11 min")
     said = json.loads(execute("post", room, call))["hookSpecificOutput"]["additionalContext"]
-    assert "body: cpu 39% of a core for 11 min" in said
+    assert "body: cpu 41% of a core for 11 min" in said
     assert "5h claude" not in said and "wakes at" not in said and "held next" not in said
     assert execute("post", room, call) == ""
     # A foot line that changes is shown once, and the unchanged ones stay quiet.
-    write(body="body: cpu 39% of a core for 11 min", pace="5h claude: 97% left · reset in 103m",
+    write(body="body: cpu 41% of a core for 11 min", pace="5h claude: 97% left · reset in 103m",
           wakes="08:30Z")
     said = json.loads(execute("post", room, call))["hookSpecificOutput"]["additionalContext"]
     assert "5h claude: 97% left · reset in 103m" in said and "wakes at: 08:30Z" in said
     assert "held next" not in said and "body:" not in said
     assert execute("post", room, call) == ""
+
+
+def test_a_body_line_is_news_when_its_state_changes_not_when_a_counter_ticks(tmp_path):
+    """Minutes, the dip count and the swap figures move every tick; only the kind of trouble is news."""
+    room = _room(tmp_path)
+
+    def post(body):
+        (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, 1, "ta", [], set(), {}, body=body))
+        out = execute("post", room, json.dumps({"tool_name": "Bash"}))
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    post("")
+    execute("start", room, "{}")
+    first = "body: cpu 35% of a core for 12 min (dip 9 since 16:07Z); memory pressure warn; swap 7634 of 9216 MB used for 3 min"
+    assert first in post(first)
+    assert post("body: cpu 35% of a core for 2h 1 min (long) (dip 11 since 16:07Z); "
+                "memory pressure warn; swap 7701 of 10240 MB used for 1h") == ""
+    assert post("body: github credential refused since 16:07Z (for 12 min)") \
+        .count("body:") == 1
+    assert post("body: github credential refused since 16:07Z (for 2h 5 min, long)") == ""
+    # A different kind of trouble is said, in place; leaving it is said as gone.
+    changed = "body: cpu 35% of a core for 14 min; memory pressure critical; swap 7701 of 10240 MB used for <1 min"
+    said = post(changed)
+    assert changed in said and "gone:" not in said
+    assert "gone: body: cpu 35% of a core; memory pressure critical; swap used" in post("")
+
+
+def test_the_asks_under_a_letter_are_listed_once_until_they_change(tmp_path):
+    """A second letter under the same open asks names where they were shown; a changed set is listed."""
+    room = _room(tmp_path)
+    carried = "unsettled asks carried by the letter this person replied to:\n  w-one · {age} · \"Merge it?\""
+    recent = ("recent open asks raised to this person (last 7 days):\n"
+              "  w-two · thread:work · raised {age} ago · \"Ship it?\"")
+    letters = []
+
+    def post(ident, *blocks, age="4d"):
+        # From a strand, so no speech line quotes the letter beside its block.
+        letters.append(Fact(kind="letter", by="strand:s-ab12-bbbbbb", id=ident,
+                            data={"id": ident, "to": "thread:ta", "body": "word", "from": "s-ab12-bbbbbb"}))
+        context = {ident: "\n".join(blocks).format(age=age)}
+        (room / "port" / "in" / "boundary.md").write_text(
+            render_boundary(STRAND, 1, "ta", letters, set(), {}, reply_context=context))
+        return json.loads(execute("post", room, json.dumps({"tool_name": "Bash"})))["hookSpecificOutput"]["additionalContext"]
+
+    first = post("p-ada/one", carried, recent)
+    assert "    w-one · 4d · " in first and "    w-two · thread:work · raised 4d ago" in first
+    assert "unchanged" not in first
+    # Only the ages moved: both blocks are the one line, said once.
+    second = post("p-ada/two", carried, recent, age="5d")
+    assert second.count("  open asks: unchanged since p-ada/one") == 1
+    assert "w-one" not in second and "w-two" not in second and "asks carried" not in second
+    assert [letter.id for letter in parse_boundary(second).letters] == ["p-ada/two"]
+    # A changed set is listed whole; the block that did not change stays one line.
+    third = post("p-ada/three", carried, recent + "\n  w-three · thread:work · raised 1m ago · \"New?\"")
+    assert "    w-three · thread:work" in third and "    w-two · thread:work" in third
+    assert "  open asks: unchanged since p-ada/one" in third and "w-one" not in third
+    assert post("p-ada/four", carried, recent + "\n  w-three · thread:work · raised 9m ago · \"New?\"") \
+        .count("unchanged since") == 2
+
+
+def test_the_asks_a_wake_showed_are_not_listed_again_by_the_next_letter(tmp_path):
+    room = _room(tmp_path)
+    block = "unsettled asks carried by the letter this person replied to:\n  w-one · 4d · \"Merge it?\""
+
+    def letter(ident):
+        return Fact(kind="letter", by="strand:s-ab12-bbbbbb", id=ident,
+                    data={"id": ident, "to": "thread:ta", "body": "word", "from": "s-ab12-bbbbbb"})
+
+    one, two = letter("p-ada/one"), letter("p-ada/two")
+    (room / "port" / "in" / "boundary.md").write_text(
+        render_boundary(STRAND, 1, "ta", [one], set(), {}, reply_context={one.id: block}))
+    assert "    w-one · 4d · " in execute("start", room, "{}")
+    (room / "port" / "in" / "boundary.md").write_text(
+        render_boundary(STRAND, 1, "ta", [one, two], set(), {}, reply_context={one.id: block, two.id: block}))
+    said = json.loads(execute("post", room, json.dumps({"tool_name": "Bash"})))["hookSpecificOutput"]["additionalContext"]
+    assert "  open asks: unchanged since p-ada/one" in said and "w-one" not in said
 
 
 def _reply(room: Path, re: str) -> None:
@@ -651,7 +730,7 @@ def test_boundary_without_clock_still_parses():
     parsed = parse_boundary(text)
     assert (parsed.strand, parsed.gen, parsed.ids) == ("s-old", 7, ["p-test/abcde"])
     from brr.loom.runtime.jack import _news
-    news, _, _ = _news(text, {}, True)
+    news, _, _, _ = _news(text, {}, True)
     assert parse_boundary(news).ids == parsed.ids
 
 

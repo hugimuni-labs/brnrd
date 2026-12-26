@@ -249,9 +249,9 @@ def test_go_cache_reads_weigh_go_prices_and_claude_keeps_its_own(tmp_path, fresh
 def test_a_moved_number_is_the_same_line_said_anew_and_not_gone():
     first = "5h claude: 84% left · reset in 211m · burn 32%/h (board-focus 19, inbox 10)"
     second = "5h claude: 80% left · reset in 206m · burn 30%/h (board-focus 18, inbox 9)"
-    _, said, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=first), {"said": []}, False)
-    same, _, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=first), {"said": said}, False)
-    news, _, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=second), {"said": said}, False)
+    _, said, _, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=first), {"said": []}, False)
+    same, _, _, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=first), {"said": said}, False)
+    news, _, _, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=second), {"said": said}, False)
     assert first not in same
     assert second in news.splitlines()
     assert not any(row.startswith("gone:") for row in news.splitlines())

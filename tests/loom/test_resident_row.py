@@ -206,8 +206,8 @@ def test_a_changed_pace_is_one_new_line_and_not_gone():
     from brr.loom.runtime.jack import _news
     first = "session pace: dry in about 3h, before the reset"
     second = "session pace: dry in about 1h, before the reset"
-    _, said, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=first), {"said": []}, False)
-    news, _, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=second), {"said": said}, False)
+    _, said, _, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=first), {"said": []}, False)
+    news, _, _, _ = _news(render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=second), {"said": said}, False)
     assert second in news.splitlines()
     assert first not in news
     assert not any(row.startswith("gone:") for row in news.splitlines())
