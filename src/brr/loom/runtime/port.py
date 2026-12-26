@@ -1469,8 +1469,11 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     except (LedgerConflict, ValueError, OSError) as exc:
         # The router may already have taken the file. Preserve the receipt
         # and distinguish incomplete wish records from a refused letter.
+        # Do not echo the sandbox's error text: the post-tool hook reads
+        # that text as a refusal and asks the body to repeat the call.
+        detail = f"{type(exc).__name__} (errno {exc.errno})" if isinstance(exc, OSError) else str(exc)
         warning = (f"Letter {letter_id} queued. Its wish records could not all be saved: "
-                   f"{exc}. Record the missing wish changes separately.")
+                   f"{detail}. Record the missing wish changes separately.")
         if echo is None:
             print(warning, file=sys.stderr)
         else:

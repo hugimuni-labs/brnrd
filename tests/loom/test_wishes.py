@@ -604,7 +604,7 @@ def test_send_returns_its_receipt_when_its_wish_write_fails(ledger, monkeypatch,
 
     with monkeypatch.context() as blocked:
         def refuse_append(home, fact):
-            raise PermissionError("writer.lock")
+            raise PermissionError(1, "Operation not permitted", "writer.lock")
 
         blocked.setattr(store, "append", refuse_append)
         assert _send(args) == 0
@@ -612,7 +612,8 @@ def test_send_returns_its_receipt_when_its_wish_write_fails(ledger, monkeypatch,
     result = capsys.readouterr()
     sent = result.out.strip()
     assert f"Letter {sent} queued." in result.err
-    assert "writer.lock" in result.err
+    assert "PermissionError (errno 1)" in result.err
+    assert "Operation not permitted" not in result.err
     assert "Record the missing wish changes separately." in result.err
     from brr.loom.runtime.loom import _ingest
     _ingest(home)
