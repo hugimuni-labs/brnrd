@@ -29,24 +29,46 @@ footer{border-top:1px solid currentColor;overflow-wrap:anywhere}input[type=check
 #lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
 html[lang=fr] button[lang=en] bdi[lang=fr],
 html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+html[lang=fr] #project span[lang=en],html[lang^=en] #project span[lang=fr]{display:none}
+#project [hidden]{display:none!important}
+#request label{display:block;margin:0 0 16px;padding:0;border:0;min-height:0}
+#request input:not([type=checkbox]),#request select,#request textarea{display:block;width:100%;min-height:46px;padding:10px 12px;margin:6px 0 0;font-family:inherit;font-size:16px;line-height:1.4;color:#221b1b;background:#fff;border:1px solid #777;border-radius:0}
+#request textarea{min-height:96px}
+#request fieldset{margin:0 0 16px;padding:0;border:0}
+#request fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;margin:0}
+#project .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:0}
+#project .send{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;font:600 14px Arial,sans-serif;cursor:pointer;background:#582228;color:#f0e2cc;border:1px solid #582228}
+#project .send.second{background:transparent;color:inherit;border-color:currentColor}
+#project .note{font:13px/1.5 Arial,sans-serif}
+#message{white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.6 Georgia,serif;padding:14px;color:#221b1b;background:#fff;border:1px solid #777}
+.hero-actions{display:flex;flex-wrap:wrap;gap:.45rem}
 </style></head>
 <body class="chair"><header><span><span class="monogram" aria-hidden="true">CC</span></span><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button></header>
-<main><section class="hero"><div class="intro"><p><span data-fr="Tapisserie d’ameublement · Beaucaire" data-en="Upholstery · Beaucaire">Tapisserie d’ameublement · Beaucaire</span></p><h1>L&#x27;Atelier de la Croix Couverte</h1><a class="action" href="#guide"><span data-fr="Guide photo en 3 vues" data-en="Three-photo guide">Guide photo en 3 vues</span></a></div>
+<main><section class="hero"><div class="intro"><p><span data-fr="Tapisserie d’ameublement · Beaucaire" data-en="Upholstery · Beaucaire">Tapisserie d’ameublement · Beaucaire</span></p><h1>L&#x27;Atelier de la Croix Couverte</h1><div class="hero-actions"><a class="action" href="tel:+33466024101"><span data-fr="Appeler" data-en="Call">Appeler</span></a><a class="action" href="#project"><span data-fr="Demander un rappel" data-en="Request a call back">Demander un rappel</span></a><a class="action" href="#guide"><span data-fr="Guide photo en 3 vues" data-en="Three-photo guide">Guide photo en 3 vues</span></a></div></div>
 <figure><img src="study.jpg" alt=""><figcaption><span data-fr="Étude illustrée · création fictive" data-en="Illustrative study · fictional design">Étude illustrée · création fictive</span></figcaption></figure></section>
 <section class="work" id="guide"><div><h2><span data-fr="Préparer mes photos" data-en="Prepare my photos">Préparer mes photos</span></h2><nav><a href="#face"><span data-fr="De face" data-en="Front">De face</span></a><a href="#profil"><span data-fr="De profil" data-en="Side">De profil</span></a><a href="#detail"><span data-fr="En détail" data-en="Detail">En détail</span></a></nav><div id="face"></div><div id="profil"></div><div id="detail"></div><h3 id="plate-title"></h3><p id="plate-copy"></p><figure class="plate"><img src="plate-1.jpg" alt=""><figcaption><span data-fr="Étude illustrée · création fictive" data-en="Illustrative study · fictional design">Étude illustrée · création fictive</span></figcaption></figure></div>
-<div><h2><span data-fr="Préparer un message" data-en="Prepare a message">Préparer un message</span></h2>
-<fieldset><legend><span data-fr="À conserver" data-en="Keep">À conserver</span></legend><label><input type="checkbox" value="Le tissu"> <span data-fr="Le tissu" data-en="The fabric">Le tissu</span></label><label><input type="checkbox" value="La forme"> <span data-fr="La forme" data-en="The shape">La forme</span></label><label><input type="checkbox" value="Les finitions"> <span data-fr="Les finitions" data-en="The trim">Les finitions</span></label></fieldset><p><span data-fr="Ajoutez vos photos dans votre messagerie." data-en="Attach your photos in your messaging app.">Ajoutez vos photos dans votre messagerie.</span></p>
-<label for="draft"><span data-fr="Votre brouillon" data-en="Your draft">Votre brouillon</span></label><textarea id="draft"></textarea>
-<div class="actions"><button type="button" id="copy"><span data-fr="Copier le message" data-en="Copy message">Copier le message</span></button><a id="mail" href="mailto:laurence.camus.68@sfr.fr"><span data-fr="Ouvrir ma messagerie" data-en="Open email app">Ouvrir ma messagerie</span></a></div>
-<p role="status" id="status"></p><input id="manual" hidden readonly aria-label="Lien"></div></section></main>
+<div id="project"><h2><span lang="fr">Demander un rappel</span><span lang="en">Request a call back</span></h2>
+<form id="request" hidden data-email="laurence.camus.68@sfr.fr" data-sms="" data-title="Demande de rappel">
+<label><span lang="fr">Votre demande</span><span lang="en">Your request</span><select name="work" data-label="Demande" required><option value="" data-fr="Choisir…" data-en="Choose…">Choisir…</option><option value="Tapisserie : siège ou meuble à refaire" data-fr="Tapisserie : siège ou meuble à refaire" data-en="Upholstery: a seat or furniture to redo">Tapisserie : siège ou meuble à refaire</option><option value="Décoration" data-fr="Décoration" data-en="Decoration">Décoration</option><option value="Autre" data-fr="Autre" data-en="Other">Autre</option></select></label>
+<fieldset data-label="À conserver"><legend><span lang="fr">À conserver (facultatif)</span><span lang="en">Keep (optional)</span></legend><label><input type="checkbox" value="Le tissu"> <span lang="fr">Le tissu</span><span lang="en">The fabric</span></label><label><input type="checkbox" value="La forme"> <span lang="fr">La forme</span><span lang="en">The shape</span></label><label><input type="checkbox" value="Les finitions"> <span lang="fr">Les finitions</span><span lang="en">The trim</span></label></fieldset>
+<label><span lang="fr">Commune</span><span lang="en">Town</span><input type="text" name="town" data-label="Commune" required maxlength="80" autocomplete="address-level2"></label>
+<label><span lang="fr">Quelques mots, dimensions approximatives (facultatif)</span><span lang="en">A few words, approximate dimensions (optional)</span><textarea name="words" data-label="Projet" maxlength="600"></textarea></label>
+<label><span lang="fr">Quand vous rappeler ? (facultatif)</span><span lang="en">When is a good time to call? (optional)</span><select name="when" data-label="Rappeler"><option value="" data-fr="Peu importe" data-en="Any time">Peu importe</option><option value="Le matin" data-fr="Le matin" data-en="Morning">Le matin</option><option value="À midi" data-fr="À midi" data-en="Lunchtime">À midi</option><option value="L’après-midi" data-fr="L’après-midi" data-en="Afternoon">L’après-midi</option><option value="En fin de journée" data-fr="En fin de journée" data-en="Late afternoon">En fin de journée</option></select></label>
+<label><span lang="fr">Votre nom</span><span lang="en">Your name</span><input type="text" name="visitor" data-label="Nom" required maxlength="80" autocomplete="name"></label>
+<label><span lang="fr">Votre téléphone</span><span lang="en">Your phone number</span><input type="tel" name="phone" data-label="Téléphone" required maxlength="30" autocomplete="tel"></label>
+<p><span lang="fr">Vous pouvez joindre vos photos à l’e-mail avant de l’envoyer.</span><span lang="en">You can attach your photos to the email before sending it.</span></p>
+<div class="actions"><button class="send" value="mail"><span lang="fr">Préparer l’e-mail</span><span lang="en">Prepare the email</span></button><button class="send second" value="sms" hidden><span lang="fr">Préparer le SMS</span><span lang="en">Prepare the text message</span></button></div>
+<p class="note"><span lang="fr">Votre application s’ouvre avec le message prêt : c’est vous qui l’envoyez. Ce site n’enregistre rien.</span><span lang="en">Your own app opens with the message ready: you send it yourself. This site stores nothing.</span></p>
+</form>
+<div id="result" hidden><p><span lang="fr">Si rien ne s’est ouvert, copiez ce message et envoyez-le à</span><span lang="en">If nothing opened, copy this message and send it to</span> laurence.camus.68@sfr.fr</p><pre id="message"></pre>
+<div class="actions"><button id="copy" class="send second" type="button"><span lang="fr">Copier le message</span><span lang="en">Copy the message</span></button></div></div>
+<p id="form-status" role="status"></p>
+<noscript><p>Appelez ou écrivez avec les liens de cette page.</p></noscript>
+</div></section></main>
 <footer><strong>L&#x27;Atelier de la Croix Couverte</strong><address>Beaucaire<br><a href="tel:+33466024101">04 66 02 41 01</a><br><a href="mailto:laurence.camus.68@sfr.fr">laurence.camus.68@sfr.fr</a></address></footer>
 <script>
 const alt = [["Fauteuil en tissu bordeaux vu de face", "Oxblood upholstered chair from the front"], ["Fauteuil bordeaux vu de profil", "Oxblood chair in profile"], ["Gros plan du galon et du tissage bordeaux", "Close-up of oxblood piping and woven upholstery"]];
 const items = [["face", "De face", "Front", "Cadrez le fauteuil entier, pieds compris.", "Fit the whole chair in the frame, including its feet."], ["profil", "De profil", "Side", "Montrez le dossier et la profondeur de l’assise.", "Show the backrest and the depth of the seat."], ["detail", "En détail", "Detail", "Photographiez la couture ou la zone à reprendre.", "Photograph the seam or the area that needs work."]];
-const draft = document.querySelector('#draft');
-const mail = document.querySelector('#mail');
-const status = document.querySelector('#status');
-const manual = document.querySelector('#manual');
 const lang = document.querySelector('#language');
 const plate = document.querySelector('.plate');
 const links = [...document.querySelectorAll('nav a')];
@@ -62,7 +84,6 @@ function render() {
   document.querySelectorAll('[data-fr]').forEach(node => node.textContent = node.dataset[langText('fr','en')]);
   lang.lang = langText('en','fr');
   lang.setAttribute('aria-label', lang.lang === 'en' ? 'Switch to English' : 'Passer en français');
-  manual.setAttribute('aria-label',langText('Lien à copier','Link to copy'));
   document.querySelector('#plate-title').textContent = current[english ? 2 : 1];
   document.querySelector('#plate-copy').textContent = current[english ? 4 : 3];
   document.querySelector('.hero img').alt = langText(...alt[0]);
@@ -70,49 +91,75 @@ function render() {
   plate.querySelector('img').src = 'plate-' + (position + 1) + '.jpg';
   if (location.hash === '#' + current[0]) document.querySelector('#guide').scrollIntoView();
   links.forEach((link,index) => index === position ? link.setAttribute('aria-current','true') : link.removeAttribute('aria-current'));
-  const selected = [...document.querySelectorAll('input:checked')].map(input => input.nextElementSibling.textContent).join(', ');
-  if (!edited) {
-    draft.value = document.body.classList.contains('chair')
-      ? langText('Bonjour, je souhaite faire retapisser un fauteuil.\nDimensions approximatives : \nÀ conserver : ','Hello, I’d like to have a chair reupholstered.\nApproximate dimensions: \nKeep: ') + selected + langText('\nJe joins des photos de face, de profil et de détail.','\nI’m attaching front, side and detail photos.')
-      : langText('Bonjour, avez-vous une pièce dans l’esprit de cette étude illustrée : « ','Hello, do you have a piece in the spirit of this illustrated study: “') + current[english ? 2 : 1] + langText(' » ?','”?');
-  }
-  status.textContent = '';
-  manual.hidden = true;
-  mailto();
-}
-async function copy(value, fallback) {
-  try {
-    await navigator.clipboard.writeText(value);
-    status.textContent = langText('Copié.','Copied.');
-  } catch {
-    fallback.hidden = false;
-    fallback.value = value;
-    fallback.focus();
-    fallback.select();
-    status.textContent = langText('Texte sélectionné. Copiez-le avec votre appareil.','Text selected. Use your device’s copy command.');
-  }
 }
 lang.onclick = () => { english = !english; render(); };
-draft.oninput = () => { edited = true; mailto(); };
-document.querySelectorAll('input[type=checkbox]').forEach(input => input.onchange = () => {
-  if (edited) {
-    const selected = [...document.querySelectorAll('input:checked')].map(box => box.nextElementSibling.textContent).join(', ');
-    const line = langText('À conserver : ','Keep: ') + selected;
-    const previous = /^(?:À conserver\s*:|Keep:)[^\n]*/mu;
-    draft.value = previous.test(draft.value) ? draft.value.replace(previous, () => line) : draft.value + '\n' + line;
-  }
-  render();
-});
-document.querySelector('#copy').onclick = () => copy(draft.value,draft);
-const share = document.querySelector('#share');
-if (share) share.onclick = () => {
-  const url = new URL(location.href);
-  url.hash = current[0];
-  if (english) url.searchParams.set('lang','en');
-  else url.searchParams.delete('lang');
-  const value = document.body.classList.contains('vessels') ? langText('Une idée cadeau inspirée de « ','A gift idea inspired by “') + current[english ? 2 : 1] + langText(' » : ','”: ') + url.href : url.href;
-  copy(value,manual);
-};
 window.addEventListener('hashchange',render);
 render();
-</script></body></html>
+</script><script>
+(() => {
+const page = document.documentElement;
+const form = document.querySelector('#request');
+const result = document.querySelector('#result');
+const output = document.querySelector('#message');
+const status = document.querySelector('#form-status');
+const smsButton = form.querySelector('[value=sms]');
+const english = () => page.lang.startsWith('en');
+const translate = (fr, en) => english() ? en : fr;
+
+// One line per answer, in French for the owner; an empty answer prints no line.
+function compose() {
+  const value = field => field.tagName === 'FIELDSET'
+    ? [...field.querySelectorAll('input:checked')].map(box => box.value).join(', ')
+    : field.value.replace(/\s+/g, ' ').trim();
+  const lines = [...form.querySelectorAll('[data-label]')].map(field => value(field) && field.dataset.label + ' : ' + value(field)).filter(Boolean);
+  const named = ['visitor', 'town'].map(name => form.elements[name]?.value.trim());
+  return { subject: [form.dataset.title, ...named].filter(Boolean).join(' · '), lines };
+}
+
+// The one delivery switch: today the message goes to the visitor's own app, and nothing is sent from this page.
+function deliver(channel, message) {
+  location.href = channel === 'sms'
+    ? 'sms:' + form.dataset.sms + '?&body=' + encodeURIComponent([form.dataset.title, ...message.lines].join('\n'))
+    : 'mailto:' + form.dataset.email + '?subject=' + encodeURIComponent(message.subject) + '&body=' + encodeURIComponent(message.lines.join('\r\n'));
+}
+
+form.onsubmit = event => {
+  event.preventDefault();
+  const message = compose();
+  result.hidden = !message.lines.length;
+  status.textContent = message.lines.length ? '' : translate('Indiquez au moins une réponse.', 'Give at least one answer.');
+  if (!message.lines.length) return;
+  output.textContent = message.lines.join('\n');
+  deliver(event.submitter?.value, message);
+};
+document.querySelector('#copy').onclick = async () => {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(output.textContent);
+    copied = true;
+  } catch {
+    getSelection().selectAllChildren(output);
+  }
+  status.textContent = copied ? translate('Message copié.', 'Message copied.') :
+    translate('Message sélectionné. Copiez-le avec votre appareil.', 'Message selected. Use your device to copy it.');
+};
+const relabel = () => {
+  for (const option of form.querySelectorAll('option')) option.textContent = option.dataset[english() ? 'en' : 'fr'];
+  status.textContent = '';
+};
+new MutationObserver(relabel).observe(page, {attributes: true, attributeFilter: ['lang']});
+relabel();
+// A link such as #electricite chooses the matching answer.
+const pick = () => {
+  const option = form.querySelector('option[data-hash="' + location.hash.slice(1) + '"]');
+  if (!option) return;
+  option.parentElement.value = option.value;
+  document.querySelector('#project').scrollIntoView();
+};
+form.hidden = false;
+smsButton.hidden = !(form.dataset.sms && matchMedia('(pointer: coarse)').matches);
+addEventListener('hashchange', pick);
+pick();
+})();
+</script>
+</body></html>

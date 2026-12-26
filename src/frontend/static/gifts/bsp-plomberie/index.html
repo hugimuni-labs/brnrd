@@ -29,7 +29,6 @@ textarea{min-height:145px}
 footer{margin-top:24px;display:grid;gap:8px;overflow-wrap:anywhere}
 .actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
 .status{min-height:1.3em}
-#print-text{display:none}
 @media(max-width:740px){.hero{grid-template-columns:1fr!important}
 .hero figure{min-width:0}
 header{font-size:12px}
@@ -40,8 +39,6 @@ header{font-size:12px}
 @media print{body{color:#111!important;background:white!important}
 body>header,.hero,footer,.actions,form,.status{display:none!important}
 .panel{margin:0;border:0}
-#result label{display:none}
-#print-text{display:block;white-space:pre-wrap;font:18px/1.6 Georgia,serif}
 }
 body{background:#eef1e6;color:#234039;font-family:"Helvetica Neue",Arial,sans-serif}
 .hero{max-width:1350px;margin:auto;padding:clamp(20px,5vw,85px);grid-template-columns: .78fr 1.22fr;gap:clamp(22px,6vw,120px)}
@@ -71,115 +68,120 @@ h1{line-height:.98;letter-spacing:-.045em}
 #lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
 html[lang=fr] button[lang=en] bdi[lang=fr],
 html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+html[lang=fr] #project span[lang=en],html[lang^=en] #project span[lang=fr]{display:none}
+#project [hidden]{display:none!important}
+#request label{display:block;margin:0 0 16px;padding:0;border:0;min-height:0}
+#request input:not([type=checkbox]),#request select,#request textarea{display:block;width:100%;min-height:46px;padding:10px 12px;margin:6px 0 0;font-family:inherit;font-size:16px;line-height:1.4;color:#221b1b;background:#fff;border:1px solid #777;border-radius:0}
+#request textarea{min-height:96px}
+#request fieldset{margin:0 0 16px;padding:0;border:0}
+#request fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;margin:0}
+#project .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:0}
+#project .send{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;font:600 14px Arial,sans-serif;cursor:pointer;background:#24483d;color:#ffffff;border:1px solid #24483d}
+#project .send.second{background:transparent;color:inherit;border-color:currentColor}
+#project .note{font:13px/1.5 Arial,sans-serif}
+#message{white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.6 Georgia,serif;padding:14px;color:#221b1b;background:#fff;border:1px solid #777}
+@media print{#result p,#project .note{display:none!important}}
 </style></head>
 <body>
 <main><section class="hero"><div class="intro"><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button><h1>BSP</h1><p class="lead"><span lang="fr">Plomberie & salles de bains · Eyguières</span><span lang="en">Plumbing & bathrooms · Eyguières</span></p><a class="cta" href="#project"><span lang="fr">Choisir les priorités</span><span lang="en">Choose priorities</span></a><a class="repair" href="tel:+33615201121"><span lang="fr">Appeler pour un dépannage</span><span lang="en">Call for repairs</span></a></div>
 <figure><div class="art"><img src="hero.webp" width="640" height="640" alt=""></div><figcaption><span lang="fr">Étude illustrative</span><span lang="en">Illustrative study</span></figcaption>
 </figure></section>
 <section class="panel" id="project"><h2><span lang="fr">Une salle de bains à repenser</span><span lang="en">Rethink your bathroom</span></h2>
-<form><fieldset><legend><span lang="fr">Vos priorités</span><span lang="en">Your priorities</span></legend><label><input type="checkbox" name="detail" value="acces" data-fr="Une douche plus facile d’accès" data-en="Easier shower access"><span lang="fr">Une douche plus facile d’accès</span><span lang="en">Easier shower access</span></label><label><input type="checkbox" name="detail" value="espace" data-fr="Plus de place pour circuler" data-en="More room to move"><span lang="fr">Plus de place pour circuler</span><span lang="en">More room to move</span></label><label><input type="checkbox" name="detail" value="equipement" data-fr="Remplacer les équipements" data-en="Replace fixtures"><span lang="fr">Remplacer les équipements</span><span lang="en">Replace fixtures</span></label></fieldset>
-<label><span lang="fr">Commune et dimensions approximatives</span><span lang="en">Town and approximate dimensions</span><input type="text" id="room" maxlength="240"></label>
-<button class="outline" type="submit"><span lang="fr">Préparer le texte</span><span lang="en">Prepare text</span></button></form>
-<div id="result" hidden><label><span lang="fr">Votre texte, modifiable</span><span lang="en">Your editable text</span><textarea id="draft"></textarea></label><div class="actions">
-<a id="mail" class="cta"><span lang="fr">Ouvrir mon application mail</span><span lang="en">Open my email app</span></a>
-<button id="copy" class="outline"><span lang="fr">Copier le texte</span><span lang="en">Copy text</span></button><button class="outline" type="button" id="print"><span lang="fr">Imprimer les priorités</span><span lang="en">Print priorities</span></button></div>
-<pre id="print-text"></pre><p class="status" role="status"></p></div>
+<form id="request" hidden data-email="bsplomb@gmail.com" data-sms="+33615201121" data-title="Une salle de bains à repenser">
+<fieldset data-label="Priorités"><legend><span lang="fr">Vos priorités</span><span lang="en">Your priorities</span></legend><label><input type="checkbox" name="detail" value="Une douche plus facile d’accès" data-fr="Une douche plus facile d’accès" data-en="Easier shower access"><span lang="fr">Une douche plus facile d’accès</span><span lang="en">Easier shower access</span></label><label><input type="checkbox" name="detail" value="Plus de place pour circuler" data-fr="Plus de place pour circuler" data-en="More room to move"><span lang="fr">Plus de place pour circuler</span><span lang="en">More room to move</span></label><label><input type="checkbox" name="detail" value="Remplacer les équipements" data-fr="Remplacer les équipements" data-en="Replace fixtures"><span lang="fr">Remplacer les équipements</span><span lang="en">Replace fixtures</span></label></fieldset>
+<label><span lang="fr">Commune et dimensions approximatives</span><span lang="en">Town and approximate dimensions</span><input type="text" name="town" data-label="Commune et dimensions" maxlength="240"></label>
+<div class="actions"><button class="send" value="mail"><span lang="fr">Préparer l’e-mail</span><span lang="en">Prepare the email</span></button><button class="send second" value="sms" hidden><span lang="fr">Préparer le SMS</span><span lang="en">Prepare the text message</span></button></div>
+<p class="note"><span lang="fr">Votre application s’ouvre avec le message prêt : c’est vous qui l’envoyez. Ce site n’enregistre rien.</span><span lang="en">Your own app opens with the message ready: you send it yourself. This site stores nothing.</span></p>
+</form>
+<div id="result" hidden><p><span lang="fr">Si rien ne s’est ouvert, copiez ce message et envoyez-le à</span><span lang="en">If nothing opened, copy this message and send it to</span> bsplomb@gmail.com</p><pre id="message"></pre>
+<div class="actions"><button id="copy" class="send second" type="button"><span lang="fr">Copier le message</span><span lang="en">Copy the message</span></button><button class="send second" type="button" id="print"><span lang="fr">Imprimer les priorités</span><span lang="en">Print priorities</span></button></div></div>
+<p id="form-status" role="status"></p>
+<noscript><p>Appelez ou écrivez avec les liens de cette page.</p></noscript>
 <footer><a href="tel:+33615201121"><span lang="fr">Appeler</span><span lang="en">Call</span> · 06 15 20 11 21</a><a href="mailto:bsplomb@gmail.com">bsplomb@gmail.com</a></footer>
 </section></main>
 <script>
-const recipient = "bsplomb@gmail.com";
-const subject = ["Une salle de bains \u00e0 repenser", "Rethink your bathroom"];
 const page = document.documentElement;
-const result = document.querySelector('#result');
-const draft = document.querySelector('#draft');
-const room = document.querySelector('#room');
-const form = document.querySelector('form');
-const status = document.querySelector('[role=status]');
-const mail = document.querySelector('#mail');
-const options = [...document.querySelectorAll('[name=detail]')];
-const points = [...document.querySelectorAll('.point')];
-const translate = (fr, en) => page.lang === 'en' ? en : fr;
-let generated = '';
-function updateMail() {
-  mail.href = 'mailto:' + recipient + '?subject=' + encodeURIComponent(translate(...subject)) + '&body=' + encodeURIComponent(draft.value);
-}
-function prepare() {
-  const choices = options.filter(option => option.checked).map(option => option.dataset[page.lang]);
-  generated = [translate('Bonjour,', 'Hello,'), translate('Je souhaite discuter de mon projet.', 'I would like to discuss my project.'), choices.join(', '), room.value.trim(), translate('Merci,', 'Thank you,')].filter(Boolean).join('\n\n');
-  draft.value = generated;
-  updateMail();
-}
 function language(lang) {
   const switcher = document.querySelector('#language');
   switcher.lang = lang === 'fr' ? 'en' : 'fr';
   switcher.setAttribute('aria-label', lang === 'fr' ? 'Switch to English' : 'Passer en français');
   page.lang = lang;
-  points.forEach(point => point.setAttribute('aria-label', point.dataset[lang]));
-  if (!result.hidden && draft.value === generated) prepare();
-  updateMail();
-  status.textContent = '';
+  for (const point of document.querySelectorAll('.point')) point.setAttribute('aria-label', point.dataset[lang]);
 }
-function specialty(scroll) {
-  const key = location.hash.slice(1);
-  const option = options.find(input => input.value === key);
-  points.forEach(point => point.setAttribute('aria-current', String(point.hash === location.hash)));
-  if (!option || !points.length) return;
-  option.checked = true;
-  if (scroll) {
-    document.querySelector('#project').scrollIntoView();
-    option.focus({preventScroll:true});
-  }
-}
-const url = new URL(location.href);
-language(url.searchParams.get('lang') === 'en' ? 'en' : 'fr');
+language(new URL(location.href).searchParams.get('lang') === 'en' ? 'en' : 'fr');
 document.querySelector('#language').onclick = () => {
-  language(translate('en','fr'));
+  language(page.lang === 'en' ? 'fr' : 'en');
   const next = new URL(location.href);
   next.searchParams.set('lang', page.lang);
   history.replaceState(null, '', next);
 };
-if (points.length) {
-  specialty(true);
-  addEventListener('hashchange', () => specialty(true));
-  for (const point of points) point.addEventListener('click', () => {
-    if (point.hash === location.hash) specialty(true);
-  });
-  form.addEventListener('change', event => {
-    if (!options.includes(event.target)) return;
-    history.replaceState(null, '', '#' + event.target.value);
-    specialty(false);
-  });
+document.querySelector('#print').onclick = () => window.print();
+</script>
+<script>
+(() => {
+const page = document.documentElement;
+const form = document.querySelector('#request');
+const result = document.querySelector('#result');
+const output = document.querySelector('#message');
+const status = document.querySelector('#form-status');
+const smsButton = form.querySelector('[value=sms]');
+const english = () => page.lang.startsWith('en');
+const translate = (fr, en) => english() ? en : fr;
+
+// One line per answer, in French for the owner; an empty answer prints no line.
+function compose() {
+  const value = field => field.tagName === 'FIELDSET'
+    ? [...field.querySelectorAll('input:checked')].map(box => box.value).join(', ')
+    : field.value.replace(/\s+/g, ' ').trim();
+  const lines = [...form.querySelectorAll('[data-label]')].map(field => value(field) && field.dataset.label + ' : ' + value(field)).filter(Boolean);
+  const named = ['visitor', 'town'].map(name => form.elements[name]?.value.trim());
+  return { subject: [form.dataset.title, ...named].filter(Boolean).join(' · '), lines };
 }
-const sketch = document.querySelector('#sketch');
-if (sketch) sketch.onclick = () => {
-  const showing = sketch.getAttribute('aria-pressed') === 'true';
-  sketch.setAttribute('aria-pressed', String(!showing));
-  document.querySelector('.art').dataset.sketch = String(!showing);
-};
+
+// The one delivery switch: today the message goes to the visitor's own app, and nothing is sent from this page.
+function deliver(channel, message) {
+  location.href = channel === 'sms'
+    ? 'sms:' + form.dataset.sms + '?&body=' + encodeURIComponent([form.dataset.title, ...message.lines].join('\n'))
+    : 'mailto:' + form.dataset.email + '?subject=' + encodeURIComponent(message.subject) + '&body=' + encodeURIComponent(message.lines.join('\r\n'));
+}
+
 form.onsubmit = event => {
   event.preventDefault();
-  prepare();
-  result.hidden = false;
-  status.textContent = '';
-  draft.focus();
+  const message = compose();
+  result.hidden = !message.lines.length;
+  status.textContent = message.lines.length ? '' : translate('Indiquez au moins une réponse.', 'Give at least one answer.');
+  if (!message.lines.length) return;
+  output.textContent = message.lines.join('\n');
+  deliver(event.submitter?.value, message);
 };
-draft.addEventListener('input', updateMail);
 document.querySelector('#copy').onclick = async () => {
   let copied = false;
   try {
-    await navigator.clipboard.writeText(draft.value);
+    await navigator.clipboard.writeText(output.textContent);
     copied = true;
   } catch {
-    draft.focus();
-    draft.select();
-    try { copied = document.execCommand('copy'); } catch { copied = false; }
+    getSelection().selectAllChildren(output);
   }
-  status.textContent = copied ? translate('Texte copié.', 'Text copied.') :
-    translate('Texte sélectionné. Copiez-le avec votre appareil.', 'Text selected. Use your device to copy it.');
+  status.textContent = copied ? translate('Message copié.', 'Message copied.') :
+    translate('Message sélectionné. Copiez-le avec votre appareil.', 'Message selected. Use your device to copy it.');
 };
-const print = document.querySelector('#print');
-if (print) addEventListener("beforeprint", () => {
-  document.querySelector("#print-text").textContent = draft.value;
-});
-if (print) print.onclick = () => window.print();
-</script></body></html>
+const relabel = () => {
+  for (const option of form.querySelectorAll('option')) option.textContent = option.dataset[english() ? 'en' : 'fr'];
+  status.textContent = '';
+};
+new MutationObserver(relabel).observe(page, {attributes: true, attributeFilter: ['lang']});
+relabel();
+// A link such as #electricite chooses the matching answer.
+const pick = () => {
+  const option = form.querySelector('option[data-hash="' + location.hash.slice(1) + '"]');
+  if (!option) return;
+  option.parentElement.value = option.value;
+  document.querySelector('#project').scrollIntoView();
+};
+form.hidden = false;
+smsButton.hidden = !(form.dataset.sms && matchMedia('(pointer: coarse)').matches);
+addEventListener('hashchange', pick);
+pick();
+})();
+</script>
+</body></html>

@@ -29,7 +29,6 @@ textarea{min-height:145px}
 footer{margin-top:24px;display:grid;gap:8px;overflow-wrap:anywhere}
 .actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
 .status{min-height:1.3em}
-#print-text{display:none}
 @media(max-width:740px){.hero{grid-template-columns:1fr!important}
 .hero figure{min-width:0}
 header{font-size:12px}
@@ -40,8 +39,6 @@ header{font-size:12px}
 @media print{body{color:#111!important;background:white!important}
 body>header,.hero,footer,.actions,form,.status{display:none!important}
 .panel{margin:0;border:0}
-#result label{display:none}
-#print-text{display:block;white-space:pre-wrap;font:18px/1.6 Georgia,serif}
 }
 body{background:#151aa5;color:#f2f4ff;font-family:"Helvetica Neue",Arial,sans-serif}
 .hero{min-height:75vh;grid-template-columns:.75fr 1.25fr;gap:0}
@@ -74,163 +71,124 @@ h1{line-height:1;letter-spacing:-.046em}
 #lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
 html[lang=fr] button[lang=en] bdi[lang=fr],
 html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+html[lang=fr] #project span[lang=en],html[lang^=en] #project span[lang=fr]{display:none}
+#project [hidden]{display:none!important}
+#request label{display:block;margin:0 0 16px;padding:0;border:0;min-height:0}
+#request input:not([type=checkbox]),#request select,#request textarea{display:block;width:100%;min-height:46px;padding:10px 12px;margin:6px 0 0;font-family:inherit;font-size:16px;line-height:1.4;color:#221b1b;background:#fff;border:1px solid #777;border-radius:0}
+#request textarea{min-height:96px}
+#request fieldset{margin:0 0 16px;padding:0;border:0}
+#request fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;margin:0}
+#project .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:0}
+#project .send{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;font:600 14px Arial,sans-serif;cursor:pointer;background:#151857;color:#ffffff;border:1px solid #151857}
+#project .send.second{background:transparent;color:inherit;border-color:currentColor}
+#project .note{font:13px/1.5 Arial,sans-serif}
+#message{white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.6 Georgia,serif;padding:14px;color:#221b1b;background:#fff;border:1px solid #777}
+.intro .actions{margin-top:0;display:flex;flex-wrap:wrap;gap:12px;justify-content:inherit}
+.intro .actions .cta+.cta{background:transparent;color:inherit;border:1px solid currentColor}
 </style></head>
 <body>
-<main><section class="hero"><div class="intro"><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button><h1>Climair</h1><p class="lead"><span lang="fr">Climatisation, ventilation & chauffage · Arles</span><span lang="en">Cooling, ventilation & heating · Arles</span></p><a class="cta" href="#project"><span lang="fr">Décrire la pièce</span><span lang="en">Describe the room</span></a></div>
+<main><section class="hero"><div class="intro"><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button><h1>Climair</h1><p class="lead"><span lang="fr">Climatisation, ventilation & chauffage · Arles</span><span lang="en">Cooling, ventilation & heating · Arles</span></p><div class="actions"><a class="cta" href="tel:+33612453279"><span lang="fr">Appeler</span><span lang="en">Call</span></a><a class="cta" href="#project"><span lang="fr">Demander un rappel</span><span lang="en">Request a call back</span></a></div></div>
 <figure><div class="art"><img src="study.svg" width="640" height="640" alt=""></div><figcaption><span lang="fr">Étude illustrative</span><span lang="en">Illustrative study</span></figcaption>
 </figure></section>
-<section class="panel" id="project"><h2><span lang="fr">Préparer une visite</span><span lang="en">Prepare for a visit</span></h2>
-<form><fieldset><legend><span lang="fr">Vos priorités</span><span lang="en">Your priorities</span></legend><label><input type="radio" name="detail" value="climatisation" data-fr="Climatisation" data-en="Cooling"><span lang="fr">Climatisation</span><span lang="en">Cooling</span></label><label><input type="radio" name="detail" value="ventilation" data-fr="Ventilation" data-en="Ventilation"><span lang="fr">Ventilation</span><span lang="en">Ventilation</span></label><label><input type="radio" name="detail" value="chauffage" data-fr="Chauffage ou pompe à chaleur" data-en="Heating or heat pump"><span lang="fr">Chauffage ou pompe à chaleur</span><span lang="en">Heating or heat pump</span></label></fieldset>
-<label><span lang="fr">Commune</span><span lang="en">Town</span><input type="text" id="town" maxlength="120"></label>
-<div id="rooms"></div>
-<button class="outline" type="button" id="add-room"><span lang="fr">Ajouter une pièce</span><span lang="en">Add a room</span></button>
-<template id="room-template">
-<fieldset class="room">
-<legend></legend>
-<label><span lang="fr">Nom de la pièce</span><span lang="en">Room name</span><input name="name" type="text" maxlength="100"></label>
-<label><span lang="fr">Surface approximative (m²)</span><span lang="en">Approximate area (m²)</span><input name="area" type="number" min="0" step="any" inputmode="decimal"></label>
-<label><span lang="fr">Gêne ou équipement actuel</span><span lang="en">Discomfort or existing equipment</span><input name="conditions" type="text" maxlength="280"></label>
-<button class="outline remove-room" type="button"><span lang="fr">Retirer cette pièce</span><span lang="en">Remove this room</span></button>
-</fieldset>
-</template>
-<button class="outline" type="submit"><span lang="fr">Préparer le texte</span><span lang="en">Prepare text</span></button></form>
-<div id="result" hidden><label><span lang="fr">Votre texte, modifiable</span><span lang="en">Your editable text</span><textarea id="draft"></textarea></label><div class="actions">
-<a id="mail" class="cta"><span lang="fr">Ouvrir mon application mail</span><span lang="en">Open my email app</span></a>
-<button id="copy" class="outline"><span lang="fr">Copier le texte</span><span lang="en">Copy text</span></button></div>
-<p class="status" role="status"></p></div>
+<section class="panel" id="project"><h2><span lang="fr">Demander un rappel</span><span lang="en">Request a call back</span></h2>
+<form id="request" hidden data-email="climair13@yahoo.fr" data-sms="+33612453279" data-title="Demande de rappel">
+<label><span lang="fr">Type de travaux</span><span lang="en">Kind of work</span><select name="work" data-label="Travaux" required><option value="" data-fr="Choisir…" data-en="Choose…">Choisir…</option><option value="Climatisation" data-fr="Climatisation" data-en="Cooling">Climatisation</option><option value="Ventilation" data-fr="Ventilation" data-en="Ventilation">Ventilation</option><option value="Chauffage" data-fr="Chauffage" data-en="Heating">Chauffage</option><option value="Pompe à chaleur" data-fr="Pompe à chaleur" data-en="Heat pump">Pompe à chaleur</option><option value="Dépannage électricité" data-fr="Dépannage électricité" data-en="Electrical repair">Dépannage électricité</option><option value="Autre" data-fr="Autre" data-en="Other">Autre</option></select></label>
+<label><span lang="fr">Commune</span><span lang="en">Town</span><input type="text" name="town" data-label="Commune" required maxlength="80" autocomplete="address-level2"></label>
+<label><span lang="fr">Pièces, surface approximative, équipement actuel (facultatif)</span><span lang="en">Rooms, approximate area, existing equipment (optional)</span><textarea name="words" data-label="Projet" maxlength="600"></textarea></label>
+<label><span lang="fr">Quand vous rappeler ? (facultatif)</span><span lang="en">When is a good time to call? (optional)</span><select name="when" data-label="Rappeler"><option value="" data-fr="Peu importe" data-en="Any time">Peu importe</option><option value="Le matin" data-fr="Le matin" data-en="Morning">Le matin</option><option value="À midi" data-fr="À midi" data-en="Lunchtime">À midi</option><option value="L’après-midi" data-fr="L’après-midi" data-en="Afternoon">L’après-midi</option><option value="En fin de journée" data-fr="En fin de journée" data-en="Late afternoon">En fin de journée</option></select></label>
+<label><span lang="fr">Votre nom</span><span lang="en">Your name</span><input type="text" name="visitor" data-label="Nom" required maxlength="80" autocomplete="name"></label>
+<label><span lang="fr">Votre téléphone</span><span lang="en">Your phone number</span><input type="tel" name="phone" data-label="Téléphone" required maxlength="30" autocomplete="tel"></label>
+<div class="actions"><button class="send" value="mail"><span lang="fr">Préparer l’e-mail</span><span lang="en">Prepare the email</span></button><button class="send second" value="sms" hidden><span lang="fr">Préparer le SMS</span><span lang="en">Prepare the text message</span></button></div>
+<p class="note"><span lang="fr">Votre application s’ouvre avec le message prêt : c’est vous qui l’envoyez. Ce site n’enregistre rien.</span><span lang="en">Your own app opens with the message ready: you send it yourself. This site stores nothing.</span></p>
+</form>
+<div id="result" hidden><p><span lang="fr">Si rien ne s’est ouvert, copiez ce message et envoyez-le à</span><span lang="en">If nothing opened, copy this message and send it to</span> climair13@yahoo.fr</p><pre id="message"></pre>
+<div class="actions"><button id="copy" class="send second" type="button"><span lang="fr">Copier le message</span><span lang="en">Copy the message</span></button></div></div>
+<p id="form-status" role="status"></p>
+<noscript><p>Appelez ou écrivez avec les liens de cette page.</p></noscript>
 <footer><a href="tel:+33612453279"><span lang="fr">Appeler</span><span lang="en">Call</span> · 06 12 45 32 79</a><a href="mailto:climair13@yahoo.fr">climair13@yahoo.fr</a></footer>
 </section></main>
 <script>
-const recipient = "climair13@yahoo.fr";
-const subject = ["Pr\u00e9parer une visite", "Prepare for a visit"];
 const page = document.documentElement;
-const result = document.querySelector('#result');
-const draft = document.querySelector('#draft');
-const rooms = document.querySelector('#rooms');
-const template = document.querySelector('#room-template');
-const addRoomButton = document.querySelector('#add-room');
-const form = document.querySelector('form');
-const status = document.querySelector('[role=status]');
-const mail = document.querySelector('#mail');
-const options = [...document.querySelectorAll('[name=detail]')];
-const points = [...document.querySelectorAll('.point')];
-const translate = (fr, en) => page.lang === 'en' ? en : fr;
-let generated = '';
-function updateMail() {
-  mail.href = 'mailto:' + recipient + '?subject=' + encodeURIComponent(translate(...subject)) + '&body=' + encodeURIComponent(draft.value);
-}
-function prepare() {
-  const choices = options.filter(option => option.checked).map(option => option.dataset[page.lang]);
-  const town = document.querySelector('#town').value.trim();
-  const details = [...rooms.querySelectorAll('.room')].map((row, index) => {
-    const name = row.querySelector('[name=name]').value.trim();
-    const area = row.querySelector('[name=area]').value;
-    const conditions = row.querySelector('[name=conditions]').value.trim();
-    if (!name && !area && !conditions) return '';
-    return [
-      name || translate('Pièce ', 'Room ') + (index + 1),
-      area && area + ' m²',
-      conditions
-    ].filter(Boolean).join(' · ');
-  }).filter(Boolean);
-  generated = [translate('Bonjour,', 'Hello,'), translate('Je souhaite discuter de mon projet.', 'I would like to discuss my project.'), choices.join(', '), town && translate('Commune : ', 'Town: ') + town, details.join('\n'), translate('Merci,', 'Thank you,')].filter(Boolean).join('\n\n');
-  draft.value = generated;
-  updateMail();
-}
-function labelRooms() {
-  const rows = [...rooms.querySelectorAll('.room')];
-  rows.forEach((row, index) => {
-    row.querySelector('legend').textContent = translate('Pièce ', 'Room ') + (index + 1);
-    row.querySelector('.remove-room').hidden = rows.length === 1;
-  });
-}
-function addRoom(focus) {
-  const row = template.content.firstElementChild.cloneNode(true);
-  rooms.append(row);
-  row.querySelector('.remove-room').onclick = () => {
-    const next = row.nextElementSibling || row.previousElementSibling;
-    row.remove();
-    labelRooms();
-    if (!result.hidden && draft.value === generated) prepare();
-    next.querySelector('[name=name]').focus();
-  };
-  labelRooms();
-  if (focus) row.querySelector('[name=name]').focus();
-}
-addRoom(false);
-addRoomButton.onclick = () => addRoom(true);
 function language(lang) {
   const switcher = document.querySelector('#language');
   switcher.lang = lang === 'fr' ? 'en' : 'fr';
   switcher.setAttribute('aria-label', lang === 'fr' ? 'Switch to English' : 'Passer en français');
   page.lang = lang;
-  labelRooms();
-  points.forEach(point => point.setAttribute('aria-label', point.dataset[lang]));
-  if (!result.hidden && draft.value === generated) prepare();
-  updateMail();
-  status.textContent = '';
+  for (const point of document.querySelectorAll('.point')) point.setAttribute('aria-label', point.dataset[lang]);
 }
-function specialty(scroll) {
-  const key = location.hash.slice(1);
-  const option = options.find(input => input.value === key);
-  points.forEach(point => point.setAttribute('aria-current', String(point.hash === location.hash)));
-  if (!option || !points.length) return;
-  option.checked = true;
-  if (scroll) {
-    document.querySelector('#project').scrollIntoView();
-    option.focus({preventScroll:true});
-  }
-}
-const url = new URL(location.href);
-language(url.searchParams.get('lang') === 'en' ? 'en' : 'fr');
+language(new URL(location.href).searchParams.get('lang') === 'en' ? 'en' : 'fr');
 document.querySelector('#language').onclick = () => {
-  language(translate('en','fr'));
+  language(page.lang === 'en' ? 'fr' : 'en');
   const next = new URL(location.href);
   next.searchParams.set('lang', page.lang);
   history.replaceState(null, '', next);
 };
-if (points.length) {
-  specialty(true);
-  addEventListener('hashchange', () => specialty(true));
-  for (const point of points) point.addEventListener('click', () => {
-    if (point.hash === location.hash) specialty(true);
-  });
-  form.addEventListener('change', event => {
-    if (!options.includes(event.target)) return;
-    history.replaceState(null, '', '#' + event.target.value);
-    specialty(false);
-  });
+</script>
+<script>
+(() => {
+const page = document.documentElement;
+const form = document.querySelector('#request');
+const result = document.querySelector('#result');
+const output = document.querySelector('#message');
+const status = document.querySelector('#form-status');
+const smsButton = form.querySelector('[value=sms]');
+const english = () => page.lang.startsWith('en');
+const translate = (fr, en) => english() ? en : fr;
+
+// One line per answer, in French for the owner; an empty answer prints no line.
+function compose() {
+  const value = field => field.tagName === 'FIELDSET'
+    ? [...field.querySelectorAll('input:checked')].map(box => box.value).join(', ')
+    : field.value.replace(/\s+/g, ' ').trim();
+  const lines = [...form.querySelectorAll('[data-label]')].map(field => value(field) && field.dataset.label + ' : ' + value(field)).filter(Boolean);
+  const named = ['visitor', 'town'].map(name => form.elements[name]?.value.trim());
+  return { subject: [form.dataset.title, ...named].filter(Boolean).join(' · '), lines };
 }
-const sketch = document.querySelector('#sketch');
-if (sketch) sketch.onclick = () => {
-  const showing = sketch.getAttribute('aria-pressed') === 'true';
-  sketch.setAttribute('aria-pressed', String(!showing));
-  document.querySelector('.art').dataset.sketch = String(!showing);
-};
+
+// The one delivery switch: today the message goes to the visitor's own app, and nothing is sent from this page.
+function deliver(channel, message) {
+  location.href = channel === 'sms'
+    ? 'sms:' + form.dataset.sms + '?&body=' + encodeURIComponent([form.dataset.title, ...message.lines].join('\n'))
+    : 'mailto:' + form.dataset.email + '?subject=' + encodeURIComponent(message.subject) + '&body=' + encodeURIComponent(message.lines.join('\r\n'));
+}
+
 form.onsubmit = event => {
   event.preventDefault();
-  prepare();
-  result.hidden = false;
-  status.textContent = '';
-  draft.focus();
+  const message = compose();
+  result.hidden = !message.lines.length;
+  status.textContent = message.lines.length ? '' : translate('Indiquez au moins une réponse.', 'Give at least one answer.');
+  if (!message.lines.length) return;
+  output.textContent = message.lines.join('\n');
+  deliver(event.submitter?.value, message);
 };
-form.addEventListener('input', () => {
-  if (!result.hidden && draft.value === generated) prepare();
-});
-draft.addEventListener('input', updateMail);
 document.querySelector('#copy').onclick = async () => {
   let copied = false;
   try {
-    await navigator.clipboard.writeText(draft.value);
+    await navigator.clipboard.writeText(output.textContent);
     copied = true;
   } catch {
-    draft.focus();
-    draft.select();
-    try { copied = document.execCommand('copy'); } catch { copied = false; }
+    getSelection().selectAllChildren(output);
   }
-  status.textContent = copied ? translate('Texte copié.', 'Text copied.') :
-    translate('Texte sélectionné. Copiez-le avec votre appareil.', 'Text selected. Use your device to copy it.');
+  status.textContent = copied ? translate('Message copié.', 'Message copied.') :
+    translate('Message sélectionné. Copiez-le avec votre appareil.', 'Message selected. Use your device to copy it.');
 };
-const print = document.querySelector('#print');
-if (print) print.onclick = () => window.print();
-</script></body></html>
+const relabel = () => {
+  for (const option of form.querySelectorAll('option')) option.textContent = option.dataset[english() ? 'en' : 'fr'];
+  status.textContent = '';
+};
+new MutationObserver(relabel).observe(page, {attributes: true, attributeFilter: ['lang']});
+relabel();
+// A link such as #electricite chooses the matching answer.
+const pick = () => {
+  const option = form.querySelector('option[data-hash="' + location.hash.slice(1) + '"]');
+  if (!option) return;
+  option.parentElement.value = option.value;
+  document.querySelector('#project').scrollIntoView();
+};
+form.hidden = false;
+smsButton.hidden = !(form.dataset.sms && matchMedia('(pointer: coarse)').matches);
+addEventListener('hashchange', pick);
+pick();
+})();
+</script>
+</body></html>
