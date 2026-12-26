@@ -329,12 +329,12 @@ class WakeFailure(SelfError):
 
 
 def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None,
-                facts=None, *, revision=""):
+                facts=None, *, revision="", carry=""):
     with tempfile.TemporaryFile(mode="w+") as wake, tempfile.TemporaryFile(mode="w+") as why:
         code = run_wake(clone, thread, owed_path, loom_part=part_path, repos=repo_file,
                         core=core_path, stdout=wake, stderr=why, recipe=recipe,
                         sizes=core_path.with_name("sizes.json"), facts=facts,
-                        revision=revision)
+                        revision=revision, carry=carry)
         wake.seek(0)
         why.seek(0)
         return code, wake.read(), why.read().strip()
@@ -352,7 +352,7 @@ def _loom_line(home, facts) -> str:
 
 
 def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
-                repo_file, core_path, facts=None, *, revision=""):
+                repo_file, core_path, facts=None, *, revision="", carry=""):
     """Run the recipe; a start is never refused for the home's sake (11737, 11739).
 
     The resident is who repairs its home, and it can only do that awake. A letter
@@ -366,7 +366,7 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
         atomic_write(owed_path, json.dumps(carried))
         atomic_write(part_path, text)
         return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe,
-                           facts=facts, revision=revision)
+                           facts=facts, revision=revision, carry=carry)
 
     from .converge import WAKE_FALLBACK, record
     rows = _cut_letters(home, strand, gen, rows, owed_path.parent / "letters")
@@ -424,6 +424,7 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
         _log(home, f"start {strand}: floor unreadable ({exc})")
         floor = ""
     core, occasion = minimal_wake(clone, thread, owed_path, part_path, repo_file, broken, home, floor)
+    occasion = carry + occasion
     atomic_write(core_path, core)
     atomic_write(core_path.with_name("sizes.json"), json.dumps({
         "total": len((core + occasion).encode("utf-8")),
@@ -461,18 +462,20 @@ def _cut_letters(home, strand, gen, rows, folder):
     return out
 
 
-def _record_sizes(home, room, strand, gen, thread, wake, facts=None):
+def _record_sizes(home, room, strand, gen, thread, wake, facts=None, *, goals_tip=""):
     """``wake.sizes``, the wake gauge's fact for this boot; a failure costs the fact, never the wake."""
     try:
         sizes = json.loads((room / "port" / "sizes.json").read_text())
         total = len(wake.encode("utf-8"))
         parts = dict(sizes["parts"])
-        # A carry the Loom part shows cut also opens the wake whole, on top of the recipe's count.
+        # Account for any bytes added after the recipe measured the wake.
         if extra := total - sum(parts.values()):
-            parts["carry"] = extra
+            parts["opening"] = extra
         data = {"thread": thread, "strand": strand, "gen": gen,
                 "budget": int(os.environ.get("LOOM_BUDGET_BYTES") or 24000),
                 "total": total, "parts": parts}
+        if goals_tip:
+            data["goals_tip"] = goals_tip
         if sizes.get("folded"):
             data["folded"] = list(sizes["folded"])
         if sizes.get("foldable"):
@@ -864,11 +867,17 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     carry, context_note, last_written = _handover(facts, thread, gen, threads, home)
     gone = since_gone(facts, strand, gen, thread, threads, home.install_id(),
                       note=context_note, carry=carry, last_written=last_written)
+    handover = ""
+    if carry:
+        header, _, rest = gone.partition("\n")
+        whole = carry if carry.endswith("\n") else carry + "\n"
+        if rest.startswith(whole):
+            handover = header + "\n" + whole
     from .reap import kept_line
     gone += kept_line(home, thread, threads)
     forge = forge_threads(home.root / "self")
     revision = _loom_line(home, facts)
-    part = gone + inherited + (
+    part = gone.removeprefix(handover) + inherited + (
         f"strand {strand} · thread {thread}"
         + (f" ({forge}/{thread})" if forge else "")
         # How to reply, settle, leave and end is the loom briefing's, in the core (briefing.py).
@@ -917,8 +926,12 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     if source.startswith(PIN_FALLBACK):
         part += f"\n{source}.\n"
     core_path = room / "port" / "core.md"
-    occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
-                           repo_file, core_path, facts=facts, revision=revision)
+    from .home import one_main
+    from .lifecycle import main_tip
+    with one_main():
+        goals_tip = main_tip(home.root / "self")
+        occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
+                               repo_file, core_path, facts=facts, revision=revision, carry=handover)
     # The core rides in a body's system slot, where automated turns and
     # compaction do not wear it down. wake.md stays whole, so a body that
     # reads only BRNRD_WAKE never loses it. An older recipe writes no core.
@@ -935,18 +948,25 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     core, occasion = _wake_opening(core, occasion, gone, carry, cost,
                                   owed=owed or amended, hand=jack == "hand",
                                   live_letter=live_letter)
-    _record_sizes(home, room, strand, gen, thread, core + occasion, facts=facts)
     write_wake(room, core, built, occasion)
+    _record_sizes(home, room, strand, gen, thread, core + occasion, facts=facts, goals_tip=goals_tip)
     from .threads import thread_table
     from .runs import in_flight_lines
     state = fold(facts)
     shown = state.shown.get(strand, set())
+    from .port import opened_lines
+    opened = thread_table(home, facts, f"thread:{thread}")
+    forge = _forge(home)
+    incoming = room / "port" / "in"
+    startup = opened_lines(thread, opened, forge,
+                           opened_since=_opened_since(home, facts, state, strand, gen, thread))
+    atomic_write(incoming / "start-opened.md", "".join(line + "\n" for line in startup))
     atomic_write(
-        room / "port" / "in" / "boundary.md",
+        incoming / "boundary.md",
         render_boundary(strand, gen, thread, letters, shown, threads,
                         fuel=fuel, channels=reply_channels(facts, home),
                         runs=in_flight_lines(home, facts, thread),
-                        opened=thread_table(home, facts, f"thread:{thread}"), forge=_forge(home), plan=_plan(home, thread, facts),
+                        opened=opened, forge=forge, plan=_plan(home, thread, facts),
                         replies={f.letter.id: f.reply_to for f in active_owners(facts, main_snapshot(home))},
                         attachments=attachments, reply_context=reply_context,
                         next_wake=_next_wake(home, facts, state, thread),
@@ -971,8 +991,7 @@ def write_wake(room: Path, core: str, built: str, occasion: str) -> None:
     boundary, whose text a shell may cut (Claude Code keeps 2 KB of a hook's output over
     about 10,000 characters). ``received.md`` is the same wake in the order the recipe and
     the loom built it (``built``, before the opening moved the mail and the carry to the
-    front). A carry that opens the wake whole while the Loom part shows it cut is in
-    ``received.md`` once, as the Loom part shows it.
+    front).
     """
     port = Path(room) / "port"
     atomic_write(port / "core.md", core)
@@ -3278,9 +3297,37 @@ def _held_boundary(home, facts, main, thread):
     moves = _available_moves(found, heads, facts, thread)
     rest_price = f"{lapsing_fuel(home)} · {len(moves)} movable rows"
     blocker = _goal_blocker(home, found, heads, thread, facts=facts)
+    if parked := _parked_decision(found, heads, facts, thread, blocker):
+        blocker = parked
     row = moves[0] if moves else f"rest costs {rest_price}"
     held_next = f"{blocker} · then {row}" if blocker and moves else " · ".join(filter(None, (blocker, row)))
     return {"held_next": held_next, "rest_price": rest_price if moves else ""}
+
+
+def _parked_decision(found, heads, facts, thread, blocker):
+    """Keep the queue's parked lead as context for the seat's actual decision."""
+    from .queues import queues
+    from .waits import unresolved
+    from .wishes import _short
+
+    local = {ident: wish for ident, wish in found.items() if wish.thread == thread or ident in heads}
+    queue = queues(local, heads)
+    parks = {wish.id: read for wish, read in unresolved(found, facts)}
+    top = queue.next.id if queue.next else ""
+    if top not in parks:
+        top = next((ident for ident in parks if f" · {ident} waits on " in blocker), "")
+    if not top:
+        return ""
+    read = parks[top]
+    wait = read["wait"].get("on") or read["reading"].removeprefix("waiting:").strip()
+    picks = [w for w in (*queue.mine, *queue.idle) if w.pick and w.id not in parks and w.id not in queue.blocked]
+    if picks:
+        picked = max(picks, key=lambda w: w.pick["at"])
+        day = picked.pick["at"][5:10]
+        choice = f"picked {day} {picked.id}: {_short(picked.pick['why'] or picked.line, 160)}"
+    else:
+        choice = "no pick recorded"
+    return f"{choice} · parked: {top} waits on {wait}"
 
 
 def _available_moves(found, heads, facts, thread):
@@ -3311,6 +3358,17 @@ def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
 def _runs_in_flight(home, facts, thread):
     from .runs import in_flight_lines
     return in_flight_lines(home, facts, thread)
+
+
+def _opened_since(home, facts, state, strand, gen, thread) -> float:
+    from .since import _cut
+    _, predecessor = _cut(facts, strand, gen, thread)
+    if predecessor is None:
+        return 0
+    previous, _ = predecessor
+    _, jack = _read_json(home.room(previous) / "port" / "jack-state.json")
+    at = jack.get("boundary_at") if isinstance(jack, dict) else None
+    return max(state.boundary.get(previous, 0), at if isinstance(at, (int, float)) else 0)
 
 
 def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False):

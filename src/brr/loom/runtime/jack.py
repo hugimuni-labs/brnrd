@@ -205,6 +205,22 @@ def _steady(line: str) -> str:
                      _BODY.sub("", line))
 
 
+PRICE = "<!-- rest price: "
+_LAPSE = re.compile(r" [\d.]+%(?: at \S+ [\d:]+Z)?")
+
+
+def _said_key(line: str) -> str:
+    """What makes a boundary line news. Ages, ticking counters and a gauge's percent and reset
+    clock are not: a rolling window's reset moves every minute it stands unused."""
+    if line.startswith(("opened: ", "asks: ")):
+        return _ageless(line)
+    if line.startswith("body: "):
+        return _steady(line)
+    if line.startswith(("held next: ", PRICE)):
+        return _LAPSE.sub("", line)
+    return line
+
+
 _ASK_HEADS = ("  unsettled asks carried by the letter this person replied to:",
               "  recent open asks raised to this person")
 _ASK_AGE = re.compile(r' · (?:raised \S+ ago|\S+)(?= · ")')
@@ -263,17 +279,20 @@ def _news(text: str, state: dict, plan_changed: bool, *,
     asks = dict(state.get("asks_said") or {})
     if header is None:
         return "", [], [], asks
+    before = set(state.get("said", []))
+    said: list[str] = []
     units: list[list[str]] = []
     for line in text[header.end():].splitlines():
         if line.startswith("  ") and units:
             units[-1].append(line)
-        elif line.startswith(("first-word: ", "next wake: ", "<!-- rest price: ", "runs: ")):
+        elif line.startswith(PRICE):
+            # Only a stop says it (``_stop_footer``); once said it stays said until it changes.
+            said.extend({_said_key(line)} & before)
+        elif line.startswith(("first-word: ", "next wake: ", "runs: ")):
             continue
         elif line.strip() and line != "owed:":
             units.append([line])
-    before = set(state.get("said", []))
     known = set(state.get("told", []))
-    said: list[str] = []
     told: list[str] = []
     body: list[str] = []
     letters: list[str] = []
@@ -294,8 +313,8 @@ def _news(text: str, state: dict, plan_changed: bool, *,
             continue
         status = unit[0].startswith("status:")
         key = ("status: · plan " + unit[0].partition(" · plan ")[2] if status
-               else _ageless(unit[0]) if unit[0].startswith(("opened: ", "asks: "))
-               else _steady("\n".join(unit)) if unit[0].startswith("body: ") else "\n".join(unit))
+               else _said_key(unit[0]) if unit[0].startswith(("opened: ", "asks: "))
+               else _said_key("\n".join(unit)))
         said.append(key)
         if (plan_changed if status else key not in before):
             body.extend(unit)
@@ -305,7 +324,7 @@ def _news(text: str, state: dict, plan_changed: bool, *,
     footer_prefixes = ("wakes at: ", "held next: ")
     body.extend("gone: " + key.split("\n")[0] for key in state.get("said", [])
                 if not letters_only and key not in said and _slot(key) not in slots
-                and not key.startswith(("status:", *footer_prefixes)))
+                and not key.startswith(("status:", PRICE, *footer_prefixes)))
     if not body and not letters:
         return "", said, told, asks
     shown = [item.group(1) for line in letters if (item := _ITEM_LINE.match(line))]
@@ -355,7 +374,7 @@ def _stop_news(room: Path, text: str, parsed: Boundary, dropped: str | None = No
     state = _state(room)
     if "said" not in state:
         return dropped + "".join(line for line in text.splitlines(keepends=True)
-                                 if not line.startswith("<!-- rest price: "))
+                                 if not line.startswith(PRICE))
     plan = next((line.partition(" · plan ")[2] for line in text.splitlines()
                  if line.startswith("status:")), "")
     news, said, told, asks = _news(text, state, plan != state.get("plan", ""))
@@ -582,17 +601,26 @@ def _boundary_line(text: str, prefix: str) -> str:
                  if line.startswith(prefix)), "")
 
 
-def _stop_footer(text: str, *, resting: bool) -> str:
+def _stop_footer(room: Path, text: str, *, resting: bool) -> str:
+    """The held move and the price of resting, each only when it changed since this
+    session last showed it (at the wake, after a call or at a stop): ``said`` in the state."""
     move = _boundary_line(text, "held next: ")
     if not move:
         return ""
-    price = _boundary_line(text, "<!-- rest price: ").removesuffix(" -->")
-    if move.startswith("rest costs ") or " · rest costs " in move:
-        return f"{move} · before resting, name what you and the person need most now and what its route waits on"
-    keep = f"keep going on what you and the person need most now, not on what is next · top held: {move}"
-    if resting and price and move != f"rest costs {price}":
-        return f"rest price: {price}\n{keep}"
-    return keep
+    said = _state(room).get("said") or []
+    price = _boundary_line(text, PRICE).removesuffix(" -->")
+    lines, keys = [], []
+    if (key := _said_key(f"{PRICE}{price} -->")) not in said and resting and price and move != f"rest costs {price}":
+        lines.append(f"rest price: {price}")
+        keys.append(key)
+    if (key := _said_key(f"held next: {move}")) not in said:
+        lines.append(f"{move} · before resting, name what you and the person need most now and what its route waits on"
+                     if move.startswith("rest costs ") or " · rest costs " in move else
+                     f"keep going on what you and the person need most now, not on what is next · top held: {move}")
+        keys.append(key)
+    if keys:
+        _set_state(room, said=[*said, *keys])
+    return "\n".join(lines)
 
 
 def _poll(room: Path, stdin_text: str = '', *, ceiling: float | None = None) -> str:
@@ -1634,25 +1662,6 @@ def _gated(room: Path, stdin_text: str) -> dict | None:
         return None
 
 
-def _first_hands(room: Path, stdin_text: str) -> str:
-    """The hands list once per body, at its first call behind a wall: the engine's manual is the
-    last thing a Claude body read before acting, so the record speaks after it (threads/hands-truth).
-    A body with no wall (codex) has no wall text to answer; its wake carries the list."""
-    from . import mark, notes
-    if os.environ.get(mark.WALL) != "1":
-        return ""
-    try:
-        payload = json.loads(stdin_text)
-        body = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
-        if not body or _state(room).get("hands_shown") == body:
-            return ""
-        _set_state(room, hands_shown=body)
-        from .selfrepo import HANDS_SHARE, wake_budget
-        return notes.hands_section(room, wake_budget() // HANDS_SHARE)
-    except Exception:  # noqa: BLE001 - the list is a bonus; the call never pays for it
-        return ""
-
-
 def _cant(room: Path, stdin_text: str) -> str:
     """A message to a person saying a hand is missing, held once per wake (cant.py)."""
     from . import cant
@@ -1701,11 +1710,24 @@ def _refused_hand(room: Path, payload: dict | str, by: str) -> str:
 
 
 def _site_refused(room: Path, stdin_text: str) -> str:
-    """A marked call that left the room and failed: its hand and grants, once per hand per body."""
+    """Report an explicit remote access refusal once per hand per body."""
     from . import notes
     try:
         payload = json.loads(stdin_text)
         if not isinstance(payload, dict) or payload.get("hook_event_name") != "PostToolUseFailure":
+            return ""
+        response = payload.get("tool_response")
+        stderr = response.get("stderr", "") if isinstance(response, dict) else ""
+        diagnostic = f"{payload.get('error', '')}\n{stderr}"
+        if not re.search(
+            r"\bHTTP(?:/[\d.]+)?[ :]+(?:401|403)\b"
+            r"|\b(?:401\s+Unauthorized|403\s+Forbidden)\b"
+            r"|\bGraphQL:\s*Resource not accessible by integration\b"
+            r"|\bthe requested URL returned error:\s*(?:401|403)\b"
+            r"|\bPermission to [^\s]+ denied\b"
+            r"|(?:^|\n)(?:gh:\s*)?Bad credentials\b",
+            diagnostic, re.IGNORECASE,
+        ):
             return ""
         key = notes._hand_key(payload)
         shown = list(_state(room).get("refused_hands") or ())
@@ -1828,7 +1850,7 @@ def _saw(room: Path, stdin_text: str) -> None:
         if not why and failed:
             response = payload.get("tool_response")
             why = str(response.get("stderr", "") if isinstance(response, dict) else response or "")
-        notes.saw(room, payload, failed, why.strip().splitlines()[-1] if why.strip() else "")
+        notes.saw(room, payload, failed, why)
     except Exception:  # noqa: BLE001
         return
 
@@ -2063,7 +2085,6 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         decision, payload = _marked(room, stdin_text)
         marked = decision.record() if decision else None
         by = "refused by a guard:\n" if refuse else "refused:\n"
-        said = "\n".join(filter(None, (said, _first_hands(room, stdin_text))))
         held = _cant(room, stdin_text)
         if held:
             said = "\n".join(filter(None, (said, held)))
@@ -2141,12 +2162,26 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     elif event == "start":
         from .reincarnate import base, heads, readme_hash
         _set_state(room, boundary_at=time.time(), turn_open=True, turn_at=time.time(),
-                   booted_at=time.time(), stops=0, scroll={}, mark_at=None, declared=None,
+                   booted_at=time.time(), stops=0, stop_holds=[], scroll={}, mark_at=None, declared=None,
                    transcript=_transcript_path(stdin_text),
                    heads=_soft(room, heads, room, default={}),
                    readme_seen=_soft(room, readme_hash, room, os.environ.get("BRNRD_THREAD") or ""),
                    readme_base=_soft(room, base, room, default=""))
-    text = _boundary_text(room)
+    text = ordinary = _boundary_text(room)
+    startup = None
+    if event == "start":
+        from .port import opened_line
+        try:
+            startup_path = room / "port" / "in" / "start-opened.md"
+            snapshot = startup_path.read_text()
+            startup_path.unlink()
+            startup = snapshot
+        except OSError:
+            pass
+        else:
+            lines = [line for line in text.splitlines(keepends=True) if not opened_line(line)]
+            lines[2:2] = [startup] if startup else []
+            text = "".join(lines)
     parsed = parse_boundary(text)
     opened = [[line.split()[1], line.split()[2], _ageless(line.rpartition(" · owed ")[2])]
               for line in text.splitlines() if line.startswith("opened: ")]
@@ -2165,15 +2200,19 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         boundary = _boundary_reading(room, "wake")
         text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
         if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left
-                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")):
+                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")
+                or _boundary_line(text, "idle: ")):
             return ""
         if parsed.ids:
             _shown(room, parsed, boundary, parsed.ids)
         _over(room, next((line for line in text.splitlines() if line.startswith("budget: ")), ""))
+        # The next post compares against the ordinary boundary so folded rows
+        # only surface when they actually change.
+        baseline = ordinary if startup is not None else text
         _set_state(room, plan=plan,
-                   **dict(zip(("said", "told", "asks_said"), _news(text, {}, True)[1:])))
+                   **dict(zip(("said", "told", "asks_said"), _news(baseline, {}, True)[1:])))
         text = "".join(line for line in text.splitlines(keepends=True)
-                       if not line.startswith("<!-- rest price: "))
+                       if not line.startswith(PRICE))
         return _clocked(text if text.endswith("\n") else text + "\n")
     if event == "post":
         state = _state(room)
@@ -2256,7 +2295,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     if out:
         out = _soft(room, _attach_runs, room, out, parsed.gen, stdin_text, default=out)
         _opened(room)
-        footer = _stop_footer(_boundary_text(room), resting=resting)
+        footer = _stop_footer(room, _boundary_text(room), resting=resting)
         if footer:
             payload = json.loads(out)
             if isinstance(payload.get("reason"), str):
@@ -2270,11 +2309,13 @@ def rest_reason(state: dict, gen: int) -> str:
     return f"resting because {said['why']}" if said.get("gen") == gen else ""
 
 
-def _rest_hold(room: Path, parsed: Boundary, *, running: bool = False) -> str:
+def _rest_hold(room: Path, parsed: Boundary, *, running: bool = False, beside: bool = False):
     """Hold once per generation and top wish, then record the reason for resting.
 
     ``running``: a run is in flight, so the stop belongs to the run hold in
     ``_poll``. A pending rest reason is still recorded; the rest-price notice waits.
+    ``beside``: other holds block this stop, so nothing rests: return the hold as a
+    ``(name, text)`` section for their block, or nothing, and record no reason.
     """
     from brr.daemon2.facts import Fact
 
@@ -2294,6 +2335,9 @@ def _rest_hold(room: Path, parsed: Boundary, *, running: bool = False) -> str:
     pending = state.get("rest_pending") or {}
     if pending.get("gen") != parsed.gen:
         pending = {}
+    if beside and pending:
+        # The body already said why it rests: the reason is written at the stop that rests.
+        return ""
     home = home_of_room(room)
     fuel = burn_fuel(home)
     if not (fuel or pending or held_wishes):
@@ -2313,7 +2357,10 @@ def _rest_hold(room: Path, parsed: Boundary, *, running: bool = False) -> str:
         queue = queues(found, waits_on(found, main_snapshot(home)))
         parked = {wish.id for wish, _ in unresolved(found, facts)}
         free = [wish.id for wish in movable(queue, thread, parked)]
-    if not pending and free and free[0] in held_wishes:
+    asked = bool(free) and free[0] in held_wishes
+    if beside and asked:
+        return ""
+    if not pending and asked:
         pending = {"id": f"rest.why:{parsed.strand}:{parsed.gen}:{free[0]}", "why": "no reason given"}
     if pending:
         if not any(fact.id == pending["id"] for fact in kind_facts(facts, "rest.why")):
@@ -2328,13 +2375,31 @@ def _rest_hold(room: Path, parsed: Boundary, *, running: bool = False) -> str:
     if not free or not fuel:
         return ""
     shell, left = fuel
+    name = f"{free[0]} can move"
+    text = (f"Rest held: {name} and {shell} has {left:g}% left. "
+            + (f"Also movable: {', '.join(free[1:])}. " if free[1:] else "")
+            + "Before stopping, decide what most needs to move across the goals you hold. "
+            "Take that step, park on its actual dependency, or record why it must wait with "
+            '`brnrd runtime rest --why "<reason>"`.')
+    if beside:
+        _set_state(room, rest_held={"gen": parsed.gen, "wishes": [*held_wishes, free[0]]})
+        return name, text
     preview = _first_preview(room, state)
+    since = _holds_since(room, [name])
     _working(room, rest_held={"gen": parsed.gen, "wishes": [*held_wishes, free[0]]})
-    return _json({"decision": "block", "reason":
-                  f"Rest held: {free[0]} can move and {shell} has {left:g}% left. "
-                  "Before stopping, decide what most needs to move across the goals you hold. "
-                  "Take that step, park on its actual dependency, or record why it must wait with "
-                  '`brnrd runtime rest --why "<reason>"`.' + ("\n\n" + preview if preview else "")})
+    return _json({"decision": "block", "reason": "\n\n".join(filter(None, (since, text, preview)))})
+
+
+def _holds_since(room: Path, names: list[str]) -> str:
+    """Which holds are new since the last block of this session and which of its holds are
+    gone, so a hold that shows only once another is cleared is named; the names are kept."""
+    last = _state(room).get("stop_holds") or []
+    _set_state(room, stop_holds=names)
+    new = [name for name in names if name not in last]
+    gone = [name for name in last if name not in names]
+    if not (last and new):
+        return ""
+    return f"New since the last held stop: {', '.join(new)}." + (f" Held then, not now: {', '.join(gone)}." if gone else "")
 
 
 _OVER = re.compile(r" of (\S+), \+(\d+)%\)")
@@ -2405,8 +2470,9 @@ def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> st
     moved, an end not yet said, a broken guard, a kept folder's writes, an
     irreversible act with no receipt, a known folder touched, a paused call
     still undecided. The block comes back whole at
-    every stop after a call until it is empty. A stop again with no call and
-    the same misses passes: a body that has read the list and cannot clear it
+    every stop after a call until it is empty. The notices said once and the
+    movable wish (``_rest_hold``) come in the same block, never a stop later.
+    A stop again with no call and the same misses passes: a body that has read the list and cannot clear it
     is never trapped; the wishes asked about become ``left.asked`` facts then,
     and the wake shows them stale.
 
@@ -2422,38 +2488,48 @@ def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> st
         return ""
     paused = describe(read_paused_record(room / "port")).rstrip("\n")
     letters = _letter_miss(room, parsed, answered(room))
-    sections = [
-        letters,
+    held = [(name, section) for name, section in (
+        ("owed letters", letters),
         # A goal read that fails costs the goal line, never the stop's other sections.
-        _soft(room, _goal_miss, room, parsed, default=""),
-        _left(room, True).rstrip("\n"),
-        _soft(room, _session_miss, room, parsed, default=""),
-        LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else "",
-        _end_miss(room, plan),
-        _guard_miss(room),
-        _kept_miss(room),
-        _receipt_miss(room),
-        paused,
-    ]
-    sections = [section for section in sections if section]
+        ("goals", _soft(room, _goal_miss, room, parsed, default="")),
+        ("left in room", _left(room, True).rstrip("\n")),
+        ("session processes", _soft(room, _session_miss, room, parsed, default="")),
+        ("steps left", LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else ""),
+        ("open work", _end_miss(room, plan)),
+        ("broken guard", _guard_miss(room)),
+        ("kept folder", _kept_miss(room)),
+        ("receipts", _receipt_miss(room)),
+        ("paused call", paused),
+    ) if section]
     state = _state(room)
-    if not sections and notices:
-        sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state),
-                                            _soft(room, _boot_miss, room, parsed, state, default="")] if section]
     count = int(state.get("stop_blocks") or 0)
     # Ages move between two stops with no call between them; they are not a new miss.
-    seen = _ageless("\n\n".join(sections))
-    if (count >= 3) if _hand() else (count and seen == state.get("stop_said")):
+    seen = _ageless("\n\n".join(section for _, section in held))
+    # A list the body has read and done nothing about passes as it is: no notice is spent on it.
+    same = bool(count) and seen == state.get("stop_said")
+    # Said once each, beside whatever else holds, and never part of ``seen``.
+    once = [(name, section) for name, section in (
+        ("context mark", _mark_miss(room, state)),
+        ("next boot", _soft(room, _boot_miss, room, parsed, state, default="")),
+        ("README", _readme_miss(room, state)),
+    ) if section] if notices and not (count >= 3 if _hand() else same and held) else []
+    if (count >= 3) if _hand() else (same and not once):
         # Stopped again with nothing done since the same list: let it through.
         _asked(room, parsed, [ident for ident, _ in lefts])
         return ""
     known = _known_miss(room)
-    if sections or known:
+    if held or once or known:
         # The hand line rides a stop that already holds; alone it never holds one (notes.py).
         known = "\n\n".join(filter(None, (known, _hand_miss(room, state))))
-    if not sections and not known:
+    if not held and not once and not known:
         return ""
-    sections = [*sections, known] if known else sections
+    row = _soft(room, lambda: _rest_hold(room, parsed, beside=True)) if notices else None
+    # The README stays last: an act after its landing asks for it again.
+    named = [*held, *([("known folder", known)] if known else []), *([row] if row else []), *once]
+    if len(named) > 1 and named[-1][0] == "README":
+        named[-1] = ("README", named[-1][1] + "\nDo this one last: an act after it asks again.")
+    sections = [section for _, section in named]
+    since = _holds_since(room, [name for name, _ in named])
     preview = _first_preview(room, state)
     news = _stop_news(room, text, parsed) if parsed.ids else ""
     boundary = _boundary_reading(room, "stop")
@@ -2464,7 +2540,8 @@ def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> st
     people = _soft(room, _people, room, parsed, "stop", default="")
     running = _in_flight_note(room) if letters else ""
     return _json({"decision": "block", "reason": "\n\n".join(
-        [head, *([preview] if preview else []), *sections, *([running] if running else []),
+        [head, *([since] if since else []), *([preview] if preview else []), *sections,
+         *([running] if running else []),
          *([news] if news else []), *([people] if people else [])])})
 
 

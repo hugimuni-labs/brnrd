@@ -5,10 +5,11 @@ fresh wake would be built now (this self's recipe, no letters, a fresh loom part
 compares it, part by part, with the wake the body received (``port/received.md``, in
 the order it was built). Only
 what changed is shown, before → now, with the total against the budget. The stop
-holds once, and only when something got worse: a part went from whole to folded or
-from folded to cut, a README section lost an entry its successor would have seen, the
-total crossed the budget, or the recipe cannot build the next boot at all. Size drift
-inside a part that stays whole passes silently. Facts only: no command, no advice.
+holds once, and only when the README lost something: bytes of it on disk are not shown
+and it, or a section, went from whole to folded or cut, or lost an entry its successor
+would have seen; or when the recipe cannot build the next boot at all. Size drift, a total
+over the budget with the README whole, and another part folding pass silently.
+Facts only: no command, no advice.
 
 The letters are left out (the next letter is not known at a stop), and so is the
 tree, which the recipe cuts from the bottom by design. At a molt the same measure
@@ -28,7 +29,7 @@ from pathlib import Path
 #: The wake's parts by heading, in the order the recipe and the loom print them. The
 #: thread's README (``README``) and notes (``notes``) stand for their path headings.
 PARTS = ("core/identity.md", "memory/stance.md", "loom briefing", "Held", "Grants",
-         "Hands (last worked)", "README", "notes", "Wishes", "Queues", "Topics close to this wake",
+         "Hands (blocked in the last day)", "README", "notes", "Wishes", "Queues", "Topics close to this wake",
          "Tree", "People", "Topics", "Loom", "Letters")
 #: What the next letter brings, and the fill cut from the bottom by design.
 LEFT_OUT = ("Letters", "Tree")
@@ -119,7 +120,7 @@ def sections(text: str) -> dict[str, str]:
 
 #: What the loom adds around the recipe's output, derived from the ledger at each wake.
 #: A body's upkeep does not change them, so the next boot is measured with them as received.
-ADDED = ("loom briefing", "Held", "Grants", "Hands (last worked)", "Wishes", "Queues",
+ADDED = ("loom briefing", "Held", "Grants", "Hands (blocked in the last day)", "Wishes", "Queues",
          "Topics close to this wake")
 
 
@@ -257,18 +258,20 @@ def next_wake(room: Path | None, thread: str, disk: str, around: int, foldable: 
     return now, wake, around
 
 
-def compare(before: Shape, now: Shape, budget: int) -> tuple[list[str], bool]:
-    """The rows that changed, before → now, and whether anything got worse."""
+def compare(before: Shape, now: Shape) -> tuple[list[str], bool]:
+    """The rows that changed, before → now, and whether the README is cut more than it was.
+
+    Another part that folds is shown beside a cut README, and never holds a stop alone."""
     rank = STATES.index
     rows: list[str] = []
     worse = False
     if now.refused and not before.refused:
         rows.append(f"- the recipe cannot build it ({now.refused}); the next body boots on the minimal wake")
         return rows, True
-    readme = next((name for name in now.parts if name.endswith("/README.md")), "")
+    readme = next((name for name in (*now.parts, *before.parts) if name.endswith("/README.md")), "")
     for name in dict.fromkeys([*before.parts, *now.parts]):
         b_size, b_state = before.parts.get(name, (0, "whole"))
-        n_size, n_state = now.parts.get(name, (0, "whole"))
+        n_size, n_state = now.parts.get(name, (0, "cut" if name == readme else "whole"))
         sub = []
         if name == readme:
             for title in dict.fromkeys([*before.readme, *now.readme]):
@@ -282,16 +285,10 @@ def compare(before: Shape, now: Shape, budget: int) -> tuple[list[str], bool]:
                 worse |= rank(ns) > rank(bs) or (nn < bn and nn < total)
         if (b_size, b_state) == (n_size, n_state) and not sub:
             continue
-        worse |= rank(n_state) > rank(b_state)
+        worse |= name == readme and rank(n_state) > rank(b_state)
         rows.append(f"- {name}: {b_size} {b_state} → {n_size} {n_state}" + (_cut(now) if name == readme else ""))
         rows.extend(sub)
-    if crossed(before, now, budget):
-        worse = True
-    return rows, worse
-
-
-def crossed(before: Shape, now: Shape, budget: int) -> bool:
-    return before.total <= budget < now.total
+    return rows, worse and bool(now.cut)
 
 
 def held(before: Shape | None, kept: list[str], reserved_: int | None = None) -> list[str]:
@@ -398,15 +395,15 @@ def miss(room: Path, thread: str, body: str, said: str | None) -> tuple[str, str
     """``(text, key)`` for the stop: the table when something got worse and this body
     has not seen this boot yet, else ``("", key)``. ``key`` is per body and per the
     next boot's states (each part's, each README section's with its entries shown, a
-    refusal, a crossing of the budget), never its sizes: a line that changes no state
+    refusal), never its sizes: a line that changes no state
     does not show the same table again, and a trim shows its own effect."""
     if not thread or not received(room).is_file():
         return "", ""
     before, now, budget, kept, _tree = _measure(room, thread)
-    rows, worse = compare(before, now, budget)
+    rows, worse = compare(before, now)
     states = [{name: state_ for name, (_size, state_) in now.parts.items()},
               {title: [state_, seen] for title, (state_, seen, _total) in now.readme.items()},
-              now.refused, crossed(before, now, budget)]
+              now.refused]
     digest = hashlib.sha1(json.dumps(states, sort_keys=True).encode()).hexdigest()
     key = f"{body}:{digest[:16]}"
     if not worse or key == said:

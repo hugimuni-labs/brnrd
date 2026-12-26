@@ -377,6 +377,41 @@ class BoundaryText:
         return self._text
 
 
+def opened_line(line: str) -> bool:
+    return line.startswith("opened: ") or (
+        line.startswith("idle: ") and "more opened here" in line)
+
+
+def opened_lines(thread: str, opened, forge: str = "", *, opened_since: float | None = None) -> list[str]:
+    children, idle = [], 0
+    for row in opened:
+        if row['opened-by'] != f"thread:{thread}" or row['status'] in {"settled", "retired"}:
+            continue
+        now, _, detail = row['now'].partition(' ')
+        # A pull request's age is said in minutes too: a kept render may be 30 s old (loom.RENDER_MAX_AGE).
+        prs = [re.sub(r" (\d+)s$", lambda m: f" {int(m[1]) // 60}m", pr) for pr in row.get('prs') or []]
+        # Only a moving thread gets a line (wake-vision); a due park is moving by the notice it owes.
+        moved = row.get('activity_at', 0) > opened_since if opened_since is not None else bool(prs)
+        if now not in MOVING and not row['owed'] and not moved:
+            idle += 1
+            continue
+        # Child fuel is not a change of state; ages cost at most one write a minute.
+        if re.fullmatch(r"\d+[smhd]", detail):
+            now += ' ' + (f"{int(detail[:-1]) // 60}m" if detail.endswith('s') else detail)
+        # The jack reads ``split()[1:3]`` and what follows `` · owed ``: new fields go after it.
+        fields = [f"owed {row['owed']}", *prs]
+        if row.get('waits'):
+            fields.append(f"waits {row['waits']}")
+        if row.get('headline'):
+            fields.append(row['headline'])
+        if forge:
+            fields.append(f"{forge}/{row['thread']}")
+        children.append(f"opened: {row['thread']} {now} · " + " · ".join(fields))
+    if idle:
+        children.append(f"idle: {idle} more opened here (brnrd runtime threads)")
+    return children
+
+
 def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     shown: set[str], sender_threads: dict[str, str], fuel: str = "",
                     settled: str | None = None,
@@ -451,32 +486,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         lines.insert(2, room)
     if settled is not None:
         lines.insert(2, f"settled: {settled}")
-    children, idle = [], 0
-    for row in opened:
-        if row['opened-by'] != f"thread:{thread}" or row['status'] in {"settled", "retired"}:
-            continue
-        now, _, detail = row['now'].partition(' ')
-        # A pull request's age is said in minutes too: a kept render may be 30 s old (loom.RENDER_MAX_AGE).
-        prs = [re.sub(r" (\d+)s$", lambda m: f" {int(m[1]) // 60}m", pr) for pr in row.get('prs') or []]
-        # Only a moving thread gets a line (wake-vision); a due park is moving by the notice it owes.
-        if now not in MOVING and not row['owed'] and not prs:
-            idle += 1
-            continue
-        # Child fuel is not a change of state; ages cost at most one write a minute.
-        if re.fullmatch(r"\d+[smhd]", detail):
-            now += ' ' + (f"{int(detail[:-1]) // 60}m" if detail.endswith('s') else detail)
-        # The jack reads ``split()[1:3]`` and what follows `` · owed ``: new fields go after it.
-        fields = [f"owed {row['owed']}", *prs]
-        if row.get('waits'):
-            fields.append(f"waits {row['waits']}")
-        if row.get('headline'):
-            fields.append(row['headline'])
-        if forge:
-            fields.append(f"{forge}/{row['thread']}")
-        children.append(f"opened: {row['thread']} {now} · " + " · ".join(fields))
-    if idle:
-        children.append(f"idle: {idle} more opened here (brnrd runtime threads)")
-    lines[2:2] = children
+    lines[2:2] = opened_lines(thread, opened, forge)
     for letter in letters:
         compact = str(letter.data["id"]) in shown
         reply = replies.get(letter.id, "-") if replies is not None else _reply(letter, sender_threads, thread, channels or {})

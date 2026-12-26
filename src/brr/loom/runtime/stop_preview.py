@@ -58,7 +58,8 @@ def _pauses(room):
     return [record["argv"] for record in records]
 
 
-def collect(room: Path, *, state=None):
+def collect(room: Path, *, state=None, said=()):
+    """``said``: the keys of boundary lines this session already showed (jack._news); they are left out."""
     from . import cites, jack, reap, reincarnate
 
     items = []
@@ -105,6 +106,8 @@ def collect(room: Path, *, state=None):
     if observe("plan", lambda: jack._end_miss(room, plan)):
         items.append(Item("required", plan, "boundary", "open work", "record a disposition"))
     for line in lines:
+        if jack._said_key(line) in said:
+            continue
         if line.startswith(("waiting: ", "wakes at: ")):
             items.append(Item("waiting", line, "boundary", "wake dependency", "check before resuming"))
         elif line.startswith("moved: "):
@@ -173,7 +176,7 @@ def render(snapshot, *, expand=False):
 
 
 def first_stop(room, state):
-    return render(collect(room, state=state))
+    return render(collect(room, state=state, said=state.get("said") or ()))
 
 
 def main(argv):

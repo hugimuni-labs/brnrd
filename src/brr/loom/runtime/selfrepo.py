@@ -1444,10 +1444,13 @@ def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: P
     return core, occasion
 
 
-def goal_rows_for(home, thread: str, told, waits) -> list[str]:
+def goal_rows_for(home, thread: str, told, waits, facts, *, expand=False) -> list[str]:
     """Goal rows for Held, plus the home thread's pile. The pile is not part of the floor."""
     from .idle import goal_lines, pile_lines
-    rows = goal_lines(home, told=told, waits=waits)
+    from .ledger import kind_facts
+    previous_tip = next((f.data.get("goals_tip", "") for f in reversed(kind_facts(facts, "wake.sizes"))
+                         if f.data.get("thread") == thread), "")
+    rows = goal_lines(home, told=told, waits=waits, facts=facts, previous_tip=previous_tip, expand=expand)
     if thread == home.main_thread():
         if pile := pile_lines(told):
             rows.append("\n".join(pile))
@@ -1463,7 +1466,7 @@ def wake_floor(home, thread: str) -> str:
     from .wishes import waits_on, wishes as fold_wishes
     facts = read_facts(home)
     told = fold_wishes(facts)
-    return _floor_block(goal_rows_for(home, thread, told, waits_on(told, main_snapshot(home))))
+    return _floor_block(goal_rows_for(home, thread, told, waits_on(told, main_snapshot(home)), facts))
 
 
 def held_floor(home, facts=None, *, repo=None, tip: str | None = None, extra=None) -> str:
@@ -1490,7 +1493,7 @@ def held_floor(home, facts=None, *, repo=None, tip: str | None = None, extra=Non
         main = main_snapshot(home)
     except Exception:
         main = {}
-    return _floor_block(goal_lines(home, told=told, waits=waits_on(told, main), repo=repo, tip=tip))
+    return _floor_block(goal_lines(home, told=told, waits=waits_on(told, main), repo=repo, tip=tip, facts=facts))
 
 
 def floor_refusal(home, facts=None, *, repo=None, tip: str | None = None, extra=None) -> str | None:
@@ -1523,12 +1526,13 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
              loom_part: Path | None = None, repos: Path | None = None,
              core: Path | None = None, stdout=None, stderr=None,
              recipe: Path | None = None, sizes: Path | None = None,
-             facts=None, revision: str = "") -> int:
+             facts=None, revision: str = "", carry: str = "") -> int:
     """Run the self recipe and add the loom briefing and thread wishes within the wake budget.
 
     With ``core``, a recipe that knows ``LOOM_CORE`` writes the core there and
     leaves it out of stdout; one that does not leaves the file unwritten.
     ``recipe`` runs another recipe (the packaged one) against the same clone.
+    The whole ``carry`` is reserved before the recipe fits its foldable parts.
     With ``sizes``, a wake that ran writes there its bytes per part and its
     ``total``, measured on what it delivered (``wake_sizes``).
 
@@ -1564,7 +1568,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     from .ledger import read_facts
     from .wishes import insert_wishes, wake_wishes
     section = decision = compact_decision = ""
-    goal_rows, ask_rows, queue_rows = [], [], []
+    goal_rows, compact_goals, ask_rows, queue_rows = [], [], [], []
     shell = ""
     try:
         home = home_of_room(clone.parent)
@@ -1590,22 +1594,25 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         from .queues import held_rows_for, standing_ask_rows
         from .wishes import waits_on
 
-        from .loom import _available_moves, _goal_blocker
+        from .loom import _available_moves, _goal_blocker, _parked_decision
 
         waits = waits_on(told_wishes, main)
         moves = _available_moves(told_wishes, waits, facts, thread)
         goal = _goal_blocker(home, told_wishes, waits, thread, facts=facts)
+        if parked := _parked_decision(told_wishes, waits, facts, thread, goal):
+            goal = parked
         from .wishes import _short
         revision_line = _short(revision.partition("; where its code lives")[0], 320)
         evidence = list(filter(None, (revision_line, goal)))
         if evidence:
             compact_decision = "## Current decision\n" + "\n".join(evidence) + "\n"
-        current = [revision_line, *(f"Ready {move}" for move in moves[:2]), goal]
+        current = [revision_line, parked, *(f"Ready {move}" for move in moves[:2]), "" if parked else goal]
         if len(moves) > 2:
             current.append(f"{len(moves) - 2} more movable · brnrd runtime wishes --thread {thread}")
         if any(current):
             decision = "## Current decision\n" + "\n".join(filter(None, current)) + "\n"
-        goal_rows = goal_rows_for(home, thread, told_wishes, waits)
+        goal_rows = goal_rows_for(home, thread, told_wishes, waits, facts, expand=True)
+        compact_goals = goal_rows_for(home, thread, told_wishes, waits, facts)
         ask_rows = standing_ask_rows(told_wishes, waits, thread, env_names)
         queue_rows = held_rows_for(told_wishes, waits, thread, home.main_thread())
     from .briefing import section as briefing_section
@@ -1621,8 +1628,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     # the tree is what gives way to the topic heads.
     limit = wake_budget()
     held = fit_held(goal_rows, ask_rows, queue_rows, limit // HELD_SHARE)
-    # What each limb last did (notes.hands_section): the record of what worked, read before the
-    # engine's manual is believed about this body's hands.
+    # The hands that blocked in the last day and have not worked since (notes.hands_section).
     hands = ""
     if home is not None:
         from .notes import hands_section
@@ -1641,8 +1647,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
 
     spare = core_room(clone)
 
+    carry_bytes = len(carry.encode("utf-8"))
+
     def recipe_budget() -> str:
-        return str(max(0, limit + spare - len(
+        return str(max(0, limit + spare - carry_bytes - len(
             (section + briefing + topics + decision + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
     def run_recipe():
@@ -1680,7 +1688,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         if proc.returncode == 3:
             # Over budget: the loom's own parts give way before the wake is refused.
             # Each is whole one command away; a refused wake costs the person a letter.
-            hard = fit_held(goal_rows, ask_rows, queue_rows, limit // HELD_SHARE, queue_limit=0)
+            hard = fit_held(compact_goals, ask_rows, queue_rows, limit // HELD_SHARE, queue_limit=0)
             if hands:
                 hands = ""
                 folded.append("hands")
@@ -1758,12 +1766,25 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             measured = wake_sizes(
                 Path(sizes), kept + output, briefing=briefing, generated=generated, held=held,
                 legacy_letters=legacy_letters, receipt_edits=tuple(receipt_edits))
+            if carry:
+                measured["parts"]["carry"] = carry_bytes
+                measured["total"] += carry_bytes
             if folded:
                 measured["folded"] = folded
             # What the next wake gets back if its README is cut (nextboot.next_wake).
             if "wishes" not in folded and (foldable := wishes_foldable(thread, section)):
                 measured["foldable"] = foldable
             Path(sizes).write_text(json.dumps(measured), encoding="utf-8")
+        if proc.returncode == 0 and carry:
+            # Keep the recorded wake in recipe order. The body-facing opening
+            # moves the carry forward after the recipe has built the other parts.
+            before_letters, letters, after = output.partition("\n## Letters\n")
+            above, loom, below = before_letters.rpartition("\n## Loom\n")
+            if loom:
+                output = above + loom + carry + below + letters + after
+            else:
+                receipt = cost + "\n" if cost else ""
+                output = receipt + carry + output.removeprefix(receipt)
         (stdout or sys.stdout).write(output)
         return proc.returncode
     finally:
