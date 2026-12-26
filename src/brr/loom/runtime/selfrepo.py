@@ -1498,6 +1498,17 @@ def floor_refusal(home, facts=None, *, repo=None, tip: str | None = None, extra=
     return floor_facts(held_floor(home, facts, repo=repo, tip=tip, extra=extra))
 
 
+def wishes_fold(thread: str, section: str) -> str:
+    """The one line the generated Wishes give way to."""
+    return (f"## Wishes\n[Folded {len(section.encode('utf-8'))} bytes to fit. "
+            f"Whole in brnrd runtime wishes --thread {thread}.]\n")
+
+
+def wishes_foldable(thread: str, section: str) -> int:
+    """Bytes a wake gets back by folding ``section``."""
+    return max(0, len(section.encode("utf-8")) - len(wishes_fold(thread, section).encode("utf-8")))
+
+
 def _readme_hidden(clone: Path, thread: str, output: str) -> int:
     """README bytes on disk that the recipe's ``output`` does not show (``nextboot.shape``'s count)."""
     from .nextboot import shape
@@ -1634,10 +1645,6 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         return str(max(0, limit + spare - len(
             (section + briefing + topics + decision + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
-    def folded_wishes() -> str:
-        return (f"## Wishes\n[Folded {len(section.encode('utf-8'))} bytes to fit. "
-                f"Whole in brnrd runtime wishes --thread {thread}.]\n")
-
     def run_recipe():
         env["LOOM_BUDGET_BYTES"] = recipe_budget()
         if sizes is not None:
@@ -1681,13 +1688,13 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
                 held = hard
                 folded.append("held")
             if section:
-                section = folded_wishes()
+                section = wishes_fold(thread, section)
                 folded.append("wishes")
             if folded or decision:
                 # The decision summary also contains wish text from the folded sections.
                 decision = compact_decision
                 proc = run_recipe()
-        elif proc.returncode == 0 and len(folded_wishes()) < len(section):
+        elif proc.returncode == 0 and wishes_foldable(thread, section):
             # The wake fits, but only by cutting the README, which is the body's own words;
             # the list is one command away. Any cut counts. The fold stays only if the
             # README shows more for it: otherwise the first wake stands, list whole.
@@ -1695,7 +1702,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             if hidden:
                 whole = section
                 first_sizes = Path(sizes).read_bytes() if sizes is not None and Path(sizes).is_file() else None
-                section = folded_wishes()
+                section = wishes_fold(thread, whole)
                 try:
                     again = run_recipe()
                 except subprocess.TimeoutExpired:
@@ -1753,6 +1760,9 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
                 legacy_letters=legacy_letters, receipt_edits=tuple(receipt_edits))
             if folded:
                 measured["folded"] = folded
+            # What the next wake gets back if its README is cut (nextboot.next_wake).
+            if "wishes" not in folded and (foldable := wishes_foldable(thread, section)):
+                measured["foldable"] = foldable
             Path(sizes).write_text(json.dumps(measured), encoding="utf-8")
         (stdout or sys.stdout).write(output)
         return proc.returncode

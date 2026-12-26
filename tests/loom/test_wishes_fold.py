@@ -10,7 +10,7 @@ import pytest
 
 from brr.loom.runtime import nextboot
 from brr.loom.runtime import wishes as wishes_module
-from brr.loom.runtime.selfrepo import core_bytes, run_wake
+from brr.loom.runtime.selfrepo import core_bytes, run_wake, wishes_foldable
 from test_wishes import heard, ledger  # noqa: F401  (fixture)
 
 FOLD = "Whole in brnrd runtime wishes --thread work.]"
@@ -97,6 +97,9 @@ def test_a_readme_that_fits_leaves_the_wishes_whole(busy, tmp_path, monkeypatch)
     assert code == 0 and shown == 6000
     assert all(f"Wish number {index}" in wake for index in range(6))
     assert "folded" not in sizes and FOLD not in wake
+    # What a fold would give back, for the next boot's estimate: the section less its one line.
+    section = "## Wishes\n" + wake.split("## Wishes\n")[1].split("\n## ")[0] + "\n"
+    assert sizes["foldable"] == wishes_foldable("work", section) > 0
 
 
 def test_any_cut_folds_the_wishes_and_only_them(busy, tmp_path, monkeypatch):
@@ -105,7 +108,7 @@ def test_any_cut_folds_the_wishes_and_only_them(busy, tmp_path, monkeypatch):
     code, wake, sizes, shown = boot(seat, tmp_path)
     assert code == 0 and shown == 6000
     assert "Wish number" not in wake.split("## Wishes\n")[1].split("\n## ")[0]
-    assert FOLD in wake and sizes["folded"] == ["wishes"]
+    assert FOLD in wake and sizes["folded"] == ["wishes"] and "foldable" not in sizes
 
 
 RECIPE = """\
