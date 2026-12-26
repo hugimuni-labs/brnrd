@@ -560,16 +560,15 @@ def test_the_publisher_folds_the_readers_view_not_a_copy(tmp_path, monkeypatch):
 
     # The normal tick hands the publisher the same view without another refresh.
     router._tick_facts = router.reader.ordered
-    publisher.assembled = None
-    publisher.inputs = None
+    publisher = snapshot.Publisher(home, lambda *a: None)
 
     def unexpected_refresh(*args):
         pytest.fail("the publisher refreshed the ledger after the tick had read it")
 
     monkeypatch.setattr(router.reader, "refresh", unexpected_refresh)
     publisher.step(load_config(root), router)
+    publisher.worker.join(10)
     assert len(seen) == 2 and seen[-1] is router._tick_facts
-
 
 
 def big_home(root):
