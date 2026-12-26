@@ -2146,7 +2146,18 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                    heads=_soft(room, heads, room, default={}),
                    readme_seen=_soft(room, readme_hash, room, os.environ.get("BRNRD_THREAD") or ""),
                    readme_base=_soft(room, base, room, default=""))
-    text = _boundary_text(room)
+    text = ordinary = _boundary_text(room)
+    startup = None
+    if event == "start":
+        from .port import opened_line
+        try:
+            startup = (room / "port" / "in" / "start-opened.md").read_text()
+        except OSError:
+            pass
+        else:
+            lines = [line for line in text.splitlines(keepends=True) if not opened_line(line)]
+            lines[2:2] = [startup] if startup else []
+            text = "".join(lines)
     parsed = parse_boundary(text)
     opened = [[line.split()[1], line.split()[2], _ageless(line.rpartition(" · owed ")[2])]
               for line in text.splitlines() if line.startswith("opened: ")]
@@ -2165,13 +2176,17 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         boundary = _boundary_reading(room, "wake")
         text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
         if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left
-                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")):
+                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")
+                or _boundary_line(text, "idle: ")):
             return ""
         if parsed.ids:
             _shown(room, parsed, boundary, parsed.ids)
         _over(room, next((line for line in text.splitlines() if line.startswith("budget: ")), ""))
+        # The next post compares against the ordinary boundary so folded rows
+        # only surface when they actually change.
+        baseline = ordinary if startup is not None else text
         _set_state(room, plan=plan,
-                   **dict(zip(("said", "told", "asks_said"), _news(text, {}, True)[1:])))
+                   **dict(zip(("said", "told", "asks_said"), _news(baseline, {}, True)[1:])))
         text = "".join(line for line in text.splitlines(keepends=True)
                        if not line.startswith("<!-- rest price: "))
         return _clocked(text if text.endswith("\n") else text + "\n")

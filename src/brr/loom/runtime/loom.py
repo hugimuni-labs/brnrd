@@ -946,12 +946,19 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     from .runs import in_flight_lines
     state = fold(facts)
     shown = state.shown.get(strand, set())
+    from .port import opened_lines
+    opened = thread_table(home, facts, f"thread:{thread}")
+    forge = _forge(home)
+    incoming = room / "port" / "in"
+    startup = opened_lines(thread, opened, forge,
+                           opened_since=_opened_since(home, facts, state, strand, gen, thread))
+    atomic_write(incoming / "start-opened.md", "".join(line + "\n" for line in startup))
     atomic_write(
-        room / "port" / "in" / "boundary.md",
+        incoming / "boundary.md",
         render_boundary(strand, gen, thread, letters, shown, threads,
                         fuel=fuel, channels=reply_channels(facts, home),
                         runs=in_flight_lines(home, facts, thread),
-                        opened=thread_table(home, facts, f"thread:{thread}"), forge=_forge(home), plan=_plan(home, thread, facts),
+                        opened=opened, forge=forge, plan=_plan(home, thread, facts),
                         replies={f.letter.id: f.reply_to for f in active_owners(facts, main_snapshot(home))},
                         attachments=attachments, reply_context=reply_context,
                         next_wake=_next_wake(home, facts, state, thread),
@@ -3302,6 +3309,17 @@ def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
 def _runs_in_flight(home, facts, thread):
     from .runs import in_flight_lines
     return in_flight_lines(home, facts, thread)
+
+
+def _opened_since(home, facts, state, strand, gen, thread) -> float:
+    from .since import _cut
+    _, predecessor = _cut(facts, strand, gen, thread)
+    if predecessor is None:
+        return 0
+    previous, _ = predecessor
+    _, jack = _read_json(home.room(previous) / "port" / "jack-state.json")
+    at = jack.get("boundary_at") if isinstance(jack, dict) else None
+    return max(state.boundary.get(previous, 0), at if isinstance(at, (int, float)) else 0)
 
 
 def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False):
