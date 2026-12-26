@@ -206,7 +206,7 @@ struct RootView: View {
                     ))
                     .disabled(model.alertsChanging)
                 } footer: {
-                    Text("Apple delivers a generic alert when you have a question or work to review. brnrd sends Apple this device’s push token and the alert type and item ID.")
+                    Text("Apple delivers a generic alert when you have a question or work to review. brnrd sends Apple this device’s push token and the alert type and item ID. Apple Inc. is in the United States: no EU adequacy decision or standard contractual clauses cover this transfer, and by switching alerts on you agree to it.")
                 }
                 if model.alertsOn {
                     Section {
