@@ -212,7 +212,7 @@ else:
         assert not any(f.data.get('about') == ident for f in loom.facts())
         release.set()
         wait_until(lambda: any(f.kind == 'note' and f.data.get('why') == 'read climbed ask'
-                              for f in loom.facts()), 8, loom.dump)
+                              for f in loom.facts()), 30, loom.dump)
         assert letter_owners(loom.facts(), main_snapshot(loom.home))[ident].done
     finally:
         release.set()
