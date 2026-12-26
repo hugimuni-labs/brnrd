@@ -2494,14 +2494,15 @@ def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> st
     count = int(state.get("stop_blocks") or 0)
     # Ages move between two stops with no call between them; they are not a new miss.
     seen = _ageless("\n\n".join(section for _, section in held))
-    # Said once each, beside whatever else holds; never part of ``seen``, so a list the
-    # body has read still lets the next stop through.
+    # A list the body has read and done nothing about passes as it is: no notice is spent on it.
+    same = bool(count) and seen == state.get("stop_said")
+    # Said once each, beside whatever else holds, and never part of ``seen``.
     once = [(name, section) for name, section in (
         ("context mark", _mark_miss(room, state)),
         ("next boot", _soft(room, _boot_miss, room, parsed, state, default="")),
         ("README", _readme_miss(room, state)),
-    ) if section] if notices and not (_hand() and count >= 3) else []
-    if (count >= 3) if _hand() else (count and not once and seen == state.get("stop_said")):
+    ) if section] if notices and not (count >= 3 if _hand() else same and held) else []
+    if (count >= 3) if _hand() else (same and not once):
         # Stopped again with nothing done since the same list: let it through.
         _asked(room, parsed, [ident for ident, _ in lefts])
         return ""
