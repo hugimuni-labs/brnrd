@@ -1352,19 +1352,20 @@ def beads_of(facts, main: dict, beads=None) -> dict[str, list]:
     return out
 
 
-def chain_of(beads, idents) -> dict[str, list]:
+def chain_of(beads, idents, rows: dict[str, list] | None = None) -> dict[str, list]:
     """``idents`` and each one's ancestors up to its root, as ``beads_of`` rows (a few KB per thread)."""
+    row_for = rows.get if rows is not None else functools.partial(_bead_row, beads)
     out: dict[str, list] = {}
     for ident in idents:
         if not ident:
             continue
-        row = _bead_row(beads, ident)
+        row = row_for(ident)
         if row:
             out[ident] = row
         for up, _edge in beads.chain(ident)[0]:
             if up in out:
                 continue
-            row = _bead_row(beads, up)
+            row = row_for(up)
             if row:
                 out[up] = row
     return out
@@ -1846,6 +1847,8 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     for event in all_activity:
         if thread := event.get("thread"):
             activities.setdefault(thread, []).append(event)
+    bead_rows = beads_of(facts, main, walker)
+    lap("beads")
     for t in threads:
         mine = by_thread.get(t["id"], [])
         wished_here = wished.get(t["id"], [])
@@ -1859,11 +1862,10 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
         if t["id"] != inbox:
             if events := activities.get(t["id"]):
                 part["activity"] = events
-            part["chain"] = chain_of(walker, chain_starts(walker, t, mine, wished_here))
+            part["chain"] = chain_of(walker, chain_starts(walker, t, mine, wished_here), bead_rows)
         parts[f"thread/{t['id']}"] = part
     lap("chains")
-    parts["beads"] = beads_of(facts, main, walker)
-    lap("beads")
+    parts["beads"] = bead_rows
     parts["topics"] = topics_of(home.root / "self", letters)
     lap("topics")
     loose = [row for name, rows in wished.items() if name not in known for row in rows]
