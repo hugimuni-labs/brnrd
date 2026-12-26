@@ -24,7 +24,7 @@ The loom has no central self in its architecture; it organises work across one g
 | moved line | at the edge | update.py:510 moved_line returns non-empty when facts show moved strands | moved facts retire after acknowledgment |
 | notes/scars injection | at the edge | notes.py trigger match at the pre-tool hook (notes.py:load :121, _from_self :79, _trigger :63, call_text :146, shown_at :235) | immune step completes; the change adding the test, hook or check that guards a failure deletes its scar; format checked by immune.d/45-scars |
 | waits and parks | at the edge | waits.py:8 observe_waits checks conditions; jack.py:461 _note_tool handles parks | wait condition met (waits.py:207) or park cleared |
-| home pass | below | `pass_quiet_hours` sets the quiet threshold and `pass_hour` can set a fixed local hour | pass ends with the turn |
+| home pass | below | `pass_quiet_hours` sets the quiet threshold, a daily pass comes about an hour before the person's usual session start, and `pass_hour` can fix one local hour instead | pass ends with the turn |
 | wake recipe and its cuts | in focus | seed/core/loom/wake:471 main runs recipe; cuts applied when budget exceeded | wake builds successfully or fails; cuts recorded in wake.sizes fact |
 | index generation | below | seed/core/loom/index:437 main runs on loom start and change | index generation completes; new index replaces old |
 | ledger facts | below | ledger.py append writes facts; read_facts reads them back | facts grow unbounded per strand file; no pruning exists |

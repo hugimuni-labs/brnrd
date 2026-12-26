@@ -14,9 +14,12 @@ install, and writing it is the record: nothing else is stored.
   main need no condition: the reaper's own leftovers check reaps the room.
 - ``pass-due``: when the home thread has had no body start for
   ``pass_quiet_hours`` (default 4) and its shell is ahead of pace. The last
-  start identifies the episode. Behind pace, or before a first home start,
-  the pass falls back to one notice per local day at or after 08:00.
-  An explicit ``pass_hour`` uses the daily schedule at that hour instead.
+  start identifies the episode. Whatever the pace, one daily pass per local
+  date stands beside it, ``LEAD`` before the person usually starts writing
+  (``_session_start``); with nothing learned yet, 24 hours after the last
+  pass, or after the home body's last rest. A pass already sent since then
+  counts as the day's. An explicit ``pass_hour`` replaces both with one pass
+  a day at that hour.
   Both settings at ``off``, or ``BRNRD_LOOM_PASS=off`` in tests, silence it.
   The home thread receives the notice with readings and up to three
   candidate moves. A pending onboarding wake takes precedence.
@@ -56,6 +59,14 @@ STALE = timedelta(days=7)
 EVERY = 60
 #: Parent states that prompt a review of the standing ask.
 ENDED = frozenset({"delivered", "accepted", "dropped", "expired", "answered"})
+
+#: The daily pass comes this long before the person's usual session start.
+LEAD = timedelta(hours=1)
+#: Local dates before today that the usual session start is learned from.
+LEARN_DAYS = 14
+#: Silence before a letter that makes it the start of a session. A calendar day's
+#: first letter is not one: an evening that runs past midnight writes it at 00:30.
+SESSION_GAP = timedelta(hours=6)
 
 _KEPT_IN = re.compile(r"^(?:leftovers in|a stash in) ([^:\s]+)")
 
@@ -262,9 +273,8 @@ def _pass_schedule(home, facts, now: datetime, has_fact):
 
     from . import idle
     from .config import load_config
-    from .home import HOME_THREAD, notice_id
+    from .home import HOME_THREAD
     from .loom import pace_shell
-    from .usage import reading
     from .welcome import first_wake_pending
 
     if os.environ.get("BRNRD_LOOM_PASS") == "off":
@@ -277,36 +287,135 @@ def _pass_schedule(home, facts, now: datetime, has_fact):
     share = idle.share_for(home, shell)
     if shell and share <= 0:
         return None
-    if hour == "off":
-        start = _last_home_body(facts, "body.started")
-        if start:
-            key = f"quiet|{start.id}"
-            ended = _last_home_body(facts, "body.exited")
-            started_at = _instant(start.at)
-            ended_at = _instant(ended.at) if ended else None
-            running = _home_runs(facts)
-            fuel = None
-            if not running and shell:
-                fuel = reading(home, shell, cached_only=True)
-            if not running:
-                if not any(isinstance(window, dict) and window.get("name") == "week"
-                           for window in (fuel or {}).get("windows") or ()):
-                    return None
-            if running or idle.ahead(fuel, now.timestamp(), share=share):
-                if has_fact(notice_id("cond", f"pass-due|{key}")):
-                    return None
-                try:
-                    return key, (now if running else max(started_at, ended_at)) + timedelta(hours=quiet)
-                except OverflowError:
-                    return None  # The configured interval reaches beyond the calendar.
-        hour = 8
+    if hour != "off":
+        return _daily(hour * 60, now, has_fact)
+    quiet_pass = _quiet_pass(home, facts, now, has_fact, shell, share, quiet)
+    daily = _learned_daily(facts, now, has_fact)
+    return min(filter(None, (quiet_pass, daily)), key=lambda row: row[1])
+
+
+def _quiet_pass(home, facts, now: datetime, has_fact, shell, share, quiet):
+    """The pass ``quiet`` hours after the home body's rest, while its shell is ahead of pace."""
+    from . import idle
+    from .home import notice_id
+    from .usage import reading
+
+    start = _last_home_body(facts, "body.started")
+    if start is None:
+        return None
+    key = f"quiet|{start.id}"
+    if has_fact(notice_id("cond", f"pass-due|{key}")):
+        return None
+    if _home_runs(facts):
+        rest = now
+    else:
+        fuel = reading(home, shell, cached_only=True) if shell else None
+        # No week reading says nothing about pace: the daily pass still stands.
+        if not any(isinstance(window, dict) and window.get("name") == "week"
+                   for window in (fuel or {}).get("windows") or ()):
+            return None
+        if not idle.ahead(fuel, now.timestamp(), share=share):
+            return None
+        rest = max(_instant(start.at), _instant(_last_home_body(facts, "body.exited").at))
+    try:
+        return key, rest + timedelta(hours=quiet)
+    except OverflowError:
+        return None  # The configured interval reaches beyond the calendar.
+
+
+def _wall(day, minute: int = 0) -> datetime:
+    """The UTC instant of a local wall time, its zone resolved on that date, DST included."""
+    return datetime(day.year, day.month, day.day, *divmod(minute, 60)).astimezone(timezone.utc)
+
+
+def _daily(minute: int, now: datetime, has_fact, last: datetime | None = None):
+    """The next local date without its pass, at ``minute`` of the day; ``last`` is any pass already sent."""
+    from .home import notice_id
+
     day = _local_now(now).date()
+    while (has_fact(notice_id("cond", f"pass-due|{day.isoformat()}"))
+           or (last is not None and last >= _wall(day, minute) - LEAD)):
+        day += timedelta(days=1)
+    return day.isoformat(), _wall(day, minute)
+
+
+def _learned_daily(facts, now: datetime, has_fact):
+    from .home import notice_id
+
+    last = _last_pass(facts)
+    start = _session_start(facts, now)
+    if start is not None:
+        return _daily((start - int(LEAD.total_seconds() // 60)) % (24 * 60), now, has_fact, last)
+    rest = _last_home_body(facts, "body.exited") or _last_home_body(facts, "body.started")
+    since = last or (_instant(rest.at) if rest else None)
+    at = since + timedelta(hours=24) if since else now
+    # Keyed by the date it fires on, so a late one is that day's pass.
+    day = _local_now(max(now, at)).date()
     while has_fact(notice_id("cond", f"pass-due|{day.isoformat()}")):
         day += timedelta(days=1)
-    # Resolve the zone at the scheduled wall time, including a DST change
-    # between now and the next pass.
-    at = datetime(day.year, day.month, day.day, hour).astimezone(timezone.utc)
+        at = max(at, _wall(day))
     return day.isoformat(), at
+
+
+def _session_start(facts, now: datetime) -> int | None:
+    """The person's usual session start, in minutes of the local day, or None with nothing to learn from.
+
+    Each of the last ``LEARN_DAYS`` full local dates gives its first letter to the home
+    thread that follows ``SESSION_GAP`` of silence. The usual start is the one nearest
+    all the others around the clock: a median that midnight does not split."""
+    from .home import HOME_THREAD
+    from .ledger import kind_facts
+
+    today = _local_now(now).date()
+    oldest = today - timedelta(days=LEARN_DAYS)
+    # Two days more, for the silence before the oldest date's first letter.
+    since = (oldest - timedelta(days=2)).isoformat()
+    written = sorted(at for row in kind_facts(facts, "letter")
+                     if row.at[:10] >= since and str(row.data.get("from", "")).startswith(("person:", "p-"))
+                     and row.data.get("to") == f"thread:{HOME_THREAD}"
+                     and (at := _instant(row.at)) is not None)
+    first: dict = {}
+    before = None
+    for at in written:
+        if before is None or at - before >= SESSION_GAP:
+            local = _local_now(at)
+            if oldest <= local.date() < today:
+                first.setdefault(local.date(), local.hour * 60 + local.minute)
+        before = at
+
+    def apart(a: int, b: int) -> int:
+        return min((a - b) % (24 * 60), (b - a) % (24 * 60))
+
+    starts = sorted(first.values())
+    return min(starts, key=lambda start: sum(apart(start, other) for other in starts), default=None)
+
+
+def _last_pass(facts) -> datetime | None:
+    """When the last pass notice, daily or quiet, was written.
+
+    A notice carries its key only as the hash in its id, so the keys it could have are hashed."""
+    from .home import HOME_THREAD, notice_id
+    from .ledger import kind_facts
+    from .project import sender_threads
+
+    own = notice_id("cond", "").rpartition("-")[0] + "-"
+    quiet = None
+    for row in reversed(kind_facts(facts, "letter")):
+        if row.data.get("from") != "loom" or not row.id.startswith(own):
+            continue
+        at = _instant(row.at)
+        if at is None:
+            continue
+        if quiet is None:
+            threads = sender_threads(facts)
+            quiet = {notice_id("cond", f"pass-due|quiet|{start.id}") for start in kind_facts(facts, "body.started")
+                     if threads.get(start.data.get("strand")) == HOME_THREAD}
+        day = _local_now(at).date()
+        if row.id in quiet or any(
+                row.id == notice_id("cond", f"pass-due|{(day + timedelta(days=shift)).isoformat()}")
+                for shift in (0, -1, 1)):
+            return at
+    return None
 
 
 def next_pass(home, facts, now: datetime) -> datetime | None:
