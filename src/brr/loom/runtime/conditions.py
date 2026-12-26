@@ -258,13 +258,8 @@ def _pass_lines(home, facts) -> tuple[str, list[str]]:
 
 
 def _has_fact(facts):
-    from .ledger import LedgerView
-
-    if isinstance(facts, LedgerView):
-        return facts.by_id.__contains__
-    if hasattr(facts, "has_id"):
-        return facts.has_id
-    return {f.id for f in facts}.__contains__
+    from .ledger import has_fact
+    return has_fact(facts)
 
 
 def _pass_schedule(home, facts, now: datetime, has_fact):

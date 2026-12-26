@@ -376,11 +376,14 @@ def live_rows(found, facts):
 def unresolved(found, facts):
     """Live waits that have yet to produce their terminal notice, but a closed thread's own."""
     from .home import notice_id
-    from .ledger import LedgerView, kind_facts
-    ids = facts.by_id if isinstance(facts, LedgerView) else {f.id for f in kind_facts(facts, "letter")}
-    gone = closed_parks(facts)
-    return [(wish, read) for wish, read in live_rows(found, facts)
-            if notice_id("wait", subject(wish, read)) not in ids and not gone(read)]
+    from .ledger import has_fact
+    from .tick_inputs import once_per_view
+
+    def read_all():
+        told, gone = has_fact(facts), closed_parks(facts)
+        return [(wish, read) for wish, read in live_rows(found, facts)
+                if not told(notice_id("wait", subject(wish, read))) and not gone(read)]
+    return list(once_per_view("unresolved", facts, read_all, found))
 
 
 def thread_lines(home, facts, thread):

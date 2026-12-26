@@ -742,13 +742,10 @@ class RouterState:
             if len(kinds) == 1:
                 return self.raw_by_kind.get(kinds[0], [])
             key = tuple(kinds)
-            prior = self._merged.get(key)
-            counts = tuple(len(self.raw_by_kind.get(k, ())) for k in kinds)
-            if prior is None or prior[0] != counts:
-                merged = sorted((f for k in kinds for f in self.raw_by_kind.get(k, ())),
-                                key=lambda f: self.raw_pos.get(f.id, -1))
-                prior = self._merged[key] = (counts, merged)
-            return prior[1]
+            merged = self._merged[key] = _merge_parts(
+                self._merged.get(key), [self.raw_by_kind.get(k) or [] for k in kinds],
+                lambda f: self.raw_pos.get(f.id, -1))
+            return merged[3]
 
     def by_id(self, ident: str) -> Fact | None:
         with self.lock:
@@ -1030,6 +1027,27 @@ _LATE_RAW_KINDS = frozenset((
     "guard.refused", "letter.read", "seat.model", "run", "run.ended",
     "molt.cost", "branch.published",
 ))
+
+
+def _merge_parts(prior, parts, key):
+    """``(parts, lengths, last rows, merged)``: ``parts`` merged by ``key``, extending ``prior``.
+
+    A part that only grew at its end adds its new rows; a replaced part, a shrunk one or
+    a late row placed inside one sorts again. The merged list is never changed in place:
+    a caller may still hold it.
+    """
+    lengths = tuple(map(len, parts))
+    lasts = tuple(part[-1] if part else None for part in parts)
+    if prior is not None:
+        old_parts, old_lengths, old_lasts, merged = prior
+        if all(not size or (part is old and len(part) >= size and part[size - 1] is last)
+               for part, old, size, last in zip(parts, old_parts, old_lengths, old_lasts)):
+            if lengths == old_lengths:
+                return prior
+            added = sorted((fact for part, size in zip(parts, old_lengths) for fact in part[size:]), key=key)
+            if not merged or key(added[0]) > key(merged[-1]):
+                return parts, lengths, lasts, merged + added
+    return parts, lengths, lasts, sorted((fact for part in parts for fact in part), key=key)
 
 
 def _place_late_rows(rows, start, late_ids):
@@ -1391,6 +1409,8 @@ class SharedFacts:
         self.startup = None
         self._ordered_cache: list[Fact] | None = None
         self._pos_cache: dict[str, int] | None = None
+        # (strand, gen) -> that generation's rows of _ordered_cache, kept beside it.
+        self._by_body: dict[tuple, list[Fact]] | None = None
         self._lazy_bodies = False
         if self.home is not None:
             self._attach_lazy_bodies()
@@ -1444,7 +1464,22 @@ class SharedFacts:
             rows.sort(key=order_of)
             self._ordered_cache = rows
             self._pos_cache = None
+            self._by_body = None
         return self._ordered_cache
+
+    def body_rows(self, strand, gen) -> list[Fact]:
+        """One generation's rows in canonical order: the twin of ``LedgerView.by_body``.
+
+        Without it every ``state_of`` and every ``fact_for`` miss walked all the
+        rows, several times per live body per fact (2026-12-26).
+        """
+        rows = self._ordered()
+        if self._by_body is None:
+            index: dict[tuple, list[Fact]] = {}
+            for fact in rows:
+                index.setdefault((fact.data.get("strand"), fact.data.get("gen")), []).append(fact)
+            self._by_body = index
+        return self._by_body.get((strand, gen), [])
 
     def _append_ordered(self, fact: Fact) -> None:
         cache = self._ordered_cache
@@ -1454,6 +1489,8 @@ class SharedFacts:
             self._ordered_cache = None
             return
         cache.append(fact)
+        if self._by_body is not None:
+            self._by_body.setdefault((fact.data.get("strand"), fact.data.get("gen")), []).append(fact)
 
     def __iter__(self):
         self.reads["iter"] += 1
@@ -1629,16 +1666,10 @@ class SharedFacts:
             return self.router.rows_of_kind(*kinds)
         # A mix of raw and kept extra rows is merged here. ("face", "letter",
         # "note") sorted 30,822 rows on every boundary render, 23 ms each
-        # (2026-12-21): keep the merge until a part grows or is replaced. The
-        # entry holds its parts, so their ids cannot be reused while it stands;
-        # an empty part is a fresh [] per call and stamps as none.
-        parts = [self._rows_one(kind) for kind in kinds]
-        stamp = tuple((id(part), len(part)) if part else None for part in parts)
-        prior = self._merged.get(kinds)
-        if prior is None or prior[0] != stamp:
-            merged = sorted((fact for part in parts for fact in part), key=order_of)
-            prior = self._merged[kinds] = (stamp, parts, merged)
-        return prior[2]
+        # (2026-12-21): keep the merge, and extend it when a part grows at its end.
+        merged = self._merged[kinds] = _merge_parts(
+            self._merged.get(kinds), [self._rows_one(kind) for kind in kinds], order_of)
+        return merged[3]
 
     def fold_state(self):
         # One copy per revision. route asks once per thread (_auth_block), and
@@ -1885,6 +1916,12 @@ class SharedFacts:
         """
         key = (name, inputs)
         prior = self.cache.get(key)
+        if name == "body-state":
+            # Only this generation's own rows can move its state.
+            revision = ("body", len(self.body_rows(*inputs[:2])))
+            if prior is None or prior[0] != revision:
+                prior = self.cache[key] = (revision, build(self))
+            return prior[1]
         if name == "wishes":
             revision = ("wishes", self.semantic_revision)
             if prior is not None and prior[0] == revision:

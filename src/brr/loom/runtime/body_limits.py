@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from brr.runner_failures import QUOTA_EXHAUSTED, classify_failure
-from .ledger import LedgerView, kind_facts
+from .ledger import kind_facts
+from .project import cached_projection
 
 
 def _clock_reset(tail, now):
@@ -42,8 +43,7 @@ def _latest_limit(facts, shell, core):
         limit = evidence.get("core_limit")
         if limit and (limit["shell"], limit["core"]) == (shell, core):
             cleared = f"core.refilled:{fact.id}"
-            if (cleared in facts.by_id if isinstance(facts, LedgerView)
-                    else any(f.id == cleared for f in kind_facts(facts, "core.refilled"))):
+            if any(f.id == cleared for f in kind_facts(facts, "core.refilled")):
                 return None
             return dict(limit, refusal=fact.id,
                         refused_at=limit.get("refused_at") or datetime.fromisoformat(fact.at).timestamp())
@@ -122,17 +122,9 @@ def limit_evidence(facts, strand, gen, tail, *, home=None):
 
 
 def dry_core(facts, shell, core):
-    """Latest core refusal; quiet ticks use an indexed, revision-bound cache."""
-    if isinstance(facts, LedgerView):
-        revision = (len(facts.by_kind["attempt.ended"]), len(facts.by_kind["core.refilled"]))
-        key = ("core-limit", shell, core)
-        prior = facts.cache.get(key)
-        if prior is None or prior[0] != revision:
-            prior = (revision, _latest_limit(facts, shell, core))
-            facts.cache[key] = prior
-        limit = prior[1]
-    else:
-        limit = _latest_limit(facts, shell, core)
+    """Latest core refusal, read again only after an end, a refill or a lease."""
+    limit = cached_projection(facts, "core-limit", (shell, core), lambda rows: _latest_limit(rows, shell, core),
+                              kinds=("attempt.ended", "core.refilled", "lease"))
     return limit if limit and limit["until"] > time.time() else None
 
 

@@ -516,6 +516,15 @@ def kind_facts(facts, *kinds):
     return [f for f in facts if f.kind in kinds]
 
 
+def has_fact(facts):
+    """``ident -> bool`` over the view's own id index; only a plain list is walked."""
+    if isinstance(facts, LedgerView):
+        return facts.by_id.__contains__
+    if hasattr(facts, "has_id"):
+        return facts.has_id
+    return {f.id for f in facts}.__contains__
+
+
 # Every write into ledger/facts touches this after its bytes are down, so a
 # reader that sees it unchanged skips stat-ing every stream. A writer running
 # code from before the marker does not touch it: FULL_EVERY bounds that.

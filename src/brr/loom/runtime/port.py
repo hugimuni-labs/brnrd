@@ -236,7 +236,11 @@ def letter_replies(facts: list[Fact]) -> dict[str, str]:
     """Reply context for inbound sources; an unknown native id is not a letter id."""
     if isinstance(facts, LedgerView):
         return facts.project_letters("reply-context", (), _letter_replies)
-    return cached_projection(facts, "reply-context", (), _letter_replies)
+    # The build gets sources and letters only: the senders' threads come from the
+    # view. Asked of those rows they were a whole replay, and one without a lease.
+    from .project import sender_threads
+    return cached_projection(facts, "reply-context", (),
+                             lambda rows: _letter_replies(rows, threads=sender_threads(facts)))
 
 
 # A non-reply is read against the last turns on its channel, from the person and the resident;
@@ -257,13 +261,12 @@ def _letter_body(facts, fact: Fact) -> str:
     return str(data.get("body") or "")
 
 
-def _letter_replies(facts, selected=None):
+def _letter_replies(facts, selected=None, threads=None):
     sources = facts.by_id if isinstance(facts, LedgerView) else {f.id: f for f in kind_facts(facts, "source")}
     letters = facts.named_letters if isinstance(facts, LedgerView) else {str(f.data.get("id") or f.id): f for f in kind_facts(facts, "letter")}
     result = {}
     picked = None if selected is None else {letter.id for letter in selected}
     turns: dict[str, list[Fact]] = {}
-    threads = None
     # Canonical order: a letter is read against the turns before it, so its
     # line never changes once projected.
     for letter in kind_facts(facts, "letter"):

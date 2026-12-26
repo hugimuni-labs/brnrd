@@ -499,10 +499,10 @@ def _unanswered_letters(facts) -> dict[str, Fact]:
         return person(letter.data.get('from')) or person(letter.by)
 
     asks = {f.id: f for f in accepted if f.kind == 'letter' and author(f)}
-    answered = {f.data.get('re') for f in facts if f.kind == 'note'
-                and f.by.startswith('person:') and f.data.get('re') in asks
+    answered = {f.data.get('re') for f in kind_facts(facts, 'note')
+                if f.by.startswith('person:') and f.data.get('re') in asks
                 and person(f.by) == author(asks[f.data['re']])}
-    answered |= {f.data['re'] for f in facts if f.kind in ('letter', 'note') and f.by.startswith('strand:')
+    answered |= {f.data['re'] for f in kind_facts(facts, 'letter', 'note') if f.by.startswith('strand:')
                  and str(f.data.get('triage') or '').startswith('silent ') and f.data.get('re') in asks}
     # Loom notices report transport/runtime state, not an answer to the ask.
     # They can be embedded in a done disposition and have real part receipts.

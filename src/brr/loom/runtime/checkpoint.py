@@ -1828,6 +1828,7 @@ class CompactWishes(Mapping):
         # handed every reader the same objects. The tail is checked first, so
         # a wish the tail moved is never served from here.
         self._built: dict = {}
+        self._raw_rows: dict[str, bytes] = {}
         self._small = None
         self._tail_checked = False
         self._tail_wishes = {}
@@ -2036,11 +2037,15 @@ class CompactWishes(Mapping):
             stored = self._stored_row(wid)
             if stored is None:
                 continue
-            row, undo = stored
             # Rebuilding the tail must restart from the checkpoint even when a
-            # prior read mutated lists or nested needs in its working copy.
-            raw = _reverse_undo(deepcopy(row), deepcopy(undo))
-            loaded[wid] = raw
+            # prior read mutated lists or nested needs in its working copy. Every
+            # wish fact rebuilds it, so the copy is taken from bytes: a deepcopy of
+            # each touched row was most of the fold.
+            frozen = self._raw_rows.get(wid)
+            if frozen is None:
+                row, undo = stored
+                frozen = self._raw_rows[wid] = marshal.dumps(_reverse_undo(deepcopy(row), deepcopy(undo)))
+            raw = loaded[wid] = marshal.loads(frozen)
             for need in (raw.get("needs") or {}).values():
                 of = need.get("of") if isinstance(need, dict) else None
                 if isinstance(of, dict) and of.get("wish"):

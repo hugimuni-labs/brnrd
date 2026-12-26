@@ -1544,7 +1544,7 @@ def _forge(home: Home) -> str:
 def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     """The thread's wishes, delivered or accepted over all; no wishes, no plan."""
     from .owners import unanswered_by_thread
-    from .wishes import progress, told, waits_on
+    from .wishes import progress, told
     main, plan = main_snapshot(home), progress(told(facts), thread)
     if plan is None and main.get(thread, {}).get("plan_rows") is None:
         # Neither wishes nor a Plan: the thread is not asked for one.
@@ -1554,21 +1554,33 @@ def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     if unanswered:
         parts.append("unanswered: " + ", ".join(unanswered))
     found = told(facts)
-    blocker = _goal_blocker(home, found, waits_on(found, main), thread, facts=facts)
+    blocker = _goal_blocker(home, found, _heads(found, main, facts), thread, facts=facts)
     if blocker or plan and plan.get("next"):
         parts.append(f"next: {blocker[:100] if blocker else plan['next'][:60]}")
     return " · ".join(parts)
 
 
+def _heads(found, main, facts) -> dict[str, str]:
+    """Who each open ask waits on, read once for all of a tick's boundaries."""
+    from .tick_inputs import once_per_view
+    from .wishes import waits_on
+    return once_per_view("heads", facts, lambda: waits_on(found, main), found, main)
+
+
 def _goal_blocker(home, found, waits, thread: str, *, facts=None) -> str:
     """The top goal's blocker for this thread (board.goal_blocker); a self with no goals says nothing."""
-    from .board import goal_blocker
+    from .board import goal_blocker, goal_progress
     from .idle import active_goals
+    from .tick_inputs import once_per_view
     try:
         goals = active_goals(home)
     except Exception:  # noqa: BLE001 - a goal file that cannot be read never costs the boundary
         return ""
-    return goal_blocker(goals, found, waits, thread, home.main_thread(), facts=facts) if goals else ""
+    if not goals:
+        return ""
+    rows = once_per_view("goals:" + repr(goals), facts,
+                         lambda: goal_progress(goals, found, waits, facts=facts), found, waits)
+    return goal_blocker(goals, found, waits, thread, home.main_thread(), facts=facts, rows=rows)
 
 
 def _left(facts, thread: str, strand: str) -> str:
@@ -3278,10 +3290,10 @@ def _write_boundary(path, text):
 
 def _held_boundary(home, facts, main, thread):
     from .usage import lapsing_fuel
-    from .wishes import told, waits_on
+    from .wishes import told
 
     found = told(facts)
-    heads = waits_on(found, main)
+    heads = _heads(found, main, facts)
     moves = _available_moves(found, heads, facts, thread)
     rest_price = f"{lapsing_fuel(home)} · {len(moves)} movable rows"
     blocker = _goal_blocker(home, found, heads, thread, facts=facts)
@@ -3320,9 +3332,10 @@ def _parked_decision(found, heads, facts, thread, blocker):
 
 def _available_moves(found, heads, facts, thread):
     from .queues import held_move, movable, queues
+    from .tick_inputs import once_per_view
     from .waits import unresolved
 
-    queue = queues(found, heads)
+    queue = once_per_view("queues", facts, lambda: queues(found, heads), found, heads)
     parked = {wish.id for wish, _ in unresolved(found, facts)}
     return [f"{wish.id} · {held_move(wish, queue.blocked.get(wish.id, []))}"
             for wish in movable(queue, thread, parked)]
@@ -3403,7 +3416,8 @@ def _next_wake(home, facts, state, thread: str) -> str:
     from .wishes import told
 
     now = datetime.now(timezone.utc)
-    timed = facts.timed.values() if isinstance(facts, LedgerView) else kind_facts(facts, "letter")
+    timed = facts.timed.values() if isinstance(facts, LedgerView) else cached_projection(
+        facts, "timed-letters", (), lambda rows: [f for f in rows if f.data.get("at")], kinds=("letter",))
     next_time = min((at for fact in timed
                      if fact.data.get("to") == f"thread:{thread}" and fact.id not in state.handled
                      and (at := parse_instant(fact.data.get("at"))) is not None and at > now),

@@ -103,12 +103,29 @@ def _last_clean(home, shell: str) -> float:
         return 0.0
 
 
+def _family(facts, thread: str):
+    """The standing fuel wish on ``thread`` and every ask under it, oldest first.
+
+    One answer for every shell, read off the view's kept wishes. A projection per
+    shell over the raw rows folded every wish and letter again for each collector
+    whenever one letter arrived.
+    """
+    from .project import cached_projection
+    from .wishes import WISH_KINDS, told
+
+    def family(_rows):
+        wishes = told(facts).values()
+        parent = next((w.id for w in wishes if (w.thread, w.line) == (thread, FUEL_WISH)), None)
+        return parent, sorted((w for w in wishes if parent and w.parent == parent),
+                              key=lambda w: (w.born, w.id))
+    return cached_projection(facts, "collector-family", thread, family, kinds=WISH_KINDS)
+
+
 def observe_collectors(home, facts, armed: bool):
     """File, end or leave each collector's ask from what its last refresh wrote."""
     if not armed:
         return facts
     from . import usage
-    from .wishes import told
     by, thread = f"loom:{home.install_id()}", home.main_thread()
     for shell in usage.shells(home):
         payload = _reading(home.root / "loom/usage" / f"{shell}.json")
@@ -123,17 +140,8 @@ def observe_collectors(home, facts, armed: bool):
             atomic_write(_clean_path(home, shell), f"{payload['at']}\n")
         if error is None and not clean and not unmetered:
             continue
-        from .project import cached_projection
-        from .wishes import WISH_KINDS
-        def family(rows):
-            wishes = told(rows)
-            parent = next((w.id for w in wishes.values()
-                           if (w.thread, w.line) == (thread, FUEL_WISH)), None)
-            children = sorted((w for w in wishes.values() if parent and w.parent == parent
-                               and w.line.startswith(_prefix(shell))), key=lambda w: (w.born, w.id))
-            return parent, children
-        parent, mine = cached_projection(facts, "collector-family", (thread, shell), family,
-                                        kinds=WISH_KINDS)
+        parent, mine = _family(facts, thread)
+        mine = [w for w in mine if w.line.startswith(_prefix(shell))]
         actionable = error and (shell != "grok" or error.startswith(_GROK_AUTH_ERRORS))
         want = line(shell, error) if actionable else None
         for ask in mine:
