@@ -1701,11 +1701,20 @@ def _refused_hand(room: Path, payload: dict | str, by: str) -> str:
 
 
 def _site_refused(room: Path, stdin_text: str) -> str:
-    """A marked call that left the room and failed: its hand and grants, once per hand per body."""
+    """Report an explicit remote access refusal once per hand per body."""
     from . import notes
     try:
         payload = json.loads(stdin_text)
         if not isinstance(payload, dict) or payload.get("hook_event_name") != "PostToolUseFailure":
+            return ""
+        response = payload.get("tool_response")
+        stderr = response.get("stderr", "") if isinstance(response, dict) else ""
+        diagnostic = f"{payload.get('error', '')}\n{stderr}"
+        if not re.search(
+            r"\bHTTP(?:/[\d.]+)?[ :]+(?:401|403)\b"
+            r"|\b(?:401\s+Unauthorized|403\s+Forbidden)\b",
+            diagnostic, re.IGNORECASE,
+        ):
             return ""
         key = notes._hand_key(payload)
         shown = list(_state(room).get("refused_hands") or ())

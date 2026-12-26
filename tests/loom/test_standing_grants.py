@@ -6,6 +6,8 @@ person's letter that holds the quoted words, and a final mark cites it by id.
 """
 
 import json
+import subprocess
+import subprocess
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import grants, jack
@@ -137,6 +139,30 @@ def test_a_refused_hand_names_itself_and_its_grants(tmp_path, monkeypatch):
     assert said["permissionDecision"] == "deny"
     assert f"refused: gh by guard; its grants (a final mark may cite one):\n- grant:{ident}" in said[
         "permissionDecisionReason"]
+
+
+def test_marked_gh_pending_checks_are_not_a_site_refusal(tmp_path, monkeypatch):
+    room, _ = _room(tmp_path, [])
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\nprintf 'build\tpending\n'\nexit 8\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("BRNRD_WALL", "1")
+    command = 'BRNRD_SAY="look" gh pr checks 3404'
+    assert _pre(room, command)["permissionDecision"] == "allow"
+    result = subprocess.run(command, shell=True, capture_output=True, text=True)
+    assert result.returncode == 8
+    assert result.stdout == "build\tpending\n"
+
+    def post(error):
+        payload = {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
+                   "tool_input": {"command": command}, "error": error,
+                   "tool_response": {"stdout": result.stdout, "stderr": result.stderr}}
+        return execute("post", room, json.dumps(payload))
+
+    assert "refused: gh by site" not in post(f"Exit code {result.returncode}\n{result.stdout}")
+    assert "refused: gh by site" in post("Exit code 1\nHTTP 403: Forbidden")
+    assert "refused: gh by site" not in post("Exit code 1\nHTTP 403: Forbidden")
 
 
 def test_a_message_that_says_a_wall_refused_is_held_once_with_the_grants(tmp_path, monkeypatch, capsys):
