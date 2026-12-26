@@ -558,6 +558,19 @@ def test_the_publisher_folds_the_readers_view_not_a_copy(tmp_path, monkeypatch):
     publisher.worker.join(10)  # joined under the stand-in, as above
     assert isinstance(seen[0], LedgerView) and seen[0] is router.reader.ordered
 
+    # The normal tick hands the publisher the same view without another refresh.
+    router._tick_facts = router.reader.ordered
+    publisher.assembled = None
+    publisher.inputs = None
+
+    def unexpected_refresh(*args):
+        pytest.fail("the publisher refreshed the ledger after the tick had read it")
+
+    monkeypatch.setattr(router.reader, "refresh", unexpected_refresh)
+    publisher.step(load_config(root), router)
+    assert len(seen) == 2 and seen[-1] is router._tick_facts
+
+
 
 def big_home(root):
     """A home whose histories would push the snapshot past the cloud's 1 MB cap without bounds:

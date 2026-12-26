@@ -821,15 +821,20 @@ class Publisher:
             # which the loom's router.renewed heartbeat (6 a minute) never moves.
             from .routerviews import retained_shared
             with stage("read"):
-                try:
-                    facts = retained_shared(self.home)
-                except LockContended:
-                    # A writer holds the ledger folder lock and there is no retained
-                    # view yet: leave this assembly for the next loop step.
-                    return
+                # The main loop has just run the tick. Its view already includes
+                # local appends and CompactReader's switch to a full view on fallback.
+                facts = router._tick_facts
+                if router.shared is not None:
+                    facts = router.shared
+                if not hasattr(facts, "semantic_revision") or getattr(facts, "fell_back", False):
+                    # A standalone publisher or a tick that has not acquired a view yet.
+                    try:
+                        facts = retained_shared(self.home)
+                    except LockContended:
+                        return
+                    if facts is None:
+                        facts = router.reader.refresh(self.home)
                 self.assembled = now
-                if facts is None:
-                    facts = router.reader.refresh(self.home)
             try:
                 tip = main_tip(self.home.root / "self")
             except (SelfError, OSError):
