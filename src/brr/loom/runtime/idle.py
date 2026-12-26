@@ -56,7 +56,7 @@ _WAKE_NOTE = re.compile(r"\[(?:Folded|Cut|the wake (?:folded|cut)) [^\]\n]*\]\n"
 # Fixed parts of a wake, and the loom's own reservation around them, recomputed at this pace
 # while the README is unchanged. A README edit busts both at once. One slot per root and
 # thread: the next key drops the previous parts, README included.
-_CUT: dict[tuple, tuple[float, int, int | None]] = {}
+_CUT: dict[tuple, tuple[float, tuple[int, int], tuple[int | None, int]]] = {}
 _AROUND: dict[str, tuple[tuple, float, int]] = {}
 _WAKE = None
 
@@ -599,8 +599,9 @@ def _bytes_removed(original: str, rendered: str) -> int:
     return max(0, len(original.encode("utf-8")) - kept)
 
 
-def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
-    """Bytes ``run_wake`` reserves before the recipe fits the README: briefing, topic heads, wishes."""
+def _around(home, root: Path, thread: str, facts, key: tuple) -> tuple[int, int]:
+    """Bytes ``run_wake`` reserves before the recipe fits the README (briefing, topic heads,
+    wishes), and how many of them it gets back by folding the wishes."""
     slot = _AROUND.get(thread)
     if slot and slot[0] == key and time.monotonic() - slot[1] < EVERY:
         base = slot[2]
@@ -610,19 +611,21 @@ def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
         base = len((briefing_section(home, shell=lease_shell(facts, thread))
                     + _wake_topics(root, thread, None)).encode("utf-8"))
         _AROUND[thread] = (key, time.monotonic(), base)
-    extra = ""
+    extra, foldable = "", 0
     try:
         from .lifecycle import main_snapshot
+        from .selfrepo import wishes_foldable
         from .wishes import told, waits_on, wake_wishes
         main = main_snapshot(home)
         found = told(facts)
         extra = wake_wishes(facts, thread, main.get(thread, {}).get("plan_rows") or (), told=found)
+        foldable = wishes_foldable(thread, extra)
         if thread == home.main_thread():
             from .queues import queues, render
             extra += render(queues(found, waits_on(found, main)))
     except Exception:  # noqa: BLE001 - a wishes section that fails reserves nothing; the cut still reads the rest
-        extra = ""
-    return base + len(extra.encode("utf-8"))
+        extra, foldable = "", 0
+    return base + len(extra.encode("utf-8")), foldable
 
 
 def _readme_stamp(path: Path) -> tuple[int, int, int, int] | None:
@@ -635,8 +638,9 @@ def _readme_stamp(path: Path) -> tuple[int, int, int, int] | None:
 
 def readme_cut(home, facts, thread: str, root: Path | None = None,
                scratch: Path | None = None, room: Path | None = None, *,
-               around: int | None = None) -> tuple[int, int, str] | None:
-    """``(cut, size, text)``: README bytes the next wake would not show, the file's size, its text.
+               around: int | None = None, foldable: int = 0) -> tuple[int, int, str, int] | None:
+    """``(cut, size, text, budget)``: README bytes the next wake would not show, the file's
+    size, its text, and the recipe's budget in that wake.
 
     The one count for the unease line and the compaction (compact.py), and the stop's
     table's own: the wake is ``nextboot.render`` of the self's recipe at ``root`` (the
@@ -644,14 +648,17 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
     The reservation is ``run_wake``'s, measured against an empty occasion: the next
     letter's size is not known at a quiet stop. The loom parts around the recipe are
     what ``room`` received at its last wake (``nextboot.reserved``); without one, rebuilt
-    here (:func:`_around`). ``scratch`` holds the part, the occasion and the core, the
+    here (:func:`_around`). ``foldable`` of them are the Wishes' to give back when the
+    README would be cut (``nextboot.next_wake``); it is read with ``around`` when that is
+    not given. ``scratch`` holds the part, the occasion and the core, the
     home's loom/ by default (a body cannot write there: its room's port/). One render
     per README and recipe budget in ``EVERY``. None when it cannot be measured, or when the
     recipe refuses the wake (exit 3): trimming the README would not deliver it.
     """
     import subprocess
 
-    from .nextboot import recipe_limit, render, reserved, shape
+    from . import nextboot
+    from .nextboot import recipe_limit, reserved
     root = Path(root) if root is not None else home.root / "self"
     path = root / "threads" / thread / "README.md"
     try:
@@ -664,28 +671,29 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
     size = len(text.encode("utf-8"))
     key = (str(root), thread, *stamp)
     if around is None:
-        around = reserved(room)
+        around, foldable = reserved(room), nextboot.foldable(room)
         if around is None:
-            around = _around(home, root, thread, facts, key)
+            around, foldable = _around(home, root, thread, facts, key)
     try:
         limit = recipe_limit(root, around)
     except ValueError:
         return None
     slot = _CUT.get(key)
-    if slot and slot[1] == limit and time.monotonic() - slot[0] < EVERY:
-        cut = slot[2]
+    if slot and slot[1] == (limit, foldable) and time.monotonic() - slot[0] < EVERY:
+        cut, limit = slot[2]
     else:
         loom = Path(scratch) if scratch is not None else home.root / "loom"
         work = loom / "wake-next" / (thread.replace("/", "_") or "_")
         try:
-            wake, refused = render(room, thread, around, clone=root, scratch=work)
+            now, _wake, around = nextboot.next_wake(room, thread, text, around, foldable, clone=root, scratch=work)
+            asked, limit = (limit, foldable), recipe_limit(root, around)
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
-        cut = None if refused else shape(wake, thread, text).cut
+        cut = None if now.refused else now.cut
         for old in [item for item in _CUT if item[:2] == key[:2] and item != key]:
             del _CUT[old]
-        _CUT[key] = (time.monotonic(), limit, cut)
-    return None if cut is None else (cut, size, text)
+        _CUT[key] = (time.monotonic(), asked, (cut, limit))
+    return None if cut is None else (cut, size, text, limit)
 
 
 def _readme_unease(home, facts, thread: str, room=None) -> tuple[str, str] | None:
@@ -700,7 +708,7 @@ def _readme_unease(home, facts, thread: str, room=None) -> tuple[str, str] | Non
 def _cut_unease(found, thread: str) -> tuple[str, str] | None:
     if not found or found[0] <= 0:
         return None
-    cut, size, text = found
+    cut, size, text, _budget = found
     from .compact import hint
     more = hint(text, cut, thread)
     more = f" {more[0].upper()}{more[1:]}" if more else ""
@@ -720,7 +728,7 @@ def landed_cut(clone: Path, thread: str) -> str:
     """
     from .home import home_of_room
     from .ledger import kind_facts, read_facts
-    from .nextboot import loom_bytes, recipe_limit
+    from .nextboot import loom_bytes
     from .selfrepo import HELD_SHARE, wake_budget
     room = clone.parent
     if clone.name != "self" or room.parent.name != "rooms":
@@ -730,17 +738,18 @@ def landed_cut(clone: Path, thread: str) -> str:
     woken = [fact.data for fact in kind_facts(facts, "wake.sizes") if fact.data.get("thread") == thread]
     last = woken[-1] if woken else {}
     held = wake_budget() // HELD_SHARE
-    around = loom_bytes(last.get("parts"), held)
+    around, foldable = loom_bytes(last.get("parts"), held), int(last.get("foldable") or 0)
     if around is None:  # a thread that never woke, or woke minimal
         stamp = _readme_stamp(clone / "threads" / thread / "README.md") or ()
-        around = _around(home, clone, thread, facts, (str(clone), thread, *stamp)) + held
+        around, foldable = _around(home, clone, thread, facts, (str(clone), thread, *stamp))
+        around += held
     found = readme_cut(home, facts, thread, clone, room / "port",
-                       room if last.get("strand") == room.name else None, around=around)
+                       room if last.get("strand") == room.name else None, around=around, foldable=foldable)
     if not found or found[0] <= 0:
         return ""
-    cut, size, _text = found
+    cut, size, _text, budget = found
     return (f"threads/{thread}/README.md is {size} bytes and a wake would cut {cut} of them "
-            f"({recipe_limit(clone, around)}-byte budget, shared with the wake's other parts). "
+            f"({budget}-byte budget, shared with the wake's other parts). "
             "Move older Now entries to an archive file in the thread's folder and link it from the README.")
 
 
@@ -830,7 +839,7 @@ def unease_pending(home, thread: str) -> bool:
 def queue_unease(home, facts, thread: str, room: Path) -> bool:
     """Hand the recipe to one serial worker, with at most one measure per thread in flight."""
     from .home import HOME_THREAD
-    from .nextboot import reserved
+    from .nextboot import foldable, reserved
 
     global _UNEASE_WORKER
     key = (home.root, thread)
@@ -853,11 +862,11 @@ def queue_unease(home, facts, thread: str, room: Path) -> bool:
         readme = root / "threads" / thread / "README.md"
         stamp = _readme_stamp(readme)
         # Keep the mutable tick projections on the tick thread.
-        around = reserved(room)
+        around, spare = reserved(room), foldable(room)
         if around is None and stamp is not None:
-            around = _around(home, root, thread, facts, (str(root), thread, *stamp))
+            around, spare = _around(home, root, thread, facts, (str(root), thread, *stamp))
         fallback = _ask_unease(home, facts, time.time()) if thread == HOME_THREAD else None
-        _UNEASE_JOBS.put((home, thread, room, readme, stamp, around, fallback))
+        _UNEASE_JOBS.put((home, thread, room, readme, stamp, around, spare, fallback))
         return True
     except BaseException:
         with _UNEASE_LOCK:
@@ -872,12 +881,13 @@ def _defer_unease(key: tuple[Path, str]) -> None:
 
 def _measure_unease(jobs: queue.SimpleQueue) -> None:
     while True:
-        home, thread, room, readme, stamp, around, fallback = jobs.get()
+        home, thread, room, readme, stamp, around, spare, fallback = jobs.get()
         key = (home.root, thread)
         result = error = None
         try:
             if _readme_stamp(readme) == stamp:
-                cut = readme_cut(home, (), thread, room=room, around=around) if stamp is not None else None
+                cut = readme_cut(home, (), thread, room=room, around=around,
+                                 foldable=spare) if stamp is not None else None
                 result = _cut_unease(cut, thread) or fallback or ("", "")
         except Exception as exc:  # noqa: BLE001 - keep the previous receipt and back off
             error = exc

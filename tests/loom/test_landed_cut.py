@@ -4,12 +4,13 @@ The inbox README grew to 132 KB over fifty landings and its next body woke with
 the frontmatter alone; none of the fifty said a word (2026-12-26).
 """
 
+import json
 import re
 
 import pytest
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime import nextboot, verbs_merge
+from brr.loom.runtime import loom, nextboot, verbs_merge
 from brr.loom.runtime.ledger import append
 from brr.loom.runtime.selfrepo import HELD_SHARE, git, init_self, wake_budget
 from test_note_reaches import home_with_install, room
@@ -142,3 +143,46 @@ def test_another_threads_readme_is_measured_against_that_threads_last_wake(seat,
     (line,) = land(home, clone, capfd)
     limit = nextboot.recipe_limit(clone, 9000)
     assert line.startswith("threads/inbox/README.md is ") and f"({limit}-byte budget" in line
+
+
+def woke(home, clone, foldable):
+    """The thread's last wake, recorded as the loom does from the room's port/sizes.json."""
+    parts = {"briefing": 3000, "generated": 13000, "held": wake_budget() // HELD_SHARE}
+    sizes = {"total": sum(parts.values()), "parts": parts, **({"foldable": foldable} if foldable else {})}
+    (clone.parent / "port" / "sizes.json").write_text(json.dumps(sizes))
+    loom._record_sizes(home, clone.parent, STRAND, 2, "work", "x" * sizes["total"])
+    return sizes["total"]
+
+
+@pytest.mark.parametrize("foldable", [0, 12000])
+def test_a_readme_the_next_wake_fits_by_folding_the_wishes_is_not_named(seat, capfd, foldable):
+    """The wake folds its Wishes before it cuts the README, so a cut it avoids is not one."""
+    home, clone = seat
+    around = woke(home, clone, foldable)
+    path = grow(clone, "work", "")
+    limit = nextboot.recipe_limit(clone, around - 12000)
+    wake, why = nextboot.render(clone.parent, "work", around - 12000, clone=clone)
+    assert not why
+    # Up to 500 bytes short of the room the folded list leaves.
+    room_left = limit - len(wake.partition("## Tree\n")[0].encode()) - 500
+    row = "- 2026-12-26 one more entry in Now\n"
+    text = path.read_text() + row * (room_left // len(row))
+    path.write_text(text)
+    wake, _ = nextboot.render(clone.parent, "work", around - 12000, clone=clone)
+    assert not nextboot.shape(wake, "work", text).cut
+    wake, _ = nextboot.render(clone.parent, "work", around, clone=clone)
+    assert nextboot.shape(wake, "work", text).cut > 5000  # cut with the list whole
+    git(clone, "commit", "-am", "grow work")
+    lines = land(home, clone, capfd)
+    assert len(lines) == (0 if foldable else 1)
+    # The stop's table reads the same rule.
+    now = nextboot._measure(clone.parent, "work")[1]
+    assert bool(now.cut) is not bool(foldable)
+
+
+def test_a_cut_past_the_fold_names_the_folded_wakes_budget(seat, capfd):
+    home, clone = seat
+    around = woke(home, clone, 12000)
+    grow(clone, "work", BIG)
+    (line,) = land(home, clone, capfd)
+    assert f"({nextboot.recipe_limit(clone, around - 12000)}-byte budget" in line
