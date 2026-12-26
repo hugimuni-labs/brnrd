@@ -193,12 +193,16 @@ def _ageless(line: str) -> str:
 _TICK = r"(?:<1 min|\d+h \d+ min|\d+h|\d+ min)"
 _BODY = re.compile(rf" \(for {_TICK}(?:, long)?\)| for {_TICK}| \(long\)| \(dip \d+ since [\d:]+Z\)"
                    r"|(?<=\()dip \d+ since [\d:]+Z; |(?<=swap) [\d.]+ of [\d.]+ \w+")
+_HELD = re.compile(r"(?<=; held by )[^;]+")
+_SIZE = re.compile(r" \d+ MB(?: \(\d+\))?$")
 
 
 def _steady(line: str) -> str:
     """A ``body:`` line without its counters: a minute passing, a dip counted or swap
-    moving is not news; a degraded state entered, or its kind changing, is."""
-    return _BODY.sub("", line)
+    moving is not news; a degraded state entered, or its kind changing, is. Who holds the
+    memory is kept by name, in one order: sizes that pass each other are no news either."""
+    return _HELD.sub(lambda held: ", ".join(sorted(_SIZE.sub("", name) for name in held[0].split(", "))),
+                     _BODY.sub("", line))
 
 
 _ASK_HEADS = ("  unsettled asks carried by the letter this person replied to:",

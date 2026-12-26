@@ -16,7 +16,7 @@ from brr.loom.runtime.ledger import inject_letter, read_facts
 from brr.loom.runtime.loom import MEMORY_WORD
 from brr.loom.runtime.selfrepo import _commit, git
 
-from _step import Loom, wait_until, write_thread
+from _step import Loom, kill_bodies, wait_until, write_thread
 
 MB = 1024 ** 2
 GB = 1024 ** 3
@@ -129,6 +129,33 @@ def test_under_pressure_queued_workers_start_one_after_another_oldest_first(tmp_
         assert not any(f.kind == "loom.recovered" and f.data.get("step") == "memory" for f in looming.facts())
     finally:
         looming.halt()
+    assert not looming.errors
+
+
+def test_through_the_loop_a_resting_worker_leaves_and_the_waiting_one_starts(tmp_path, kernel, monkeypatch):
+    """A real body in its real stop hook: nothing here ends it but the loom's marker."""
+    monkeypatch.setattr(loom_module, "YIELD_AFTER", 0.5)
+    root = tmp_path / "home"
+    write_thread(root, "one", "# one", "answer-fast", wait="60")
+    write_thread(root, "two", "# two", "hold", wait="0")
+    looming = Loom(root, tick=0.02)
+    looming.start()
+    try:
+        inject_letter(root, to="thread:one", body="answer, then rest")
+        wait_until(lambda: _starts(looming, "one") == 1, 10, looming.dump)
+        inject_letter(root, to="thread:two", body="waits its turn")
+        wait_until(lambda: _starts(looming, "two") == 1, 30, looming.dump)
+        facts = looming.facts()
+        assert any(f.kind == "body.pending" and f.data.get("why") for f in facts)  # it did wait
+        [first] = [f.data["strand"] for f in facts if f.kind == "lease" and f.data.get("thread") == "one"]
+        [ended] = [f for f in facts if f.kind == "body.exited" and f.data["strand"] == first]
+        [second] = [f for f in facts if f.kind == "body.started" and f.data["strand"] != first]
+        assert ended.at <= second.at
+        assert f"yield {first} thread one" in (root / "loom/loom.log").read_text()
+        assert not any(f.kind == "loom.recovered" and f.data.get("step") == "memory" for f in facts)
+    finally:
+        looming.halt()
+        kill_bodies(looming)
     assert not looming.errors
 
 
