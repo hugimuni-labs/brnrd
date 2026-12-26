@@ -63,8 +63,8 @@ def test_seven_holds_arrive_as_one_block(body, monkeypatch):  # noqa: F811
     jack._set_state(room, readme_acts=["published"], context=300000, stops=0, turn_open=False)
 
     reason = _stop(room)
-    assert "Rest held on 8 things" in reason
-    for hold in ("- p-test/abcde: brnrd runtime send", "goals for", "pick for", "Work left on this thread",
+    assert "Rest held on 7 things" in reason
+    for hold in ("- p-test/abcde: brnrd runtime send", "pick for", "Work left on this thread",
                  "w-free can move and codex has 99% left", "context 300k", f"next boot of {thread}",
                  "Before resting: published since the last change"):
         assert reason.count(hold) == 1, hold

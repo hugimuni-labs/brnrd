@@ -32,8 +32,8 @@ def framed(gone: str) -> str:
 
 def decided(home, facts, strand: str, gen: int) -> bool:
     """This gen recorded a pick, started an attempt, or landed a goal's ``now:``."""
-    started = max((f.at for f in facts if f.kind == "lease" and f.data.get("strand") == strand
-                   and f.data.get("gen") == gen), default="")
+    from .cues import _started
+    started = _started(facts, strand, str(gen))
     if not started:
         return False
     if any(f.by == f"strand:{strand}" and f.at >= started

@@ -25,7 +25,8 @@ assert Path(cuelog.__file__).resolve().is_relative_to(Path(__file__).resolve().p
 
 SEAT = "s-ae66-seat00"
 RESET = "2027-01-02 12:00Z"
-GOALS = f"goals for {SEAT}:7. {cues.ACTS} {cues.DEMAND}\n- earning · next: one paid invoice"
+# The per-stop question as bodies read it until 2026-12-26: the gauge still names it in old sessions.
+GOALS = f"goals for {SEAT}:7. Which matters most now, and what is its next move? or {cues.DEMAND}\n- earning · next: one paid invoice"
 HEAD = "now: 2026-12-26 15:09Z\n" + jack.STOP.format(n="1 thing")
 CAN_MOVE = ("Rest held: w-big can move and codex has 94% left. Before stopping, decide what most needs to move "
             'across the goals you hold. Take that step, or record why it must wait with `brnrd runtime rest --why "<reason>"`.')
@@ -73,7 +74,7 @@ def test_every_hold_of_a_real_stop_is_a_named_cue_and_the_body_sees_nothing_new(
     assert (code, out) == (0, printed[0]), "recording changed what the body reads"
     (fact,) = _shown(room)
     assert fact["event"] == "stop" and fact["gen"] == 1
-    held = {"letter", "goals question", "pick", "open work", "can move", "context mark", "next boot", "README"}
+    held = {"letter", "pick", "open work", "can move", "context mark", "next boot", "README"}
     assert set(fact["asks"]) == held
 
 

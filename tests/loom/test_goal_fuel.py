@@ -18,7 +18,7 @@ from brr.loom.runtime.__main__ import main
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.lifecycle import main_snapshot
 from brr.loom.runtime.wishes import told, waits_on
-from test_goal_confirm import _attempt, _goal, _next_gen, _setup, _stop, _wish
+from test_goal_confirm import _attempt, _goal, _next_gen, _setup, _wish
 from test_never_quit import STRAND, worker  # noqa: F401
 from _step import write_thread
 from test_wake import commit
@@ -93,20 +93,14 @@ def test_the_stop_of_1509_refuses_the_third_confirm_once_and_a_tried_move_rests(
     _ask(home, "growth")
     _ask(home, "ownership")
     _out(home)
-    first = _stop(room)["reason"]
-    assert all(f"- {goal} · next" in first for goal in WISH)
     _confirm(room, "earning")
     _confirm(room, "growth")
     refused = _confirm(room, "ownership", ok=False)
     assert "(earning, growth, ownership) only waits on arseni" in refused
     assert "week 99% left, 98% of it to go" in refused
     assert "No open ask shows them that earning waits on them" in refused and "--tried" in refused
-    # The stop holds on that one goal, in its own words and with nothing added to them.
-    held = _stop(room)["reason"]
-    assert "- ownership · next" in held and "- earning" not in held and "fuel for a move" not in held
     assert "--tried" in _confirm(room, "ownership", "--tried", "  ", ok=False)
     _confirm(room, "ownership", "--tried", TRIED)
-    assert cues.DEMAND not in _stop(room)["reason"]
     # Recorded, and the next wake shows it under its goal alone.
     facts = read_facts(home)
     found = told(facts)
@@ -141,7 +135,7 @@ def test_a_seat_that_may_rest_still_rests(seat, why):
     elif why != "pick":
         _confirm(room, "growth")
     _confirm(room, "ownership")
-    assert cues.goal_cues(home, f"{STRAND}:1") == ""  # what the stop reads
+    assert len([f for f in read_facts(home) if f.kind == "goal.confirm"]) == 3
 
 
 def test_tried_on_a_goal_already_confirmed_is_not_dropped_in_silence(seat):

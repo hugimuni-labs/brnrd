@@ -2462,26 +2462,6 @@ def _over(room: Path, line: str) -> str:
     return line
 
 
-def _goal_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> str:
-    """The home thread's body, through the one cue seam. A worker is not held.
-
-    The thread is the body's own (``BRNRD_THREAD``), so a worker's stop never reads
-    the ledger here; only the home thread's body pays for that read.
-    """
-    if not parsed.strand or not parsed.gen:
-        return ""
-    try:
-        home = home_of_room(room)
-    except ValueError:
-        return ""
-    if thread is None:
-        thread = os.environ.get("BRNRD_THREAD")
-    if thread != home.main_thread():
-        return ""
-    from .cues import goal_cues
-    return goal_cues(home, f"{parsed.strand}:{parsed.gen}")
-
-
 def _pick_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> str:
     """The home thread's fresh body has not said what it chose to do (review.py). Read off the ledger until
     it has, or until this gen has rested once; a worker's stop never pays for that read."""
@@ -2549,8 +2529,7 @@ def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> st
     letters = _letter_miss(room, parsed, answered(room))
     held = [(name, section) for name, section in (
         ("owed letters", letters),
-        # A goal read that fails costs the goal line, never the stop's other sections.
-        ("goals", _soft(room, _goal_miss, room, parsed, default="")),
+        # A read that fails costs this line, never the stop's other sections.
         ("pick", _soft(room, _pick_miss, room, parsed, default="")),
         ("left in room", _left(room, True).rstrip("\n")),
         ("session processes", _soft(room, _session_miss, room, parsed, default="")),
