@@ -57,7 +57,7 @@ DOORS = (
     "To reach outside, mark the call with `BRNRD_SAY=\"reach · what · for · back\" <command>`. "
     "For a look, write only `look`. For a change, name the thing and its way back. "
     "For a final act, name the thing and the letter served. Mark recorded and wall lifted for that call. "
-    "Without a mark, refusal for sends to people, `publish`, and all `gh` acts, including looks. "
+    "Without a mark, refusal for sends to people, `publish`, and all `gh` acts, including looks; a `--re` reply on the letter's reply address needs none. "
     "For plain reads and the loom's own verbs, no mark required, except `brnrd runtime run -- <cmd>`: "
     "the wrapped command is the call's reach, so give the run the mark that command would take "
     "(`look · <what>` for a watch or read; `change · <what it does> · <for> · <back>` for a job). "

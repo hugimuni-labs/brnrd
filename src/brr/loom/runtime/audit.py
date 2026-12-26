@@ -587,8 +587,11 @@ def note(room: Path, stdin_text: str, phase: str, mark: dict | None = None, *, g
             _warn(home)
 
 
-def passage(room: Path, door: str, act: str, target: str = "") -> None:
+def passage(room: Path, door: str, act: str, target: str = "", inferred: str | None = None) -> None:
     """A sensor at a door: append the passage and its sentence (``BRNRD_SAY``, or none).
+
+    ``inferred`` is the mark the door derived for a call that gave none (port's reply to a
+    person's own letter): it stands as the sentence, with every field recorded as inferred.
 
     Nothing is refused or judged here. Sensors off (no endpoint, or one without
     ``doors``) costs one failed open. On, a passage with no sentence tells the
@@ -603,6 +606,8 @@ def passage(room: Path, door: str, act: str, target: str = "") -> None:
         if not endpoint.get("doors"):
             return
         sentence = os.environ.get(SAY, "").strip() or None
+        inferred = inferred if sentence is None else None
+        sentence = sentence or inferred
         event = {"id": secrets.token_hex(16), "at_ns": time.time_ns(), "door": door, "act": act,
                  "target": target, "sentence": sentence, "strand": room.name,
                  "thread": os.environ.get("BRNRD_THREAD", ""),
@@ -621,6 +626,8 @@ def passage(room: Path, door: str, act: str, target: str = "") -> None:
         marked = parse(sentence, what=f"{act} {target}".strip())[0]
         if marked is not None:
             event["mark"] = marked.record(True)
+            if inferred:
+                event["mark"]["inferred"] = ["reach", "what", "for"]
         try:
             raw = canonical({"token": endpoint["token"], "door": event}) + b"\n"
             # A door is a whole process already, never a hot path: a wider budget than a hook's.
