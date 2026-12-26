@@ -4439,12 +4439,35 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
     return facts
 
 
+#: Seconds a parked worker keeps its place before another may take it. A stop writes
+#: ``held_at`` before it has looked for letters and ended runs, so a younger mark is
+#: often a body about to go back to work.
+YIELD_AFTER = 60.0
+
+#: Seconds a body holding on its own run is kept past ``max_held``. The run's end wakes
+#: the thread, so letting the body go saves its memory only for the rest of the run and
+#: costs a cold boot. Twenty minutes covers three of four CI watches (273 runs, median
+#: 16 min, 2026-12); past it the run is a long one and the memory is worth the boot.
+RUN_HOLD = 1200.0
+
+
+def _run_in_flight(home: Home, thread: str) -> bool:
+    from .runs import in_flight
+    try:
+        return bool(in_flight(home, thread))
+    except Exception:  # noqa: BLE001 - an unreadable run record protects nobody and costs no tick
+        return False
+
+
 def _displace(home: Home, facts: list[Fact]) -> None:
     """Over ``max_held`` live bodies, the ones held longest are asked to leave.
 
     The home thread's body is not counted and never displaced. Only a body
-    parked in its stop hook (``held_at`` in its jack state) is marked, so work
-    in flight is never cut; the count settles as working bodies park.
+    parked in its stop hook (``held_at`` in its jack state) for ``YIELD_AFTER``
+    is marked, so work in flight is never cut; the count settles as working
+    bodies park. A body holding on its own run goes after every other parked
+    one, and not before ``RUN_HOLD``: until then the loom stays over the limit.
+    Real memory pressure does not wait for that (``_yield_turn``).
     """
     from .config import load_config
     from .jack import DISPLACED
@@ -4461,23 +4484,22 @@ def _displace(home: Home, facts: list[Fact]) -> None:
     over = len(live) - int(limit) - marked
     if over <= 0:
         return
-    held = []
+    held, now = [], time.time()
     for thread, strand, room in live:
         try:
             held_at = json.loads((room / "port" / "jack-state.json").read_text()).get("held_at")
         except (OSError, ValueError):
             continue
-        if held_at and not (room / "port" / DISPLACED).exists():
-            held.append((float(held_at), thread, strand, room))
-    now = time.time()
-    for held_at, thread, strand, room in sorted(held)[:over]:
+        if not held_at or now - float(held_at) < YIELD_AFTER or (room / "port" / DISPLACED).exists():
+            continue
+        on_run = _run_in_flight(home, thread)
+        if on_run and now - float(held_at) < RUN_HOLD:
+            continue
+        held.append((on_run, float(held_at), thread, strand, room))
+    for on_run, held_at, thread, strand, room in sorted(held)[:over]:
         atomic_write(room / "port" / DISPLACED, f"{len(live)} live bodies, max_held {limit:g}\n")
-        _log(home, f"displace {strand} thread {thread}: held {(now - held_at) / 60:.0f} min,"
-                   f" {len(live)} live bodies over max_held {limit:g}")
-
-
-#: Seconds a worker rests in its stop hook before it leaves for a waiting one.
-YIELD_AFTER = 60.0
+        _log(home, f"displace {strand} thread {thread}: held {(now - held_at) / 60:.0f} min"
+                   f"{' on its own run' if on_run else ''}, {len(live)} live bodies over max_held {limit:g}")
 
 
 def _yield_turn(home: Home, facts: list[Fact]) -> None:

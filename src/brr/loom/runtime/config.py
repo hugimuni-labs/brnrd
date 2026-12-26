@@ -149,7 +149,8 @@ KEYS: tuple[Key, ...] = (
         "amount: macOS grows its swap total on demand, so a share of it is nearly always high."),
     Key("max_held", "positive", None,
         "Most live bodies this install keeps warm, the home thread's not counted. Past it, the "
-        "body held longest with nothing to do leaves at its stop hook; a working body is never "
+        "body held longest with nothing to do leaves at its stop hook, once it has held a minute; one "
+        "holding on its own run goes last, and not in its first 20 minutes. A working body is never "
         "cut, and the next letter to its thread starts a fresh one. Unset: every body holds."),
     Key("warm_body_seconds", "seconds", 1800.0,
         "Seconds a parked body may stay warm with nothing to do. Past it the loom asks it to leave "
