@@ -65,6 +65,8 @@ def _needs(wish) -> dict | None:
 
 # Cadence, in seconds of ``clock``: tests replace both.
 ASSEMBLE_EVERY = 3
+SETTLE = 7
+MAX_STALE = 18
 # An unchanged ledger, main and config still reassemble this often: presence,
 # fuel and ages read the clock and files the ledger does not hold.
 REASSEMBLE = 30
@@ -785,99 +787,70 @@ def digest(doc: dict) -> str:
 
 
 class Publisher:
-    """Assemble every few seconds; PUT on a settled change, else once a minute.
+    """Observe every few seconds; assemble on settled inputs or a refresh deadline.
 
-    Build and PUT each have one worker slot. The tick consumes completed builds
-    and records section health. Each failed section is omitted from its document,
-    and each failed PUT is reported on the tick until the next successful PUT.
+    The PUT runs on its own thread, one at a time, so the loop never waits on
+    the network. Until a push succeeds again, every step raises the last
+    push failure, so the loop's guard holds the streak. ``guard`` runs each
+    section, so one that raises costs that section, not the push.
     """
 
     def __init__(self, home: Home, log, guard=_raise):
         self.home, self.log, self.guard = home, log, guard
         self.doc = self.sum = self.sent = None
         self.assembled = self.changed = self.attempted = None
-        from .ledger import LedgerReader
-
         self.inputs, self.full = None, 0.0
-        self.reader = LedgerReader()
-        self.states, self.projections = {}, {}
-        self.builder: threading.Thread | None = None
-        self.built = None
+        self.observed, self.input_changed = None, 0.0
         self.worker: threading.Thread | None = None
         self.failing: tuple[Exception, object] | None = None
 
-    def step(self, config) -> None:
+    @partitioned("pubcpu", ("read", "view", "assemble", "presence", "fuel", "bodies", "threads",
+                             "log", "wishes", "hash", "dispatch", "git", "subprocess"))
+    def step(self, config, router) -> None:
         from .gates import state_dir
         gate = state_dir(self.home.root, config)
         if gate is None:
             return
         now = clock()
-        if self.builder is not None and not self.builder.is_alive():
-            self.builder.join()
-            self.builder = None
-            result, sections, error = self.built
-            self.built = None
-
-            def check(exc):
-                if exc is not None:
-                    raise exc
-
-            # Health belongs to the tick. The worker only records the section outcomes.
-            for name, exc in sections:
-                self.guard(name, lambda exc=exc: check(exc))
-            check(error)
-            if result is not None:
-                doc, checksum = result
-                if checksum != self.sum:
-                    self.doc, self.sum, self.changed = doc, checksum, now
-        if self.builder is None and (self.assembled is None or now - self.assembled >= ASSEMBLE_EVERY):
-            self.assembled = now
-            self.builder = threading.Thread(target=self._build, args=(config, now),
-                                            name="loom-snapshot-build", daemon=True)
-            self.builder.start()
-        self._after(gate, now)
-
-    @partitioned("pubcpu", ("read", "view", "assemble", "presence", "fuel", "bodies", "threads",
-                             "log", "wishes", "hash", "git", "subprocess"))
-    def _build(self, config, now) -> None:
-        from .lifecycle import main_tip
-        from .selfrepo import SelfError
-        from .checkpoint import LockContended
-        from .routerviews import retained_shared
-
-        sections = []
-
-        def guard(name, fn):
-            try:
-                fn()
-            except Exception as exc:
-                sections.append((name, exc))
-            else:
-                sections.append((name, None))
-
-        result, error = None, None
-        try:
+        if self.assembled is None or now - self.assembled >= ASSEMBLE_EVERY:
+            from .lifecycle import main_tip
+            from .selfrepo import SelfError
+            from .checkpoint import LockContended
+            # The compact checkpointed state when it is valid, advanced only over
+            # the tail; else the reader's own view. Both expose semantic_revision,
+            # which the loom's router.renewed heartbeat (6 a minute) never moves.
+            from .routerviews import retained_shared
             with stage("read"):
-                # The builder owns its views so the tick can advance its own independently.
-                facts = retained_shared(self.home, states=self.states)
+                try:
+                    facts = retained_shared(self.home)
+                except LockContended:
+                    # A writer holds the ledger folder lock and there is no retained
+                    # view yet: leave this assembly for the next loop step.
+                    return
+                self.assembled = now
                 if facts is None:
-                    facts = self.reader.refresh(self.home)
+                    facts = router.reader.refresh(self.home)
             try:
                 tip = main_tip(self.home.root / "self")
             except (SelfError, OSError):
                 tip = None
-            inputs = (facts, facts.semantic_revision, tip, config)
-            if inputs != self.inputs or now - self.full >= REASSEMBLE:
-                with projection_cache(self.projections):
-                    doc = assemble(self.home, facts, config, guard)
-                result = doc, digest(doc)
+            inputs = (id(facts), facts.semantic_revision, tip, config)
+            if inputs != self.observed:
+                self.observed, self.input_changed = inputs, now
+            changed = inputs != self.inputs
+            settled = now - self.input_changed >= SETTLE
+            overdue = now - self.full >= MAX_STALE
+            refresh = now - self.full >= REASSEMBLE
+            if self.doc is None or refresh or (changed and (settled or overdue)):
+                with projection_cache(router.projections):
+                    doc = assemble(self.home, facts, config, self.guard)
+                checksum = digest(doc)
                 self.inputs, self.full = inputs, now
-        except LockContended:
-            pass  # retry on the next assembly interval
-        except Exception as exc:
-            error = exc
-        finally:
-            self.built = result, sections, error
+                if checksum != self.sum:
+                    # For a ledger change, count the wait already spent observing its inputs.
+                    self.doc, self.sum = doc, checksum
+                    self.changed = self.input_changed if changed else now
+        self._after(gate, now)
 
     @stage_counted("dispatch")
     def _after(self, gate: Path, now) -> None:
