@@ -966,6 +966,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
         render_boundary(strand, gen, thread, letters, shown, threads,
                         fuel=fuel, channels=reply_channels(facts, home),
                         runs=in_flight_lines(home, facts, thread),
+                        heavy_holds=_heavy_holds(),
                         opened=opened, forge=forge, plan=_plan(home, thread, facts),
                         replies={f.letter.id: f.reply_to for f in active_owners(facts, main_snapshot(home))},
                         attachments=attachments, reply_context=reply_context,
@@ -3252,20 +3253,29 @@ def _boundary_revision(home, facts, strand, thread):
                   for name in sorted(threads)))
 
 
+def _heavy_holds():
+    from .gate import long_holds
+    from .tick_inputs import once
+
+    return once("heavy-gate", None, lambda: tuple(long_holds()))
+
+
 @stage_counted("render")
 def _boundary(home, facts, strand, gen, context):
+    heavy_holds = _heavy_holds()
     room = home.room(strand)
     budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
     prior = budget if budget_gen == gen else {}
     def render():
-        return _render_boundary(home, facts, strand, gen, context, defer_budget=True)
+        return _render_boundary(home, facts, strand, gen, context,
+                                defer_budget=True, heavy_holds=heavy_holds)
 
     revision = _boundary_revision(home, facts, strand, context.thread)
     if revision is not None:
         # The view (a LedgerView or the tick's compact SharedFacts) is replaced
         # on repair or fallback and only appended to otherwise; a renewal is
         # the one append no boundary reads.
-        key = (strand, gen, revision, context.thread, context.fuel, context.why)
+        key = (strand, gen, revision, context.thread, context.fuel, context.why, heavy_holds)
         boundary = _rendered(facts, key, render)
     else:
         boundary = render()
@@ -3350,17 +3360,12 @@ def _pace_line(home, facts, context) -> str:
 
 
 @stage_counted("assemble")
-def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
+def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False, heavy_holds=()):
     # One main for the whole render: parked wishes ask it once each otherwise.
     from .home import one_main
     with one_main():
-        return _render_boundary_once(home, facts, strand, gen, context, defer_budget=defer_budget)
-
-
-def _runs_in_flight(home, facts, thread):
-    from .gate import long_holds
-    from .runs import in_flight_lines
-    return in_flight_lines(home, facts, thread) + long_holds()
+        return _render_boundary_once(home, facts, strand, gen, context,
+                                     defer_budget=defer_budget, heavy_holds=heavy_holds)
 
 
 def _opened_since(home, facts, state, strand, gen, thread) -> float:
@@ -3374,7 +3379,8 @@ def _opened_since(home, facts, state, strand, gen, thread) -> float:
     return max(state.boundary.get(previous, 0), at if isinstance(at, (int, float)) else 0)
 
 
-def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False):
+def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False, heavy_holds=()):
+    from .runs import in_flight_lines
     from .threads import thread_table
     main, state = main_snapshot(home), fold(facts)
     owed = letters_for(facts, main, context.thread)
@@ -3403,7 +3409,8 @@ def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=Fal
         idle=_idle_acts(home, facts, strand, context, proposal, opened),
         left=_left(facts, context.thread, strand),
         pace=_pace_line(home, facts, context),
-        runs=_runs_in_flight(home, facts, context.thread),
+        runs=in_flight_lines(home, facts, context.thread),
+        heavy_holds=heavy_holds,
         **_pull(home, facts, context.thread, strand, home.room(strand)),
         defer_budget=defer_budget,
         **({} if defer_budget else _budget(home, context.thread, facts, strand)),

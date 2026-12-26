@@ -326,17 +326,77 @@ def test_the_limit_and_the_list_are_config(tmp_path):
     assert gate.heavy("make check -j8", loaded.heavy) == "make check"
 
 
-def test_boundary_names_only_a_live_overdue_gate_holder(tmp_path, monkeypatch):
-    from brr.loom.runtime import loom, runs
+def test_live_post_names_an_overdue_gate_holder_once(tmp_path, monkeypatch):
+    from brr.loom.runtime import jack
+    from brr.loom.runtime.port import render_boundary
+    from test_jack import STRAND, _room
 
-    monkeypatch.setenv("BRNRD_GATE_DIR", str(tmp_path))
-    monkeypatch.setattr(runs, "in_flight_lines", lambda *args: [])
-    monkeypatch.setattr(gate.time, "time", lambda: 2000)
-    fd, _ = gate.take(tmp_path, 1, {"label": "pytest from s-demo (r-demo)", "since": 200})
+    root = tmp_path / "gate"
+    room = _room(tmp_path)
+    boundary = room / "port" / "in" / "boundary.md"
+    monkeypatch.setenv("BRNRD_GATE_DIR", str(root))
+    now = 1999
+    monkeypatch.setattr(gate.time, "time", lambda: now)
+
+    def publish_boundary():
+        boundary.write_text(render_boundary(
+            STRAND, 1, "other", [], set(), {},
+            heavy_holds=gate.long_holds(),
+        ))
+
+    warning = "heavy gate: pytest from s-demo (r-demo) · holding for at least 30m"
+    fd, _ = gate.take(root, 1, {"label": "pytest from s-demo (r-demo)", "since": 200})
     try:
-        assert loom._runs_in_flight(None, [], "other") == [
-            "heavy gate: pytest from s-demo (r-demo) · holding for at least 30m",
-        ]
+        publish_boundary()
+        assert warning not in jack.execute("start", room, "{}")
+        now = 2000
+        publish_boundary()
+        posted = jack.execute("post", room, "{}")
+        assert warning in json.loads(posted)["hookSpecificOutput"]["additionalContext"]
+        assert warning not in jack.execute("post", room, "{}")
     finally:
         os.close(fd)
-    assert loom._runs_in_flight(None, [], "other") == []
+    publish_boundary()
+    assert warning not in boundary.read_text()
+
+
+def test_overdue_warning_survives_concurrent_admission(tmp_path, monkeypatch):
+    import fcntl
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+
+    monkeypatch.setenv("BRNRD_GATE_DIR", str(tmp_path))
+    fd, _ = gate.take(tmp_path, 1, {"label": "holder", "since": 100})
+    read_attempted = threading.Event()
+    real_flock = fcntl.flock
+
+    def observe_flock(lock, operation):
+        if operation & fcntl.LOCK_SH:
+            read_attempted.set()
+        return real_flock(lock, operation)
+
+    monkeypatch.setattr(fcntl, "flock", observe_flock)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            with (tmp_path / "admit").open("rb") as admit:
+                fcntl.flock(admit, fcntl.LOCK_EX)
+                warning = worker.submit(gate.long_holds, 1900)
+                assert read_attempted.wait(timeout=5)
+                with pytest.raises(TimeoutError):
+                    warning.result(timeout=0.1)
+            assert warning.result(timeout=5) == ["heavy gate: holder · holding for at least 30m"]
+    finally:
+        os.close(fd)
+
+
+def test_heavy_hold_snapshot_is_shared_for_one_tick(monkeypatch):
+    from brr.loom.runtime.loom import _heavy_holds
+    from brr.loom.runtime.tick_inputs import tick_inputs
+
+    reads = iter([["first"], ["second"]])
+    monkeypatch.setattr(gate, "long_holds", lambda: next(reads))
+    with tick_inputs():
+        assert _heavy_holds() == ("first",)
+        assert _heavy_holds() == ("first",)
+    with tick_inputs():
+        assert _heavy_holds() == ("second",)

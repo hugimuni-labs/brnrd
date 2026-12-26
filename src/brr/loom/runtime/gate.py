@@ -209,7 +209,7 @@ def long_holds(now: float | None = None) -> list[str]:
     lines = []
     try:
         with (root / "admit").open("rb") as admit:
-            fcntl.flock(admit, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(admit, fcntl.LOCK_SH)
             for index in _slots(root, 0):
                 with (root / f"slot-{index}").open("rb") as slot:
                     try:
@@ -221,7 +221,7 @@ def long_holds(now: float | None = None) -> list[str]:
                         if isinstance(since, (int, float)) and label and now - since >= 30 * 60:
                             lines.append(f"heavy gate: {label} · holding for at least 30m")
     except OSError:
-        pass  # The boundary can try again if admission is busy or unavailable.
+        pass  # The gate may not exist yet.
     return lines
 
 

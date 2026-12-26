@@ -428,6 +428,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     waits: tuple[str, ...] | list[str] = (), held_next: str = "",
                     rest_price: str = "", pace: str = "",
                     runs: tuple[str, ...] | list[str] = (),
+                    heavy_holds: tuple[str, ...] | list[str] = (),
                     defer_budget: bool = False) -> str | BoundaryText:
     """Shown letters keep their first line, reply context and attachments when compacted.
 
@@ -446,6 +447,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         "owed:",
     ]
     lines[2:2] = waits
+    lines[2:2] = heavy_holds
     if runs:
         # This thread's runs still in flight: what the next body's wake lists.
         lines[2:2] = [f"runs: {row}" for row in runs]
