@@ -173,15 +173,18 @@ class Beads:
     Plan rows cite), a said wish to the letter that says it.
     """
 
-    def __init__(self, facts, main: dict):
+    def __init__(self, facts, main: dict, *, accepted=None):
         from .dispositions import letter_index
+        from .ledger import LedgerView, kind_facts
         from .project import fold
         state = fold(facts)
         # A notice can live only inside a disposition: the fold reads those out.
-        self.letters = {**letter_index(state.accepted), **letter_index(facts)}
-        self.facts = {f.id: f for f in facts}
+        letters = state.accepted if accepted is None else accepted.get("letter", ())
+        self.letters = {**letter_index(letters), **letter_index(kind_facts(facts, "letter"))}
+        self.facts = facts.by_id if isinstance(facts, LedgerView) else {f.id: f for f in facts}
         self.wishes, self.writers, self.main = told(facts), sender_threads(facts), main
-        self.leases = [f for f in state.accepted if f.kind == "lease"]
+        self.leases = ([f for f in state.accepted if f.kind == "lease"] if accepted is None
+                       else accepted.get("lease", ()))
         self._busy: set[str] = set()  # wishes whose verdict loop check is running
 
     def kind(self, ident: str) -> str:

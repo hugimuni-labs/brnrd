@@ -115,3 +115,70 @@ def test_a_skipped_section_is_the_only_difference(paced):
     cut = assemble(parts.home, facts, config, skip=("log",))
     assert whole.pop("log") and "log" not in cut
     assert {k: v for k, v in whole.items() if k != "at"} == {k: v for k, v in cut.items() if k != "at"}
+
+
+def test_board_recompute_uses_indexes_and_matches_a_fresh_board(paced, monkeypatch):
+    import json
+
+    from brr.loom.runtime.ledger import LedgerView
+
+    parts, computed, _ = paced
+    parts.pace = 0
+    parts.step()
+    wish = {"wish": "w-work", "thread": "web"}
+    work = dict(wish, line="Do the work", says=[{"letter": "p-ada/board"}], **{"from": "person"})
+    seat = {"strand": "s-aaaa-web", "gen": 1, "thread": "web"}
+    changes = [
+        ("letter", {"id": "p-ada/board", "to": "thread:web", "from": "p-ada", "body": "Board letter"}),
+        ("wish", work),
+        ("wish", dict(work, thread="inbox")),
+        ("wish.read", dict(wish, reading="waiting: until tomorrow", by="resident",
+                           wait={"on": "at:2099-01-01T00:00:00Z"})),
+        ("lease", dict(seat, install="aaaa", shell="fake", core="echo")),
+        ("body.started", {"strand": seat["strand"], "gen": 1, "pid": 1,
+                          "shell": "fake", "core": "echo", "readme": "", "lstart": "x"}),
+        ("attempt.ended", dict(seat, cause="stopped")),
+        ("wish", {"wish": "w-ask", "thread": "web", "line": "Which one?",
+                  "from": "resident", "parent": "w-work", "says": []}),
+        ("wish.result", {"wish": "w-work", "kind": "pr", "line": "Finished", "ref": "pr:example/repo#1", "delivered": True}),
+        ("future.input", seat),
+    ]
+
+    def whole_ledger(_):
+        pytest.fail("the board recompute walked the whole ledger")
+
+    for offset, (kind, data) in enumerate(changes, 1):
+        by = ("strand:s-aaaa-web" if kind == "future.input" else
+              "person:p-ada" if offset in (1, 2, 3) else "loom:aaaa")
+        ident = {1: "p-ada/board", 2: "w-work", 3: "wish:move", 8: "w-ask"}.get(offset, f"board:{offset}")
+        append(parts.home, Fact(kind=kind, by=by, id=ident, data=data))
+        expected_computes = len(computed) + 1
+        with monkeypatch.context() as guarded:
+            guarded.setattr(LedgerView, "__iter__", whole_ledger)
+            parts.step()
+        assert len(computed) == expected_computes, kind
+        fresh = LedgerView(read_facts(parts.home))
+        expected = board_module.compute(parts.home, fresh, parts.config_of(),
+                                        parts.tape.tools, parts.tape.live, parts.person,
+                                        parts.typed, parts.computers)
+        actual = dict(parts.parts)
+        actual["index"] = {key: value for key, value in actual["index"].items()
+                           if key not in {"beads_delta", "beads_deltas"}}
+        assert json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True), kind
+
+
+def test_recompute_retries_the_same_inputs_after_a_torn_read(paced, monkeypatch):
+    parts, _, _ = paced
+    parts.pace = 0
+    parts.step()
+    agent(parts, "after the first render")
+    with monkeypatch.context() as broken:
+        def torn(*args, **kwargs):
+            raise OSError("the README moved while reading")
+
+        broken.setattr(board_module, "compute", torn)
+        with pytest.raises(OSError, match="README moved"):
+            parts.step()
+    assert "after the first render" not in bodies(parts)
+    assert parts.step()
+    assert "after the first render" in bodies(parts)

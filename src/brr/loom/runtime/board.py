@@ -42,8 +42,8 @@ from .port import _front
 from .lifecycle import CLOSED, main_snapshot
 from .person_names import names as person_names
 from .project import cached_projection, fold, is_notice, projection_cache, sender_threads
-from .snapshot import _iso, assemble
-from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
+from .snapshot import _iso, accepted_by_kind, assemble
+from .wishes import EXPIRES, WISH_KINDS, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
 from .tally import counted, laps, probe
 from .views import EPOCH, VERSION as VIEW_VERSION, VIEWS, counts as view_counts, problems as view_problems
@@ -81,18 +81,21 @@ def _say(raw) -> tuple:
 
 
 
-_READMES: dict[Path, tuple[tuple, str]] = {}
+_READMES: dict[Path, tuple[tuple, tuple[list[dict], int | None]]] = {}
 _TOPICS: dict[Path, tuple[tuple, str]] = {}
 
 
-def _readme(self_root: Path, thread: str) -> str:
-    """A thread's README, re-read only when its stat moved: a compute reads every thread's twice."""
+def _plan(self_root: Path, thread: str) -> tuple[list[dict], int | None]:
+    """Reuse the parsed plan until the README changes on disk."""
     path = self_root / "threads" / thread / "README.md"
-    st = path.stat()
-    stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
-    held = _READMES.get(path)
-    if held is None or held[0] != stamp:
-        held = _READMES[path] = (stamp, path.read_text())
+    try:
+        st = path.stat()
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        held = _READMES.get(path)
+        if held is None or held[0] != stamp:
+            held = _READMES[path] = (stamp, _parse_steps(path.read_text(), thread))
+    except OSError:
+        return [], None
     return held[1]
 
 
@@ -173,12 +176,7 @@ def topics_of(self_root: Path, letters: list) -> list[dict]:
 
 def plan_bytes(self_root: Path, thread: str) -> int | None:
     """Bytes of a thread's ``## Plan`` section, the part of its README every wake carries."""
-    try:
-        text = _readme(self_root, thread)
-    except OSError:
-        return None
-    found = re.search(r"^## Plan\n(.*?)(?=^## |\Z)", text, re.M | re.S)
-    return len(found.group(1).encode()) if found else None
+    return _plan(self_root, thread)[1]
 
 
 STEP_RE = re.compile(r"\s·\s*re:\s*(.*)$")
@@ -187,13 +185,15 @@ STEP_RE = re.compile(r"\s·\s*re:\s*(.*)$")
 def steps_of(self_root: Path, thread: str) -> list[dict]:
     """A thread's steps (6lozd): the top-level rows of its ``## Plan``, each with the wishes its ``· re:`` tail cites.
     A row is done as the loom's ``receipt`` reads it: a PR or a sha, or an ``[x]`` box; a file link alone is a mention."""
-    try:
-        text = _readme(self_root, thread)
-    except OSError:
-        return []
+    rows, _ = _plan(self_root, thread)
+    return [dict(row, wishes=list(row["wishes"])) for row in rows]
+
+
+def _parse_steps(text: str, thread: str) -> tuple[list[dict], int | None]:
     found = re.search(r"^## Plan\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    plan = found.group(1) if found else ""
     out = []
-    for row in re.findall(r"^- (.+)$", found.group(1) if found else "", re.M):
+    for row in re.findall(r"^- (.+)$", plan, re.M):
         open_box = row.startswith("[ ]")  # one-progress: an open box is never a receipt, whatever it mentions
         box = False if open_box else (True if re.match(r"^\[[xX]\]", row) else None)
         row = re.sub(r"^\[[ xX]\]\s*", "", row)
@@ -203,16 +203,20 @@ def steps_of(self_root: Path, thread: str) -> list[dict]:
         got = None if open_box else receipt(thread, body, box)
         rc = got[1] if got else None
         out.append({"text": body.strip(), "wishes": [c for c in cites if c.startswith("w-")], "receipt": rc})
-    return out
+    return out, len(plan.encode()) if found else None
 
 
 def asked_in(facts) -> dict[str, str]:
     """The letter each ask was asked in: the first letter of the resident's to a person's channel that links it
     (``send --for``, or ``ask`` mailing a person), so the card can show the question in the words around it. A
     letter to a thread that links an ask (the loom's reopened or handed-back notice) was not where it was asked."""
+    return cached_projection(facts, "board-asked-in", (), _asked_in, kinds=("letter",))
+
+
+def _asked_in(letters):
     from .raises import _links, is_channel
     first: dict[str, str] = {}
-    for f in facts:
+    for f in letters:
         d = f.data or {}
         if (f.kind == "letter" and not _person_side(str(d.get("from", "")))
                 and is_channel(str(d.get("to", "")))):
@@ -224,8 +228,12 @@ def asked_in(facts) -> dict[str, str]:
 def verdict_letters(facts) -> tuple[dict, dict]:
     """``(raised, said)``: when each wish was last raised (its last ``wish`` fact), and the person's latest verdict
     letter per wish (a person letter carrying ``wish`` and ``verdict`` agree|correct), both read from the ledger."""
+    return cached_projection(facts, "board-verdict-letters", (), _verdict_letters, kinds=("wish", "letter"))
+
+
+def _verdict_letters(rows):
     raised, said = {}, {}
-    for f in facts:
+    for f in rows:
         d = f.data or {}
         if f.kind == "wish":
             raised[d.get("wish")] = f.at
@@ -914,13 +922,21 @@ def letter_files(facts, root: Path | None = None) -> dict[str, list[dict]]:
     return files
 
 
+_LETTER_WISH_KINDS = tuple(kind for kind in WISH_KINDS if kind.startswith("wish")) + ("wish.same", "letter")
+
+
+def _letter_wishes(facts):
+    # The public letters reader has always used the wish and letter rows only.
+    return cached_projection(facts, "board-letter-wishes", (), wishes, kinds=_LETTER_WISH_KINDS)
+
+
 def _letters_of(facts, typed: dict | None = None, told: dict | None = None, root: Path | None = None) -> tuple[list[dict], list[dict]]:
     """Every accepted letter, full text, with the stamps it has gathered; and every wish with its stamps."""
     state = fold(facts)
     writers = sender_threads(facts)
     shown: dict[str, list] = {}
     sent: dict[str, dict] = {}
-    for f in facts:
+    for f in kind_facts(facts, "shown", "speech"):
         if f.kind == "shown":
             for ident in f.data.get("ids") or []:
                 seen = shown.setdefault(str(ident), [])
@@ -928,11 +944,11 @@ def _letters_of(facts, typed: dict | None = None, told: dict | None = None, root
                     seen.append({"strand": f.data.get("strand"), "at": _iso(f.at)})
         elif f.kind == "speech" and f.by.startswith("loom:"):
             sent[str(f.data.get("key"))] = {"state": f.data.get("state"), "at": _iso(f.at)}
-    told = told if told is not None else wishes([f for f in facts if f.kind.startswith("wish") or f.kind == "letter"])
-    index = letter_index(facts)
+    told = told if told is not None else _letter_wishes(facts)
+    index = letter_index(kind_facts(facts, "letter"))
     heard = {}
     audiences = {}
-    for f in facts:
+    for f in kind_facts(facts, "wish", "letter"):
         if f.kind == "wish":
             heard.setdefault(f.data["wish"], f.at)
         elif f.kind == "letter" and (delivery_id := f.data.get("delivery_receipt")):
@@ -985,24 +1001,22 @@ def _letters_of(facts, typed: dict | None = None, told: dict | None = None, root
             answered.setdefault(ident, []).append(entry)
     # Chatter: letters a reply or note cites as wanting nothing (send --chatter).
     chattered: dict[str, list] = {}
-    for f in facts:
+    for f in kind_facts(facts, "letter", "note"):
         if f.kind in {"letter", "note"}:
             for ident in f.data.get("chatter") or ():
                 chattered.setdefault(str(ident), []).append(str(f.data.get("id") or f.id))
     filed = triaged(facts)
     # A note that cites a letter took it off the owed list: a body's settle (``send --re … --note``), or the loom's
     # own note on a verdict press ("an agree is a notice: no reply owed").
-    noted = {str(f.data["re"]): True for f in facts if f.kind == "note" and f.data.get("re")}
+    noted = {str(f.data["re"]): True for f in kind_facts(facts, "note") if f.data.get("re")}
     # A loom command the person typed ("wake codex", "continue on claude"): the loom acted on it and disposed of it as a wake.
     # A composer's chosen body has its own id (``<letter>#wake``) and leaves the letter's text owed, so it is not here.
-    commanded = {str(d["id"]): True for f in facts if f.kind == "letter.disposed"
+    commanded = {str(d["id"]): True for f in kind_facts(facts, "letter.disposed")
                  for d in f.data.get("dispositions") or () if d.get("id")
                  and str(d.get("reason") or "").startswith("wake:") and "#" not in str(d["id"])}
     files = letter_files(facts, root)
     rows = []
-    for f in state.accepted:
-        if f.kind != "letter":
-            continue
+    for f in accepted_by_kind(facts, state).get("letter", ()):
         d = f.data
         ident = str(d.get("id") or f.id)
         strand = f.by.removeprefix("strand:") if f.by.startswith("strand:") else None
@@ -1097,9 +1111,7 @@ def _letter_base(facts, told=None):
     """Internal shared rows. Callers must copy a row before adding fields."""
     if told is not None and told is not told_of(facts):
         return _letters_of(facts, told=told)
-    found = told if told is not None else cached_projection(
-        facts, "board-letter-wishes", (),
-        lambda rows: wishes([f for f in rows if f.kind.startswith("wish") or f.kind == "letter"]))
+    found = told if told is not None else _letter_wishes(facts)
     core = cached_projection(facts, "board-letter-rows", (), lambda _: _LetterRows())
     return core.get(facts, found)
 
@@ -1165,7 +1177,7 @@ def _reply_holder(facts):
     The id may name a letter or the note that held one (followed by its ``re``). The holder is the letter's
     sender; when the thread wrote it itself, its addressee."""
     from .dispositions import letter_index, resolve
-    index, writers = letter_index(facts), sender_threads(facts)
+    index, writers = letter_index(kind_facts(facts, "letter")), sender_threads(facts)
     notes = {f.id: f for f in kind_facts(facts, "note")}
 
     def holder(thread: str, raw: str) -> str | None:
@@ -1184,6 +1196,23 @@ def _reply_holder(facts):
         return "the loom" if sender.startswith("loom:") else sender or None
 
     return holder
+
+
+def _thread_history(rows):
+    opened = {}  # a thread opens with its first letter or lease, whichever came first: idle keeps that place (4921)
+    ends = {}  # strand → its last body's (cause, at)
+    for f in rows:
+        name = f.data.get("thread") if f.kind == "lease" else None
+        if f.kind == "letter":
+            try:
+                name = thread_of(f.data.get("to"))
+            except (ValueError, TypeError):
+                name = None
+        if name and (name not in opened or f.at < opened[name]):
+            opened[name] = f.at
+        if f.kind == "attempt.ended":
+            ends[f.data.get("strand")] = (f.data.get("cause"), _iso(f.at))
+    return opened, ends
 
 
 def board_threads(home: Home, facts, config, person: str | None = None, typed: dict | None = None) -> tuple[dict, dict, list, dict]:
@@ -1206,19 +1235,8 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     lap("letters")
     calls = calls_of(snap.get("threads") or [], raw, facts)
     lap("calls")
-    opened = {}  # a thread opens with its first letter or lease, whichever came first: idle keeps that place (4921)
-    ends = {}  # strand → its last body's (cause, at)
-    for f in facts:
-        name = f.data.get("thread") if f.kind == "lease" else None
-        if f.kind == "letter":
-            try:
-                name = thread_of(f.data.get("to"))
-            except (ValueError, TypeError):
-                name = None
-        if name and (name not in opened or f.at < opened[name]):
-            opened[name] = f.at
-        if f.kind == "attempt.ended":
-            ends[f.data.get("strand")] = (f.data.get("cause"), _iso(f.at))
+    opened, ends = cached_projection(facts, "board-thread-history", (), _thread_history,
+                                     kinds=("lease", "letter", "attempt.ended"))
     lap("scan")
     left, parked, own_wishes = {}, {}, {}
     for w in raw.values():
@@ -1334,19 +1352,20 @@ def beads_of(facts, main: dict, beads=None) -> dict[str, list]:
     return out
 
 
-def chain_of(beads, idents) -> dict[str, list]:
+def chain_of(beads, idents, rows: dict[str, list] | None = None) -> dict[str, list]:
     """``idents`` and each one's ancestors up to its root, as ``beads_of`` rows (a few KB per thread)."""
+    row_for = rows.get if rows is not None else functools.partial(_bead_row, beads)
     out: dict[str, list] = {}
     for ident in idents:
         if not ident:
             continue
-        row = _bead_row(beads, ident)
+        row = row_for(ident)
         if row:
             out[ident] = row
         for up, _edge in beads.chain(ident)[0]:
             if up in out:
                 continue
-            row = _bead_row(beads, up)
+            row = row_for(up)
             if row:
                 out[up] = row
     return out
@@ -1819,7 +1838,7 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     known = {t["id"] for t in threads}
     counts = {name: dict(Counter(row["state"] for row in rows)) for name, rows in wished.items() if name in known}
     main = main_snapshot(home)
-    walker = Beads(facts, main)
+    walker = Beads(facts, main, accepted=accepted_by_kind(facts, fold(facts)))
     inbox = home.main_thread()
     activities: dict[str, list[dict]] = {}
     lap("conversations")
@@ -1828,6 +1847,8 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     for event in all_activity:
         if thread := event.get("thread"):
             activities.setdefault(thread, []).append(event)
+    bead_rows = beads_of(facts, main, walker)
+    lap("beads")
     for t in threads:
         mine = by_thread.get(t["id"], [])
         wished_here = wished.get(t["id"], [])
@@ -1841,11 +1862,10 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
         if t["id"] != inbox:
             if events := activities.get(t["id"]):
                 part["activity"] = events
-            part["chain"] = chain_of(walker, chain_starts(walker, t, mine, wished_here))
+            part["chain"] = chain_of(walker, chain_starts(walker, t, mine, wished_here), bead_rows)
         parts[f"thread/{t['id']}"] = part
     lap("chains")
-    parts["beads"] = beads_of(facts, main, walker)
-    lap("beads")
+    parts["beads"] = bead_rows
     parts["topics"] = topics_of(home.root / "self", letters)
     lap("topics")
     loose = [row for name, rows in wished.items() if name not in known for row in rows]
@@ -2013,9 +2033,12 @@ class Parts:
         self.hashes: dict[str, str] = {}
         self.bead_deltas: dict[str, dict] = {}  # previous beads hash → delta, for GET ?since=
         self.revision = None
+        self.computer_inputs = self.computer_status = None
+        self.computer_threads, self.computers = {}, {}
         self.pace, self.clock, self.not_before = pace, clock or (lambda: time.monotonic()), 0.0
         self.owed = False  # a typed note seen while paced, still to be computed
-        self.heard, self.looked = 0, None  # a person's letters at the last compute; the revision last counted
+        self.heard = 0  # conversation letters shown by the last compute
+        self.conversation_cursor = None
         self.verdict_deadline: float | None = None
         self.ask_deadline: float | None = None
         self.taped, self.tape_at = False, None  # a tape move not shown yet; when the last one was
@@ -2066,41 +2089,28 @@ class Parts:
         repo = self.home.root / "self"
         revision = (id(facts), facts.semantic_revision,
                     main_tip(repo) if (repo / ".git").exists() else "")
-        from .presence import names, status
-        from .router import computer_pins
-        inventory = main_snapshot(self.home)
-        pins = computer_pins(facts, inventory)
-        known = names(facts)
-        conditions = {}
-        computers = {}
-        for thread, pin in pins.items():
-            if pin and thread in inventory:
-                if pin not in conditions:
-                    conditions[pin] = status(self.gate, facts, pin)[0]
-                computers[thread] = {"install": pin, "name": known.get(pin, pin),
-                                     "status": conditions[pin]}
-        revision += (digest(computers),)
+        computers = self._computers(facts, revision[2])
+        revision += (computers,)
         now = self.clock()
         usage = self._usage_stamp()
         wall = time.time()
         verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < wall
         ask_due = self.ask_deadline is not None and self.ask_deadline <= wall
         due = revision != self.revision or self.owed or verdict_aged or ask_due or not self.parts
-        if due and self.parts and now < self.not_before and not self._person_wrote(facts, revision):
+        if due and self.parts and now < self.not_before and self._person_letters(facts) <= self.heard:
             due = False
         if due:
-            self.revision, self.taped, self.tape_at, self.owed = revision, False, now, False
             heard, began = self._person_letters(facts) if self.pace else 0, time.thread_time()
             with projection_cache(self.cache), probe("recompute"):
-                self.ask_deadline = min(
+                ask_deadline = min(
                     (w.deferred_until for w in told_of(facts).values()
                      if w.sender == "resident" and w.deferred(wall) and w.open),
                     default=None,
                 )
                 parts = compute(self.home, facts, self.config_of(), self.tape.tools, self.tape.live, self.person,
                                 self.typed, computers)
-            self.heard, self.not_before = heard, now + self.pace * (time.thread_time() - began)
-            self.verdict_deadline = min(
+            not_before = now + self.pace * (time.thread_time() - began)
+            verdict_at = min(
                 (deadline for name, part in parts.items() if name.startswith("thread/")
                  for call in (part.get("board") or {}).get("calls", [])
                  if (deadline := verdict_deadline(call)) is not None),
@@ -2116,6 +2126,9 @@ class Parts:
                     self.bead_deltas.pop(next(iter(self.bead_deltas)))
                 parts["index"] = dict(parts["index"], beads_delta=delta, beads_deltas=dict(self.bead_deltas))
                 hashes["index"] = digest(parts["index"])
+            self.revision, self.taped, self.tape_at, self.owed = revision, False, now, False
+            self.heard, self.not_before = heard, not_before
+            self.ask_deadline, self.verdict_deadline = ask_deadline, verdict_at
             self.usage = usage
         elif self.taped and (self.tape_at is None or now - self.tape_at >= TAPE):
             self.taped, self.tape_at = False, now
@@ -2133,21 +2146,41 @@ class Parts:
             self.changed.notify_all()
         return True
 
-    @staticmethod
-    def _person_letters(facts) -> int:
-        """The letters of a conversation with a person: theirs, and the resident's to a person's channel.
+    def _computers(self, facts, tip):
+        """Check time-sensitive presence without rebuilding every thread's pin on a quiet poll."""
+        from .presence import names, status
+        from .router import computer_pins
 
-        Only the person's own skipped the pace once, so a reply waited out ``pace`` times the last compute's
-        CPU (BOARD_PACE is 10): on 2026-12-10 replies showed up a minute late."""
-        from .wishes import _person
-        return sum(_person(f) or str(f.data.get("to") or "").startswith("channel:")
-                   for f in kind_facts(facts, "letter"))
+        inputs = (facts, tip, len(kind_facts(facts, "machines.pin")), len(kind_facts(facts, "machines.name")),
+                  getattr(facts, "rebuilds", 0))
+        changed = not tip or self.computer_inputs is None or self.computer_inputs[0] is not facts \
+            or self.computer_inputs[1:] != inputs[1:]
+        if changed:
+            inventory = main_snapshot(self.home)
+            known = names(facts)
+            threads = {}
+            for thread, pin in computer_pins(facts, inventory).items():
+                if pin and thread in inventory:
+                    threads.setdefault((pin, known.get(pin, pin)), []).append(thread)
+            changed = threads != self.computer_threads
+            self.computer_threads, self.computer_inputs = threads, inputs
+        conditions = {pin: status(self.gate, facts, pin)[0] for pin, _ in self.computer_threads}
+        if changed or conditions != self.computer_status:
+            self.computer_status = conditions
+            self.computers = {thread: {"install": pin, "name": name, "status": conditions[pin]}
+                              for (pin, name), threads in self.computer_threads.items() for thread in threads}
+        return self.computers
 
-    def _person_wrote(self, facts, revision) -> bool:
-        """A conversation letter the last compute did not hold; counted once per ledger change."""
-        if self.looked is None or self.looked[0] != revision:
-            self.looked = revision, self._person_letters(facts) > self.heard
-        return self.looked[1]
+    def _person_letters(self, facts) -> int:
+        """Count new conversation letters so their presence can bypass the pace."""
+        letters = kind_facts(facts, "letter")
+        cursor = self.conversation_cursor
+        _, offset, count = cursor if cursor is not None and cursor[0] is letters else (None, 0, 0)
+        end = len(letters)
+        count += sum(_person(f) or str(f.data.get("to") or "").startswith("channel:")
+                     for f in letters[offset:end])
+        self.conversation_cursor = letters, end, count
+        return count
 
     def _usage_stamp(self) -> tuple:
         """``(name, mtime_ns, size)`` for each ``loom/usage/*.json`` and each key-tank transcript file.

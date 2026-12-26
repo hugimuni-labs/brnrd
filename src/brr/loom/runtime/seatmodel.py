@@ -184,11 +184,12 @@ def menu_models(entries: list[dict], facts) -> dict:
     import re
     from brr.runner_cores import shell_version
 
+    from .ledger import kind_facts
+
     observed = {}
-    for fact in facts or ():
-        if fact.kind == "seat.model":
-            data = fact.data
-            observed[(data.get("shell"), data.get("core"), data.get("cli_version"))] = data.get("model")
+    for fact in kind_facts(facts or (), "seat.model"):
+        data = fact.data
+        observed[(data.get("shell"), data.get("core"), data.get("cli_version"))] = data.get("model")
     from . import modelcatalog
     catalog = modelcatalog.read()
     versions = {}

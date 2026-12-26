@@ -80,6 +80,7 @@ def withheld(exc: BaseException) -> bool:
     return getattr(exc, "status_code", None) == PUBLISH_WITHHELD_STATUS
 
 _TEXTS: dict[str, str] = {}
+_MAIN_TEXTS: dict[Path, tuple[str, dict[str, str], dict[str, str]]] = {}
 
 
 def _iso(value) -> str:
@@ -103,43 +104,33 @@ def _when(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def _readmes(home: Home) -> dict[str, str]:
-    """README text per thread on main; a blob is read once for its life."""
-    from .lifecycle import main_tree
-    from .selfrepo import git
-    repo = home.root / "self"
-    if not (repo / ".git").exists():
-        return {p.parent.name: p.read_text() for p in (repo / "threads").glob("*/README.md")}
-    _tip, blobs = main_tree(repo)
-    found = {}
-    for path, blob in blobs.items():
-        parts = path.split("/")
-        if len(parts) == 3 and parts[2] == "README.md":
-            if blob not in _TEXTS:
-                _TEXTS[blob] = git(repo, "cat-file", "blob", blob, check=False).stdout
-            found[parts[1]] = _TEXTS[blob]
-    return found
-
-
-def _seats(home: Home) -> dict[str, str]:
-    """The body each thread's seat pins (its ``body:`` line) on main; a blob is read once for its life."""
+def _thread_texts(home: Home) -> tuple[dict[str, str], dict[str, str]]:
+    """README text and body pins, reused together until main moves."""
     from .adapters import seat_body
     from .lifecycle import main_tree
     from .selfrepo import git
+
     repo = home.root / "self"
     if not (repo / ".git").exists():
-        return {p.parent.name: seat_body(p.read_text()) for p in (repo / "threads").glob("*/seat")}
-    _tip, blobs = main_tree(repo)
-    found = {}
+        return ({p.parent.name: p.read_text() for p in (repo / "threads").glob("*/README.md")},
+                {p.parent.name: seat_body(p.read_text()) for p in (repo / "threads").glob("*/seat")})
+    tip, blobs = main_tree(repo)
+    cached = _MAIN_TEXTS.get(repo)
+    if cached and cached[0] == tip:
+        return cached[1], cached[2]
+    texts, seats = {}, {}
     for path, blob in blobs.items():
         parts = path.split("/")
-        if len(parts) == 3 and parts[2] == "seat":
-            if blob not in _TEXTS:
-                _TEXTS[blob] = git(repo, "cat-file", "blob", blob, check=False).stdout
-            body = seat_body(_TEXTS[blob])
-            if body:
-                found[parts[1]] = body
-    return found
+        if len(parts) != 3 or parts[2] not in {"README.md", "seat"}:
+            continue
+        if blob not in _TEXTS:
+            _TEXTS[blob] = git(repo, "cat-file", "blob", blob, check=False).stdout
+        if parts[2] == "README.md":
+            texts[parts[1]] = _TEXTS[blob]
+        elif body := seat_body(_TEXTS[blob]):
+            seats[parts[1]] = body
+    _MAIN_TEXTS[repo] = (tip, texts, seats)
+    return texts, seats
 
 
 def _done(text: str) -> list[dict]:
@@ -363,6 +354,31 @@ def _wish_rows(told, facts) -> list[dict]:
     return rows
 
 
+_ACCEPTED = threading.local()
+
+
+def accepted_by_kind(facts, state):
+    """Index the fold's accepted stream, including its synthetic letters.
+
+    A ledger view's reducer appends to this list and replaces it on replay.
+    The board and publisher keep independent indexes on their own threads.
+    """
+    from .ledger import LedgerView
+
+    rows = state.accepted
+    prior = getattr(_ACCEPTED, "index", None) if isinstance(facts, LedgerView) else None
+    if prior is not None and prior[0] is rows:
+        _, offset, indexed = prior
+    else:
+        offset, indexed = 0, {}
+    end = len(rows)
+    for fact in rows[offset:end]:
+        indexed.setdefault(fact.kind, []).append(fact)
+    if isinstance(facts, LedgerView):
+        _ACCEPTED.index = (rows, end, indexed)
+    return indexed
+
+
 class View:
     """The projections every section reads, each read once per assemble."""
 
@@ -379,27 +395,27 @@ class View:
         self.activity = cached_projection(facts, "thread-table", repr(self.main),
                                           lambda rows: _table_inputs(rows, self.main))[4]
         self.state = fold(facts)
+        self.accepted = accepted_by_kind(facts, self.state)
         self.writers = sender_threads(facts)
-        self.texts = _readmes(home)
-        self.seats = _seats(home)
+        self.texts, self.seats = _thread_texts(home)
         self.forge = forge_threads(home.root / "self")
         self.held = {strand: thread for thread, (strand, _gen) in self.state.holder.items()}
         self.ends = {f.data["strand"]: f.data["cause"]
-                     for f in self.state.accepted if f.kind == "attempt.ended"}
+                     for f in self.accepted.get("attempt.ended", ())}
         self.leases, cores = {}, {}
         from .ledger import kind_facts
         # Outside the fold's accepted rows: written by the jack, read only here (seatmodel.py).
         self.models = {(f.data.get("strand"), f.data.get("gen")): f for f in kind_facts(facts, "seat.model")}
         self.lease_order = []
-        for f in self.state.accepted:
-            if f.kind == "lease" and f.data.get("shell"):
+        for f in self.accepted.get("lease", ()):
+            if f.data.get("shell"):
                 self.lease_order.append(f)
                 self.leases.setdefault(f.data["thread"], {})[f.data["strand"]] = f
                 if f.data.get("core"):
                     cores.setdefault(f.data["shell"], set()).add(f.data["core"])
         self.cores = {shell: sorted(c) for shell, c in cores.items()}
         from .adapters import unproven_cores
-        bad = unproven_cores(self.state.accepted)
+        bad = unproven_cores((*self.accepted.get("lease", ()), *self.accepted.get("attempt.ended", ())))
         if bad:
             self.cores = {shell: [core for core in values if (shell, core) not in bad]
                           for shell, values in self.cores.items()}
@@ -408,6 +424,13 @@ class View:
         # second derivation here was a full replay at every assemble, without
         # leases or loom.started, so its answers and deliveries could differ.
         self.told = told if told is not None else told_wishes(facts)
+        # The full board's wishes are materialized. Group them once so a
+        # thread's plan only examines wishes that could belong to it.
+        self.wishes_by_thread = None
+        if not hasattr(self.told, "iter_rows"):
+            self.wishes_by_thread = {}
+            for ident, wish in self.told.items():
+                self.wishes_by_thread.setdefault(wish.thread, {})[ident] = wish
         self.shipped = receipts(facts, home.install_id())
         # An open ask is the person's turn unless it waits on a thread that has not asked onward.
         self.waits: dict[str, list[str]] = {}
@@ -475,6 +498,7 @@ def thread(v: View, row: dict) -> dict:
     if not v.full:
         opened_for_rows, receipts_rows, done_rows = (
             _newest(opened_for_rows, OPENED_FOR), _newest(receipts_rows, RECEIPTS), _newest(done_rows, DONE))
+    plan_wishes = told if v.wishes_by_thread is None else v.wishes_by_thread.get(thread, {})
     entry = {"id": thread, "title": _SENTENCE.split(data.get("headline", ""), 1)[0],
              "status": data.get("status"), "turn": turn, "rest": row.get("rest"),
              "seat": v.seats.get(thread),
@@ -482,7 +506,7 @@ def thread(v: View, row: dict) -> dict:
              "opened_by": data.get("opened-by"),
              "waits_on": v.waits.get(thread),
              "opened_for": opened_for_rows,
-             "plan": progress(told, thread), "strands": strands,
+             "plan": progress(plan_wishes, thread), "strands": strands,
              "receipts": receipts_rows,
              "done": done_rows, "owed": row["owed"],
              "last_at": _iso(last) if last else None,
@@ -513,13 +537,13 @@ def _seat_letters(v: View, strand: str | None) -> tuple[list[dict], int]:
     if not strand:
         return [], 0
     shown_at: dict[str, str] = {}
-    for fact in v.state.accepted:
-        if fact.kind != "shown" or fact.data.get("strand") != strand:
+    for fact in v.accepted.get("shown", ()):
+        if fact.data.get("strand") != strand:
             continue
         for ident in fact.data.get("ids") or []:
             shown_at.setdefault(str(ident), fact.at)
     letters = {str(fact.data.get("id") or fact.id): fact
-               for fact in v.state.accepted if fact.kind == "letter"}
+               for fact in v.accepted.get("letter", ())}
     reply_at = ""
     for fact in letters.values():
         if fact.by != f"strand:{strand}":
@@ -533,10 +557,9 @@ def _seat_letters(v: View, strand: str | None) -> tuple[list[dict], int]:
         for say in wish.says:
             filed.setdefault(say.letter, wish)
     chatter: set[str] = set()
-    for fact in v.state.accepted:
-        if fact.kind in {"letter", "note"}:
-            for ident in fact.data.get("chatter") or ():
-                chatter.add(str(ident))
+    for kind in ("letter", "note"):
+        for fact in v.accepted.get(kind, ()):
+            chatter.update(map(str, fact.data.get("chatter") or ()))
     rows = []
     for ident, shown in shown_at.items():
         fact = letters.get(ident)
@@ -580,8 +603,8 @@ def _wake_line(v: View, thread: str, row: dict, seated: bool, strand: str | None
         reasons.append(f"a park on {window}" + (f" until {when}" if when else ""))
     now = datetime.now(timezone.utc)
     soon = None
-    for fact in v.state.accepted:
-        if fact.kind != "letter" or fact.data.get("to") != f"thread:{thread}" or fact.id in v.state.handled:
+    for fact in v.accepted.get("letter", ()):
+        if fact.data.get("to") != f"thread:{thread}" or fact.id in v.state.handled:
             continue
         at = parse_instant(fact.data.get("at"))
         if at is not None and at > now and (soon is None or at < soon):
@@ -708,7 +731,6 @@ def bodies(v: View) -> dict:
     from .loom import WAKE_VERBS
     menu = home_body_menu(v.home, v.cores, fallback=v.config.body, facts=getattr(v, "facts", None), include_unavailable=True)
     return {**menu, "commands": ["/" + verb for verb in WAKE_VERBS]}
-
 
 def log(v: View) -> list[dict]:
     done_refs = {row["thread"]: {d["ref"] for d in _done(v.texts.get(row["thread"], "")) if "ref" in d}
