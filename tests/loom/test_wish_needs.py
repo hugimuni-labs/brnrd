@@ -191,18 +191,31 @@ def test_the_inbox_wake_shows_another_threads_rows_with_their_letters(ledger):
     # Gen 652 woke in the inbox and saw the wish as one held line, no rows.
     from io import StringIO
     from brr.loom.runtime.selfrepo import room, run_wake
+    from brr.loom.runtime.snapshot import _wish_rows
     home, seat = ledger
     ident, clean, same = _rooms_wish(home, seat)
+    step = "measure the rooms folder"
+    command(home, seat, "wish", ident, "--left", step)
     for i in range(5):
         command(home, seat, "wish", ident, "--need", f"extra {i}", "--source", "notes.md")
+    command(home, seat, "wish", ident, "--left", "same")
     out = StringIO()
     assert run_wake(room(home.root, "s-aaaa-inbox"), home.main_thread(), stdout=out) == 0
     held = out.getvalue().split("## Held\n", 1)[1].split("\n## ", 1)[0]
     lines = held.splitlines()
     at = next(i for i, line in enumerate(lines) if line.startswith(f"held {ident}"))
+    assert lines[at].endswith(f" · next: {step}")
     assert lines[at + 1] == f"  1. [open] rooms are cleaned when a worker ends ({clean})"
     assert lines[at + 2] == f"  2. [open] a molt reuses its room ({same})"
     assert lines[at + 6] == f"  +2 more: wish {ident} --needs"
+
+    facts = read_facts(home)
+    board = next(row for row in _wish_rows(wishes(facts), facts) if row["id"] == ident)
+    assert board["left"]["steps"] == [step]
+    assert [(row["n"], row["state"], row["words"]) for row in board["needs"]["rows"][:2]] == [
+        (1, "open", "rooms are cleaned when a worker ends"),
+        (2, "open", "a molt reuses its room"),
+    ]
 
 
 def test_the_threads_own_wake_says_how_many_rows_it_did_not_print(ledger):
