@@ -16,6 +16,8 @@ BODIES = Path(__file__).parents[2] / "src/brr/loom/runtime/bodies"
 # refuses any offered body that leaves that field unsupported.
 ORDER = [shell for shell in adapters.default_order()
          if manifest.parse(BODIES / shell)["contract"] == "shell-guard"]
+# Kiro is opt-in and still held to the same guard contract.
+ORDER.append("kiro")
 
 # Sources describe the retained payload fields; commands are never executed.
 SHELLS = {
@@ -38,6 +40,8 @@ SHELLS = {
     # PreToolInvocation/PostToolInvocation (installed mistral-vibe 2.25.8).
     "vibe": {"tool_name": "file_system.bash",
              "tool_input": {"command": "cd /room/brnrd && git diff --stat"}},
+    # Native payload also exercised through the wrapper in test_kiro_body.py.
+    "kiro": {"tool_name": "execute_bash", "tool_input": {"command": "git status"}},
 }
 
 
@@ -59,6 +63,13 @@ def shell_payload(body, event):
         payload = translate(native["hook_event_name"], native)
         assert payload["tool_input"]["command"] == native["tool_input"]["command"]
         return payload
+    if body == "kiro":
+        # Exercise the native envelope through the same bridge as the CLI hook.
+        translate = runpy.run_path(str(BODIES / "kiro" / "run"))["tool_hook"]
+        forwarded = []
+        translate.__globals__["jack"] = lambda phase, payload: forwarded.append(payload) or {}
+        assert translate(event, SHELLS[body]) == 0
+        return forwarded[0]
     if body != "agy":
         return SHELLS[body]
     # The agy body translates its native envelope before entering the shared jack.

@@ -2757,8 +2757,12 @@ def _wake_catalog(home, facts, thread, leased, *, checked=None):
 
 def _wake_shells(home, leased):
     """Shells a wake may name: the leased one, and every folder with a gauge."""
+    from .service import _body_binary
     from .usage import shells
-    return sorted(set(shells(home)) | {leased})
+    available = set(shells(home)) | {leased}
+    if "kiro" in available and _body_binary("kiro") is None:
+        available.remove("kiro")
+    return sorted(available)
 
 
 def _core_for(home, facts, thread, shell, leased):

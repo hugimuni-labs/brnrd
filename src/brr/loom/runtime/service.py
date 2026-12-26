@@ -234,20 +234,22 @@ def _defaults() -> list[tuple[str, str]]:
     return [(shell, "") for shell in default_order()]
 
 
-def _windows(home: Path, shell: str) -> list[dict] | None:
-    """The shell's quota windows, ``[{name, left_pct}]``; None when its CLI does not answer."""
+def _body_binary(shell: str) -> str | None:
     if shell == "opencode":
         from brr.opencode_body import find_binary
-        found = find_binary()
-    elif shell == "agy":
+        return find_binary()
+    if shell == "agy":
         from brr.agy_body import find_binary
-        found = find_binary()
-    elif shell == "copilot":
+        return find_binary()
+    if shell == "copilot":
         from brr.copilot_body import find_binary
-        found = find_binary()
-    else:
-        found = shutil.which(shell)
-    if found is None:
+        return find_binary()
+    return shutil.which("kiro-cli" if shell == "kiro" else shell)
+
+
+def _windows(home: Path, shell: str) -> list[dict] | None:
+    """The shell's quota windows, ``[{name, left_pct}]``; None when its CLI does not answer."""
+    if _body_binary(shell) is None:
         return None
     from . import usage
     from .adapters import resolve

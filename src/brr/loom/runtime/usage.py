@@ -29,8 +29,8 @@ STUCK_AFTER = 120
 #: Seconds a collector gets before its probe is killed.
 PROBE_TIMEOUT = 15
 #: Shells whose probe needs longer under load: claude's TUI scrape boots a
-#: terminal, codex's app-server takes a backend round trip.
-PROBE_TIMEOUTS = {"claude": 25, "codex": 20}
+#: terminal, codex's app-server takes a backend round trip, kiro boots its agent.
+PROBE_TIMEOUTS = {"claude": 25, "codex": 20, "kiro": 25}
 #: A reading older than this shows its age on the strip and the status line.
 STALE_AFTER = 600
 _REFRESHING = set()

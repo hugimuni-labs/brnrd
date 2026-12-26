@@ -13,10 +13,10 @@ from brr.loom.runtime.home import Home
 def test_every_bundled_body_is_ranked_in_the_order_file():
     """9987: a harness added as a body folder but missing from bodies/order fails here, not in setup.
 
-    A provider is not a harness: it is off until its key is named, so it is not ranked.
+    Providers are enabled by key, and draft Kiro is available by explicit name.
     """
     bodies = Path(adapters.__file__).parent / "bodies"
-    registry = {p.name for p in bodies.iterdir() if p.is_dir() and (p / "run").is_file()} - {"fake", *providers.PROVIDERS}
+    registry = {p.name for p in bodies.iterdir() if p.is_dir() and (p / "run").is_file()} - {"fake", "kiro", *providers.PROVIDERS}
     order = adapters.default_order()
     assert len(order) == len(set(order)), "a harness is ranked twice"
     assert set(order) == registry
