@@ -64,7 +64,7 @@ for letter in letters:
         assert not any(f.kind == 'body.exited' for f in _facts(root))
         resume.touch()
         sent = root / 'loom/channel-fake.jsonl'
-        wait_until(lambda: sent.exists() and not mail(root, _facts(root), 'work')
+        wait_until(lambda: sent.exists() and sent.read_text().endswith("\n") and not mail(root, _facts(root), 'work')
                    and holder(_facts(root), 'work') is None, 10, lambda: _dump(root, procs))
         messages = [json.loads(row) for row in sent.read_text().splitlines()]
         assert [json.loads(m['text']) for m in messages] == [{'answer': 'finish this once', 'pid': pid}]
@@ -104,7 +104,7 @@ for letter in letters:
         second = Proc(root, 'aaaa')
         procs.append(second)
         sent = root / 'loom/channel-fake.jsonl'
-        wait_until(lambda: sent.exists() and holder(_facts(root), 'work') is None,
+        wait_until(lambda: sent.exists() and sent.read_text().endswith("\n") and holder(_facts(root), 'work') is None,
                    10, lambda: _dump(root, procs))
         assert [json.loads(row)['text'] for row in sent.read_text().splitlines()] == ['finished while loom was down']
         assert len([f for f in _facts(root) if f.kind == 'body.started']) == 1
