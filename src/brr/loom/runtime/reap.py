@@ -60,6 +60,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -99,6 +100,10 @@ KEPT = "loom/reap-kept.json"
 # The last reap pass's room count and the bytes ``size`` measured for ``rooms/``.
 # The board reads this. It does not walk ``rooms/`` on a render.
 ROOMS_MEASURED = "loom/rooms.json"
+# Scratch an attempt's end moved out of its room, until ``rm`` has deleted it.
+SCRATCH_ASIDE = "loom/scratch"
+# A move aside takes moments; what is still there after this lost its ``rm``.
+SCRATCH_AGE = 3600
 # Bounds the scratch probe the way the adoption probe bounds ``busy``.
 SCRATCH_PROBE = 5
 # Caches a tool rebuilds on its next install; each runs only where its binary is on PATH.
@@ -476,27 +481,30 @@ def held_under(root: Path, timeout: float = SCRATCH_PROBE) -> set[Path] | None:
             continue
         if resolved == root_resolved or root_resolved in resolved.parents:
             held.add(resolved)
+        # A link a command line names stays with its target: the name must still open.
+        for base in bases:
+            if name.startswith(base + "/"):
+                named = Path(os.path.normpath(root_resolved / name[len(base) + 1:]))
+                if named.is_symlink() and root_resolved in named.parents:
+                    held.add(named)
     return held
-
-
-def _under_held(path: Path, held_dirs: set[Path]) -> bool:
-    """True when ``path`` is a held directory or sits inside one.
-
-    Parents of a held file are not in ``held_dirs``: ``tmp`` is always one of
-    those parents, and treating it as a subtree root would keep every file.
-    """
-    return any(path == directory or directory in path.parents for directory in held_dirs)
 
 
 def clear_scratch(room: Path) -> None:
     """Empty ``room/tmp`` when the attempt ends.
 
+    This runs on the loom's tick, so its cost must not follow the number of
+    files: a room held about 190k on 2026-12-26 and resolving each one stopped
+    the tick for 31 s. What nothing holds is renamed, whole trees at a time, to
+    ``loom/scratch``, and an ``rm`` of its own deletes it there. The room is
+    empty when this returns, so a successor or a restart meets no deletion.
+
     A path ``held_under`` still finds open stays, and so does each directory
     above it. A held path that is a directory keeps its whole subtree, so a
     job whose cwd is ``tmp/work`` keeps the files it has not opened. Holding
     ``tmp`` itself then keeps everything, which is intended. ``tmp`` itself
-    stays: it is plumbing. A symlink is unlinked, never followed, so a link at
-    a checkout does not become a delete of the checkout. Nothing outside
+    stays: it is plumbing. A symlink is moved as itself, never followed, so a
+    link at a checkout does not become a delete of the checkout. Nothing outside
     ``tmp`` is touched. A probe that cannot be read leaves the scratch in place.
     """
     tmp = room / "tmp"
@@ -510,48 +518,52 @@ def clear_scratch(room: Path) -> None:
     held = held_under(tmp)
     if held is None:
         return
-    kept: set[Path] = set()
-    held_dirs: set[Path] = set()
-    tmp_resolved = tmp.resolve()
-    for path in held:
+    top = tmp.resolve()
+    if top in held:
+        return
+    above = {parent for path in held for parent in path.parents}
+    root = room.parent.parent / SCRATCH_ASIDE
+    root.mkdir(parents=True, exist_ok=True)
+    aside = Path(tempfile.mkdtemp(prefix=f"{room.name}-", dir=root))
+    moved = 0
+    folders = [top]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            found = [Path(entry.path) for entry in entries]
+        for path in found:
+            if path in held:
+                continue
+            if path in above and not path.is_symlink():
+                folders.append(path)
+                continue
+            try:
+                os.rename(path, aside / str(moved))
+                moved += 1
+            except OSError:
+                pass  # stays until the room is reaped
+    if not moved:
+        aside.rmdir()
+        return
+    try:
+        # Its own session: a loom that restarts does not take the delete with it.
+        subprocess.Popen(["rm", "-rf", "--", str(aside)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass  # sweep_scratch finishes it
+
+
+def sweep_scratch(home) -> None:
+    """Delete what an ``rm`` left in ``loom/scratch``: killed, or stopped by a read-only folder."""
+    now = time.time()
+    for aside in (home.root / SCRATCH_ASIDE).glob("*"):
         try:
-            resolved = path.resolve()
-        except OSError:
+            if now - aside.lstat().st_mtime < SCRATCH_AGE:
+                continue
+        except FileNotFoundError:
             continue
-        kept.add(resolved)
-        if resolved.is_dir():
-            held_dirs.add(resolved)
-        parent = resolved.parent
-        while True:
-            kept.add(parent)
-            if parent == tmp_resolved or parent == parent.parent:
-                break
-            parent = parent.parent
-    for dirpath, dirnames, filenames in os.walk(tmp, topdown=False, followlinks=False):
-        base = Path(dirpath)
-        for name in filenames + dirnames:
-            path = base / name
-            try:
-                resolved = path.resolve()
-            except OSError:
-                continue
-            try:
-                parent_resolved = path.parent.resolve()
-            except OSError:
-                parent_resolved = None
-            # resolve() follows a symlink. The node stays when its parent is
-            # inside a held directory, even if the target is not.
-            if resolved in kept or _under_held(resolved, held_dirs) or (
-                    parent_resolved is not None and _under_held(parent_resolved, held_dirs)):
-                continue
-            try:
-                # A symlink is removed as itself. resolve() was only the keep check.
-                if path.is_symlink() or not path.is_dir():
-                    path.unlink()
-                else:
-                    path.rmdir()
-            except OSError:
-                pass
+        # -R follows no link inside the tree.
+        subprocess.run(["chmod", "-R", "u+rwx", str(aside)], capture_output=True, check=False)
+        subprocess.run(["rm", "-rf", "--", str(aside)], capture_output=True, check=False)
 
 
 def busy(rooms: Path, timeout: float = 300, *, own_lock_fd: int | None = None) -> set[str]:
@@ -734,6 +746,7 @@ class Reaper:
     def _pass(self) -> None:
         try:
             self.rotate()
+            sweep_scratch(self.home)
             self.reap()
             free, least = floor(self.home.root)
             if free < least:   # measured after the reap: a reap that cleared the floor prunes nothing

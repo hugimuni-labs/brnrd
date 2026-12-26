@@ -1,9 +1,11 @@
 """Room-diet C: scratch goes when the attempt ends, a finished room goes after a day, the board shows the reap pass's count and size."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
+import time
 
 from brr.loom.runtime import reap
 from brr.loom.runtime.board import Parts
@@ -129,6 +131,86 @@ def test_scratch_clears_when_a_directory_scoped_lsof_times_out(tmp_path, monkeyp
     assert not (room / "tmp" / "gone.txt").exists()
     assert not (room / "tmp" / "sub").exists()
     assert held.read_text() == "still open"
+
+
+def _gone(path, seconds=30):
+    until = time.monotonic() + seconds
+    while path.exists() and time.monotonic() < until:
+        time.sleep(0.02)
+    return not path.exists()
+
+
+def test_clearing_scratch_costs_the_tick_the_same_for_ten_files_and_a_thousand(tmp_path, monkeypatch):
+    """A room with a replay's copies in tmp held the tick for 31 s (2026-12-26 10:36Z)."""
+    monkeypatch.setattr(reap, "held_under", lambda _: set())
+    calls = []
+    for name in ("lstat", "stat", "unlink", "rmdir", "rename", "scandir"):
+        real = getattr(os, name)
+        monkeypatch.setattr(os, name, lambda *a, _real=real, _name=name, **k: calls.append(_name) or _real(*a, **k))
+    cost = {}
+    for count in (10, 1000):
+        room = tmp_path / "home" / "rooms" / f"0001-{count}"
+        for i in range(count):
+            folder = room / "tmp" / "replay" / str(i % 5)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / str(i)).write_text("x")
+        calls.clear()
+        reap.clear_scratch(room)
+        cost[count] = len(calls)
+        assert list((room / "tmp").iterdir()) == []
+    assert cost[1000] <= cost[10] + 5, cost
+    # Moved is not freed: the files themselves go too.
+    for aside in (tmp_path / "home" / reap.SCRATCH_ASIDE).iterdir():
+        assert _gone(aside)
+
+
+def test_a_file_held_deep_in_scratch_keeps_only_its_own_folders(tmp_path, monkeypatch):
+    room = tmp_path / "home" / "rooms" / "0001-end"
+    deep = room / "tmp" / "a" / "b"
+    deep.mkdir(parents=True)
+    (deep / "open").write_text("held")
+    (deep / "other").write_text("x")
+    (room / "tmp" / "a" / "tree").mkdir()
+    (room / "tmp" / "a" / "tree" / "f").write_text("x")
+    monkeypatch.setattr(reap, "held_under", lambda _: {(deep / "open").resolve()})
+    reap.clear_scratch(room)
+    assert sorted(str(p.relative_to(room / "tmp")) for p in (room / "tmp").rglob("*")) == ["a", "a/b", "a/b/open"]
+
+
+def test_a_named_link_in_scratch_stays_for_the_process_that_names_it(tmp_path):
+    """A venv's python is a link out of tmp: its target is not under tmp, its name is."""
+    room = tmp_path / "home" / "rooms" / "0001-end"
+    link = room / "tmp" / "venv" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    (room / "tmp" / "gone").write_text("x")
+    proc = subprocess.Popen([sys.executable, "-c", "import time; print('up', flush=True); time.sleep(120)", str(link)],
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        assert proc.stdout.readline() == "up\n"
+        reap.clear_scratch(room)
+    finally:
+        proc.kill()
+        proc.wait(timeout=30)
+    assert link.is_symlink()
+    assert not (room / "tmp" / "gone").exists()
+
+
+def test_the_reap_pass_finishes_a_delete_that_was_cut_short(tmp_path):
+    home = Home(tmp_path / "home", install="0001")
+    old, new = (home.root / reap.SCRATCH_ASIDE / name for name in ("0001-old-x", "0001-new-x"))
+    for aside in (old, new):
+        (aside / "0" / "locked").mkdir(parents=True)
+        (aside / "0" / "locked" / "f").write_text("x")
+        (aside / "0" / "locked").chmod(0o500)
+    then = time.time() - reap.SCRATCH_AGE - 1
+    os.utime(old, (then, then))
+    try:
+        reap.sweep_scratch(home)
+        assert not old.exists()
+        assert new.exists()
+    finally:
+        (new / "0" / "locked").chmod(0o700)
 
 
 def test_the_board_shows_the_count_and_size_the_reap_pass_cached(tmp_path, monkeypatch):
