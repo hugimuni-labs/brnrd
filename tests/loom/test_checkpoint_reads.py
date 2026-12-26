@@ -1936,6 +1936,41 @@ def test_a_late_body_row_behind_the_end_of_its_own_lease_falls_back(tmp_path, ki
     assert not view.has_id(late.id)
 
 
+@pytest.mark.parametrize("local", ["letter.read", "released", "moved"])
+def test_a_late_process_ended_equals_replay_even_past_its_strands_lease(tmp_path, local):
+    """2026-12-26T23:45:06Z: one late process.ended forced a load, in a minute whose slowest tick
+    was 13.5 s. The loom writes it, without a generation, often as the strand it names is ending."""
+    from brr.loom.runtime.owners import letter_owners
+    from brr.loom.runtime.project import fold
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    view = load_shared(home)
+    data = {"pid": 7, "command": "sleep", "path": "tmp/x", "stopped": True,
+            "strand": "s-work"}
+    newer = [row(20, "process.ended", ident="ended:local", data=data)]
+    if local == "letter.read":
+        newer.append(row(22, local, data={"letter": "s-p/one", "strand": "s-work"}))
+    elif local == "released":
+        newer.append(row(22, local, data={"thread": "work", "strand": "s-work", "gen": 2}))
+    else:
+        newer.append(row(22, "lease", data={"thread": "else", "strand": "s-work", "gen": 3}))
+    write_rows(home, newer, "local.jsonl")
+    view.extend(newer)
+    view.read_letter_owners({})
+    write_rows(home, [row(12, "process.ended", ident="ended:late", data=data)], "reaper.jsonl")
+
+    assert view.advance(home), "a late row that changes no fold forced a load"
+    full = LedgerReader().refresh(home)
+    kinds = ("process.ended", "lease")
+    assert view.rows_of_kind("process.ended") == [f for f in full if f.kind == "process.ended"]
+    assert view.rows_of_kind(*kinds) == [f for f in full if f.kind in kinds]
+    assert fold(view) == fold(full)
+    assert view.read_letter_owners({}) == letter_owners(full, {})
+
+
 def test_late_generation_row_crossing_local_lease_falls_back(tmp_path):
     from brr.loom.runtime.routerviews import load_shared
 

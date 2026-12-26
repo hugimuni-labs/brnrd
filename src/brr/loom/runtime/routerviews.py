@@ -1041,6 +1041,7 @@ _WISH_ROW_KINDS = frozenset((
 _LATE_RAW_KINDS = frozenset((
     "guard.refused", "letter.read", "seat.model", "run", "run.ended",
     "molt.cost", "branch.published", "cue.shown", "guard.granted",
+    "process.ended",
 ))
 
 
