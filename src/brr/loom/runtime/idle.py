@@ -454,8 +454,9 @@ def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=()) ->
                 continue
             status = "overdue" if t["overdue"] else "trying"
             line, expect, cost = (" ".join(t[field].split()) for field in ("line", "expect", "cost"))
+            judge = f" · judge it: wish {t['wish']} --judge keep|change|stop" if t["overdue"] else ""
             out.append(f"  {status} · {t['wish']}: {line} · expects {expect}"
-                       f" · by {t['by'][:10]} · cost {cost}{moved}{wait}")
+                       f" · by {t['by'][:10]} · cost {cost}{moved}{judge}{wait}")
             continue
         if t["overdue"]:
             out.append(f"  overdue · {t['wish']}: {_short(t['line'], 50)} · expected {_short(t['expect'], 70)}"
