@@ -2311,7 +2311,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     return o, context
 
 
-MEMORY_WORD = "Heard you. This machine is short on memory; I'll answer as soon as it clears."
+MEMORY_WORD = "Heard you. This machine is short on memory, so threads take turns; I'll answer when this one's comes."
 
 
 def _memory_hold(home, facts, thread, squeeze, letters):
@@ -2330,8 +2330,8 @@ def _memory_hold(home, facts, thread, squeeze, letters):
         return
     episode = str(streak.data.get("episode") or streak.data.get("since"))
     notice(home, facts, "memory-held", f"{thread} {episode}",
-           f"Thread {thread} resumes when memory pressure clears ({squeeze.held}).",
-           f"to start it anyway: brnrd runtime threads --force {thread}", thread=home.main_thread())
+           f"Thread {thread} starts when the live worker ends or memory pressure clears ({squeeze.held}).",
+           f"to start it now: brnrd runtime threads --force {thread}", thread=home.main_thread())
     for letter, channel in letters:
         notice(home, facts, "memory", f"{channel} {episode}", MEMORY_WORD,
                f"Your letter is kept on thread {thread}.", about=letter, channel=channel, passive=True)
@@ -3723,6 +3723,8 @@ def _hand_collect(x, command, step):
         # A re-exec keeps its children but not their Popen: wait on the pid,
         # or the body stays <defunct> under the loom for good (2026-10-30: ~130).
         x.values["code"] = _wait_inherited(x.c.pid)
+    from . import simulators
+    simulators.after_exit(getattr(x, "home", None), x.facts, x.o.strand, x.o.gen, _log)
 
 
 def _wait_inherited(pid: int) -> int | None:
@@ -3941,7 +3943,12 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
     for strand in observations.keys() - holders.keys():
         del observations[strand]
     now = _live_observation_time()
-    for strand in holders.keys() | bodies.keys():
+    # Oldest lease first: under memory pressure one worker starts at a time, and a
+    # set's order would let a newer thread pass one that already waits.
+    def leased(strand):
+        lease = fact_for(facts, "lease", strand, holders[strand][1]) if strand in holders else None
+        return (lease.at if lease is not None else "", strand)
+    for strand in sorted(holders.keys() | bodies.keys(), key=leased):
         if keep is not None:
             keep()
         if install_of(strand) == home.install_id():
@@ -4016,6 +4023,47 @@ def _displace(home: Home, facts: list[Fact]) -> None:
         atomic_write(room / "port" / DISPLACED, f"{len(live)} live bodies, max_held {limit:g}\n")
         _log(home, f"displace {strand} thread {thread}: held {(now - held_at) / 60:.0f} min,"
                    f" {len(live)} live bodies over max_held {limit:g}")
+
+
+#: Seconds a worker rests in its stop hook before it leaves for a waiting one.
+YIELD_AFTER = 60.0
+
+
+def _yield_turn(home: Home, facts: list[Fact]) -> None:
+    """Under memory pressure, workers that only rest leave for a worker that waits.
+
+    A resting body is alive, so without this the queue stood still until
+    ``warm_body_seconds``. The same marker as ``_displace``: the wait stays in the
+    ledger and its next letter starts a fresh body. While any worker works, nobody
+    leaves: the slot would not open, and the turn comes when that one rests or ends.
+    """
+    from .config import load_config
+    from .jack import DISPLACED
+    from .memory import pressed
+    from .router import install_of
+    if pressed(home.root, load_config(home.root)) is None:
+        return
+    waiting, resting, now = [], [], time.time()
+    for thread, (strand, gen) in fold(facts).holder.items():
+        if thread == home.main_thread() or install_of(strand) != home.install_id():
+            continue
+        room = home.room(strand)
+        if not body_alive(room):
+            if state_of(facts, strand, gen).name == "wanted":
+                waiting.append(thread)
+            continue
+        try:
+            state = json.loads((room / "port" / "jack-state.json").read_text())
+            held_at = 0.0 if state.get("turn_open") is True else float(state.get("held_at") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return
+        if not held_at or now - held_at < YIELD_AFTER:
+            return
+        resting.append((thread, strand, room))
+    for thread, strand, room in resting if waiting else ():
+        if not (room / "port" / DISPLACED).exists():
+            atomic_write(room / "port" / DISPLACED, f"memory pressure, {waiting[0]} waits\n")
+            _log(home, f"yield {strand} thread {thread}: at rest under memory pressure, {waiting[0]} waits")
 
 
 def _release_warm(home: Home, facts: list[Fact]) -> None:
@@ -4164,6 +4212,8 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         observe_lap("presence")
         _displace(home, facts)
         observe_lap("displace")
+        _yield_turn(home, facts)
+        observe_lap("yield-turn")
         _release_warm(home, facts)
         observe_lap("release-warm")
         # Time enters the owner table once, using only the facts already held.

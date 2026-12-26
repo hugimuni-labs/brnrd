@@ -590,6 +590,23 @@ def test_a_body_line_is_news_when_its_state_changes_not_when_a_counter_ticks(tmp
     assert "gone: body: cpu 35% of a core; memory pressure critical; swap used" in post("")
 
 
+def test_the_memory_holders_are_news_by_name_never_by_size():
+    from brr.loom.runtime.jack import _steady
+
+    def line(held, tail="for 3 min"):
+        return (f"body: memory pressure warn; swap 7634 of 9216 MB used; held by {held} {tail}"
+                "; cpu 53% of a core for 12 min")
+
+    first = _steady(line("WebKit pages 6289 MB (41), Python 2161 MB"))
+    assert first == ("body: memory pressure warn; swap used; held by Python, WebKit pages"
+                     "; cpu 53% of a core")
+    assert _steady(line("WebKit pages 5904 MB (38), Python 2300 MB (2)",
+                             "for 2h 1 min (long) (dip 3 since 16:07Z)")) == first
+    assert _steady(line("Python 6400 MB (9), WebKit pages 6289 MB (41)")) == first
+    assert _steady(line("WebKit pages 6289 MB (41), CoreSimulator 2100 MB (190), Python 2161 MB")) != first
+    assert _steady(line("WebKit pages 6289 MB (41), Safari 2161 MB")) != first
+
+
 def test_the_asks_under_a_letter_are_listed_once_until_they_change(tmp_path):
     """A second letter under the same open asks names where they were shown; a changed set is listed."""
     room = _room(tmp_path)
