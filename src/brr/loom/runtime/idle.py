@@ -481,10 +481,10 @@ def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=(), wh
             continue
         if t["overdue"]:
             out.append(f"  overdue · {t['wish']}: {_short(t['line'], 50)} · expected {_short(t['expect'], 70)}"
-                       f" · by {t['by'][5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop{wait}")
+                       f" · by {t['by'][0 if whole else 5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop{wait}")
         else:
             out.append(f"  trying · {t['wish']}: {_short(t['line'], 50)} · expects {_short(t['expect'], 70)}"
-                       f" · by {t['by'][5:10]}{'' if whole else ' · cost ' + _short(t['cost'], 40)}{moved}{wait}")
+                       f" · by {t['by'][0 if whole else 5:10]}{'' if whole else ' · cost ' + _short(t['cost'], 40)}{moved}{wait}")
     for j in goal.get("judged") or ():
         came = "came true" if j["hit"] else "did not come true"
         sent = f"delivered {j['sent'][5:10]}, " if j.get("sent") else ""

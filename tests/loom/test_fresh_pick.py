@@ -25,6 +25,12 @@ NOTE = "2026-12-20 the note that a second wake used to fold away, " + "kept to i
 EXPECT = "ten people answer " + "and say what they paid for last time " * 4 + "FINIS"
 
 
+@pytest.fixture(autouse=True)
+def no_keepalive(monkeypatch):
+    """A stop that holds on nothing returns at once here; the wait after it is not what these tests read."""
+    monkeypatch.setattr(jack, "_poll", lambda *args, **named: "")
+
+
 def _write_goal(repo, name="earning", now=NOTE):
     path = repo / "goals" / f"{name}.md"
     path.parent.mkdir(exist_ok=True)
@@ -109,6 +115,7 @@ def test_the_first_rest_waits_for_a_pick_an_attempt_or_a_landed_now(worker, monk
         _write_goal(home.root / "self", now="this body's choice")
         commit(home.root / "self", f"goal\n\nLoom-Strand: {STRAND}")
     assert not _holds(room)
+    time.sleep(1.1 if act == "now" else 0)
     _next_gen(room, home)
     assert _holds(room), "a new body starts over, and the last one's pick is not its own"
 
