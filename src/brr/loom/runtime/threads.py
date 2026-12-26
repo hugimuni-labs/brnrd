@@ -53,7 +53,7 @@ def _body_choice(seat: str) -> str:
 def _newest(repo, tip: str, fmt: str, *how: str) -> dict[str, str]:
     """For each thread README, ``fmt`` of the newest commit ``how`` lists it under.
 
-    On the tick each commit is a progress point. A start worker has a
+    On the tick each commit is a progress point. A start's worker has a
     deadline and spools the output so git cannot hold it past that deadline.
     """
     argv = ['git', '-c', 'core.quotepath=off', 'log', f'--format=@{fmt}', '--name-only', *how,
@@ -145,25 +145,9 @@ def _jack_row(path, boundary, count, gen):
     return read_json_value(path, project)
 
 
-def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[dict]:
-    """Read main and the ledger; never ask a body to declare its state.
-
-    A recent boundary is a shown fact or the jack's existing state-file mtime.
-    There is no explicit 'waiting' fact: a live body with nothing owed, or a
-    stop block, is the nearest derivable holding value.
-
-    ``opened_by`` keeps only the rows whose ``opened-by`` is that value: a
-    boundary prints its thread's children, and reads no other room.
-    """
-    from .loom import body_alive
-    repo = home.root / 'self'
-    versioned = is_git(repo)
-    # One read of main feeds both the axes and the rows: a thread opened
-    # between two reads would have a row and no axes.
-    tip, blobs = main_tree(repo) if versioned else (None, {})
-    main = main_snapshot(home, (tip, blobs) if versioned else None)
-    state, ownership, axes, owed, activity, boundary, pending, unanswered = cached_projection(
-        facts, "thread-table", repr(main), lambda rows: _table_inputs(rows, main))
+def _main_rows(home: Home, tip, blobs, main, opened_by: str | None = None) -> list[tuple]:
+    """``(thread, data, body choice, created, settled date)`` off main alone, kept per README and seat."""
+    repo, versioned = home.root / 'self', tip is not None
     cached_main = _MAIN.get(repo) if versioned else None
     if cached_main is None or cached_main[0] != tip:
         candidates = ((thread, data) for thread, data in main.items()
@@ -199,6 +183,41 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             _ROWS[repo] = {thread: known[thread] for thread in main}
     else:
         snapshot = cached_main[1]
+    return snapshot
+
+
+def warm_main_rows(home: Home, opened_by: str | None = None) -> None:
+    """Read main's history for the rows ``thread_table`` will want.
+
+    It needs no ledger, and cold (after a reload) it is 10 s of git for the
+    inbox's children: a start's worker does it, so the tick does not.
+    """
+    repo = home.root / 'self'
+    if is_git(repo):
+        tip, blobs = main_tree(repo)
+        _main_rows(home, tip, blobs, main_snapshot(home, (tip, blobs)), opened_by)
+
+
+def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[dict]:
+    """Read main and the ledger; never ask a body to declare its state.
+
+    A recent boundary is a shown fact or the jack's existing state-file mtime.
+    There is no explicit 'waiting' fact: a live body with nothing owed, or a
+    stop block, is the nearest derivable holding value.
+
+    ``opened_by`` keeps only the rows whose ``opened-by`` is that value: a
+    boundary prints its thread's children, and reads no other room.
+    """
+    from .loom import body_alive
+    repo = home.root / 'self'
+    versioned = is_git(repo)
+    # One read of main feeds both the axes and the rows: a thread opened
+    # between two reads would have a row and no axes.
+    tip, blobs = main_tree(repo) if versioned else (None, {})
+    main = main_snapshot(home, (tip, blobs) if versioned else None)
+    state, ownership, axes, owed, activity, boundary, pending, unanswered = cached_projection(
+        facts, "thread-table", repr(main), lambda rows: _table_inputs(rows, main))
+    snapshot = _main_rows(home, tip, blobs, main, opened_by)
     now, rows = time.time(), []
     from .wishes import told as fold_wishes
     told = fold_wishes(facts)

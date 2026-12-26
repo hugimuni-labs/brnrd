@@ -1411,7 +1411,7 @@ def core_room(clone: Path) -> int:
 
 
 def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: Path | None,
-                 why: str, home=None, floor: str = "") -> tuple[str, str]:
+                 why: str, home=None, floor: str = "", shell: str | None = None) -> tuple[str, str]:
     """``(core, occasion)`` built by the loom alone, for a wake no recipe could build.
 
     A start is never refused for the home's sake (11737, 2026-11-23): the
@@ -1428,15 +1428,14 @@ def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: P
         return text if text.endswith("\n") or not text else text + "\n"
 
     from .briefing import lease_shell, section as briefing_section
-    shell = ""
-    if home is not None:
+    if shell is None and home is not None:
         try:
             from .ledger import read_facts
             shell = lease_shell(read_facts(home), thread)
         except Exception:  # noqa: BLE001 - a wake never fails on this hint
             shell = ""
     core = (f"## core/identity.md\n{read('core/identity.md')}"
-            f"## memory/stance.md\n{read('memory/stance.md')}" + briefing_section(home, shell=shell))
+            f"## memory/stance.md\n{read('memory/stance.md')}" + briefing_section(home, shell=shell or ""))
     try:
         letters = json.loads(Path(owed).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1543,6 +1542,63 @@ def wishes_foldable(thread: str, section: str) -> int:
     return max(0, len(section.encode("utf-8")) - len(wishes_fold(thread, section).encode("utf-8")))
 
 
+
+def wake_reads(home, facts, thread: str, *, revision: str = "", names=None):
+    """Everything ``run_wake`` takes from the ledger, as plain text and rows.
+
+    Apart from the recipe, so a start's worker can have it read on the tick's view.
+    """
+    from types import SimpleNamespace
+
+    from .briefing import lease_shell
+    from .grants import GRANTS_TITLE, WAKE_MAX, standing
+    from .lifecycle import main_snapshot
+    from .loom import _available_moves, _goal_blocker, _parked_decision
+    from .moltcost import wake_line
+    from .queues import held_rows_for, standing_ask_rows
+    from .wishes import _short, waits_on, wake_wishes, wishes as fold_wishes
+
+    if names is None:
+        from .person_names import names as person_names
+        names = person_names(home.root / "self")
+    main = main_snapshot(home)
+    told = fold_wishes(facts)
+    decision = compact_decision = ""
+    section = wake_wishes(facts, thread, main.get(thread, {}).get("plan_rows") or (), told=told)
+    waits = waits_on(told, main)
+    moves = _available_moves(told, waits, facts, thread)
+    goal = _goal_blocker(home, told, waits, thread, facts=facts)
+    if parked := _parked_decision(told, waits, facts, thread, goal):
+        goal = parked
+    revision_line = _short(revision.partition("; where its code lives")[0], 320)
+    evidence = list(filter(None, (revision_line, goal)))
+    if evidence:
+        compact_decision = "## Current decision\n" + "\n".join(evidence) + "\n"
+    current = [revision_line, parked, *(f"Ready {move}" for move in moves[:2]), "" if parked else goal]
+    if len(moves) > 2:
+        current.append(f"{len(moves) - 2} more movable · brnrd runtime wishes --thread {thread}")
+    if any(current):
+        decision = "## Current decision\n" + "\n".join(filter(None, current)) + "\n"
+    # Standing grants may concern other threads or bodies. Keep the lookup in
+    # reach without presenting an unrelated grant as authority for this work.
+    grants = ""
+    if rows := standing(facts):
+        relevant = {"", thread, home.main_thread()}
+        lines = [grant.line() for grant in rows if grant.thread in relevant]
+        grants = GRANTS_TITLE + "".join(line + "\n" for line in lines[:WAKE_MAX])
+        grants += "Check current scope with brnrd runtime grant --list.\n"
+    return SimpleNamespace(
+        shell=lease_shell(facts, thread), section=section, decision=decision, compact_decision=compact_decision,
+        open_wishes=sorted(w.id for w in told.values() if w.thread == thread and w.open),
+        goal_rows=goal_rows_for(home, thread, told, waits, facts, expand=True),
+        compact_goals=goal_rows_for(home, thread, told, waits, facts),
+        ask_rows=standing_ask_rows(told, waits, thread, names),
+        queue_rows=held_rows_for(told, waits, thread, home.main_thread()),
+        # Already written, at the previous wake's first act. Reserved so the recipe
+        # leaves room for the line the body actually receives.
+        cost=wake_line(facts, thread), grants=grants)
+
+
 def _readme_hidden(clone: Path, thread: str, output: str) -> int:
     """README bytes on disk that the recipe's ``output`` does not show (``nextboot.shape``'s count)."""
     from .nextboot import shape
@@ -1557,7 +1613,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
              loom_part: Path | None = None, repos: Path | None = None,
              core: Path | None = None, stdout=None, stderr=None,
              recipe: Path | None = None, sizes: Path | None = None,
-             facts=None, revision: str = "", carry: str = "") -> int:
+             facts=None, revision: str = "", carry: str = "", reads=None) -> int:
     """Run the self recipe and add the loom briefing and thread wishes within the wake budget.
 
     With ``core``, a recipe that knows ``LOOM_CORE`` writes the core there and
@@ -1566,6 +1622,8 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     The whole ``carry`` is reserved before the recipe fits its foldable parts.
     With ``sizes``, a wake that ran writes there its bytes per part and its
     ``total``, measured on what it delivered (``wake_sizes``).
+    ``reads`` is ``wake_reads``' answer, or the exception it raised; without it
+    the ledger is read here.
 
     The generated Wishes give way to the README: when the recipe cuts any of it,
     the list folds to one line and the README gets the room.
@@ -1595,66 +1653,33 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         env["LOOM_REPOS"] = str(repos)
     if core is not None:
         env["LOOM_CORE"] = str(core)
-    from .home import home_of_room
-    from .ledger import read_facts
-    from .wishes import insert_wishes, wake_wishes
-    section = decision = compact_decision = ""
+    from .wishes import insert_wishes
+    section = decision = compact_decision = cost = grants = shell = ""
     goal_rows, compact_goals, ask_rows, queue_rows = [], [], [], []
-    shell = ""
     try:
         home = home_of_room(clone.parent)
     except ValueError:
         home = None  # A standalone self clone has no loom ledger.
     if home is not None:
-        from .lifecycle import main_snapshot
-        main = main_snapshot(home)
-        rows = main.get(thread, {}).get("plan_rows") or ()
-        if facts is None:
-            facts = read_facts(home)
-        from .briefing import lease_shell
-        shell = lease_shell(facts, thread)
-        from .wishes import wishes as fold_wishes
-        told_wishes = fold_wishes(facts)
-        section = wake_wishes(facts, thread, rows, told=told_wishes)
+        if isinstance(reads, Exception):
+            raise reads
+        if reads is None:
+            if facts is None:
+                from .ledger import read_facts
+                facts = read_facts(home)
+            reads = wake_reads(home, facts, thread, revision=revision, names=env_names)
+        shell, section, cost, grants = reads.shell, reads.section, reads.cost, reads.grants
+        decision, compact_decision = reads.decision, reads.compact_decision
+        goal_rows, compact_goals = reads.goal_rows, reads.compact_goals
+        ask_rows, queue_rows = reads.ask_rows, reads.queue_rows
         if owed is not None and Path(owed).parent.name == "port":
             # What put the body here, beside the letters it carried: a body's
             # place.touched reads both without folding the ledger (library.record).
             from .library import WISHES
-            ids = sorted(w.id for w in told_wishes.values() if w.thread == thread and w.open)
-            (Path(owed).parent / WISHES).write_text(json.dumps(ids) + "\n")
-        from .queues import held_rows_for, standing_ask_rows
-        from .wishes import waits_on
-
-        from .loom import _available_moves, _goal_blocker, _parked_decision
-
-        waits = waits_on(told_wishes, main)
-        moves = _available_moves(told_wishes, waits, facts, thread)
-        goal = _goal_blocker(home, told_wishes, waits, thread, facts=facts)
-        if parked := _parked_decision(told_wishes, waits, facts, thread, goal):
-            goal = parked
-        from .wishes import _short
-        revision_line = _short(revision.partition("; where its code lives")[0], 320)
-        evidence = list(filter(None, (revision_line, goal)))
-        if evidence:
-            compact_decision = "## Current decision\n" + "\n".join(evidence) + "\n"
-        current = [revision_line, parked, *(f"Ready {move}" for move in moves[:2]), "" if parked else goal]
-        if len(moves) > 2:
-            current.append(f"{len(moves) - 2} more movable · brnrd runtime wishes --thread {thread}")
-        if any(current):
-            decision = "## Current decision\n" + "\n".join(filter(None, current)) + "\n"
-        goal_rows = goal_rows_for(home, thread, told_wishes, waits, facts, expand=True)
-        compact_goals = goal_rows_for(home, thread, told_wishes, waits, facts)
-        ask_rows = standing_ask_rows(told_wishes, waits, thread, env_names)
-        queue_rows = held_rows_for(told_wishes, waits, thread, home.main_thread())
+            (Path(owed).parent / WISHES).write_text(json.dumps(reads.open_wishes) + "\n")
     from .briefing import section as briefing_section
     briefing = briefing_section(home, shell=shell)
     topics = _wake_topics(clone, thread, owed)
-    cost = ""
-    if home is not None:
-        # Already written, at the previous wake's first act. Reserved here so the recipe
-        # leaves room for the line the body actually receives.
-        from .moltcost import wake_line
-        cost = wake_line(facts, thread)
     # Reserve what the loom adds before the recipe fits its tree/README to the budget:
     # the tree is what gives way to the topic heads.
     limit = wake_budget()
@@ -1664,18 +1689,6 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     if home is not None:
         from .notes import hands_section
         hands = hands_section(clone.parent, limit // HANDS_SHARE)
-    # Standing grants may concern other threads or bodies. Keep the lookup in
-    # reach without presenting an unrelated grant as authority for this work.
-    grants = ""
-    if home is not None:
-        from .grants import GRANTS_TITLE, WAKE_MAX, standing
-        rows = standing(facts)
-        if rows:
-            relevant = {"", thread, home.main_thread()}
-            lines = [grant.line() for grant in rows if grant.thread in relevant]
-            grants = GRANTS_TITLE + "".join(line + "\n" for line in lines[:WAKE_MAX])
-            grants += "Check current scope with brnrd runtime grant --list.\n"
-
     spare = core_room(clone)
 
     carry_bytes = len(carry.encode("utf-8"))

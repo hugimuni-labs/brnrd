@@ -1162,12 +1162,14 @@ def _name_for(key: str) -> str:
     return name if NAME.fullmatch(name) else "place"
 
 
-def offer_text(home, facts, found: list[Entry] | None = None) -> str:
-    """The home wake's lines for touched places outside the library, each said once (``place.offered``)."""
+def offer_text(home, facts, found: list[Entry] | None = None, *, fresh=None) -> str:
+    """The home wake's lines for touched places outside the library, each said once (``place.offered``).
+
+    ``fresh`` is ``unlisted``'s answer when the caller already has it."""
     from brr.daemon2.facts import Fact
     from .ledger import LedgerConflict, append
-    found = entries(home)[0] if found is None else found
-    fresh = unlisted(facts, found)
+    if fresh is None:
+        fresh = unlisted(facts, entries(home)[0] if found is None else found)
     if not fresh:
         return ""
     lines = []
