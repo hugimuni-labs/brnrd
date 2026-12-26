@@ -401,7 +401,7 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None,
         stake = re.split(r"[.!?;](?:\s|$)", " ".join(goal["stake"].split()), maxsplit=1)[0]
         next_step = " ".join(goal["next"].split())
         lines.append("\n".join([
-            f"goal {name}: next: {next_step} · stake: {stake}",
+            f"goal {name}: next: {next_step} · stake: {stake}{unmoved}",
             *goal_tree(dict(goal, now=note), compact=True, expand=expand, now=now, resolved=resolved),
         ]))
     return lines
@@ -454,7 +454,8 @@ def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=()) ->
                 out.append(f"  trying · {t['wish']}: by {t['by'][:10]}{moved}{wait}")
                 continue
             status = "overdue" if t["overdue"] else "trying"
-            line, expect, cost = (" ".join(t[field].split()) for field in ("line", "expect", "cost"))
+            line, expect, cost = (_short(" ".join(t[field].split()), size)
+                                  for field, size in (("line", 50), ("expect", 70), ("cost", 40)))
             judge = f" · judge it: wish {t['wish']} --judge keep|change|stop" if t["overdue"] else ""
             out.append(f"  {status} · {t['wish']}: {line} · expects {expect}"
                        f" · by {t['by'][:10]} · cost {cost}{moved}{judge}{wait}")

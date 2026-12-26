@@ -3294,7 +3294,6 @@ def _held_boundary(home, facts, main, thread):
 
 def _parked_decision(found, heads, facts, thread, blocker):
     """Keep the queue's parked lead as context for the seat's actual decision."""
-    from .ledger import kind_facts
     from .queues import queues
     from .waits import unresolved
     from .wishes import _short
@@ -3312,14 +3311,10 @@ def _parked_decision(found, heads, facts, thread, blocker):
     picks = [w for w in (*queue.mine, *queue.idle) if w.pick and w.id not in parks and w.id not in queue.blocked]
     if picks:
         picked = max(picks, key=lambda w: w.pick["at"])
-        choice = f"picked {picked.id}: {_short(picked.pick['why'] or picked.line, 160)}"
+        day = picked.pick["at"][5:10]
+        choice = f"picked {day} {picked.id}: {_short(picked.pick['why'] or picked.line, 160)}"
     else:
-        leases = [f for f in kind_facts(facts, "lease") if f.data.get("thread") == thread]
-        gen = max((int(f.data.get("gen") or 0) for f in leases), default=0)
-        carry, _, _ = _handover(facts, thread, gen, {str(f.data["strand"]): thread for f in leases})
-        choice = next((line.strip() for line in carry.splitlines()
-                       if line.strip() and not line.lstrip().startswith("#")), "")
-        choice = _short(choice, 160) if choice else "No active pick"
+        choice = "no pick recorded"
     return f"{choice} · parked: {top} waits on {wait}"
 
 
