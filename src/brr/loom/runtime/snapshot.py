@@ -65,6 +65,8 @@ def _needs(wish) -> dict | None:
 
 # Cadence, in seconds of ``clock``: tests replace both.
 ASSEMBLE_EVERY = 3
+SETTLE = 7
+MAX_STALE = 18
 # An unchanged ledger, main and config still reassemble this often: presence,
 # fuel and ages read the clock and files the ledger does not hold.
 REASSEMBLE = 30
@@ -785,7 +787,7 @@ def digest(doc: dict) -> str:
 
 
 class Publisher:
-    """Assemble every few seconds; PUT on a settled change, else once a minute.
+    """Observe every few seconds; assemble on settled inputs or a refresh deadline.
 
     The PUT runs on its own thread, one at a time, so the loop never waits on
     the network. Until a push succeeds again, every step raises the last
@@ -798,6 +800,7 @@ class Publisher:
         self.doc = self.sum = self.sent = None
         self.assembled = self.changed = self.attempted = None
         self.inputs, self.full = None, 0.0
+        self.observed, self.input_changed = None, 0.0
         self.worker: threading.Thread | None = None
         self.failing: tuple[Exception, object] | None = None
 
@@ -818,27 +821,40 @@ class Publisher:
             # which the loom's router.renewed heartbeat (6 a minute) never moves.
             from .routerviews import retained_shared
             with stage("read"):
-                try:
-                    facts = retained_shared(self.home)
-                except LockContended:
-                    # A writer holds the ledger folder lock and there is no retained
-                    # view yet: leave this assembly for the next loop step.
-                    return
+                # The main loop has just run the tick. Its view already includes
+                # local appends and CompactReader's switch to a full view on fallback.
+                facts = router._tick_facts
+                if router.shared is not None:
+                    facts = router.shared
+                if not hasattr(facts, "semantic_revision") or getattr(facts, "fell_back", False):
+                    # A standalone publisher or a tick that has not acquired a view yet.
+                    try:
+                        facts = retained_shared(self.home)
+                    except LockContended:
+                        return
+                    if facts is None:
+                        facts = router.reader.refresh(self.home)
                 self.assembled = now
-                if facts is None:
-                    facts = router.reader.refresh(self.home)
             try:
                 tip = main_tip(self.home.root / "self")
             except (SelfError, OSError):
                 tip = None
             inputs = (id(facts), facts.semantic_revision, tip, config)
-            if inputs == self.inputs and now - self.full < REASSEMBLE:
-                return self._after(gate, now)
-            self.inputs, self.full = inputs, now
-            with projection_cache(router.projections):
-                doc = assemble(self.home, facts, config, self.guard)
-            if digest(doc) != self.sum:
-                self.doc, self.sum, self.changed = doc, digest(doc), now
+            if inputs != self.observed:
+                self.observed, self.input_changed = inputs, now
+            changed = inputs != self.inputs
+            settled = now - self.input_changed >= SETTLE
+            overdue = now - self.full >= MAX_STALE
+            refresh = now - self.full >= REASSEMBLE
+            if self.doc is None or refresh or (changed and (settled or overdue)):
+                with projection_cache(router.projections):
+                    doc = assemble(self.home, facts, config, self.guard)
+                checksum = digest(doc)
+                self.inputs, self.full = inputs, now
+                if checksum != self.sum:
+                    # For a ledger change, count the wait already spent observing its inputs.
+                    self.doc, self.sum = doc, checksum
+                    self.changed = self.input_changed if changed else now
         self._after(gate, now)
 
     @stage_counted("dispatch")

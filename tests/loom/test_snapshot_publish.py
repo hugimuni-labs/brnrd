@@ -488,6 +488,9 @@ def test_unchanged_inputs_skip_the_assemble_until_reassemble(tmp_path, monkeypat
     inject_letter(root, to="thread:web", body="hello")
     now[0] += snapshot.ASSEMBLE_EVERY
     publisher.step(config, router)
+    assert len(assembled) == 1
+    now[0] += snapshot.SETTLE
+    publisher.step(config, router)
     assert len(assembled) == 2
     # The loom's own lease heartbeat is not a change the board shows.
     append(home, Fact(kind="router.renewed", by="loom", id="router.renewed:test:1:1",
@@ -500,6 +503,39 @@ def test_unchanged_inputs_skip_the_assemble_until_reassemble(tmp_path, monkeypat
     publisher.step(config, router)
     assert len(assembled) == 3
     # The push runs on a worker: joined here, it never outlives this test's stand-in and reaches board.test.
+    publisher.worker.join(10)
+
+
+def test_continuous_changes_wait_until_the_snapshot_staleness_limit(tmp_path, monkeypatch):
+    from brr.loom.runtime.config import load_config
+    from brr.loom.runtime.router import Router
+
+    root = tmp_path / "home"
+    write_thread(root, "web", README, "answer-fast", wait="0")
+    (root / "loom/gates").mkdir(parents=True)
+    (root / "loom/gates/cloud.json").write_text(json.dumps({"brnrd_url": "https://board.test", "token": "tok"}))
+    monkeypatch.setattr(cloud, "_request", Cloud())
+    now = [1000.0]
+    monkeypatch.setattr(snapshot, "clock", lambda: now[0])
+    built = []
+    real = snapshot.assemble
+    monkeypatch.setattr(snapshot, "assemble", lambda *a: built.append(real(*a)) or built[-1])
+    home = Home(root)
+    config, router = load_config(root), Router(home)
+    publisher = snapshot.Publisher(home, lambda *a: None)
+    publisher.step(config, router)
+
+    for offset in range(snapshot.ASSEMBLE_EVERY, snapshot.MAX_STALE, snapshot.ASSEMBLE_EVERY):
+        inject_letter(root, to="thread:web", body=f"change at {offset}")
+        now[0] = 1000.0 + offset
+        publisher.step(config, router)
+        assert len(built) == 1
+
+    inject_letter(root, to="thread:web", body="latest change")
+    now[0] = 1000.0 + snapshot.MAX_STALE
+    publisher.step(config, router)
+    assert len(built) == 2
+    assert any(row["head"] == "latest change" for row in built[-1]["log"])
     publisher.worker.join(10)
 
 
@@ -521,6 +557,18 @@ def test_the_publisher_folds_the_readers_view_not_a_copy(tmp_path, monkeypatch):
     publisher.step(load_config(root), router)
     publisher.worker.join(10)  # joined under the stand-in, as above
     assert isinstance(seen[0], LedgerView) and seen[0] is router.reader.ordered
+
+    # The normal tick hands the publisher the same view without another refresh.
+    router._tick_facts = router.reader.ordered
+    publisher = snapshot.Publisher(home, lambda *a: None)
+
+    def unexpected_refresh(*args):
+        pytest.fail("the publisher refreshed the ledger after the tick had read it")
+
+    monkeypatch.setattr(router.reader, "refresh", unexpected_refresh)
+    publisher.step(load_config(root), router)
+    publisher.worker.join(10)
+    assert len(seen) == 2 and seen[-1] is router._tick_facts
 
 
 def big_home(root):

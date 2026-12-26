@@ -381,6 +381,11 @@ def test_publisher_consumes_compact_state_and_skips_reassemble_on_heartbeat(tmp_
     with monkeypatch.context() as mp:
         _forbid_full(mp)
         publisher.step(load_config(home.root), router)
+    assert len(assembled) == 1
+    now[0] += snapshot.SETTLE
+    with monkeypatch.context() as mp:
+        _forbid_full(mp)
+        publisher.step(load_config(home.root), router)
     assert len(assembled) == 2
     assert isinstance(seen[-1], SharedFacts)
     if publisher.worker is not None:
