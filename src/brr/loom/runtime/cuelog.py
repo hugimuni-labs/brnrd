@@ -273,7 +273,7 @@ def table(shown: list[Showing], done: dict, start: float, end: float) -> dict:
                 held = held or bool(row.asks)
             elif row.event in ("rest", "woke", "start"):
                 held = False
-    return {"cues": cues, "rests": rests, "bodies": len({s.strand for s in shown if start <= s.at < end})}
+    return {"cues": cues, "rests": rests, "days": (end - start) / 86400, "bodies": len({s.strand for s in shown if start <= s.at < end})}
 
 
 def render(measured: dict, title: str) -> str:
@@ -283,14 +283,14 @@ def render(measured: dict, title: str) -> str:
     if not cues and not rests["all"]:
         return f"cues, {title}: none on record"
     out = [f"cues, {title}, {measured['bodies']} strands:", "",
-           "| cue | shown | per 100 rests | act | only a self landing | exit | median min to act | exits by kind |",
-           "|---|---:|---:|---:|---:|---:|---:|---|"]
+           "| cue | shown | per day | per 100 rests | act | only a self landing | exit | median min to act | exits by kind |",
+           "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for name, cell in sorted(cues.items(), key=lambda kv: (-kv[1]["shown"], kv[0])):
         exits = sorted(cell["exit"].items(), key=lambda kv: (-kv[1], kv[0]))
         share = f"{cell['act']} ({cell['act'] / cell['shown']:.0%})"
         median = f"{middle(cell['minutes']):.1f}" if cell["minutes"] else "-"
         rate = f"{100 * cell['shown'] / rests['all']:.0f}" if rests["all"] else "-"
-        out.append(f"| {name.replace('|', '/')} | {cell['shown']} | {rate} | {share} | {cell['landing']} | "
+        out.append(f"| {name.replace('|', '/')} | {cell['shown']} | {cell['shown'] / measured['days']:.1f} | {rate} | {share} | {cell['landing']} | "
                    f"{sum(n for _, n in exits)} | {median} | {', '.join(f'{k} {n}' for k, n in exits) or '-'} |")
     unknown = f", {rests['unknown']} with no fuel reading" if rests["unknown"] else ""
     out += ["", f"rests: {rests['all']}{unknown} · the body's own week ahead of pace: {rests['ahead']} · "
