@@ -773,10 +773,8 @@ def shell_fuels(home, facts=None) -> dict[str, str]:
                 continue
             words = [found.get(shell, QUOTA_UNAVAILABLE),
                      f"last answer {answer[1]}" if answer else "answer unverified"]
-            if failure:
+            if failure and (not answer or answer[0] <= failure[0]):
                 words.append(f"last {failure[2]} {failure[1]}")
-                if answer and answer[0] > failure[0]:
-                    words.append("answered since")
             if shell == "copilot":
                 words.append("check quota in Copilot /usage")
             found[shell] = "; ".join(words)
