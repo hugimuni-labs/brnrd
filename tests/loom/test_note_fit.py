@@ -107,6 +107,17 @@ def test_the_inbox_calls_raise_no_note_and_every_irreversible_act_still_does(tmp
         _kill(read_facts(home))
 
 
+def test_a_send_to_a_person_opens_their_page_before_the_scars_of_the_send(tmp_path, monkeypatch):
+    scars = {f"memory/scars/public/s{i}.md": _scar(f"scar {i}", "send --to channel:") for i in range(notes.AT_ONCE + 1)}
+    page = {"people/bea/page.md": "# bea\ntrigger: telegram:155\n\n## who\n"}
+    home, room = _body(tmp_path, monkeypatch, {**scars, **page})
+    try:
+        raised = _raised(room, "brnrd runtime send --re l/1 --to channel:cloud/telegram:155 'hi'", "s")
+        assert len(raised) == notes.AT_ONCE and "self/people/bea/page.md" in raised[0]
+    finally:
+        _kill(read_facts(home))
+
+
 def test_a_phrase_goes_on_from_its_command_and_a_read_is_named_only_when_spelled_out():
     def hit(phrase, command):
         return bool(notes.touched([notes.Note("memory/scars/x.md", "x", (phrase,))], command))
@@ -121,6 +132,9 @@ def test_a_phrase_goes_on_from_its_command_and_a_read_is_named_only_when_spelled
     assert hit("ps -o command", "ps -ax -o command") and hit("date -u", "date -u")
     assert hit("sed", "sed -i '' s/a/b/ f") and not hit("sed", "sed -n 3p f")
     assert hit("gh", "gh api -X DELETE repos/o/r") and not hit("gh", "gh api repos/o/r")
+    assert not any(hit("brnrd", f"brnrd runtime {read}") for read in ("lib list", "kit list", "mcp list", "run --list"))
+    assert hit("brnrd", "brnrd runtime lib add x y") and hit("brnrd", "brnrd runtime run -- ls --list")
+    assert hit("lib list", "brnrd runtime lib list") and hit("lib", "brnrd runtime lib add x y")
     assert hit("find", "find . -name '*.pyc' -delete") and not hit("find", "find . -name x")
     # Letter text is never the call, whatever it holds.
     assert not hit("gh pr merge", "brnrd runtime send --to thread:x 'run gh pr merge 12 --help'")
@@ -160,6 +174,9 @@ A_BLOCK = [
      "HTTP 401: Bad credentials (https://api.github.com/graphql)"),
     ("gh pr view 12 && ./deploy", "GraphQL: Resource not accessible by integration", "gh",
      "GraphQL: Resource not accessible by integration"),
+    ("gh pr merge 12 --merge", "X Pull request #12 is not mergeable: the base branch policy prohibits the merge.\n"
+     "To have the pull request merged after all the requirements have been met, add the `--auto` flag.", "gh",
+     "X Pull request #12 is not mergeable: the base branch policy prohibits the merge."),
     ("git fetch origin", "From github.com:o/r\nfatal: couldn't find remote ref x", "git",
      "fatal: couldn't find remote ref x"),
     ("brnrd runtime wish w-1", 'no such wish w-1. Fix: name an open one\n  e.g. brnrd runtime wish <w-id>', "brnrd",

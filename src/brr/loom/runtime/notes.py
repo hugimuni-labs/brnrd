@@ -339,7 +339,7 @@ _TOOLS = shellact.READS | {"cp", "mv", "rm", "mkdir", "touch", "chmod", "ln", "t
 _RUNS_PYTHON = re.compile(r"python[\d.]*|pytest|uv|node|brnrd|.*\.(?:py|mjs|js)")
 # How a program opens an error line without naming itself.
 _SIGNED = {"git": re.compile(r"(?:fatal|error|remote): |! \["),
-           "gh": re.compile(r"GraphQL: |HTTP \d|error connecting|failed to "), "brnrd": re.compile(r".*\. Fix: ")}
+           "gh": re.compile(r"GraphQL: |HTTP \d|error connecting|failed to |[X✗] Pull request \S+ is not mergeable: "), "brnrd": re.compile(r".*\. Fix: ")}
 
 
 def refusal(key: str, done: Act, text: str) -> str:
@@ -481,15 +481,17 @@ def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[st
     all_notes = load(room)
     matches = [(note, phrase) for note, phrase in touched(all_notes, act(payload))
                if note.path not in already]
-    specific, plain, others = [], [], []
+    pages, specific, plain, others = [], [], [], []
     for note, phrase in matches:
-        if not note.path.startswith(SCAR_PREFIX):
+        if note.path.startswith("people/"):
+            pages.append((note, phrase))  # who the call goes to is read before how to send
+        elif not note.path.startswith(SCAR_PREFIX):
             others.append((note, phrase))
         elif _WORD.fullmatch(phrase):
             plain.append((note, phrase))
         else:
             specific.append((note, phrase))
-    found = (specific + plain[:1] + others)[:AT_ONCE]
+    found = (pages + specific + plain[:1] + others)[:AT_ONCE]
     if not found:
         return "", []
     record = hands(room)

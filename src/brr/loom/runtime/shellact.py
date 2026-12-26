@@ -57,6 +57,8 @@ class Command:
             return False
         if self.chain[:2] == ("gh", "api"):
             return not any(re.match(r"-[XfF]|--(?:method|field|raw-field|input)\b", w) for w in words)
+        if self.chain[:2] == ("brnrd", "runtime") and "--list" in (words[:words.index("--")] if "--" in words else words):
+            return True
         return any(word in READ_VERBS for word in self.chain[1:])
 
 
@@ -75,7 +77,8 @@ DEPTH = {
     "claude": 1, "grok": 1, "opencode": 1, "sbx": 1, "ruff": 1, "alembic": 1, "terraform": 1,
 }
 #: A first subcommand that has subcommands of its own.
-DEEPER = {("brnrd", "runtime"): 1, ("npm", "run"): 1, ("pnpm", "run"): 1, ("yarn", "run"): 1, ("bun", "run"): 1,
+DEEPER = {("brnrd", "runtime"): 1, ("brnrd", "runtime", "lib"): 1, ("brnrd", "runtime", "kit"): 1,
+          ("brnrd", "runtime", "mcp"): 1, ("npm", "run"): 1, ("pnpm", "run"): 1, ("yarn", "run"): 1, ("bun", "run"): 1,
           ("docker", "compose"): 1, ("git", "stash"): 1, ("git", "worktree"): 1}
 #: Flags that take a value and may stand before a subcommand: ``git -C dir commit``.
 LEADING = {
