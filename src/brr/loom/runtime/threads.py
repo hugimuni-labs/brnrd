@@ -246,7 +246,7 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             cause = axes[thread]['cause']
             value = 'idle ' + _age(now - last) if cause == 'idle' else cause
         plan = progress(told, thread)
-        rows.append({'thread': thread, 'seat': seat, 'now': value, 'owed': count, 'unanswered': len(unanswered.get(thread, ())),
+        rows.append({'thread': thread, 'seat': seat, 'now': value, 'activity_at': max(last, created), 'owed': count, 'unanswered': len(unanswered.get(thread, ())),
                      'opened-by': data.get('opened-by') or '—', 'opened-for': why,
                      'plan': f"{plan['done']}/{plan['total']}" if plan else '—',
                      'status': data['status'], 'rest': rest, **{k: axes[thread][k] for k in ('owed-by', 'restart', 'control')},
