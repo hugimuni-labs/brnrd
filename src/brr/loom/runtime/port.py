@@ -736,25 +736,74 @@ OPEN_NEEDS_WISH = ('send: opening a thread needs the wish behind it: '
                    '--wish <id> | --wish new:"<line>"')
 
 
-# A path into the self, bare or in backticks, not already part of a URL or word.
-_SELF_PATH = re.compile(r"(`?)(?<![\w/.:@~%-])((?:[\w.-]+/)+[\w.-]*[\w-]/?)\1")
+_URL = r"(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>`]+"
 
 
-def forge_paths(room: Path, home, body: str) -> str:
-    """A letter to a person names self files by forge URL: a chat app links a
-    bare ``design.md`` to the website design.md. Only a path the self holds
-    is rewritten, and never one under ``people/``."""
-    from .selfrepo import forge_threads
-    clone = room / "self" if (room / "self" / ".git").exists() else home.root / "self"
-    found = [m for m in _SELF_PATH.finditer(body)
-             if ".." not in m[2].split("/") and m[2].split("/", 1)[0] != "people"
-             and (clone / m[2]).exists()]
-    threads = forge_threads(clone) if found else None
+_SELF_PATH = r"INDEX\.md|(?:threads|goals|topics|memory)/(?:[\w.-]+/)*[\w.-]*[\w-]/?"
+
+
+# Match fences before code spans. A span containing only one self path is a mention.
+_SELF_MENTIONS = re.compile(
+    r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n"
+    r".*?(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?=\n|$)|\Z))"
+    rf"|(?<!`)(?P<path_ticks>`+)(?P<code_path>{_SELF_PATH})(?P=path_ticks)(?!`)"
+    r"|(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
+    r"|\[[^\]\n]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]\n]*\])"
+    r"|^ {0,3}\[[^\]\n]+\]:[^\n]*"
+    rf"|{_URL}"
+    rf"|(?<![\w/.:@~%-])(?P<path>{_SELF_PATH})(?![\w/-])",
+    re.MULTILINE | re.DOTALL,
+)
+_PRIVATE_PATH = re.compile(r"(?<![\w/.:@~%-])people/(?:[\w.-]+/)*[\w.-]*[\w-]/?")
+
+
+def forge_paths(home, body: str, *, markdown: bool) -> str:
+    """Render channel letters using the canonical self's landed tree."""
+    from urllib.parse import quote
+
+    from .selfrepo import forge_threads, git, is_git
+
+    mentions = [(m, m["path"] or m["code_path"]) for m in _SELF_MENTIONS.finditer(body)
+                if m["path"] or m["code_path"]]
+    private = dict.fromkeys(m[0].rstrip("/") for m in
+                            _PRIVATE_PATH.finditer(re.sub(_URL, " ", body)))
+    if not mentions and not private:
+        return body
+    repo = home.root / "self"
+    if not is_git(repo):
+        return body
+    threads = forge_threads(repo) if mentions else None
+    paths = dict.fromkeys(path.rstrip("/") for _, path in mentions) if threads else {}
+    candidates = paths.keys() | private.keys()
+    if not candidates:
+        return body
+    listing = git(repo, "--literal-pathspecs", "ls-tree", "-tz", "--full-tree",
+                  "refs/heads/main", "--", *sorted(candidates), check=False)
+    kinds = {}
+    if listing.returncode == 0:
+        for entry in listing.stdout.rstrip("\0").split("\0"):
+            if entry:
+                metadata, path = entry.split("\t", 1)
+                kinds[path] = metadata.split()[1]
+    for path in private:
+        if path in kinds:
+            raise PortError(f"send: {path} is private to the self")
     if not threads:
         return body
+    urls = {}
     base = threads.removesuffix("/threads")
-    for m in reversed(found):
-        body = body[:m.start()] + f"{base}/{m[2].rstrip('/')}" + body[m.end():]
+    for path in paths:
+        kind = kinds.get(path)
+        if kind not in {"blob", "tree"}:
+            print(f"send: {path} is missing on self main", file=sys.stderr)
+            continue
+        browse = base.replace("/tree/main", "/blob/main") if kind == "blob" else base
+        urls[path] = f"{browse}/{quote(path)}"
+    for mention, label in reversed(mentions):
+        url = urls.get(label.rstrip("/"))
+        if url:
+            link = f"[{label}]({url})" if markdown else url
+            body = body[:mention.start()] + link + body[mention.end():]
     return body
 
 
@@ -964,7 +1013,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         if body_choice is not None or repo_sources or spend:
             raise PortError(opening_only)
         try:
-            channel_parts(to, home)
+            carrier, chat = channel_parts(to, home)
         except ValueError as exc:
             from .ledger import read_facts
             from .project import sender_threads
@@ -979,7 +1028,13 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             # letter's words are its schema (kind and refs), and a file is a message of its own.
             raise PortError(f"send: the body is empty; nothing goes to {to}. A body read from "
                             "a file or a command is checked to be there in the same call")
-        body = forge_paths(Path(room), home, body)
+        from .connector import instances
+        kind_of_carrier = instances(home).get(carrier)
+        platform = (chat or "").partition(":")[0]
+        markdown = kind_of_carrier == "web" or (
+            kind_of_carrier == "relay" and platform in {"loom", "github"}
+        )
+        body = forge_paths(home, body, markdown=markdown)
     else:
         thread = thread_of(to)
         if home.routable(thread):
