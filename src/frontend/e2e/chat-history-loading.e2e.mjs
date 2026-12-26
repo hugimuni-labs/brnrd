@@ -191,9 +191,9 @@ for (const width of [390, 1440]) {
 			parts['conversation/1'] = Array.from({ length: count }, (_, i) => message(50 - count + i));
 			B.loom.set(reindex(parts));
 			await B.page.locator('[data-letter="cold-' + (50 - count) + '"]').waitFor();
-			// A visible row can resolve before WebKit samples the next frame.
+			// Keep sampling for two frames after each row becomes visible.
 			const sampled = await B.page.evaluate(() => window.chatFrames.length);
-			await B.page.waitForFunction((previous) => window.chatFrames.length > previous, sampled);
+			await B.page.waitForFunction((previous) => window.chatFrames.length > previous + 1, sampled);
 		}
 		const frames = await B.page.evaluate(() => {
 			window.chatSampling = false;
