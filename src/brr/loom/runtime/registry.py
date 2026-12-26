@@ -98,7 +98,8 @@ REGISTRY = (
     _kind("wish.judged",       "wish",    "wish of verdict came hit spent? tokens?",          "strand person", "global"),
     # One confirm of one goal, for one body (strand:gen). Who is ``by``, when is ``at``.
     # ``why`` is what the route waits on and on whom; a move is recorded by its own act.
-    _kind("goal.confirm",      "goal",    "goal body why",                                    "strand",        "global"),
+    # ``tried`` is the move this body tried and what stopped it; the next wakes show it under the goal.
+    _kind("goal.confirm",      "goal",    "goal body why tried?",                             "strand",        "global"),
     _kind("left.asked",        "wish",    "strand gen wishes letters?",                        "strand",        "global"),
     _kind("thread.reopened",   "wish",    "thread wish was closed? why?",                      "strand",        "global"),
     _kind("pr.opened",         "pr",      "thread repo number url head",                       "strand",        "global"),

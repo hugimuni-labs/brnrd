@@ -1515,7 +1515,7 @@ def _confirm_goal(args) -> None:
     from .cues import confirm_goal
     from .verbs_loom import _room
     home, by, _thread = _context(args)
-    confirm_goal(home, args.goal, by, _body_key(_room(args.room)), args.why)
+    confirm_goal(home, args.goal, by, _body_key(_room(args.room)), args.why, tried=args.tried)
     print(args.goal)
 
 
@@ -1527,6 +1527,8 @@ def _goal(argv: list[str]) -> int:
                         help="record that one goal's route only waits, for this body, with --why")
     parser.add_argument("--why", default=None,
                         help="what the route waits on and on whom")
+    parser.add_argument("--tried", default=None,
+                        help="the move you tried for this goal and what stopped it; the next wakes show it")
     args = parser.parse_args(argv)
     try:
         _confirm_goal(args)

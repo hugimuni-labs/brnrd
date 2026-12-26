@@ -288,6 +288,15 @@ def _current_reading(payload, after, fresh, *, allow_stale=False):
     return None
 
 
+def last_reading(home, shell: str):
+    """The newest reading on disk, however old, until a reset passes it. Starts no collector: for a
+    verb that decides now and must not read "refreshing" as "no fuel"."""
+    valid, payload = read_json(home.root / "loom/usage" / f"{shell}.json")
+    if not valid or not isinstance(payload, dict) or collector_failed(payload):
+        return None
+    return _current_reading(payload, 0, False, allow_stale=True)
+
+
 def _reset(window) -> float:
     try:
         return datetime.fromisoformat(window["resets_at"]).timestamp()
