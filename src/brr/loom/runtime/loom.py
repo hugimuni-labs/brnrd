@@ -244,10 +244,16 @@ def _write_jack(room: Path, line: str) -> Path:
     ``$BRNRD_JACK`` is a single word: zsh, which Codex runs commands through,
     never splits an unquoted variable, so a whole command line there was one
     file name that did not exist (letter 11405).
+
+    It first leaves its pid in ``port/hooks``, which every ``exec`` after it keeps, so a stop
+    knows the body's other hooks from a process the body left running (``running.hooks``).
     """
+    from .running import HOOKS
     path = room / "port" / "jack"
-    text = f"#!/bin/sh\nexec {line} \"$@\"\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    marks = room / "port" / HOOKS
+    # ``true``, not ``:``: a failed redirection on a special builtin would end the hook.
+    text = f"#!/bin/sh\ntrue 2>/dev/null >{shlex.quote(str(marks))}/$$\nexec {line} \"$@\"\n"
+    marks.mkdir(parents=True, exist_ok=True)
     if not (path.is_file() and path.read_text() == text):
         atomic_write(path, text)
     path.chmod(0o755)

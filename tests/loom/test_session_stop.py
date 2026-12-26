@@ -114,6 +114,30 @@ elif mode == "run":
                    if line.startswith("pid:")))
     (out.parent / "run.pid").write_text(str(pid))
     time.sleep(0.2)
+elif mode in ("hook", "hook-and-sleep", "typed-hook"):
+    # A delegate's hook, still on its way when the body stops: started through the room's own
+    # jack script, as every engine does, by a translator that waits for it, as Copilot's does.
+    # Its command takes 60 s, long past the stop's look at the session.
+    from brr.loom.runtime.loom import _write_jack
+    from brr.pause import list_all_processes
+    slow = "/bin/sh -c 'sleep 60; :'"
+    script = _write_jack(room, slow)
+    if mode == "typed-hook":
+        # The same command line from a copy the loom did not write: it only reads like a hook.
+        script.write_text("#!/bin/sh\nexec " + slow + "\n")
+    hook = subprocess.Popen(
+        [sys.executable, "-c", "import subprocess, sys; subprocess.run(sys.argv[1:])",
+         str(script), "--event", "subagent-stop"], env=env, cwd=room)
+    (out.parent / "hook.pid").write_text(str(hook.pid))
+    if mode == "hook-and-sleep":
+        sleeper = subprocess.Popen(["sleep", "600"], env=env, cwd=room)
+        (out.parent / "sleep.pid").write_text(str(sleeper.pid))
+    while True:
+        rows = list_all_processes()
+        jacks = {row.pid for row in rows if row.ppid == hook.pid}
+        if any(row.ppid in jacks and row.command == "sleep 60" for row in rows):
+            break
+        time.sleep(0.02)
 if mode == "twice":
     first = jack_stop()
     time.sleep(1.2)
@@ -232,6 +256,66 @@ def test_the_looms_fuel_probe_left_by_a_hook_does_not_refuse_the_stop(ledger, tm
         assert "still running" not in text, text
     finally:
         os.kill(probe, signal.SIGKILL)
+
+
+def _hook_run(ledger, tmp_path, mode):  # noqa: F811
+    """The stop's answer beside a hook that is still running, and the pids of the hook's processes."""
+    home, seat, wish = _setup(ledger)
+    text, pids = "", []
+    try:
+        text = _run(tmp_path, home, seat, mode, wish)
+    finally:
+        translator = int((tmp_path / "hook.pid").read_text())
+        rows, pids = list_all_processes(), [translator]
+        for pid in pids:
+            pids += [row.pid for row in rows if row.ppid == pid]
+        running = [pid for pid in pids if _alive(pid)]
+        for pid in running:
+            os.kill(pid, signal.SIGKILL)
+    assert len(running) >= 3, "the hook had ended before the stop answered"
+    return text, pids
+
+
+def test_another_hook_of_the_body_is_not_a_process_it_left_running(ledger, tmp_path):  # noqa: F811
+    """The stop offered a kill for the hook carrying a delegate's report (2026-12-26)."""
+    text, _ = _hook_run(ledger, tmp_path, "hook")
+    assert "still running in this body's session" not in text and "Rest held on" not in text, text
+
+
+def test_a_process_beside_a_running_hook_still_refuses_the_stop(ledger, tmp_path):  # noqa: F811
+    sleeper = None
+    try:
+        text, hook = _hook_run(ledger, tmp_path, "hook-and-sleep")
+    finally:
+        if (tmp_path / "sleep.pid").exists():
+            sleeper = int((tmp_path / "sleep.pid").read_text())
+            if _alive(sleeper):
+                os.kill(sleeper, signal.SIGKILL)
+    held = json.loads(text)
+    assert held["decision"] == "block", text
+    end = re.search(r"end them all: `([^`]+)`", held["reason"])
+    assert end and end.group(1) == f"kill {sleeper}", held["reason"]
+    assert not any(f"pid {pid} " in held["reason"] for pid in hook), held["reason"]
+
+
+def test_a_command_that_only_reads_like_a_hook_refuses_the_stop(ledger, tmp_path):  # noqa: F811
+    text, pids = _hook_run(ledger, tmp_path, "typed-hook")
+    held = json.loads(text)
+    assert held["decision"] == "block", text
+    assert f"pid {pids[1]} " in held["reason"], held["reason"]
+
+
+def test_a_reused_pid_is_not_taken_for_the_hook_that_had_it(tmp_path):
+    from brr.loom.runtime import running
+    from brr.pause import ProcInfo
+    marks = tmp_path / "port" / running.HOOKS
+    marks.mkdir(parents=True)
+    for name in ("41", "42"):
+        (marks / name).touch()
+        os.utime(marks / name, (1000.0, 1000.0))
+    procs = [ProcInfo(41, 1, 999.99, "a hook"), ProcInfo(42, 1, 1001.0, "a later process")]
+    assert running.hooks(tmp_path, procs) == {41}
+    assert [mark.name for mark in marks.iterdir()] == ["41"]
 
 
 def test_a_recorded_sense_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F811
