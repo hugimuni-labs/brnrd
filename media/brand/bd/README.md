@@ -12,9 +12,10 @@ Arseni's settled mark (2026-12-17): the letters **b** and **d** overlapped and X
 
 ## Files
 
-- [`bd-mark.svg`](bd-mark.svg) — the final aberrated mark, 474×512 fit frame on the cream ground `#fffdf5` (also the light README version).
-- [`bd-mark-dark.svg`](bd-mark-dark.svg) — the same mark on the dark ground `#0c0906`, where auto blend screens the channels; the dark README version.
+- [`bd-mark.svg`](bd-mark.svg) — the final aberrated mark, 474×512 fit frame on the cream ground `#fffdf5` .
+- [`bd-mark-dark.svg`](bd-mark-dark.svg) — the same mark on the dark ground `#0c0906`, where auto blend screens the channels.
 - [`bd-mark-flat.svg`](bd-mark-flat.svg) — one-colour black flat mark on transparent, for masks, tinted icons and print. Not a favicon.
+- [`bd-readme-icon.png`](bd-readme-icon.png) — 384×384, the app icon (`src/frontend/static/bd-app-icon-1024.png`) scaled down with rounded corners on transparent; the repository README's header, shown at 112 px in both colour schemes. The README does not use the SVGs: Safari on iPhone rasterises their blur filter at low resolution and the mark comes out smeared.
 - [`bd-social-preview.png`](bd-social-preview.png) — 1280×640 GitHub social preview: mark, word `brnrd`, line "Local agents go brr. From anywhere." GitHub applies it by hand in Settings.
 
 Site icons live where the site serves them, in [`src/frontend/static/`](../../../src/frontend/static/) and [`docs/public/`](../../../docs/public/):

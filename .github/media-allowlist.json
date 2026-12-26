@@ -47,6 +47,10 @@
     "max_bytes": 65536,
     "reason": "The 1280x640 GitHub social preview image for the bd mark, committed in the brand folder for Arseni to upload by hand in Settings"
   },
+  "media/brand/bd/bd-readme-icon.png": {
+    "max_bytes": 65536,
+    "reason": "The repository README's header: the app icon at 384 px with rounded corners on transparent. The README needs a raster because Safari on iPhone smears the SVG mark's blur filter, and it cannot link the animations repository, which is private"
+  },
   "media/brand/bd/shots/bd-comparison.png": {
     "max_bytes": 160000,
     "reason": "Comparison sheet for the bd mark PR body: 16/32/64 px final cuts plus the blur side-by-side at 32 and 64 px"
