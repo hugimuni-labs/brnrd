@@ -563,3 +563,32 @@ def test_judging_clones_folds_the_pass_ledger_once(tmp_path, monkeypatch):
     for strand in ("0001-a", "0001-b", "0001-c"):
         assert not (home.room(strand) / "widget").exists(), strand
     assert (home.room("0001-latest") / "widget" / ".git").exists()
+
+
+def test_detached_run_keeps_released_room(tmp_path):
+    import subprocess
+    import sys
+
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-detached"
+    _ended(home, "detached", strand, days=2)
+    facts = read_facts(home)
+    now = reap.time.time()
+    assert reap.room_kept(home, facts, strand, now, force=True) == ""
+
+    rid = "r-abcdefghij"
+    job = home.root / "loom" / "jobs" / rid
+    job.mkdir(parents=True)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                            start_new_session=True)
+    try:
+        (job / "run.json").write_text(json.dumps({
+            "id": rid, "strand": strand, "pid": proc.pid, "exit": str(job / "exit"),
+        }))
+        assert reap.room_kept(home, facts, strand, now, force=True) == "a detached run holds it"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+    (job / "exit").write_text("0\n")
+    assert reap.room_kept(home, facts, strand, now, force=True) == ""
