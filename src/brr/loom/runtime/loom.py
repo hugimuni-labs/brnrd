@@ -863,6 +863,9 @@ def _wake_reads(home, facts, step, *, strand, thread, gen, letters, threads, roo
     out.carry, out.context_note, last_written = step("handover", _handover, facts, thread, gen, threads, landed)
     out.gone = step("since_gone", since_gone, facts, strand, gen, thread, threads, home.install_id(),
                     note=out.context_note, carry=out.carry, last_written=last_written)
+    if out.carry and thread == home.main_thread():
+        from .review import framed
+        out.gone = framed(out.gone)
     out.revision = step("loom_line", _loom_line, home, facts)
     out.waits = step("wait_lines", wait_lines, home, facts, thread)
     out.unlisted = []
@@ -883,13 +886,13 @@ def _wake_reads(home, facts, step, *, strand, thread, gen, letters, threads, roo
             raise out.spare
         return out.spare
 
-    out.floor, out.shell, out.spare, out.words = floor, "", "", ""
+    out.floor, out.shell, out.spare, out.words = floor, "", "", ""  # words: what the minimal wake prints too
     # The goal rows and the tip recorded beside them are read off one main.
     with one_main():
         out.goals_tip = main_tip(home.root / "self")
         try:
-            out.wake = step("wake_reads", wake_reads, home, facts, thread, revision=out.revision)
-            out.shell, out.words = out.wake.shell, out.wake.words
+            out.wake = step("wake_reads", wake_reads, home, facts, thread, revision=out.revision, fresh=True)
+            out.shell, out.words = out.wake.shell, out.wake.words + out.wake.goals
         except Exception as exc:  # noqa: BLE001 - _build_wake decides: such a wake boots on the minimal one
             out.wake = exc
             try:
@@ -1099,9 +1102,10 @@ def write_wake(room: Path, core: str, built: str, occasion: str) -> None:
 def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, live_letter=""):
     """Move live mail first, then current decision evidence ahead of a quiet carry.
 
-    A person's standing words stay above the carry in both orders: the carry is the
-    last body's account of them."""
+    A person's standing words and a fresh body's goals stay above the carry in both orders:
+    the carry is the last body's account of them."""
     from .grants import WORDS_TITLE
+    from .review import TITLE as GOALS_TITLE
 
     def take(text, heading):
         """The part under ``heading`` when ``text`` opens with it, and what follows."""
@@ -1126,14 +1130,16 @@ def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, live_letter=
             rest = occasion.replace(opening, "", 1)
             front, rest = take(rest, "## Current decision\n")
             words, rest = take(rest, WORDS_TITLE)
-            initial = receipt + front + words + opening
+            goals, rest = take(rest, GOALS_TITLE)
+            initial = receipt + front + words + goals + opening
             if hand:
                 initial += '\nCall `"$BRNRD_JACK" --event start` to read the room.\n'
             return core, initial + rest
         if opening in occasion:
             front, rest = take(occasion.replace(opening, "", 1), "## Current decision\n")
             words, rest = take(rest, WORDS_TITLE)
-            occasion = words + opening + front + rest
+            goals, rest = take(rest, GOALS_TITLE)
+            occasion = words + goals + opening + front + rest
     return core, mail + receipt + occasion
 
 

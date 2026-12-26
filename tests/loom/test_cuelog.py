@@ -73,7 +73,7 @@ def test_every_hold_of_a_real_stop_is_a_named_cue_and_the_body_sees_nothing_new(
     assert (code, out) == (0, printed[0]), "recording changed what the body reads"
     (fact,) = _shown(room)
     assert fact["event"] == "stop" and fact["gen"] == 1
-    held = {"letter", "goals question", "open work", "can move", "context mark", "next boot", "README"}
+    held = {"letter", "goals question", "pick", "open work", "can move", "context mark", "next boot", "README"}
     assert set(fact["asks"]) == held
 
 

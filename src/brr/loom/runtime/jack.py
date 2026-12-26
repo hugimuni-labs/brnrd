@@ -744,6 +744,7 @@ def _poll(room: Path, stdin_text: str = '', *, ceiling: float | None = None) -> 
 
 def _rested(room: Path, running: int) -> None:
     """This stop ends the turn: one ``cue.shown`` fact with no cue in it, and the fuel there was."""
+    _set_state(room, picked=parse_boundary(_boundary_text(room)).gen)  # A body woken warm is not a fresh one.
     _record_cues(room, "rest", [], running)
 
 
@@ -2481,6 +2482,24 @@ def _goal_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> st
     return goal_cues(home, f"{parsed.strand}:{parsed.gen}")
 
 
+def _pick_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> str:
+    """The home thread's fresh body has not said what it chose to do (review.py). Read off the ledger until
+    it has, or until this gen has rested once; a worker's stop never pays for that read."""
+    if not parsed.strand or not parsed.gen or _state(room).get("picked") == parsed.gen:
+        return ""
+    try:
+        home = home_of_room(room)
+    except ValueError:
+        return ""
+    if (os.environ.get("BRNRD_THREAD") if thread is None else thread) != home.main_thread():
+        return ""
+    from .review import miss
+    said = miss(home, parsed.strand, parsed.gen)
+    if not said:
+        _set_state(room, picked=parsed.gen)
+    return said
+
+
 def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
     thread = os.environ.get("BRNRD_THREAD") or "<thread>"
     rows = []
@@ -2532,6 +2551,7 @@ def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> st
         ("owed letters", letters),
         # A goal read that fails costs the goal line, never the stop's other sections.
         ("goals", _soft(room, _goal_miss, room, parsed, default="")),
+        ("pick", _soft(room, _pick_miss, room, parsed, default="")),
         ("left in room", _left(room, True).rstrip("\n")),
         ("session processes", _soft(room, _session_miss, room, parsed, default="")),
         ("steps left", LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else ""),
