@@ -1457,22 +1457,24 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             "id": letter_id, "text": text,
             "facts": [f.row() for f in (*reopened, *wish_stamps, *need_rows)],
         })
-    if wish_stamps and not ack:
-        from .ledger import append
-        for fact in reopened:
-            append(home, fact)
-        for stamp in wish_stamps:
-            append(home, stamp)
-        for row in need_rows:
-            append(home, row)
-    if results:
-        from .ledger import append
+    else:
+        write_port(room, stem, text)
+    from .ledger import LedgerConflict, append
+    try:
+        if wish_stamps and not ack:
+            for fact in (*reopened, *wish_stamps, *need_rows):
+                append(home, fact)
         for result in results:
             append(home, result)
-    if not ack:
-        # The router can take the outbox file as soon as it exists. Publish
-        # only after the writes that can still make this send fail.
-        write_port(room, stem, text)
+    except (LedgerConflict, ValueError, OSError) as exc:
+        # The router may already have taken the file. Preserve the receipt
+        # and distinguish incomplete wish records from a refused letter.
+        warning = (f"Letter {letter_id} queued. Its wish records could not all be saved: "
+                   f"{exc}. Record the missing wish changes separately.")
+        if echo is None:
+            print(warning, file=sys.stderr)
+        else:
+            echo.append(warning)
     if is_channel(to) and note is None:
         # The send door: a letter to a person's channel, recorded with its mark (refused above without one).
         from .audit import passage

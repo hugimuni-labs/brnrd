@@ -592,7 +592,7 @@ sys.exit(main())
     assert git(clone, "status", "--porcelain").stdout == ""
 
 
-def test_send_cannot_escape_the_outbox_when_its_wish_write_fails(ledger, monkeypatch, capsys):
+def test_send_returns_its_receipt_when_its_wish_write_fails(ledger, monkeypatch, capsys):
     from brr.loom.runtime import ledger as store
     from brr.loom.runtime.verbs_loom import _send
 
@@ -607,9 +607,14 @@ def test_send_cannot_escape_the_outbox_when_its_wish_write_fails(ledger, monkeyp
             raise PermissionError("writer.lock")
 
         blocked.setattr(store, "append", refuse_append)
-        assert _send(args) == 1
-        assert "writer.lock" in capsys.readouterr().err
-        assert list((seat / "port/out").glob("*.md")) == []
+        assert _send(args) == 0
 
-    assert _send(args) == 0
-    assert len(list((seat / "port/out").glob("*.md"))) == 1
+    result = capsys.readouterr()
+    sent = result.out.strip()
+    assert f"Letter {sent} queued." in result.err
+    assert "writer.lock" in result.err
+    assert "Record the missing wish changes separately." in result.err
+    from brr.loom.runtime.loom import _ingest
+    _ingest(home)
+    reports = [fact for fact in read_facts(home) if fact.data.get("body") == "The report"]
+    assert [fact.id for fact in reports] == [sent]
