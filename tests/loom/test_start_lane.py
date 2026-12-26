@@ -47,42 +47,40 @@ def test_tick_observes_other_work_while_a_successor_takes_over(tmp_path, monkeyp
 
     monkeypatch.setattr(loom, "observe_due", observe_due)
     router, bodies = Router(home), {}
-    # On a synchronous loom the observer cannot run while the probe is held.
-    lane_type = getattr(loom, "_StartLane", None)
-    if lane_type:
-        router.start_lane = lane_type(home)
+    router.start_lane = loom._StartLane(home)
 
     def tick():
         loom.tick_once(home, bodies, "fake", "echo", router)
 
+    def tick_until(met, what):
+        # The worker asks and a tick answers, so nothing moves without ticks.
+        deadline = time.monotonic() + 30
+        while not met():
+            assert time.monotonic() < deadline, what
+            tick()
+            time.sleep(0.01)
+
     try:
-        tick()
-        assert entered.wait(15), "the successor never reached room takeover"
+        tick_until(entered.is_set, "the successor never reached room takeover")
         tick()
         assert observed.is_set(), "the slow takeover held up the tick's observers"
         if release_during_probe:
             _add(home, "released", {"thread": "work", "strand": strand, "gen": 1})
         finish_probe.set()
         if release_during_probe:
-            router.start_lane.job.result(timeout=30)
-            router.start_lane.collect(bodies)
+            tick_until(lambda: router.start_lane.job is None, "the refused start never ended")
             assert strand not in bodies
             assert (home.room(parent) / "self/.git").is_dir()
             assert not any(f.kind == "body.started" and f.data.get("strand") == strand
                            for f in read_facts(home))
             return
-        deadline = time.monotonic() + 30
-        while strand not in bodies and time.monotonic() < deadline:
-            tick()
-            time.sleep(0.01)
-        assert strand in bodies
+        tick_until(lambda: strand in bodies, "the successor never started")
         assert (home.room(strand) / "self/.git" / selfrepo.ADOPTED).read_text().strip() == parent
         assert any(f.kind == "body.started" and f.data.get("strand") == strand
                    for f in read_facts(home))
     finally:
         finish_probe.set()
-        if lane_type:
-            router.start_lane.close(bodies)
+        router.start_lane.close(bodies)
         for fd in locks:
             os.close(fd)
         for body in bodies.values():
@@ -111,12 +109,14 @@ def test_start_deadline_releases_a_worker_waiting_on_a_subprocess(tmp_path, monk
     router, bodies = Router(home), {}
     router.start_lane = loom._StartLane(home)
     try:
-        loom.tick_once(home, bodies, "fake", "echo", router)
-        assert entered.wait(10)
+        for _ in range(500):
+            loom.tick_once(home, bodies, "fake", "echo", router)
+            if entered.wait(0.01):
+                break
+        assert entered.is_set()
         router.start_lane.job.result(timeout=6)
         router.start_lane.collect(bodies)
         assert strand not in bodies
-        assert router.start_lane.reader is None and router.start_lane.shared is None
         assert not any(f.kind == "body.started" and f.data.get("strand") == strand
                        for f in read_facts(home))
     finally:
