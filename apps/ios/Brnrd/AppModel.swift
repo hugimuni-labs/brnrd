@@ -31,6 +31,8 @@ final class AppModel {
     var computerNote: String?
     var accountNote: String?
 
+    var alertsOn = Alerts.on
+    private(set) var alertsChanging = false
     var quietOn = Quiet.on
     var quietStart = Quiet.start
     var quietEnd = Quiet.end
@@ -44,7 +46,7 @@ final class AppModel {
     /// The person agreed that what they write goes on to an AI provider. Until then there is no board, so no write box.
     var agreed = UserDefaults.standard.bool(forKey: AppModel.agreedKey)
     static let agreedKey = "aiConsent"
-    static let alertsOff = "Alerts could not be switched on. The board works without them."
+    static let alertsOff = "Alerts could not be switched on."
     #if DEBUG
     /// CI's look at the screens behind sign-in (ios.yml, launch argument `-look consent` or `-look settings`).
     /// There is no key behind them, so nothing is read or sent.
@@ -56,7 +58,7 @@ final class AppModel {
 
     private(set) var board: BoardHost?
     private var poll: Task<Void, Never>?
-    @ObservationIgnored private var deviceHex: String?
+    @ObservationIgnored private var registration: Task<Void, Error>?
 
     init() {
         Self.shared = self
@@ -75,7 +77,17 @@ final class AppModel {
     func start() {
         guard agreed else { return }
         if let token, board == nil { board = BoardHost(token: token, model: self) }
-        if Alerts.on { askForNotifications() }
+        if Alerts.on, token != nil {
+            Task {
+                let authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+                guard Alerts.on, agreed, token != nil else { return }
+                if authorization == .authorized {
+                    UIApplication.shared.registerForRemoteNotifications()
+                } else {
+                    await setAlerts(false)
+                }
+            }
+        }
     }
 
     /// The key still opens the account. A revoked key (the account page, another device) signs the app out;
@@ -247,7 +259,7 @@ final class AppModel {
         note = nil
         await loadComputerStatus()
         start()
-        await registerIfKnown()
+
     }
 
     func loadComputerStatus() async {
@@ -306,7 +318,7 @@ final class AppModel {
         pairCode = nil
         poll?.cancel()
         start()
-        await registerIfKnown()
+
         return true
     }
 
@@ -331,40 +343,13 @@ final class AppModel {
         }
     }
 
-    /// An answer typed into the alert itself (Reply, Yes, No): it goes without opening the app.
-    func reply(_ text: String, to letter: String?) async {
-        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let token, !body.isEmpty else { return }
-        guard agreed else {
-            pushNote = "The reply was not sent. Open brnrd and agree to where messages go first."
-            return
-        }
-        do {
-            _ = try await API(token: token).sendLetter(text: body, re: letter)
-        } catch let failure as API.Failure where failure.unauthorized {
-            signedOut()
-        } catch {
-            pushNote = "Could not send the reply from the alert."
-        }
-    }
-
-    /// A tapped alert opens what it is about on the board: the work it delivered, or its letter.
-    func act(on response: UNNotificationResponse) async {
+    /// Open the board call named by a generic alert.
+    func act(on response: UNNotificationResponse) {
         let info = response.notification.request.content.userInfo
-        let letter = info["letter_id"] as? String
-        let ref = info["ref"] as? String
-        if response.actionIdentifier == "reply" {
-            await reply((response as? UNTextInputNotificationResponse)?.userText ?? "", to: letter)
-            return
-        }
-        if response.actionIdentifier == "yes" || response.actionIdentifier == "no" {
-            await reply(response.actionIdentifier, to: letter)
-            return
-        }
-        let delivered = response.notification.request.content.categoryIdentifier == "brnrd.open"
-        guard let thing = (delivered ? ref : nil) ?? letter else { return }
+        guard Alerts.on, agreed, response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let kind = info["kind"] as? String, let ref = info["ref"] as? String else { return }
         start()
-        board?.show(thing: thing)
+        board?.showAlert(kind: kind, ref: ref)
     }
 
     /// Files shared from another app wait in the app group until the app is open, then go to the board's write box.
@@ -394,7 +379,9 @@ final class AppModel {
     }
 
     /// The board closes with the consent: nothing more is sent from this phone until it is given again.
-    func withdraw() {
+    func withdraw() async {
+        await setAlerts(false)
+        guard !alertsOn, !alertsChanging else { return }
         agreed = false
         UserDefaults.standard.removeObject(forKey: Self.agreedKey)
         board = nil
@@ -410,26 +397,68 @@ final class AppModel {
     }
 
     func signOut() async {
-        if let token { try? await API(token: token).signOut() }
+        guard !alertsChanging else { return }
+        alertsChanging = true
+        defer { alertsChanging = false }
+        if let token {
+            do {
+                try await API(token: token).signOut()
+            } catch let failure as API.Failure where failure.unauthorized {
+                // Already signed out on the server.
+            } catch {
+                settings = true
+                pushNote = "Sign-out could not reach brnrd. Try again."
+                return
+            }
+        }
         signedOut()
     }
 
     func registered(_ hex: String) async {
-        guard Alerts.on else { return }
-        deviceHex = hex
-        await registerIfKnown()
-    }
-
-    private func registerIfKnown() async {
-        guard let token, let deviceHex else { return }
-        do { try await API(token: token).registerDevice(hex: deviceHex) }
+        guard Alerts.on, agreed, let token, registration == nil else { return }
+        let upload = Task { try await API(token: token).registerDevice(hex: hex) }
+        registration = upload
+        defer { registration = nil }
+        do { try await upload.value }
         catch { pushNote = Self.alertsOff }
     }
 
-    private func askForNotifications() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
-            guard ok else { return }
-            DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+    func setAlerts(
+        _ enabled: Bool,
+        requestPermission: () async -> Bool = {
+            (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true
+        }
+    ) async {
+        guard !alertsChanging, let token else { return }
+        alertsChanging = true
+        defer { alertsChanging = false }
+        pushNote = nil
+        if enabled {
+            guard agreed,
+                  await requestPermission(),
+                  self.token == token, agreed else {
+                pushNote = Self.alertsOff
+                return
+            }
+            Alerts.on = true
+            alertsOn = true
+            UIApplication.shared.registerForRemoteNotifications()
+        } else {
+            guard Alerts.on else { return }
+            Alerts.on = false
+            UIApplication.shared.unregisterForRemoteNotifications()
+            _ = await registration?.result
+            do {
+                try await API(token: token).unregisterDevice()
+                alertsOn = false
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            } catch let failure as API.Failure where failure.unauthorized {
+                signedOut()
+            } catch {
+                // Keep the switch on so the user can retry removing the remote registration.
+                Alerts.on = true
+                pushNote = "Alerts could not be switched off. Try again."
+            }
         }
     }
 
@@ -437,6 +466,10 @@ final class AppModel {
     private func signedOut() {
         poll?.cancel()
         Session.clear()
+        Alerts.on = false
+        alertsOn = false
+        UIApplication.shared.unregisterForRemoteNotifications()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         agreed = false
         UserDefaults.standard.removeObject(forKey: Self.agreedKey)
         token = nil

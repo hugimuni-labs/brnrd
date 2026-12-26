@@ -17,7 +17,8 @@
 			type="button"
 			data-act="agree"
 			disabled={b.sending.has(call.wish)}
-			onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>agree</button
+			onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}
+			>{call.delivery_id && b.alertDelivery === call.delivery_id ? 'Accept' : 'agree'}</button
 		>
 		<button
 			type="button"

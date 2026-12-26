@@ -258,6 +258,15 @@ class IOSDevice(Base):
     registration_id: Mapped[str] = mapped_column(String(32))
 
 
+class IOSAlert(Base):
+    """Claimed once per account, independently of board revisions and daemon retries."""
+
+    __tablename__ = "ios_alerts"
+
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(128), primary_key=True)
+
+
 class Daemon(Base):
     __tablename__ = "daemons"
     __table_args__ = (UniqueConstraint("account_id", "daemon_name", name="uq_daemon_account_name"),)

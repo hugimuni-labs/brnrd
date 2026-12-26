@@ -16,12 +16,6 @@ def deliver(path, state, client):
     letter = parse_frontmatter(path.read_text())
     platform, _, chat = letter['to'].partition(':')
     if platform == 'loom' and chat:
-        # The snapshot carries the message itself. Push is only an alert, so
-        # an offline home or a failed push must not change its receipt.
-        try:
-            client.notify_ios(letter)
-        except Exception:
-            pass
         # The snapshot carries the attachment sha too; FileAnswers serves its
         # bytes from the same blob store when the chat requests them.
         out = dict(ids=[])

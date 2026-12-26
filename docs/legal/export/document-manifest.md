@@ -11,9 +11,9 @@ population was empty of third parties, so no re-acceptance was owed).
 
 Hash snapshot:
 
-- Date: 2026-12-24
+- Date: 2026-12-25
 - Source revision (parent of this pin update):
-  `6dcfffc66352e4492ede106eb91b6f8bfbcc21d1`
+  `67486f77fef704043665034bdf789a1085aa18c9`
 - Algorithm: SHA-256 over raw repository file bytes
 - Machine-readable list: [`SHA256SUMS`](SHA256SUMS)
 - Verification from the repository root:
@@ -45,8 +45,8 @@ hashes below remain authoritative for the snapshot if a deployed page changes.
 | Legal Notice / *mentions légales* | [`src/frontend/src/routes/legal-notice/+page.svelte`](../../../src/frontend/src/routes/legal-notice/+page.svelte) | `d0f996654db687200b29d648510f1482bd8dfe05a667def38119999e4ba32c2b` |
 | K-bis-backed company and host facts rendered by the Legal Notice | [`src/frontend/src/lib/legalNotice.ts`](../../../src/frontend/src/lib/legalNotice.ts) | `e2fc3b4c0c956e35f151c6bd52cc5f256b1f123e2b50574a6794280c0b1d6d20` |
 | Sub-processor list | [`src/frontend/src/routes/sub-processors/+page.svelte`](../../../src/frontend/src/routes/sub-processors/+page.svelte) | `a80f5fd870a7620cc2ed76724cad173d8553f94c46c9a53c589c76f59ff4f0b2` |
-| Data Processing Agreement | [`docs/legal/dpa.md`](../dpa.md) | `f8b43ecfed592cd93361adb22a189413c2b04eb9bed94a33c3c4fea0b8d075be` |
-| Article 30 record of processing | [`docs/legal/art-30-record.md`](../art-30-record.md) | `54e43fa4a540150a6de12684b8627057d4364b5b09f2f7bab26f018f44aa7c43` |
+| Data Processing Agreement | [`docs/legal/dpa.md`](../dpa.md) | `d3ad362a277b633b646d22824894504b2e5d0516467435ce9138ba48efad6139` |
+| Article 30 record of processing | [`docs/legal/art-30-record.md`](../art-30-record.md) | `fc4c65c6268111701a52d40fc5fe3eeb1a327ade763504ad1da973e78b2c4954` |
 | Driven data-flow and trust inventory | [`SECURITY.md`](../../../SECURITY.md) | `bbf16df63b52bdf49b8793223047a5fa6177fe7720bc092bcc56489892d32a99` |
 | Pricing and offer page | [`src/frontend/src/routes/pricing/+page.svelte`](../../../src/frontend/src/routes/pricing/+page.svelte) | `10b7280b49b445e6dee416433ab00157b18c1ed7e2172f483ce6c8588ef2a9bd` |
 | MIT license | [`LICENSE`](../../../LICENSE) | `3101d42b24f94e634de450ea11eca86b144900590896948376f67936acf02d92` |
@@ -59,7 +59,7 @@ factual statements in the pack.
 
 | Evidence | What it establishes | SHA-256 |
 |---|---|---|
-| [`src/brnrd/account_deletion.py`](../../../src/brnrd/account_deletion.py) | Article 17 deletion/anonymisation sweep, subscription cancellation, retained billing ledger | `f14fa9c61d2e226f6d9ef7f2e78315009439c873c959058a6602ae456c21b261` |
+| [`src/brnrd/account_deletion.py`](../../../src/brnrd/account_deletion.py) | Article 17 deletion/anonymisation sweep, subscription cancellation, retained billing ledger | `67d1f622f5def24d83bdc27acbb1947b934191e105ab1219765b02c9eda0b67d` |
 | [`src/frontend/src/lib/billing.ts`](../../../src/frontend/src/lib/billing.ts) | Browser sends cadence and follows a Stripe-hosted checkout URL; no brnrd waiver control | `4aaecd01cda0c64dcbca3b1311a2ce31bcca33c75ac128b2a1d3b2b0a70ee483` |
 | [`src/brnrd/routers/billing.py`](../../../src/brnrd/routers/billing.py) | Authenticated checkout endpoint and server-side cohort/price selection | `809f6af0ce09c4aad1a82e0153fdf8e1768dcde36d06c0a6e29a436e17dfdc06` |
 | [`src/brnrd/stripe_api.py`](../../../src/brnrd/stripe_api.py) | Stripe Checkout payload and Managed Payments / merchant-of-record behavior | `dda318565da597f6c808151c265991b59b2f0b9581e0a6a478811d8d3181ce1f` |

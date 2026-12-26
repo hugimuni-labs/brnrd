@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 import anyio
 import httpx
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, Response, status
 from pydantic import ValidationError
 
 from brr.gates.cloud_publisher import PUBLISH_WITHHELD_STATUS
@@ -43,6 +43,7 @@ from ..activity_records import ACTIVITY_STALE_TTL
 from ..auth import Principal, get_db, release_read, require_daemon
 from ..looms import LOOM_DAEMON_NAME
 from ..models import Account, ActivityRecord, ChannelRoute, Daemon, DaemonRepo, LoomPart, Event, GitHubInstallation, GitHubInstalledRepo, Repo
+from ..platforms import apns
 from ..platforms import github_app as github_app_client
 
 router = APIRouter(prefix="/v1/daemons", tags=["daemons"])
@@ -120,8 +121,6 @@ def _ceiling(lane: str) -> Callable[..., Principal]:
 #: The account's install sends (a person's chat, or the pack relay's memory) and reports (publishes, presence).
 admit_send = _ceiling("sends")
 admit_report = _ceiling("reports")
-#: iPhone alerts for loom chat letters: their own lane, never the chat platforms' sends.
-admit_ios_alert = _ceiling("ios_alerts")
 
 
 def _cloud_chat_target(stream: str) -> tuple[str, str, int | None] | None:
@@ -1055,7 +1054,7 @@ async def refuse_loom_file(sha: str, request: Request, principal: Principal = De
 
 
 @router.put("/loom/parts")
-async def put_loom_parts(request: Request, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
+async def put_loom_parts(request: Request, background: BackgroundTasks, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
     """Store the board parts whose hash moved; answer every hash now held.
 
     Only the body read is async. The rest (gunzip up to 40 MB, the parse, a re-gzip per part, the writes) runs on
@@ -1067,7 +1066,13 @@ async def put_loom_parts(request: Request, principal: Principal = Depends(admit_
     if not await anyio.to_thread.run_sync(permitted):
         await anyio.to_thread.run_sync(_drop_loom_parts, principal, db)
         raise HTTPException(status_code=PUBLISH_WITHHELD_STATUS, detail="this repo's publish scope withholds the activity lane")
-    return await anyio.to_thread.run_sync(_store_loom_parts, raw, request.headers.get("content-encoding"), principal, db)
+    hashes, events = await anyio.to_thread.run_sync(
+        _store_loom_parts, raw, request.headers.get("content-encoding"), principal, db
+    )
+    if events:
+        background.add_task(apns.send_board_alerts, request.app.state.SessionLocal,
+                            request.app.state.settings, principal.account_id, events)
+    return hashes
 
 
 def _drop_loom_parts(principal: Principal, db: Session) -> None:
@@ -1081,7 +1086,7 @@ def _drop_loom_parts(principal: Principal, db: Session) -> None:
     db.commit()
 
 
-def _store_loom_parts(raw: bytes, encoding: str | None, principal: Principal, db: Session) -> dict:
+def _store_loom_parts(raw: bytes, encoding: str | None, principal: Principal, db: Session) -> tuple[dict, list]:
     if len(raw) > _MAX_PARTS_GZIP:
         raise HTTPException(status_code=413, detail="loom parts push exceeds 4 MB")
     if (encoding or "").strip() == "gzip":
@@ -1120,8 +1125,9 @@ def _store_loom_parts(raw: bytes, encoding: str | None, principal: Principal, db
     daemon.online = True
     daemon.last_seen_at = now
     home_trial.start_once(db, principal.account_id)
+    events = apns.claim_board_alerts(db, principal.account_id, rows.get("index", ("", {}))[1], held)
     db.commit()
-    return {"hashes": {key: row.hash for key, row in held.items()}}
+    return {"hashes": {key: row.hash for key, row in held.items()}}, events
 
 
 @router.put("/runners", response_model=schemas.RunnersOut)

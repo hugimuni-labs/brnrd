@@ -453,6 +453,14 @@ def cmd_wish(args):
                 return 0
             if current.verdict or not args.ref or not args.ref.strip():
                 raise ValueError("implied close needs an unjudged wish and --ref evidence")
+        if actions and kind == "wish.result" and data.get("delivered") and by.startswith("strand:"):
+            from .home import is_channel
+
+            delivering = found[args.id]
+            if delivering.sender == "person":
+                target = _delivery_target(home, delivering, thread, facts=facts, quiet=True)
+                if target is None or is_channel(target):
+                    data["ios_alert"] = True
         append(home, fact)
         if fact.kind == "wish":
             for row in _touch_rows(facts, fact, args, by):
@@ -923,7 +931,7 @@ def _direct_delivery(facts, thread: str, opener: str, wish: str) -> bool:
                for grant in kind_facts(facts, "wish.delivery.grant"))
 
 
-def _delivery_target(home, wish, thread) -> str | None:
+def _delivery_target(home, wish, thread, *, facts=None, quiet=False) -> str | None:
     """Send a receipt to the opener or the original chat, or explain why there is no send."""
     from .lifecycle import read_thread
     from .project import reply_channels
@@ -944,14 +952,16 @@ def _delivery_target(home, wish, thread) -> str | None:
             return
         target = f"thread:{recipient}"
     else:
-        facts = read_facts(home)
+        if facts is None:
+            facts = read_facts(home)
         if thread != home.main_thread() and not _direct_delivery(facts, thread, opener, wish.id):
             target = f"thread:{door(home, opener)}"
         if target is None:
             chats = reply_channels(facts, home)
             target = next((chats[s.letter] for s in reversed(wish.says) if s.letter in chats), None)
             if target is None:
-                print("not delivered: no reply channel for the wish")
+                if not quiet:
+                    print("not delivered: no reply channel for the wish")
                 return
     return target
 
@@ -1279,6 +1289,21 @@ def _ask_in_chat(facts, room, to, ident):
                for f in facts)
 
 
+def _ask_recipient(home, facts, main, thread, parent, head):
+    """Apply the inbox opener's right to answer or forward an ask."""
+    from .lifecycle import CLOSED
+
+    opener = (main.get(thread) or {}).get("opened-by") or ""
+    opener_thread = main.get(opener.removeprefix("thread:"))
+    if ((head == "operator" or head.startswith("person:")) and thread != home.main_thread()
+            and opener.startswith("thread:") and opener_thread is not None
+            and opener_thread.get("status") not in CLOSED
+            and not _direct_delivery(facts, thread, opener, parent)):
+        from .spend import door
+        head = f"thread:{door(home, opener)}"
+    return head
+
+
 def cmd_ask(args):
     """A resident asks a person: a wish from:resident under the wish it unblocks."""
     try:
@@ -1341,21 +1366,14 @@ def cmd_ask(args):
                     restated.data["choices"] = choices
                 append(home, restated)
         # A thread that waits on another must wake it: a wish alone is mail to nobody.
-        from .lifecycle import CLOSED, main_snapshot
+        from .lifecycle import main_snapshot
         from .port import write_send
         from .verbs_loom import _room
         facts = read_facts(home)
         found = wishes(facts)
         main = main_snapshot(home)
         head = waits_on(found, main).get(ident, "")
-        opener = (main.get(thread) or {}).get("opened-by") or ""
-        opener_thread = main.get(opener.removeprefix("thread:"))
-        if ((head == "operator" or head.startswith("person:")) and thread != home.main_thread()
-                and opener.startswith("thread:") and opener_thread is not None
-                and opener_thread.get("status") not in CLOSED
-                and not _direct_delivery(facts, thread, opener, args.wish)):
-            from .spend import door
-            head = f"thread:{door(home, opener)}"
+        head = _ask_recipient(home, facts, main, thread, args.wish, head)
         ask = found[ident]
         details = (f"rec: {ask.rec}\n" if ask.rec else "")
         if ask.steps:

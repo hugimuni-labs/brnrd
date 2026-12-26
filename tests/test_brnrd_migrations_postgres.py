@@ -339,3 +339,26 @@ def test_identities_backfill_lands_on_the_old_schema_and_rolls_back(db):
     with db.connect() as conn:
         assert not migrations._table_exists(conn, "account_identities")
         assert not migrations._column_nullable(conn, "accounts", "github_id")
+
+
+def test_board_alert_batch_claim_returns_each_ref_once(db):
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm import Session
+
+    from brnrd.models import Account
+    from brnrd.platforms.apns import claim_board_alerts
+
+    alerts = [("w-question", "ask"), ("wish.result:delivered", "delivery")]
+    index = {
+        "parts": {"thread/inbox": "ready"},
+        "ios_alerts": {ref: {"kind": kind, "thread": "inbox"} for ref, kind in alerts},
+    }
+    held = {"thread/inbox": SimpleNamespace(hash="ready")}
+    with Session(db) as session:
+        session.add(Account(id="acc_alerts", github_id="219", github_login="alerts"))
+        session.commit()
+        assert claim_board_alerts(session, "acc_alerts", index, held) == alerts
+        session.commit()
+    with Session(db) as session:
+        assert claim_board_alerts(session, "acc_alerts", index, held) == []

@@ -16,3 +16,15 @@ final class TapTest: XCTestCase {
         }
     }
 }
+
+extension TapTest {
+    func testPushAlertsStartOff() {
+        let app = XCUIApplication(bundleIdentifier: "fr.hugimuni.brnrd")
+        app.launchArguments = ["-held-session", "-look", "settings"]
+        app.launch()
+
+        let toggle = app.switches["Push alerts"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+}

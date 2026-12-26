@@ -951,6 +951,9 @@
 		</div>
 	{/if}
 	{#if view === 'board'}
+		{#if b.alertNotice}
+			<div role="status">{b.alertNotice}</div>
+		{/if}
 		<WorkViews bind:this={workViews} bind:view={workView} {openConversation} />
 		<div hidden={!!workView} class="board-columns">
 			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>

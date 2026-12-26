@@ -42,10 +42,6 @@ struct API {
         }
     }
 
-    struct Sent: Decodable {
-        var id: String
-    }
-
     let token: String
 
     struct AppleChallenge: Decodable {
@@ -146,6 +142,10 @@ struct API {
         )
     }
 
+    func unregisterDevice() async throws {
+        let _: Empty = try await send("DELETE", "/v1/loom/ios-device")
+    }
+
     func signOut() async throws {
         let _: Empty = try await send("DELETE", "/v1/loom/ios-session")
     }
@@ -155,23 +155,15 @@ struct API {
         let _: Empty = try await send("GET", "/v1/loom/index")
     }
 
-    /// An answer from an alert, into the conversation.
-    func sendLetter(text: String, re: String?) async throws -> Sent {
-        var payload: [String: Any] = ["thread": "inbox", "body": text]
-        if let re, !re.isEmpty { payload["re"] = re }
-        return try await send("POST", "/v1/loom/letters", jsonObject: payload)
-    }
-
     private struct Empty: Decodable {}
 
-    private func send<T: Decodable>(_ method: String, _ path: String, json: [String: String]? = nil, jsonObject: [String: Any]? = nil, authorized: Bool = true) async throws -> T {
+    private func send<T: Decodable>(_ method: String, _ path: String, json: [String: String]? = nil, authorized: Bool = true) async throws -> T {
         var request = URLRequest(url: endpoint(path))
         request.httpMethod = method
         if authorized { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        let payload = jsonObject ?? json.map { $0 as [String: Any] }
-        if let payload {
+        if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            request.httpBody = try JSONSerialization.data(withJSONObject: json)
         }
         let (body, response) = try await URLSession.shared.data(for: request)
         try Self.check(response, body)
