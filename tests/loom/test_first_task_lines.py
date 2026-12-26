@@ -41,7 +41,8 @@ def test_the_briefing_offers_only_the_hands_this_installation_has():
 #: +168 (composer-switch): a direct thread letter changing scope, budget or a deadline tells thread:inbox.
 #: +172 (rail for every shell): one wait bullet for every shell; the old wait verbs are removed.
 #: +24 (note-reaches): a note is for reply address `-` only.
-BRIEFING_CEILING = 5552
+#: +137 (words-verbatim): a person's charge is pinned, not retyped into the carry.
+BRIEFING_CEILING = 5689
 
 
 def test_the_briefing_costs_no_more_than_it_did():

@@ -44,6 +44,10 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
         ("kit draft", "kit draft https://github.com/<owner>/<repo>.git --commit <40-hex sha>"),
     ],
     "page": [("--revoke", "page --revoke --name <slug>"), ("--name", "page <file.html> --name <slug>")],
+    "grant": [
+        ("--drop", 'grant --drop grant:<id> --why "<what was done>"'),
+        ("--pin", 'grant --re <letter id> --pin --quote "<their words>"'),
+    ],
     "wish": [
         ("--result", 'wish <w-id> --result pr:https://github.com/<owner>/<repo>/pull/<n> --line "what shipped" --deliver'),
         ("--deliver", 'wish <w-id> --result pr:<url> --line "what shipped" --deliver'),

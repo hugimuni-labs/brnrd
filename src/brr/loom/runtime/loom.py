@@ -432,7 +432,7 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
         _log(home, f"start {strand}: floor unreadable ({exc})")
         floor = ""
     core, occasion = minimal_wake(clone, thread, owed_path, part_path, repo_file, broken, home, floor,
-                                  **({"shell": reads.shell} if reads is not None else {}))
+                                  **({"shell": reads.shell, "words": reads.words} if reads is not None else {}))
     occasion = carry + occasion
     atomic_write(core_path, core)
     atomic_write(core_path.with_name("sizes.json"), json.dumps({
@@ -883,15 +883,20 @@ def _wake_reads(home, facts, step, *, strand, thread, gen, letters, threads, roo
             raise out.spare
         return out.spare
 
-    out.floor, out.shell, out.spare = floor, "", ""
+    out.floor, out.shell, out.spare, out.words = floor, "", "", ""
     # The goal rows and the tip recorded beside them are read off one main.
     with one_main():
         out.goals_tip = main_tip(home.root / "self")
         try:
             out.wake = step("wake_reads", wake_reads, home, facts, thread, revision=out.revision)
-            out.shell = out.wake.shell
+            out.shell, out.words = out.wake.shell, out.wake.words
         except Exception as exc:  # noqa: BLE001 - _build_wake decides: such a wake boots on the minimal one
             out.wake = exc
+            try:
+                from .grants import words_section
+                out.words = words_section(facts, thread)
+            except Exception as again:  # noqa: BLE001 - a wake without them still boots
+                _log(home, f"start {strand}: standing words unreadable ({again})")
             try:
                 from .briefing import lease_shell
                 from .wishes import waits_on, wishes as fold_wishes
@@ -1092,7 +1097,20 @@ def write_wake(room: Path, core: str, built: str, occasion: str) -> None:
 
 
 def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, live_letter=""):
-    """Move live mail first, then current decision evidence ahead of a quiet carry."""
+    """Move live mail first, then current decision evidence ahead of a quiet carry.
+
+    A person's standing words stay above the carry in both orders: the carry is the
+    last body's account of them."""
+    from .grants import WORDS_TITLE
+
+    def take(text, heading):
+        """The part under ``heading`` when ``text`` opens with it, and what follows."""
+        if not text.startswith(heading):
+            return "", text
+        end = text.find("\n## ", len(heading) - 1)
+        end = end + 1 if end >= 0 else len(text)
+        return text[:end], text[end:]
+
     receipt = cost + "\n" if cost else ""
     occasion = occasion.removeprefix(receipt)
     mail = ""
@@ -1106,18 +1124,16 @@ def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, live_letter=
         opening = header + (carry if carry.endswith("\n") else carry + "\n")
         if core and not owed:
             rest = occasion.replace(opening, "", 1)
-            front = ""
-            heading = "## Current decision\n"
-            if rest.startswith(heading):
-                end = rest.find("\n## ", len(heading) - 1)
-                end = end + 1 if end >= 0 else len(rest)
-                front, rest = rest[:end], rest[end:]
-            initial = receipt + front + opening
+            front, rest = take(rest, "## Current decision\n")
+            words, rest = take(rest, WORDS_TITLE)
+            initial = receipt + front + words + opening
             if hand:
                 initial += '\nCall `"$BRNRD_JACK" --event start` to read the room.\n'
             return core, initial + rest
         if opening in occasion:
-            occasion = opening + occasion.replace(opening, "", 1)
+            front, rest = take(occasion.replace(opening, "", 1), "## Current decision\n")
+            words, rest = take(rest, WORDS_TITLE)
+            occasion = words + opening + front + rest
     return core, mail + receipt + occasion
 
 

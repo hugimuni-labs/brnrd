@@ -1411,7 +1411,8 @@ def core_room(clone: Path) -> int:
 
 
 def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: Path | None,
-                 why: str, home=None, floor: str = "", shell: str | None = None) -> tuple[str, str]:
+                 why: str, home=None, floor: str = "", shell: str | None = None,
+                 words: str | None = None) -> tuple[str, str]:
     """``(core, occasion)`` built by the loom alone, for a wake no recipe could build.
 
     A start is never refused for the home's sake (11737, 2026-11-23): the
@@ -1436,6 +1437,13 @@ def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: P
             shell = ""
     core = (f"## core/identity.md\n{read('core/identity.md')}"
             f"## memory/stance.md\n{read('memory/stance.md')}" + briefing_section(home, shell=shell or ""))
+    if words is None and home is not None:
+        try:
+            from .grants import words_section
+            from .ledger import read_facts
+            words = words_section(read_facts(home), thread)
+        except Exception:  # noqa: BLE001 - this wake is the one that must not fail
+            words = ""
     try:
         letters = json.loads(Path(owed).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1470,7 +1478,7 @@ def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: P
         head = (f"[Minimal wake: the recipe could not build this one ({reason}). Cut: threads/{thread}/README.md, "
                 "held, wishes, topics, people and the tree, all whole on disk. Repair core/loom/wake "
                 "or what it reads and land it with send-self before other work.]\n")
-    occasion = head + f"## Loom\n{loom}" + "".join(chunks)
+    occasion = head + (words or "") + f"## Loom\n{loom}" + "".join(chunks)
     return core, occasion
 
 
@@ -1551,7 +1559,7 @@ def wake_reads(home, facts, thread: str, *, revision: str = "", names=None):
     from types import SimpleNamespace
 
     from .briefing import lease_shell
-    from .grants import GRANTS_TITLE, WAKE_MAX, standing
+    from .grants import GRANTS_TITLE, WAKE_MAX, standing, words_section
     from .lifecycle import main_snapshot
     from .loom import _available_moves, _goal_blocker, _parked_decision
     from .moltcost import wake_line
@@ -1596,7 +1604,7 @@ def wake_reads(home, facts, thread: str, *, revision: str = "", names=None):
         queue_rows=held_rows_for(told, waits, thread, home.main_thread()),
         # Already written, at the previous wake's first act. Reserved so the recipe
         # leaves room for the line the body actually receives.
-        cost=wake_line(facts, thread), grants=grants)
+        cost=wake_line(facts, thread), grants=grants, words=words_section(facts, thread))
 
 
 def _readme_hidden(clone: Path, thread: str, output: str) -> int:
@@ -1654,7 +1662,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     if core is not None:
         env["LOOM_CORE"] = str(core)
     from .wishes import insert_wishes
-    section = decision = compact_decision = cost = grants = shell = ""
+    section = decision = compact_decision = cost = grants = words = shell = ""
     goal_rows, compact_goals, ask_rows, queue_rows = [], [], [], []
     try:
         home = home_of_room(clone.parent)
@@ -1669,6 +1677,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
                 facts = read_facts(home)
             reads = wake_reads(home, facts, thread, revision=revision, names=env_names)
         shell, section, cost, grants = reads.shell, reads.section, reads.cost, reads.grants
+        words = reads.words  # A person's own words: reserved, and never folded or cut.
         decision, compact_decision = reads.decision, reads.compact_decision
         goal_rows, compact_goals = reads.goal_rows, reads.compact_goals
         ask_rows, queue_rows = reads.ask_rows, reads.queue_rows
@@ -1695,7 +1704,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
 
     def recipe_budget() -> str:
         return str(max(0, limit + spare - carry_bytes - len(
-            (section + briefing + topics + decision + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
+            (section + briefing + topics + decision + words + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
     def run_recipe():
         env["LOOM_BUDGET_BYTES"] = recipe_budget()
@@ -1794,10 +1803,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             if core is not None and Path(core).is_file():
                 with open(core, "a", encoding="utf-8") as handle:
                     handle.write(briefing)
-                if decision or held or grants or hands:
-                    output = insert_briefing(output, decision + held + grants + hands)
+                if decision or words or held or grants or hands:
+                    output = insert_briefing(output, decision + words + held + grants + hands)
             else:
-                output = insert_briefing(output, briefing + decision + held + grants + hands)
+                output = insert_briefing(output, briefing + decision + words + held + grants + hands)
         if proc.returncode == 0 and section:
             output = insert_wishes(output, section)
         if proc.returncode == 0 and topics:
@@ -1806,7 +1815,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             output = cost + "\n" + output
         if proc.returncode == 0 and sizes is not None:
             kept = Path(core).read_text(encoding="utf-8") if core is not None and Path(core).is_file() else ""
-            generated = section + topics + decision + grants + hands + ((cost + "\n") if cost else "")
+            generated = section + topics + decision + words + grants + hands + ((cost + "\n") if cost else "")
             measured = wake_sizes(
                 Path(sizes), kept + output, briefing=briefing, generated=generated, held=held,
                 legacy_letters=legacy_letters, receipt_edits=tuple(receipt_edits))
