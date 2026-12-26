@@ -591,14 +591,22 @@ def closing_commits(home: Home, threads, tree: tuple[str, dict[str, str]] | None
     return results
 
 
+#: Above this many threads, one walk over every README is cheaper than naming each.
+GLOB_PATHS = 8
+
+
 def _closing_commits(home: Home, paths, revision: str = "main") -> dict[str, tuple[str, str, str]]:
     found: dict[str, tuple[str, str, str]] = {}
     wanted = set(paths)
     if not wanted:
         return found
-    text = git(home.root / "self", "log", "-p", "--unified=0", "-G", "^status:",
+    # Git tries every path on every commit: 289 closed threads took 9.7 s of the
+    # tick after a reload, the one glob 1.1 s (2026-12-26). A README moved from
+    # another thread stays an added file, as a log of its own path sees it.
+    where = sorted(wanted) if len(wanted) <= GLOB_PATHS else [":(glob)threads/*/README.md"]
+    text = git(home.root / "self", "log", "-p", "--unified=0", "--no-renames", "-G", "^status:",
                "--format=%x1e%H%n%s%n%(trailers:key=Loom-Strand,valueonly)%x1f",
-               revision, "--", *sorted(wanted), check=False).stdout
+               revision, "--", *where, check=False).stdout
     for block in text.split("\x1e"):
         head, sep, diff = block.partition("\x1f")
         if not sep:

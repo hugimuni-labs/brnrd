@@ -189,3 +189,38 @@ def test_history_replacement_drops_cache_and_lookup_pins_to_tree_revision(tmp_pa
     _git(repo, "branch", "-M", "rewritten", "main")
     got = L.closing_commits(home, ["one"])
     assert got["one"] == (rewritten, "rewritten reason", "s-rewrite")
+
+
+def test_a_walk_over_every_readme_answers_as_a_log_per_thread_does(tmp_path, monkeypatch):
+    """A long list is not named path by path; a moved README and a merge keep their answers."""
+    root, repo = _repo(tmp_path)
+    names = [f"t{n:02d}" for n in range(12)]
+    for name in names:
+        _write(repo, name, "open")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "Seed: opened")
+    for name in names[:9]:
+        _commit_status(repo, name, "settled", f"Close {name}: done {name}", subject_writer=f"s-{name}")
+    (repo / "threads/t00").rename(repo / "threads/moved")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "Move: renamed")
+    _git(repo, "checkout", "-qb", "side", "HEAD~3")
+    _commit_status(repo, "t10", "retired", "Retire: on the side", subject_writer="s-side")
+    _git(repo, "checkout", "-q", "main")
+    _commit_status(repo, "t11", "settled", "Close t11: on main", subject_writer="s-main")
+    _git(repo, "merge", "--no-ff", "-qm", "merge", "side")
+    home, asked, real = Home(root, install="aaaa"), [*names[1:], "moved"], L.git
+
+    def closing(clear=(L._closing, L._closing_main)):
+        for cache in clear:
+            cache.clear()
+
+    closing()
+    per = {name: L.closing_commit(home, name) for name in asked}
+    closing()
+    calls = []
+    monkeypatch.setattr(L, "git", lambda repo, *args, **kw: calls.append(args) or real(repo, *args, **kw))
+    assert L.closing_commits(home, asked) == per
+    assert per["moved"][1] == "renamed" and per["t10"][1:] == ("on the side", "s-side")
+    walks = [args for args in calls if args[0] == "log"]
+    assert len(walks) == 1 and walks[0][walks[0].index("--") + 1:] == (":(glob)threads/*/README.md",)
