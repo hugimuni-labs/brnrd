@@ -372,6 +372,7 @@ def get(port, path, **headers):
     return resp.status, resp.getheader("ETag"), body
 
 
+@pytest.mark.timing
 def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
     """The §D7 budget on a fixture home: first column ≤ 500 ms, a fact visible as an event ≤ 1 s."""
     import threading

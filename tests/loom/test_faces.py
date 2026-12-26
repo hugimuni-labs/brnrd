@@ -12,6 +12,12 @@ import pytest
 from _step import Loom, wait_until, write_thread
 from test_lifecycle import bodies
 
+# The fake body below walks five sequential polling loops (a boundary proposal, its lapse, a
+# merged proposal at a post boundary, its lapse, and a successor's wake) plus four face
+# subprocesses. Its own loop budget is 30 s each; the outer waits must outlast that sum and the
+# startup so an expiry means a hang, never a slow CI shard.
+BODY_WAIT = 120
+
 
 @pytest.mark.parametrize("raw", ["brnrd", "brvrd", "br^rd", "b^n^d", "b n d", "b^‿·d", "focused", "b^‿^d!"])
 def test_a_face_is_the_face_itself_and_the_wordmark_never_moves(raw):
@@ -42,7 +48,7 @@ def face(*args):
     return subprocess.run([sys.executable, "-m", "brr.loom.runtime", "face", "--room", str(ctx.room), *args],
                           capture_output=True, text=True, env=ctx.env, cwd=ctx.room)
 def until(test):
-    for _ in range(300):
+    for _ in range(600):
         text = boundary.read_text()
         if test(text):
             return text
@@ -72,7 +78,7 @@ elif "carry on" not in ctx.wake():
     while not any(f.kind == "note" and f.by == me.by for f in read_facts(home_of_room(ctx.room))):
         time.sleep(0.05)
     ctx.handoff({str(taken)!r}, "1")
-    for _ in range(300):
+    for _ in range(600):
         # The body meets a proposal the way it meets a letter: at a post boundary.
         raw = ctx.jack("post").raw
         merged = json.loads(raw)["hookSpecificOutput"]["additionalContext"] if raw else ""
@@ -101,13 +107,13 @@ else:
     loom = Loom(root)
     loom.start()
     try:
-        wait_until(taken.exists, 30, loom.dump)
+        wait_until(taken.exists, BODY_WAIT, loom.dump)
         # A merge on this thread is a fact the body just met; publish writes this shape (test_receipts).
         [strand] = [f.data["strand"] for f in loom.facts() if f.kind == "lease"]
         append(Home(root), Fact(kind="pr.merged", by=f"strand:{strand}", id="pr.merged:work:brnrd:7",
                                 data={"thread": "work", "repo": "brnrd", "number": 7,
                                       "head": "h", "merge_commit": "m"}))
-        wait_until(seen.exists, 30, loom.dump)
+        wait_until(seen.exists, BODY_WAIT, loom.dump)
         result = json.loads(seen.read_text())
         # Once decided, the next boundary proposes nothing, and take has nothing to wear.
         assert result["early"][0] == 1 and "nothing is proposed" in result["early"][1]
@@ -127,7 +133,7 @@ else:
         assert result["after"] == []
         assert result["faces"]["work"]["face"] == "b°O°d"
         assert result["header"] == "b°O°d ⌁ [ work ] · #7 merged"
-        wait_until(woke.exists, 30, loom.dump)
+        wait_until(woke.exists, BODY_WAIT, loom.dump)
         successor = json.loads(woke.read_text())
         # A new gen is a state, not a change: no proposal, no face, no voice.
         assert successor == {"faces": {}, "boundary": [], "header": "b·_·d ⌁ [ work ]"}

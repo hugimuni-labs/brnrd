@@ -1,5 +1,7 @@
 """A park names what it waits on; the loom checks it every tick and wakes the thread once."""
 import json
+import os
+import time
 import pytest
 from datetime import datetime, timedelta, timezone
 
@@ -14,15 +16,27 @@ REPO = "hugimuni-labs/brnrd"
 
 
 def test_rest_names_only_the_two_nearest_parks():
+    # rest_parks adds the machine's own clock beside the Z time (clock.beside_z); pin TZ so the
+    # expected label does not depend on where this test runs.
+    prior = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    time.tzset()
     parks = [(None, {"wait": wait}) for wait in (
         {"on": f"pr:{REPO}#7", "until": "2026-11-23T10:00:00Z"},
         {"on": "cond:memory"},
         {"on": "at:2026-11-23T09:00:00Z"},
         {"on": "file:/room/tmp/check", "until": "2026-11-23T09:30:00Z"},
     )]
-    assert waits.rest_parks(parks) == [
-        "2026-11-23 09:00Z", "the result in check (2 more parks)",
-    ]
+    try:
+        assert waits.rest_parks(parks) == [
+            "2026-11-23 09:00Z", "the result in check (2 more parks)",
+        ]
+    finally:
+        if prior is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = prior
+        time.tzset()
 
 
 def test_indexed_observer_skips_unchanged_and_resolved_parks(ledger, monkeypatch):
