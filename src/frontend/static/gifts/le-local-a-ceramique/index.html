@@ -34,22 +34,46 @@ footer{border-top:1px solid currentColor;overflow-wrap:anywhere}input[type=check
 #lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
 html[lang=fr] button[lang=en] bdi[lang=fr],
 html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+html[lang=fr] #project span[lang=en],html[lang^=en] #project span[lang=fr]{display:none}
+#project [hidden]{display:none!important}
+#request label{display:block;margin:0 0 16px;padding:0;border:0;min-height:0}
+#request input:not([type=checkbox]),#request select,#request textarea{display:block;width:100%;min-height:46px;padding:10px 12px;margin:6px 0 0;font-family:inherit;font-size:16px;line-height:1.4;color:#221b1b;background:#fff;border:1px solid #777;border-radius:0}
+#request textarea{min-height:96px}
+#request fieldset{margin:0 0 16px;padding:0;border:0}
+#request fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;margin:0}
+#project .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:0}
+#project .send{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;font:600 14px Arial,sans-serif;cursor:pointer;background:#153b80;color:#f9f7ee;border:1px solid #153b80}
+#project .send.second{background:transparent;color:inherit;border-color:currentColor}
+#project .note{font:13px/1.5 Arial,sans-serif}
+#message{white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.6 Georgia,serif;padding:14px;color:#221b1b;background:#fff;border:1px solid #777}
+.hero-actions{display:flex;flex-wrap:wrap;gap:.45rem}
 </style></head>
 <body class="vessels"><header><span>Tina Tourneur</span><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button></header>
-<main><section class="hero"><div class="intro"><p><span data-fr="Faïence blanche &amp; engobes · Arles" data-en="White earthenware &amp; coloured slip · Arles">Faïence blanche &amp; engobes · Arles</span></p><h1>Le local à Céramique</h1><a class="action" href="#guide"><span data-fr="Feuilleter les études" data-en="Browse the studies">Feuilleter les études</span></a></div>
+<main><section class="hero"><div class="intro"><p><span data-fr="Faïence blanche &amp; engobes · Arles" data-en="White earthenware &amp; coloured slip · Arles">Faïence blanche &amp; engobes · Arles</span></p><h1>Le local à Céramique</h1><div class="hero-actions"><a class="action" href="tel:+33678116932"><span data-fr="Appeler" data-en="Call">Appeler</span></a><a class="action" href="#project"><span data-fr="Demander un rappel" data-en="Request a call back">Demander un rappel</span></a><a class="action" href="#guide"><span data-fr="Feuilleter les études" data-en="Browse the studies">Feuilleter les études</span></a></div></div>
 <figure><img src="study.jpg" alt=""><figcaption><span data-fr="Étude illustrée · création fictive" data-en="Illustrative study · fictional design">Étude illustrée · création fictive</span></figcaption></figure></section>
 <section class="work" id="guide"><div><h2><span data-fr="Carnet de formes" data-en="A notebook of forms">Carnet de formes</span></h2><nav><a href="#bleu"><span data-fr="Le trait bleu" data-en="Blue stroke">Le trait bleu</span></a><a href="#craie"><span data-fr="Le petit col" data-en="Narrow neck">Le petit col</span></a><a href="#ombre"><span data-fr="La forme basse" data-en="Low form">La forme basse</span></a></nav><div id="bleu"></div><div id="craie"></div><div id="ombre"></div><h3 id="plate-title"></h3><p id="plate-copy"></p><figure class="plate"><img src="plate-1.jpg" alt=""><figcaption><span data-fr="Étude illustrée · création fictive" data-en="Illustrative study · fictional design">Étude illustrée · création fictive</span></figcaption></figure></div>
-<div><h2><span data-fr="Demander une pièce similaire" data-en="Ask about a similar piece">Demander une pièce similaire</span></h2>
-<p><span data-fr="Vous pouvez modifier le texte avant de l’envoyer." data-en="You can edit the text before sending it.">Vous pouvez modifier le texte avant de l’envoyer.</span></p>
-<p id="draft-reference"></p><label for="draft"><span data-fr="Votre brouillon" data-en="Your draft">Votre brouillon</span></label><textarea id="draft"></textarea>
-<div class="actions"><button type="button" id="copy"><span data-fr="Copier le message" data-en="Copy message">Copier le message</span></button><a id="mail" href="mailto:tinatourneur.ceramiste@gmail.com"><span data-fr="Ouvrir ma messagerie" data-en="Open email app">Ouvrir ma messagerie</span></a><button type="button" id="share"><span data-fr="Copier l’idée cadeau" data-en="Copy gift hint">Copier l’idée cadeau</span></button></div>
+<div id="project"><h2><span lang="fr">Demander une pièce similaire</span><span lang="en">Ask about a similar piece</span></h2>
+<form id="request" hidden data-email="tinatourneur.ceramiste@gmail.com" data-sms="+33678116932" data-title="Demande de rappel">
+<label><span lang="fr">Quelle pièce ?</span><span lang="en">Which piece?</span><select name="work" data-label="Pièce" required><option value="" data-fr="Choisir…" data-en="Choose…">Choisir…</option><option value="Bol" data-fr="Bol" data-en="Bowl">Bol</option><option value="Assiette" data-fr="Assiette" data-en="Plate">Assiette</option><option value="Tasse" data-fr="Tasse" data-en="Cup">Tasse</option><option value="Autre" data-fr="Autre" data-en="Other">Autre</option></select></label>
+<label><span lang="fr">Combien ? (facultatif)</span><span lang="en">How many? (optional)</span><input type="number" name="count" data-label="Quantité" min="1" max="999"></label>
+<input type="hidden" name="study" data-label="Étude regardée">
+<label><span lang="fr">Quelques mots (facultatif)</span><span lang="en">A few words (optional)</span><textarea name="words" data-label="Projet" maxlength="600"></textarea></label>
+<label><span lang="fr">Quand vous rappeler ? (facultatif)</span><span lang="en">When is a good time to call? (optional)</span><select name="when" data-label="Rappeler"><option value="" data-fr="Peu importe" data-en="Any time">Peu importe</option><option value="Le matin" data-fr="Le matin" data-en="Morning">Le matin</option><option value="À midi" data-fr="À midi" data-en="Lunchtime">À midi</option><option value="L’après-midi" data-fr="L’après-midi" data-en="Afternoon">L’après-midi</option><option value="En fin de journée" data-fr="En fin de journée" data-en="Late afternoon">En fin de journée</option></select></label>
+<label><span lang="fr">Votre nom</span><span lang="en">Your name</span><input type="text" name="visitor" data-label="Nom" required maxlength="80" autocomplete="name"></label>
+<label><span lang="fr">Votre téléphone</span><span lang="en">Your phone number</span><input type="tel" name="phone" data-label="Téléphone" required maxlength="30" autocomplete="tel"></label>
+<div class="actions"><button class="send" value="mail"><span lang="fr">Préparer l’e-mail</span><span lang="en">Prepare the email</span></button><button class="send second" value="sms" hidden><span lang="fr">Préparer le SMS</span><span lang="en">Prepare the text message</span></button></div>
+<p class="note"><span lang="fr">Votre application s’ouvre avec le message prêt : c’est vous qui l’envoyez. Ce site n’enregistre rien.</span><span lang="en">Your own app opens with the message ready: you send it yourself. This site stores nothing.</span></p>
+</form>
+<div id="result" hidden><p><span lang="fr">Si rien ne s’est ouvert, copiez ce message et envoyez-le à</span><span lang="en">If nothing opened, copy this message and send it to</span> tinatourneur.ceramiste@gmail.com</p><pre id="message"></pre>
+<div class="actions"><button id="copy" class="send second" type="button"><span lang="fr">Copier le message</span><span lang="en">Copy the message</span></button></div></div>
+<p id="form-status" role="status"></p>
+<noscript><p>Appelez ou écrivez avec les liens de cette page.</p></noscript>
+<div class="actions"><button type="button" id="share"><span data-fr="Copier l’idée cadeau" data-en="Copy gift hint">Copier l’idée cadeau</span></button></div>
 <p role="status" id="status"></p><input id="manual" hidden readonly aria-label="Lien"></div></section></main>
 <footer><strong>Le local à Céramique</strong><address>4 rue Perriat · 13200 Arles<br><a href="tel:+33678116932">06 78 11 69 32</a><br><a href="mailto:tinatourneur.ceramiste@gmail.com">tinatourneur.ceramiste@gmail.com</a></address></footer>
 <script>
 const alt = [["Une bande de cobalt suit la courbe du premier vase.", "A cobalt band follows the curve of the first vessel."], ["Un petit col découpe sa silhouette dans la lumière.", "A narrow neck cuts a silhouette against the light."], ["Une forme basse laisse courir l’ombre sur la table.", "A low form lets the shadow run across the table."]];
 const items = [["bleu", "Le trait bleu", "Blue stroke", "Une bande de cobalt suit la courbe du premier vase.", "A cobalt band follows the curve of the first vessel."], ["craie", "Le petit col", "Narrow neck", "Un petit col découpe sa silhouette dans la lumière.", "A narrow neck cuts a silhouette against the light."], ["ombre", "La forme basse", "Low form", "Une forme basse laisse courir l’ombre sur la table.", "A low form lets the shadow run across the table."]];
-const draft = document.querySelector('#draft');
-const mail = document.querySelector('#mail');
 const status = document.querySelector('#status');
 const manual = document.querySelector('#manual');
 const lang = document.querySelector('#language');
@@ -65,8 +89,6 @@ if (localFile) {
   shareLabel.dataset.en = 'Copy description and contact';
 }
 const langText = (fr,en) => english ? en : fr;
-const reference = () => langText('Étude illustrée : ', 'Illustrative study: ') + current[english ? 2 : 1];
-const mailto = () => { mail.href = 'mailto:tinatourneur.ceramiste@gmail.com?subject=' + encodeURIComponent(langText('Une question pour votre atelier','An enquiry for your studio')) + '&body=' + encodeURIComponent(reference() + "\n\n" + draft.value); };
 function render() {
   const position = Math.max(0, items.findIndex(([id]) => '#' + id === location.hash));
   current = items[position];
@@ -82,14 +104,9 @@ function render() {
   plate.querySelector('img').src = 'plate-' + (position + 1) + '.jpg';
   if (location.hash === '#' + current[0]) document.querySelector('#guide').scrollIntoView();
   links.forEach((link,index) => index === position ? link.setAttribute('aria-current','true') : link.removeAttribute('aria-current'));
-  const selected = [...document.querySelectorAll('input:checked')].map(input => input.nextElementSibling.textContent).join(', ');
-  document.querySelector('#draft-reference').textContent = reference();
-  if (!edited) {
-    draft.value = langText('Bonjour, avez-vous une pièce dans l’esprit de cette étude ?', 'Hello, do you have a piece in the spirit of this study?');
-  }
   status.textContent = '';
   manual.hidden = true;
-  mailto();
+  document.querySelector('[name=study]').value = location.hash === '#' + current[0] ? current[1] : '';
 }
 async function copy(value, fallback) {
   try {
@@ -104,22 +121,11 @@ async function copy(value, fallback) {
   }
 }
 lang.onclick = () => { english = !english; render(); };
-draft.oninput = () => { edited = true; mailto(); };
-document.querySelectorAll('input[type=checkbox]').forEach(input => input.onchange = () => {
-  if (edited) {
-    const selected = [...document.querySelectorAll('input:checked')].map(box => box.nextElementSibling.textContent).join(', ');
-    const line = langText('À conserver : ','Keep: ') + selected;
-    const previous = /^(?:À conserver\s*:|Keep:)[^\n]*/mu;
-    draft.value = previous.test(draft.value) ? draft.value.replace(previous, () => line) : draft.value + '\n' + line;
-  }
-  render();
-});
-document.querySelector('#copy').onclick = () => copy(reference() + '\n\n' + draft.value,manual);
 const share = document.querySelector('#share');
 if (share) share.onclick = () => {
   if (localFile) {
     const description = current[english ? 4 : 3];
-    copy(reference() + '\n' + description + '\nLe local à Céramique · tinatourneur.ceramiste@gmail.com', manual);
+    copy(current[english ? 2 : 1] + '\n' + description + '\nLe local à Céramique · tinatourneur.ceramiste@gmail.com', manual);
     return;
   }
   const url = new URL(location.href);
@@ -131,4 +137,71 @@ if (share) share.onclick = () => {
 };
 window.addEventListener('hashchange',render);
 render();
-</script></body></html>
+</script><script>
+(() => {
+const page = document.documentElement;
+const form = document.querySelector('#request');
+const result = document.querySelector('#result');
+const output = document.querySelector('#message');
+const status = document.querySelector('#form-status');
+const smsButton = form.querySelector('[value=sms]');
+const english = () => page.lang.startsWith('en');
+const translate = (fr, en) => english() ? en : fr;
+
+// One line per answer, in French for the owner; an empty answer prints no line.
+function compose() {
+  const value = field => field.tagName === 'FIELDSET'
+    ? [...field.querySelectorAll('input:checked')].map(box => box.value).join(', ')
+    : field.value.replace(/\s+/g, ' ').trim();
+  const lines = [...form.querySelectorAll('[data-label]')].map(field => value(field) && field.dataset.label + ' : ' + value(field)).filter(Boolean);
+  const named = ['visitor', 'town'].map(name => form.elements[name]?.value.trim());
+  return { subject: [form.dataset.title, ...named].filter(Boolean).join(' · '), lines };
+}
+
+// The one delivery switch: today the message goes to the visitor's own app, and nothing is sent from this page.
+function deliver(channel, message) {
+  location.href = channel === 'sms'
+    ? 'sms:' + form.dataset.sms + '?&body=' + encodeURIComponent([form.dataset.title, ...message.lines].join('\n'))
+    : 'mailto:' + form.dataset.email + '?subject=' + encodeURIComponent(message.subject) + '&body=' + encodeURIComponent(message.lines.join('\r\n'));
+}
+
+form.onsubmit = event => {
+  event.preventDefault();
+  const message = compose();
+  result.hidden = !message.lines.length;
+  status.textContent = message.lines.length ? '' : translate('Indiquez au moins une réponse.', 'Give at least one answer.');
+  if (!message.lines.length) return;
+  output.textContent = message.lines.join('\n');
+  deliver(event.submitter?.value, message);
+};
+document.querySelector('#copy').onclick = async () => {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(output.textContent);
+    copied = true;
+  } catch {
+    getSelection().selectAllChildren(output);
+  }
+  status.textContent = copied ? translate('Message copié.', 'Message copied.') :
+    translate('Message sélectionné. Copiez-le avec votre appareil.', 'Message selected. Use your device to copy it.');
+};
+const relabel = () => {
+  for (const option of form.querySelectorAll('option')) option.textContent = option.dataset[english() ? 'en' : 'fr'];
+  status.textContent = '';
+};
+new MutationObserver(relabel).observe(page, {attributes: true, attributeFilter: ['lang']});
+relabel();
+// A link such as #electricite chooses the matching answer.
+const pick = () => {
+  const option = form.querySelector('option[data-hash="' + location.hash.slice(1) + '"]');
+  if (!option) return;
+  option.parentElement.value = option.value;
+  document.querySelector('#project').scrollIntoView();
+};
+form.hidden = false;
+smsButton.hidden = !(form.dataset.sms && matchMedia('(pointer: coarse)').matches);
+addEventListener('hashchange', pick);
+pick();
+})();
+</script>
+</body></html>

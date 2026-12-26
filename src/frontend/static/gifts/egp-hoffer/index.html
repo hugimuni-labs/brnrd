@@ -15,12 +15,25 @@
 #lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
 html[lang=fr] button[lang=en] bdi[lang=fr],
 html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+html[lang=fr] #project span[lang=en],html[lang^=en] #project span[lang=fr]{display:none}
+#project [hidden]{display:none!important}
+#request label{display:block;margin:0 0 16px;padding:0;border:0;min-height:0}
+#request input:not([type=checkbox]),#request select,#request textarea{display:block;width:100%;min-height:46px;padding:10px 12px;margin:6px 0 0;font-family:inherit;font-size:16px;line-height:1.4;color:#221b1b;background:#fff;border:1px solid #777;border-radius:0}
+#request textarea{min-height:96px}
+#request fieldset{margin:0 0 16px;padding:0;border:0}
+#request fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;margin:0}
+#project .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:0}
+#project .send{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;font:600 14px Arial,sans-serif;cursor:pointer;background:#422638;color:#ffffff;border:1px solid #422638}
+#project .send.second{background:transparent;color:inherit;border-color:currentColor}
+#project .note{font:13px/1.5 Arial,sans-serif}
+#message{white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.6 Georgia,serif;padding:14px;color:#221b1b;background:#fff;border:1px solid #777}
+.cta.second{background:transparent;color:inherit;border:1px solid}
 </style>
 <main>
 <header><span>Saint-Martin-de-Crau</span><button id="lang" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button></header>
 <section class="hero">
 <div><h1>E.G.P. Hoffer</h1><p class="trade" data-en="Painting contractor">Entreprise de peinture</p>
-<a href="#guide" class="cta" data-en="Understand my estimate">Comprendre mon devis</a>
+<a href="tel:+33490472784" class="cta" data-en="Call">Appeler</a> <a href="#project" class="cta second" data-en="Request a call back">Demander un rappel</a> <a href="#guide" class="cta second" data-en="Understand my estimate">Comprendre mon devis</a>
 </div>
 <figure><img src="ochre.svg" alt="" width="760" height="640"><figcaption data-en="Illustrative study · Ochre and aubergine">Étude illustrée · Ocre et aubergine</figcaption></figure>
 </section>
@@ -37,7 +50,22 @@ html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:und
 <div class="light"><button type="button" value="front" aria-pressed="true" data-en="Diffuse daylight">Lumière diffuse</button><button type="button" value="side" aria-pressed="false" data-en="Side light">Lumière rasante</button></div>
 <p id="effect" role="status"></p></details>
 </section>
-<footer><a href="tel:+33490472784" data-en="Call 04 90 47 27 84">Appeler le 04 90 47 27 84</a></footer>
+<section class="guide" id="project"><h2><span lang="fr">Demander un rappel</span><span lang="en">Request a call back</span></h2>
+<form id="request" hidden data-email="egphoffer@gmail.com" data-sms="" data-title="Demande de rappel">
+<label><span lang="fr">Que faut-il peindre ?</span><span lang="en">What needs painting?</span><input type="text" name="work" data-label="À peindre" required maxlength="200"></label>
+<label><span lang="fr">Commune</span><span lang="en">Town</span><input type="text" name="town" data-label="Commune" required maxlength="80" autocomplete="address-level2"></label>
+<label><span lang="fr">Quand vous rappeler ? (facultatif)</span><span lang="en">When is a good time to call? (optional)</span><select name="when" data-label="Rappeler"><option value="" data-fr="Peu importe" data-en="Any time">Peu importe</option><option value="Le matin" data-fr="Le matin" data-en="Morning">Le matin</option><option value="À midi" data-fr="À midi" data-en="Lunchtime">À midi</option><option value="L’après-midi" data-fr="L’après-midi" data-en="Afternoon">L’après-midi</option><option value="En fin de journée" data-fr="En fin de journée" data-en="Late afternoon">En fin de journée</option></select></label>
+<label><span lang="fr">Votre nom</span><span lang="en">Your name</span><input type="text" name="visitor" data-label="Nom" required maxlength="80" autocomplete="name"></label>
+<label><span lang="fr">Votre téléphone</span><span lang="en">Your phone number</span><input type="tel" name="phone" data-label="Téléphone" required maxlength="30" autocomplete="tel"></label>
+<div class="actions"><button class="send" value="mail"><span lang="fr">Préparer l’e-mail</span><span lang="en">Prepare the email</span></button><button class="send second" value="sms" hidden><span lang="fr">Préparer le SMS</span><span lang="en">Prepare the text message</span></button></div>
+<p class="note"><span lang="fr">Votre application s’ouvre avec le message prêt : c’est vous qui l’envoyez. Ce site n’enregistre rien.</span><span lang="en">Your own app opens with the message ready: you send it yourself. This site stores nothing.</span></p>
+</form>
+<div id="result" hidden><p><span lang="fr">Si rien ne s’est ouvert, copiez ce message et envoyez-le à</span><span lang="en">If nothing opened, copy this message and send it to</span> egphoffer@gmail.com</p><pre id="message"></pre>
+<div class="actions"><button id="copy" class="send second" type="button"><span lang="fr">Copier le message</span><span lang="en">Copy the message</span></button></div></div>
+<p id="form-status" role="status"></p>
+<noscript><p>Appelez ou écrivez avec les liens de cette page.</p></noscript>
+</section>
+<footer><a href="tel:+33490472784" data-en="Call 04 90 47 27 84">Appeler le 04 90 47 27 84</a> · <a href="mailto:egphoffer@gmail.com">egphoffer@gmail.com</a></footer>
 </main>
 <script>
 const select = selector => document.querySelector(selector);
@@ -64,5 +92,72 @@ function translate(){
 buttons.forEach(button => button.onclick = () => {light = button.value; renderLight();});
 toggle.onclick = () => {en = !en; translate();};
 translate();
+</script>
+<script>
+(() => {
+const page = document.documentElement;
+const form = document.querySelector('#request');
+const result = document.querySelector('#result');
+const output = document.querySelector('#message');
+const status = document.querySelector('#form-status');
+const smsButton = form.querySelector('[value=sms]');
+const english = () => page.lang.startsWith('en');
+const translate = (fr, en) => english() ? en : fr;
+
+// One line per answer, in French for the owner; an empty answer prints no line.
+function compose() {
+  const value = field => field.tagName === 'FIELDSET'
+    ? [...field.querySelectorAll('input:checked')].map(box => box.value).join(', ')
+    : field.value.replace(/\s+/g, ' ').trim();
+  const lines = [...form.querySelectorAll('[data-label]')].map(field => value(field) && field.dataset.label + ' : ' + value(field)).filter(Boolean);
+  const named = ['visitor', 'town'].map(name => form.elements[name]?.value.trim());
+  return { subject: [form.dataset.title, ...named].filter(Boolean).join(' · '), lines };
+}
+
+// The one delivery switch: today the message goes to the visitor's own app, and nothing is sent from this page.
+function deliver(channel, message) {
+  location.href = channel === 'sms'
+    ? 'sms:' + form.dataset.sms + '?&body=' + encodeURIComponent([form.dataset.title, ...message.lines].join('\n'))
+    : 'mailto:' + form.dataset.email + '?subject=' + encodeURIComponent(message.subject) + '&body=' + encodeURIComponent(message.lines.join('\r\n'));
+}
+
+form.onsubmit = event => {
+  event.preventDefault();
+  const message = compose();
+  result.hidden = !message.lines.length;
+  status.textContent = message.lines.length ? '' : translate('Indiquez au moins une réponse.', 'Give at least one answer.');
+  if (!message.lines.length) return;
+  output.textContent = message.lines.join('\n');
+  deliver(event.submitter?.value, message);
+};
+document.querySelector('#copy').onclick = async () => {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(output.textContent);
+    copied = true;
+  } catch {
+    getSelection().selectAllChildren(output);
+  }
+  status.textContent = copied ? translate('Message copié.', 'Message copied.') :
+    translate('Message sélectionné. Copiez-le avec votre appareil.', 'Message selected. Use your device to copy it.');
+};
+const relabel = () => {
+  for (const option of form.querySelectorAll('option')) option.textContent = option.dataset[english() ? 'en' : 'fr'];
+  status.textContent = '';
+};
+new MutationObserver(relabel).observe(page, {attributes: true, attributeFilter: ['lang']});
+relabel();
+// A link such as #electricite chooses the matching answer.
+const pick = () => {
+  const option = form.querySelector('option[data-hash="' + location.hash.slice(1) + '"]');
+  if (!option) return;
+  option.parentElement.value = option.value;
+  document.querySelector('#project').scrollIntoView();
+};
+form.hidden = false;
+smsButton.hidden = !(form.dataset.sms && matchMedia('(pointer: coarse)').matches);
+addEventListener('hashchange', pick);
+pick();
+})();
 </script>
 </html>
