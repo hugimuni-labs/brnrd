@@ -123,3 +123,83 @@ def test_a_merge_of_kinds_sorts_only_what_was_added():
     kept = check(kept)
     letters = letters[:4]                                 # a replaced, shorter part
     check(kept)
+
+
+def test_bodies_of_one_tick_share_a_whole_home_answer_until_a_fact_arrives():
+    from brr.loom.runtime.tick_inputs import once_per_view, tick_inputs
+    rows, n = _history()
+    facts, main, asked = SharedFacts(RouterState.from_facts(rows)), {"work": {}}, []
+
+    def ask(name="heads", on=main):
+        return once_per_view(name, facts, lambda: asked.append(name) or len(asked), on)
+
+    with tick_inputs():
+        assert [ask(), ask(), ask()] == [1, 1, 1]
+        assert ask("goals") == 2
+        assert ask(on={"work": {}}) == 3          # another main is another answer
+        facts.append(_fact(n, "note", re="x"))
+        assert [ask(), ask()] == [4, 4]
+    with tick_inputs():
+        assert ask() == 5                          # nothing outlives its tick
+    assert [ask(), ask()] == [6, 7]                # and outside one nothing is kept
+
+
+def test_five_boundaries_read_the_goals_and_waits_once(monkeypatch):
+    from brr.loom.runtime import board, idle, loom, wishes
+    from brr.loom.runtime.tick_inputs import tick_inputs
+    rows, _n = _history()
+    facts, main, counts = SharedFacts(RouterState.from_facts(rows)), {}, {"goals": 0, "heads": 0}
+    monkeypatch.setattr(idle, "active_goals", lambda home: [{"id": "growth", "now": "one step"}])
+
+    def counted(name, real):
+        def run(*args, **kwargs):
+            counts[name] += 1
+            return real(*args, **kwargs)
+        return run
+    monkeypatch.setattr(board, "goal_progress", counted("goals", board.goal_progress))
+    monkeypatch.setattr(wishes, "waits_on", counted("heads", wishes.waits_on))
+    home = type("Home", (), {"main_thread": lambda self: "inbox"})()
+    found = {}
+    with tick_inputs():
+        said = [loom._goal_blocker(home, found, loom._heads(found, main, facts), "inbox", facts=facts)
+                for _body in range(5)]
+    assert said == ["goal growth · recorded now: one step"] * 5
+    assert counts == {"goals": 1, "heads": 1}
+
+
+def test_reply_context_names_the_thread_on_both_views_without_a_replay(monkeypatch):
+    from brr.loom.runtime.port import letter_replies
+    rows, n = _history()
+    source = Fact(kind="source", id="source:1", by="loom:aaaa", hlc=(n, 0, "aaaa"), at="2026-12-26T05:20:00+00:00",
+                  data={"channel": "channel:mine:1", "from": "person:a"})
+    ours = _fact(n + 1, "letter", "s-aaaa-one", id=f"letter:{n + 1}", **{"from": "s-aaaa-one"},
+                 to="channel:mine:1", body="done")
+    theirs = Fact(kind="letter", id="ask", by="loom:aaaa", hlc=(n + 2, 0, "aaaa"), at="2026-12-26T05:40:00+00:00",
+                  data={"id": "ask", "from": "person:a", "to": "thread:one", "cites": "source:1", "body": "and?"})
+    rows += [source, ours]
+    compact, full = SharedFacts(RouterState.from_facts(rows)), LedgerView(rows)
+    letter_replies(compact), letter_replies(full)
+    replays, real = [], project._fold
+    monkeypatch.setattr(project, "_fold", lambda facts: replays.append(1) or real(facts))
+    compact.append(theirs)
+    full.append(theirs)
+    assert letter_replies(compact)["ask"] == letter_replies(full)["ask"]
+    assert " · one · " in letter_replies(compact)["ask"]
+    assert replays == []
+
+
+def test_a_core_refusal_is_read_again_only_after_a_kind_it_reads():
+    from brr.loom.runtime import body_limits
+    rows, n = _history()
+    refused = _fact(n, "attempt.ended", "s-aaaa-one", thread="one", cause="failed", evidence={
+        "core_limit": {"shell": "codex", "core": "sol", "until": 9e12}})
+    for facts in (SharedFacts(RouterState.from_facts([*rows, refused])), LedgerView([*rows, refused])):
+        assert body_limits.dry_core(facts, "codex", "sol")["refusal"] == refused.id
+        kept = facts.cache[("core-limit", ("codex", "sol"))]
+        facts.append(_fact(n + 1, "note", re="x"))
+        assert body_limits.dry_core(facts, "codex", "sol")
+        assert facts.cache[("core-limit", ("codex", "sol"))] is kept
+        facts.append(Fact(
+            kind="core.refilled", id=f"core.refilled:{refused.id}", by="loom:aaaa", hlc=(n + 2, 0, "aaaa"),
+            at="2026-12-26T05:50:00+00:00", data={}))
+        assert body_limits.dry_core(facts, "codex", "sol") is None

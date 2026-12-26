@@ -1667,16 +1667,18 @@ def _sent(w, a: dict) -> str:
     return _iso(max(ats)) if ats else ""
 
 
-def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str, *, facts=None) -> str:
+def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str, *, facts=None,
+                 rows: list[dict] | None = None) -> str:
     """What holds the top goal, said first in a wake's next lines (letter 12062): the home thread's is the
     first active goal; another thread's is the first goal one of its open wishes serves, else nothing.
 
     A goal every live wish of which waits on the person names its oldest ask; one with a runnable step
     names that step; otherwise an open ask, an unresolved dependency on a live
-    attempt, or the goal's recorded ``now:``."""
+    attempt, or the goal's recorded ``now:``. ``rows`` is ``goal_progress`` when the caller holds it."""
     from .wishes import _short
 
-    rows = goal_progress(goals, told, waits, facts=facts)
+    if rows is None:
+        rows = goal_progress(goals, told, waits, facts=facts)
     if thread != home_thread:
         served = {goal_held(w, told) for w in told.values() if w.thread == thread and w.open
                   and w.state != "delivered"}

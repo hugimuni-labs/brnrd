@@ -33,6 +33,22 @@ def once(kind, key, read):
     return cache[slot]
 
 
+def once_per_view(name, facts, read, *inputs):
+    """One answer per tick for every body that asks it of the same facts and ``inputs``.
+
+    For a whole-home answer a boundary only picks from: five live bodies asked each
+    of these again on every fact. An append moves ``revision`` and asks again; the
+    tick's end drops it, so a clock inside it is at most one tick old. ``inputs``
+    are compared by identity and held here, so an id cannot be reused meanwhile.
+    ``read`` opens no file: a kept render watches what it opened itself, and would
+    miss a path that only the first body's render read.
+    """
+    revision = getattr(facts, "revision", None)
+    if revision is None:
+        return read()
+    return once("view", (name, revision, id(facts), *map(id, inputs)), lambda: (read(), facts, inputs))[0]
+
+
 def once_in_tick(kind, key):
     """True the first time ``(kind, key)`` is marked in this tick's scope.
 
