@@ -219,7 +219,7 @@ def long_holds(now: float | None = None) -> list[str]:
                         since = holder.get("since")
                         label = holder.get("label")
                         if isinstance(since, (int, float)) and label and now - since >= 30 * 60:
-                            lines.append(f"heavy gate: {label} · holding for {_age(now - since)}")
+                            lines.append(f"heavy gate: {label} · holding for at least 30m")
     except OSError:
         pass  # The boundary can try again if admission is busy or unavailable.
     return lines

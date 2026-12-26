@@ -906,7 +906,8 @@ def main(argv: list[str]) -> int:
                 heavy = (gate.heavy(shlex.join(command), gate.patterns(home.root))
                          if gate.limit(home.root) > 0 else None)
                 if heavy:
-                    take = gate.invocation(home.root, f"{rid} {heavy} from {by.removeprefix('strand:')}", "$$")
+                    label = f"{heavy} from {by.removeprefix('strand:')} ({rid})"
+                    take = gate.invocation(home.root, label, "$$")
                     script = ["/bin/sh", "-c", _GATED, "brnrd run", str(exit_path), take]
                 else:
                     script = ["/bin/sh", "-c", _RUN, "brnrd run", str(exit_path)]
