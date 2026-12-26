@@ -118,12 +118,21 @@ documented cause of that same 409.
 
 Everything in [`runtime-contract.md`](runtime-contract.md) is read straight
 from the process environment. Non-secret values go in the container's
-**Environment variables**; secrets go in **Secrets**. Both are edited in place
-in the console, which is the recommended path — `scw container container
-update` takes `environment-variables.{key}`, and whether a partial map merges
-or replaces server-side is not something we have verified; getting it wrong
-drops `BRNRD_DATABASE_URL`. If you want the CLI, read the current set with
-`scw container container get <id>` first and pass all of it.
+**Environment variables**; secrets go in **Secrets**. Both can be edited in
+place in the console.
+
+**Never add a secret with `scw container container update`.** Measured on a
+throwaway container on 2026-12-26: passing one new secret through its
+`secret-environment-variables` argument replaced the whole secret set,
+and secret values cannot be read back to pass again. On production that drops
+`BRNRD_DATABASE_URL` with everything else. The API merges instead: a `PATCH`
+to `/containers/v1beta1/regions/<region>/containers/<id>` whose body is
+`{"secret_environment_variables": [{"key": "...", "value": "..."}]}` added the
+listed keys and kept the rest (the same day, same container, then on
+production: 30 secrets before, 34 after, none lost). Read the names before and
+after either way; `scw container container get <id>` lists them without values.
+The plain `environment-variables` map was not touched by either call; what a
+partial plain map does on its own is not measured here.
 
 Saving either list triggers a rolling deploy of the same image.
 
@@ -193,8 +202,8 @@ Two smaller lessons from that deployment, both still true anywhere:
 
 ## What is not settled here
 
-- Whether `scw container container update` merges or replaces the environment
-  map. Unverified; the console is recommended precisely because of it.
+- Whether a partial plain `environment-variables` map merges or replaces.
+  Secrets are settled above: the CLI replaces, the API merges.
 - The container's scaling settings. A connected daemon holds a 25 s long-poll
   open, so scale-to-zero never fires in practice and `min-scale 1` is the
   intended shape — but the running configuration is not read back by anything
