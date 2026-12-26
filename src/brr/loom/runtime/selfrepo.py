@@ -6,6 +6,7 @@ The runtime adds the current thread's wish projection to the recipe's output.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -566,7 +567,7 @@ def room(home: Path, strand: str, gen: int | None = None, thread: str | None = N
 
 
 def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | None = None,
-                parent: str | None = None, facts=()):
+                parent: str | None = None, facts=(), *, before_adopt=None):
     """``room`` and the ``room.repaired`` fact it wrote, or None for a sound room."""
     home = Path(home).resolve()
     strand = _segment(strand, "strand")
@@ -576,7 +577,7 @@ def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | N
     dest = home / "rooms" / strand / "self"
     report = None
     if parent and not dest.exists():
-        adopt_room(home, strand, parent, facts)
+        adopt_room(home, strand, parent, facts, before_move=before_adopt)
     if (dest / ".git").exists() or dest.exists():
         report = heal_room(home, strand)
     if not (dest / ".git").exists():
@@ -592,6 +593,10 @@ def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | N
 ADOPTED = "brnrd-adopted"
 
 
+class RoomStartDeferred(Exception):
+    """The successor lost authority while its room was being inspected."""
+
+
 def bounced(facts, strand: str) -> bool:
     """True when an attempt in ``strand``'s room ended in a bounce notice.
 
@@ -599,8 +604,10 @@ def bounced(facts, strand: str) -> bool:
     left there, by that path, whenever it gets to it (often the thread's next
     body). Such a room is never handed on: it stays where the notice says.
     """
+    from .ledger import kind_facts
+
     return any(d.get("reason") == "bounced"
-               for f in facts if f.kind == "attempt.ended" and (f.data or {}).get("strand") == strand
+               for f in kind_facts(facts, "attempt.ended") if (f.data or {}).get("strand") == strand
                for d in (f.data or {}).get("dispositions") or ())
 
 
@@ -608,7 +615,7 @@ def bounced(facts, strand: str) -> bool:
 ADOPT_PROBE = 5
 
 
-def adopt_room(home: Path, strand: str, parent: str, facts=()) -> list[str]:
+def adopt_room(home: Path, strand: str, parent: str, facts=(), *, before_move=None) -> list[str]:
     """Move ``parent``'s clones into ``strand``'s room; return the names moved.
 
     A molt or restart used to cost a fresh checkout of every clone, about
@@ -627,14 +634,32 @@ def adopt_room(home: Path, strand: str, parent: str, facts=()) -> list[str]:
     there. A probe that fails means a fresh clone. A move is a rename on one filesystem, so a clone is at one
     path or the other, never lost.
     """
+    home = Path(home).resolve()
+    old = home / "rooms" / _segment(parent, "parent")
+    new = home / "rooms" / _segment(strand, "strand")
+    if old == new or not (old / "self" / ".git").is_dir():
+        return []
+    # The successor already holds its own start lock. Never block on the
+    # predecessor's, and keep it through the process probes and rename.
+    try:
+        lock = (old / ".starting").open("a")
+    except FileNotFoundError:
+        return []
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return []
+        return _adopt_locked(home, old, new, facts, before_move)
+
+
+def _adopt_locked(home, old, new, facts, before_move):
     from .home import Home
     from .loom import body_alive
     from .reap import borrowers, busy, clones
 
-    home = Path(home).resolve()
-    old = home / "rooms" / _segment(parent, "parent")
-    new = home / "rooms" / _segment(strand, "strand")
-    if old == new or not (old / "self" / ".git").is_dir() or body_alive(old):
+    parent, strand = old.name, new.name
+    if not (old / "self" / ".git").is_dir() or body_alive(old):
         return []
     if bounced(facts, old.name):
         return []
@@ -660,6 +685,12 @@ def adopt_room(home: Path, strand: str, parent: str, facts=()) -> list[str]:
         if borrowers(Home(home), clone) or any(
                 (alt.parents[1] / line.strip()).resolve().is_relative_to(inside)
                 for alt in scratch for line in alt.read_text().splitlines() if line.strip()):
+            return []
+    if before_move is not None:
+        latest = before_move()
+        if latest is None:
+            raise RoomStartDeferred
+        if bounced(latest, old.name) or body_alive(old):
             return []
     self_clone = old / "self"
     head = git(self_clone, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()

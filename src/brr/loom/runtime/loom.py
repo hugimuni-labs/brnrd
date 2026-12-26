@@ -28,7 +28,7 @@ from brr.daemon2.facts import Fact
 
 from .adapters import body_label, resolve
 from .clock import beside_z, person_time
-from .bodies import COMMANDS, TABLE, Observation, decide, fact_for, row_for, state_of
+from .bodies import COMMANDS, STARTABLE, TABLE, Observation, decide, fact_for, row_for, state_of
 from .faces import propose, proposal_line
 from .health import Health, body_line
 from .roomsense import room_line
@@ -55,7 +55,7 @@ from .conditions import observe_conditions
 from .welcome import observe_welcome
 from .waits import Watcher, forge_wants, observe_waits, shown_lines as wait_lines
 from .selfrepo import (
-    AUTHOR_EMAIL, AUTHOR_NAME, SelfError, _env_without_pin, git,
+    AUTHOR_EMAIL, AUTHOR_NAME, RoomStartDeferred, SelfError, _env_without_pin, git,
     ensure_room, forge_threads, repaired_line, run_wake, seed_root,
 )
 
@@ -818,7 +818,7 @@ def _read_by_predecessors(facts: list[Fact], thread: str, strand: str,
 def _prepare(home: Home, strand: str, thread: str, gen: int,
              letters: list[Fact], threads: dict[str, str],
              facts: list[Fact], jack: str, *, fuel: str = "",
-             repos: list[tuple[str, str]] | None = None) -> Path:
+             repos: list[tuple[str, str]] | None = None, before_adopt=None) -> Path:
     room = home.room(strand).resolve()
     lease = next((f for f in reversed(facts) if f.kind == "lease"
                   and f.data.get("strand") == strand and f.data.get("gen") == gen), None)
@@ -828,7 +828,8 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     repaired: list[Fact] = []
 
     def ensure() -> None:
-        _clone, repair = ensure_room(home.root, strand, gen, thread, parent, facts)
+        _clone, repair = ensure_room(home.root, strand, gen, thread, parent, facts,
+                                     **({"before_adopt": before_adopt} if before_adopt else {}))
         if repair is not None:
             _log(home, f"start {strand}: {repaired_line(repair)}")
             repaired.append(repair)
@@ -1335,11 +1336,71 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str,
 FORCE_LOCK_WAIT = 30.0
 
 
+class _StartLane:
+    """One preparation at a time, with its own ledger view and child table."""
+
+    def __init__(self, home, reaper=None):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.home = home
+        self.reaper = reaper
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="loom-start")
+        self.job = None
+        self.strand = None
+        self.shared = None
+        self.reader = None
+        self.stopping = threading.Event()
+
+    def submit(self, strand, thread, gen, choice):
+        if self.job is None and not (self.reaper and self.reaper.worker and self.reaper.worker.is_alive()):
+            self.strand = strand
+            self.job = self.executor.submit(self._run, strand, thread, gen, choice)
+
+    def recheck(self, home):
+        from .checkpoint import Fallback, checkpoint_exists
+        from .ledger import LedgerReader
+        from .routerviews import load_shared
+
+        if self.reader is None:
+            if self.shared is None and checkpoint_exists(home):
+                try:
+                    self.shared = load_shared(home, blocking=False)
+                except Fallback:
+                    pass
+            if self.shared is not None and self.shared.advance(home, blocking=False):
+                return self.shared
+            self.shared = None
+            self.reader = LedgerReader()
+        return self.reader.now(home)
+
+    def _run(self, strand, thread, gen, choice):
+        home, bodies = self.home, {}
+        try:
+            _start(home, strand, thread, gen, bodies, [], choice,
+                   reader=self, starting=self.stopping)
+        except Exception as exc:
+            _log(home, f"start {strand}: background start failed: {exc}")
+        return bodies
+
+    def collect(self, bodies):
+        if self.job is not None and self.job.done():
+            bodies.update(self.job.result())
+            self.job = self.strand = None
+
+    def close(self, bodies):
+        self.stopping.set()
+        self.executor.shutdown()
+        self.collect(bodies)
+
+
 @stage_counted("execute")
 def _start(home: Home, strand: str, thread: str, gen: int,
            bodies: dict[str, Body], facts: list[Fact], choice=None, *, force=False,
-           repos: list[tuple[str, str]] | None = None, reader=None) -> list[Fact]:
+           repos: list[tuple[str, str]] | None = None, reader=None,
+           lane=None, starting=None) -> list[Fact]:
     """Serialize starts with the operator's explicit gauge override."""
+    if lane is not None and lane.strand == strand:
+        return facts
     room = home.room(strand)
     room.mkdir(parents=True, exist_ok=True)
     with (room / ".starting").open("a") as lock:
@@ -1372,7 +1433,42 @@ def _start(home: Home, strand: str, thread: str, gen: int,
             pending = pending_bodies(fold(current).accepted).get(strand)
             if not pending or pending.kind != "body.parked":
                 return current
-        return _advance_body(home, strand, thread, gen, bodies, current, choice=choice, force=force)
+        if lane is None and starting is None:
+            return _advance_body(home, strand, thread, gen, bodies, current, choice=choice, force=force)
+        o, c = _observe_body(home, current, strand, thread, gen, bodies, choice=choice, force=force)
+        prepares = "prepare" in TABLE[row_for(current, o)].commands
+        if starting is not None:
+            if not prepares or starting.is_set():
+                return current
+
+            def still_startable():
+                if starting.is_set():
+                    return None
+                try:
+                    latest = reader.recheck(home) if hasattr(reader, "recheck") else reader.refresh(home)
+                except LockContended:
+                    return None
+                from .lifecycle import CLOSED, read_thread
+                from .router import pinned_to
+
+                if fold(latest).holder.get(thread) != (strand, gen):
+                    return None
+                state = state_of(latest, strand, gen)
+                if state.name not in STARTABLE or state.released or body_alive(room):
+                    return None
+                if read_thread(home, thread).get("status") in CLOSED:
+                    return None
+                pin = pinned_to(latest, thread, home)
+                if pin is None and _fenced(home, latest) or pin not in (None, home.install_id()):
+                    return None
+                return latest
+
+            return _execute_body(home, bodies, current, o, c, before_spawn=still_startable)
+        if not prepares:
+            return _execute_body(home, bodies, current, o, c)
+    # The worker acquires the same lock and observes the lease again.
+    lane.submit(strand, thread, gen, choice)
+    return current
 
 
 def _refuse_author(home: Home, facts: list[Fact], thread: str) -> bool:
@@ -3639,6 +3735,7 @@ class _Run:
     letters: list = field(default_factory=list)
     folder: Path | None = None
     proc: subprocess.Popen | None = None
+    before_spawn: object = None
 
 
 # A hand performs one command. It returns None to go on, False to drop the
@@ -3659,13 +3756,16 @@ def _hand_prepare(x, command, step):
         x.folder = resolve(x.home, c.shell)
         x.letters = letters_for(x.facts, main_snapshot(x.home), c.thread)
         x.room = _prepare(x.home, x.o.strand, c.thread, x.o.gen, x.letters, sender_threads(x.facts), x.facts,
-                          (x.folder / "jack").read_text().strip(), fuel=c.fuel, repos=c.repos)
+                          (x.folder / "jack").read_text().strip(), fuel=c.fuel, repos=c.repos,
+                          **({"before_adopt": x.before_spawn} if x.before_spawn else {}))
         # Shown is what the wake carried; a letter left out arrives at a boundary.
         carried = {str(row.get("id")) for row in json.loads((x.room / "port/owed.json").read_text())}
         x.letters = [f for f in x.letters if str(f.data.get("id", f.id)) in carried]
         policy = _policy(x.home, c.thread)
         if policy is not None:
             atomic_write(x.room / "port/policy", policy + "\n")
+    except RoomStartDeferred:
+        return False
     except Exception as exc:
         return _failed(x, exc)
 
@@ -3976,7 +4076,7 @@ HANDS = {
 
 
 @stage_counted("execute")
-def _execute_body(home, bodies, facts, o, c):
+def _execute_body(home, bodies, facts, o, c, *, before_spawn=None):
     """Perform what the table decided: each command's declared hand, in order."""
     from . import outage_hold
     room = home.room(o.strand)
@@ -3990,7 +4090,8 @@ def _execute_body(home, bodies, facts, o, c):
         "strand": o.strand, "gen": o.gen, "shell": c.shell, "core": c.core, "pid": c.pid, "code": None,
         "failure_origin": getattr(c, "failure_origin", ""),
         "failure_letters": getattr(c, "failure_letters", ()),
-        "window": empty.get("name"), "left_pct": empty.get("left_pct"), "until": o.until})
+        "window": empty.get("name"), "left_pct": empty.get("left_pct"), "until": o.until},
+        before_spawn=before_spawn)
     commands = decide(facts, [o])
     if o.alive:
         if c.shell == "codex":
@@ -4000,12 +4101,14 @@ def _execute_body(home, bodies, facts, o, c):
         _pause_for_letters(home, o.strand, c)
     for command in commands:
         step = COMMANDS[command.name]
+        if command.name == "shown" and before_spawn is not None and not before_spawn():
+            break
         with stage("hands"):
             again = HANDS[step.hand](x, command, step)
         if again is False:
             break
         if again is not None:
-            return _execute_body(home, bodies, x.facts, again, c)
+            return _execute_body(home, bodies, x.facts, again, c, before_spawn=before_spawn)
     return x.facts
 
 
@@ -4020,7 +4123,7 @@ _live_observation_time = time.monotonic
 
 @partitioned("bodycpu", ("observe", "render", "assemble", "port", "execute", "hands",
                          "git", "subprocess", "key", "account"))
-def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None, keep=None):
+def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None, keep=None, lane=None):
     from .router import install_of
     holders = {strand: (thread, gen) for thread, (strand, gen) in fold(facts).holder.items()}
     observations = observations if observations is not None else {}
@@ -4035,6 +4138,8 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
     for strand in sorted(holders.keys() | bodies.keys(), key=leased):
         if keep is not None:
             keep()
+        if lane is not None and lane.strand == strand:
+            continue
         if install_of(strand) == home.install_id():
             if strand in holders:
                 thread, gen = holders[strand]
@@ -4068,7 +4173,7 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
                         observations[strand] = (observed_facts, gen, revision, now + LIVE_OBSERVE_EVERY)
                 else:
                     observations.pop(strand, None)
-                    facts = _start(home, strand, thread, gen, bodies, facts, choice, reader=reader)
+                    facts = _start(home, strand, thread, gen, bodies, facts, choice, reader=reader, lane=lane)
     return facts
 
 
@@ -4210,6 +4315,9 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     from .router import Router
     if router is None:
         router = Router(home)
+    lane = getattr(router, "start_lane", None)
+    if lane is not None:
+        lane.collect(bodies)
     timed = laps("tick")
 
     def lap(stage: str) -> None:
@@ -4279,7 +4387,7 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         try:
             facts = _advance_bodies(home, bodies, facts, (adapter, core),
                                     reader=compact_reader or router.reader,
-                                    observations=router.live_observations, keep=router.keep)
+                                    observations=router.live_observations, keep=router.keep, lane=lane)
         finally:
             _RENDER_STATS.reset(render_stats)
         lap("bodies")
@@ -4558,6 +4666,11 @@ def _reexec(bodies, inputs, speaker=None, *, router=None) -> bool:
         # Keep the loop alive and retry the update after the hand has drained.
         if not speaker.settle(0):
             return False
+    lane = getattr(router, "start_lane", None)
+    if lane is not None:
+        lane.collect(bodies)
+        if lane.job is not None:
+            return False
     inputs.close()
     _shutdown(bodies)
     if router is not None:
@@ -4736,6 +4849,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         keeper = Keeper(home, _log)
         from .reap import Reaper
         reaper = Reaper(home, _log)
+        router.start_lane = _StartLane(home, reaper)
         from .sampler import Sampler
         sampler = Sampler(home, _log)
         from .cpu import CpuWatch
@@ -4814,7 +4928,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 health.guard("cpu", cpu.step, backoff=False)
                 health.guard("cpu-gauge", cpu_gauge.step, backoff=False)
                 health.guard("memory", memory.step, backoff=False)
-                health.guard("reap", reaper.step, backoff=False)
+                # A reap already in flight also defers a submitted start.
+                if router.start_lane.job is None:
+                    health.guard("reap", reaper.step, backoff=False)
                 if board_port and shell is None:
                     health.guard("board", start_board)
                 if reach_port and reach is None:
@@ -4846,6 +4962,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             if _pause(stop, tick, ear, breath):
                 break
     finally:
+        lane = getattr(router, "start_lane", None)
+        if lane is not None:
+            lane.close(bodies)
         if router is not None and getattr(router, "lease_lane", None) is not None:
             router._fence_local()
             router._finish_outage(resume=False)

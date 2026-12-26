@@ -8,7 +8,7 @@ from datetime import datetime
 from .adapters import body_label
 from .home import Home, is_git, thread_of
 from .ledger import LedgerView
-from .lifecycle import CLOSED, read_thread, main_snapshot, main_tree, progressed, readme_at
+from .lifecycle import CLOSED, main_snapshot, main_tree, progressed
 from .owners import active_owners, letter_owners, thread_axes, unanswered_by_thread
 from .project import cached_projection, fold, sender_threads
 from .selfrepo import SelfError, _env_without_pin, git
@@ -147,46 +147,41 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
     main = main_snapshot(home, (tip, blobs) if versioned else None)
     state, ownership, axes, owed, activity, boundary, pending, unanswered = cached_projection(
         facts, "thread-table", repr(main), lambda rows: _table_inputs(rows, main))
-    if not versioned or _MAIN.get(repo, (None, None))[0] != tip:
-        names = (list(blobs) if versioned
-                 else [p.relative_to(repo).as_posix() for p in (repo / 'threads').glob('*/README.md')])
-        snapshot, kept = [], {}
+    cached_main = _MAIN.get(repo) if versioned else None
+    if cached_main is None or cached_main[0] != tip:
+        candidates = ((thread, data) for thread, data in main.items()
+                      if opened_by is None or (data.get('opened-by') or '—') == opened_by)
+        snapshot = []
         if versioned:
-            known = _ROWS.get(repo, {})
-            unread = [p for p in names if p.count('/') == 2 and p.endswith('/README.md')
-                      and (p.split('/')[1], blobs[p], blobs.get(f"threads/{p.split('/')[1]}/seat")) not in known]
+            known = _ROWS.setdefault(repo, {})
+            keys = [(thread, data, blobs[f'threads/{thread}/README.md'],
+                     blobs.get(f'threads/{thread}/seat')) for thread, data in candidates]
+            unread = [f'threads/{thread}/README.md' for thread, _, readme, seat in keys
+                      if thread not in known or known[thread][0] != (readme, seat)]
             stamp_of, date_of = _history(repo, tip, unread)
-        for path in names:
-            progressed()
-            parts = path.split('/')
-            if len(parts) != 3 or parts[2] != 'README.md':
-                continue
-            thread = parts[1]
-            if versioned:
-                # A row depends on its README and seat alone, so a commit that
-                # touched neither costs this thread no git call.
-                seat_blob = blobs.get(f'threads/{thread}/seat')
-                key = (thread, blobs[path], seat_blob)
-                row = _ROWS.get(repo, {}).get(key)
-                if row is None:
-                    data = readme_at(home, thread, blobs[path], tip)
-                    if not data:
-                        continue
-                    text = git(repo, 'cat-file', 'blob', seat_blob).stdout if seat_blob else ''
+            for thread, data, readme, seat in keys:
+                progressed()
+                key = (readme, seat)
+                cached = known.get(thread)
+                if cached is None or cached[0] != key:
+                    path = f'threads/{thread}/README.md'
+                    text = git(repo, 'cat-file', 'blob', seat).stdout if seat else ''
                     created = float(stamp_of(path) or time.time())
                     date = (date_of(path) or '') if data['status'] in CLOSED else ''
-                    row = (data, _body_choice(text), created, date)
-                kept[key] = row
-                snapshot.append((thread, *row))
-                continue
-            data = read_thread(home, thread, ref="main")
-            if not data:
-                continue
-            seat_path = home.thread_dir(thread) / 'seat'
-            text = seat_path.read_text() if seat_path.is_file() else ''
-            snapshot.append((thread, data, _body_choice(text), (repo / path).stat().st_mtime, ''))
-        _MAIN[repo] = (tip, snapshot)
-        _ROWS[repo] = kept
+                    cached = known[thread] = (key, (data, _body_choice(text), created, date))
+                snapshot.append((thread, *cached[1]))
+        else:
+            for thread, data in candidates:
+                progressed()
+                seat_path = home.thread_dir(thread) / 'seat'
+                text = seat_path.read_text() if seat_path.is_file() else ''
+                path = home.thread_dir(thread) / 'README.md'
+                snapshot.append((thread, data, _body_choice(text), path.stat().st_mtime, ''))
+        if versioned and opened_by is None:
+            _MAIN[repo] = (tip, snapshot)
+            _ROWS[repo] = {thread: known[thread] for thread in main}
+    else:
+        snapshot = cached_main[1]
     now, rows = time.time(), []
     from .wishes import told as fold_wishes
     told = fold_wishes(facts)
@@ -199,7 +194,7 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
     from .wishes import _short, progress
     parked = {parker(home, facts, wish, read): _short(read['reading'].removeprefix('waiting:').strip(), 60)
               for wish, read in sorted(unresolved(told, facts), key=lambda row: row[1]['at'])}
-    for thread, data, choice, created, date in _MAIN[repo][1]:
+    for thread, data, choice, created, date in snapshot:
         if opened_by is not None and (data.get('opened-by') or '—') != opened_by:
             continue
         why = '—'
