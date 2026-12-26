@@ -194,7 +194,7 @@ def test_quiet_pass_fires_once_per_home_body_start(ledger, monkeypatch):
         "It has been quiet for 4h. Last person letter: 5h ago. Last home body ended: 4h ago."
     )
     assert told(home, due + timedelta(minutes=1)) == []
-    assert conditions.next_pass(home, read_facts(home), due) is None
+    assert conditions.next_pass(home, read_facts(home), due) > due, "only a daily pass is left"
     restart = due + timedelta(minutes=2)
     _home_body(home, 2, restart)
     [second] = told(home, restart + timedelta(hours=4))
@@ -219,7 +219,7 @@ def test_quiet_pass_waits_until_four_hours_after_home_exit(ledger, monkeypatch):
     assert told(home, due + timedelta(minutes=1)) == []
 
 
-def test_quiet_pass_holds_for_a_missing_week_reading(ledger, monkeypatch):
+def test_a_missing_week_reading_leaves_only_the_daily_pass(ledger, monkeypatch):
     _arm_pass(monkeypatch)
     home, _ = ledger
     start = _utc(10)
@@ -235,23 +235,148 @@ def test_quiet_pass_holds_for_a_missing_week_reading(ledger, monkeypatch):
                              "resets_at": (start + timedelta(days=3)).isoformat()}]}
 
     monkeypatch.setattr("brr.loom.runtime.usage.reading", behind)
-    [notice] = told(home, start + timedelta(minutes=2))
+    due = start + timedelta(hours=24)
+    assert told(home, due - timedelta(seconds=1)) == []
+    [notice] = told(home, due)
     assert notice.data["to"] == "thread:inbox"
-    assert told(home, start + timedelta(minutes=3)) == []
+    assert told(home, due + timedelta(minutes=1)) == []
 
 
-def test_quiet_pass_behind_pace_fires_at_most_once_per_local_day(ledger, monkeypatch):
+def _wrote(home, at, sender="person:p-test", to="thread:inbox"):
+    ident = f"p-test/{at:%m%d%H%M}-{sender[:4]}-{to[7:]}"
+    append(home, Fact(kind="letter", id=ident, by=sender, at=at.isoformat(),
+                      data={"id": ident, "from": sender, "to": to, "body": "Hello"}))
+
+
+def _pass_id(day):
+    return notice_id("cond", f"pass-due|{day.isoformat()}")
+
+
+def test_the_daily_pass_comes_an_hour_before_the_usual_session_start(ledger, monkeypatch):
+    """Learned from the person's own letters: evenings past midnight, strands and other threads do not move it."""
+    from brr.loom.runtime.loom import _next_wake
+    from brr.loom.runtime.project import fold
+
     _arm_pass(monkeypatch)
     home, _ = ledger
-    start = _utc(10)
-    _fuel(monkeypatch, start, 10)
-    _home_body(home, 1, start)
-    assert told(home, _utc(7, 59)) == []
-    [first] = told(home, _utc(10))
-    _home_body(home, 2, _utc(11))
-    assert told(home, _utc(16)) == []
-    [second] = told(home, _utc(10, days=1))
+    _fuel(monkeypatch, _utc(12), 10)
+    for back, minute in ((1, 20), (2, 30), (3, 40), (4, 30), (5, 30)):
+        _wrote(home, _utc(14, minute, days=-back))
+        _wrote(home, _utc(21, days=-back))
+        _wrote(home, _utc(0, 40, days=1 - back))
+        _wrote(home, _utc(5, days=-back), sender="s-aaaa-other")
+        _wrote(home, _utc(6, days=-back), sender="loom")
+        _wrote(home, _utc(7, days=-back), to="thread:other")
+    for back in range(20, 40):
+        _wrote(home, _utc(9, days=-back))
+    _home_body(home, 1, _utc(1))
+    facts = read_facts(home)
+    due = _utc(13, 30)
+    assert conditions.next_pass(home, facts, _utc(2)) == due
+    assert told(home, due - timedelta(seconds=1)) == []
+    [letter] = told(home, due)
+    assert letter.id == _pass_id(_local(13).date())
+    _home_body(home, 2, _utc(15))
+    assert told(home, _utc(23, 59)) == [], "one for the local date"
+    facts = read_facts(home)
+    wake = conditions.next_pass(home, facts, datetime.now(timezone.utc))
+    assert wake == _utc(13, 30, days=1)
+    assert f"{wake:%H:%MZ}" in _next_wake(home, facts, fold(facts), "inbox")
+    [again] = told(home, wake)
+    assert again.id != letter.id
+
+
+def test_session_starts_around_midnight_are_one_usual_time(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    for back, hour, minute in ((2, 23, 50), (4, 0, 10), (6, 0, 20), (8, 23, 40), (10, 0, 10)):
+        _wrote(home, _utc(hour, minute, days=-back))
+    _home_body(home, 1, _utc(1))
+    assert conditions.next_pass(home, read_facts(home), _utc(2)) == _utc(23, 10)
+
+
+def test_todays_first_letters_do_not_make_a_pass_due_on_a_new_home(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    _fuel(monkeypatch, _utc(9), 10)
+    _wrote(home, _utc(9))
+    _home_body(home, 1, _utc(9, 5))
+    assert told(home, _utc(9, 10)) == []
+    assert conditions.next_pass(home, read_facts(home), _utc(9, 10)) == _utc(9, 5) + timedelta(hours=24)
+    assert conditions.next_pass(home, read_facts(home), _utc(0, 1, days=1)) == _utc(8, days=1)
+
+
+def test_with_nothing_learned_the_pass_comes_a_day_after_the_last_one(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    now = datetime.now(timezone.utc)
+    _fuel(monkeypatch, now, 10)
+    rest = now - timedelta(hours=30)
+    _home_body(home, 1, rest)
+    assert told(home, rest + timedelta(hours=24, seconds=-1)) == []
+    [first] = told(home, now)
+    _home_body(home, 2, now + timedelta(hours=3))
+    due = datetime.fromisoformat(first.at) + timedelta(hours=24)
+    assert conditions.next_pass(home, read_facts(home), now + timedelta(hours=4)) == due, "the pass, not the rest"
+    assert told(home, due - timedelta(seconds=1)) == []
+    [second] = told(home, due)
     assert second.id != first.id
+
+
+@pytest.mark.parametrize("left", [10, 90], ids=["behind", "ahead"])
+def test_a_home_that_never_goes_quiet_still_gets_its_daily_pass(ledger, monkeypatch, left):
+    """The minimum holds whatever the pace, also while one body runs for days."""
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    _fuel(monkeypatch, _utc(12), left)
+    for back in (1, 2, 3):
+        _wrote(home, _utc(10, days=-back))
+    _home_body(home, 1, _utc(1, days=-1), running=True)
+    seen = []
+    for day in range(3):
+        for hour in range(24):
+            seen += [(day, hour) for _ in told(home, _utc(hour, days=day))]
+    assert seen == [(0, 9), (1, 9), (2, 9)]
+
+
+def test_a_quiet_pass_just_before_the_daily_one_stands_for_it(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    now = datetime.now(timezone.utc)
+    _fuel(monkeypatch, now, 90)
+    session = now.astimezone() + timedelta(minutes=90)  # the daily pass would come in 30 minutes
+    for back in (2, 3, 4):
+        _wrote(home, session - timedelta(days=back))
+    _home_body(home, 1, now - timedelta(hours=5))
+    [quiet] = told(home, now)
+    assert quiet.id not in {_pass_id(now.astimezone().date() + timedelta(days=d)) for d in (0, 1)}
+    assert told(home, now + timedelta(minutes=31)) == []
+
+
+def test_the_learned_hour_keeps_its_local_time_across_a_clock_change(ledger, monkeypatch):
+    import time
+
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    time.tzset()
+    try:
+        # Paris goes from UTC+1 to UTC+2 on 2027-03-28 at 01:00Z.
+        def utc(day, hour, minute=0):
+            return datetime(2027, 3, day, hour, minute, tzinfo=timezone.utc)
+
+        _fuel(monkeypatch, utc(27, 0), 10)
+        for day in (24, 25, 26):
+            _wrote(home, utc(day, 8))  # 09:00 in Paris
+        _home_body(home, 1, utc(26, 20))
+        assert conditions.next_pass(home, read_facts(home), utc(27, 0)) == utc(27, 7)
+        assert len(told(home, utc(27, 7))) == 1
+        assert conditions.next_pass(home, read_facts(home), utc(27, 12)) == utc(28, 6), "08:00 in Paris still"
+        assert told(home, utc(28, 5, 59)) == []
+        assert len(told(home, utc(28, 6))) == 1
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_the_morning_pass_fires_once_at_or_after_the_hour_to_the_home_thread(ledger, monkeypatch):

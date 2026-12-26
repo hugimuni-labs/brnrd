@@ -165,11 +165,12 @@ KEYS: tuple[Key, ...] = (
         "it could move; the park stays. 0: parks carry no turn."),
     Key("pass_hour", "hour", "off",
         "Fixed local pass hour, 0 to 23. A missed hour fires later that day. "
-        "Off uses pass_quiet_hours instead."),
+        "Off learns the daily hour and uses pass_quiet_hours."),
     Key("pass_quiet_hours", "quiet_hours", 4,
-        "Hours since the home thread's last body start for a pass when fuel is ahead of pace. "
-        "With fuel behind pace or before the first home start, use one daily pass at 08:00 local. "
-        "Off disables this mode. An explicit pass_hour takes precedence."),
+        "Hours after the home thread's last body rests for a pass when fuel is ahead of pace. "
+        "Whatever the pace, one daily pass comes about an hour before you usually start writing, "
+        "learned from your letters of the last 14 days, or 24 hours after the last pass until then. "
+        "Off disables both. An explicit pass_hour takes precedence."),
     Key("initiative_share", "percent", 100.0,
         "Percent of each engine's week the resident may spend on its own initiative. "
         "Default 100. initiative_share_<shell> (for example initiative_share_codex) overrides one engine. "
