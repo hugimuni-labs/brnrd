@@ -129,7 +129,7 @@ def test_a_probe_that_times_out_keeps_the_parent_room(home, monkeypatch):
     old = parent_room(home)
     asked = []
 
-    def hung(rooms, timeout=300):
+    def hung(rooms, timeout=300, *, own_lock_fd=None):
         asked.append(timeout)
         raise subprocess.TimeoutExpired(["lsof"], timeout)
 

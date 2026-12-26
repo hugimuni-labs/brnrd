@@ -1339,29 +1339,20 @@ FORCE_LOCK_WAIT = 30.0
 class _StartLane:
     """One preparation at a time, with its own ledger view and child table."""
 
-    def __init__(self, home, reaper=None):
+    def __init__(self, home):
         from concurrent.futures import ThreadPoolExecutor
 
         self.home = home
-        self.reaper = reaper
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="loom-start")
         self.job = None
         self.strand = None
-        self.retry_after = {}
-        self.observed = set()
-        self.needs_tick = False
         self.shared = None
         self.reader = None
         self.stopping = threading.Event()
 
-    def submit(self, strand, thread, gen, choice):
-        if self.job is not None or (self.reaper and self.reaper.worker and self.reaper.worker.is_alive()):
-            return
-        if time.monotonic() < self.retry_after.get(strand, 0):
-            return
+    def submit(self, strand, thread, gen, choice, observation, context):
         self.strand = strand
-        self.needs_tick = False
-        self.job = self.executor.submit(self._run, strand, thread, gen, choice)
+        self.job = self.executor.submit(self._run, strand, thread, gen, choice, observation, context)
 
     def recheck(self, home):
         from .checkpoint import Fallback, checkpoint_exists
@@ -1380,26 +1371,18 @@ class _StartLane:
             self.reader = LedgerReader()
         return self.reader.now(home)
 
-    def _run(self, strand, thread, gen, choice):
+    def _run(self, strand, thread, gen, choice, observation, context):
         home, bodies = self.home, {}
         try:
             _start(home, strand, thread, gen, bodies, [], choice,
-                   reader=self, starting=self)
+                   reader=self, starting=(self, observation, context))
         except Exception as exc:
             _log(home, f"start {strand}: background start failed: {exc}")
         return bodies
 
     def collect(self, bodies):
         if self.job is not None and self.job.done():
-            started = self.job.result()
-            bodies.update(started)
-            now = time.monotonic()
-            self.retry_after = {strand: at for strand, at in self.retry_after.items() if at > now}
-            if self.needs_tick:
-                self.observed.add(self.strand)
-            elif not started:
-                # A parked or fenced lease must give younger starts a chance.
-                self.retry_after[self.strand] = now + 1
+            bodies.update(self.job.result())
             self.job = self.strand = None
 
     def close(self, bodies):
@@ -1414,12 +1397,8 @@ def _start(home: Home, strand: str, thread: str, gen: int,
            repos: list[tuple[str, str]] | None = None, reader=None,
            lane=None, starting=None) -> list[Fact]:
     """Serialize starts with the operator's explicit gauge override."""
-    if lane is not None:
-        if lane.strand == strand:
-            return facts
-        if strand not in lane.observed and state_of(facts, strand, gen).name in STARTABLE:
-            lane.submit(strand, thread, gen, choice)
-            return facts
+    if lane is not None and lane.strand == strand:
+        return facts
     room = home.room(strand)
     room.mkdir(parents=True, exist_ok=True)
     with (room / ".starting").open("a") as lock:
@@ -1452,33 +1431,23 @@ def _start(home: Home, strand: str, thread: str, gen: int,
             pending = pending_bodies(fold(current).accepted).get(strand)
             if not pending or pending.kind != "body.parked":
                 return current
-        if starting is None and (lane is None or strand not in lane.observed):
-            if lane is not None and state_of(current, strand, gen).name in STARTABLE:
-                return current
-            return _advance_body(home, strand, thread, gen, bodies, current, choice=choice, force=force)
-        if starting is not None and (starting.stopping.is_set() or
-                                     state_of(current, strand, gen).name not in STARTABLE):
-            return current
-        o, c = _observe_body(home, current, strand, thread, gen, bodies, choice=choice, force=force)
-        prepares = "prepare" in TABLE[row_for(current, o)].commands
         if starting is None:
-            lane.observed.discard(strand)
-            if not prepares:
+            if lane is None:
+                return _advance_body(home, strand, thread, gen, bodies, current, choice=choice, force=force)
+            o, c = _observe_body(home, current, strand, thread, gen, bodies, choice=choice, force=force)
+            if "prepare" not in TABLE[row_for(current, o)].commands:
                 return _execute_body(home, bodies, current, o, c)
-            # Its gauge changed between worker and tick. The next tick queues it.
-            return current
-        if not prepares:
-            # Port drains and other reactor transitions stay on the tick.
-            starting.needs_tick = True
-            return current
+        else:
+            worker, o, c = starting
 
         def still_startable():
-            if starting.stopping.is_set():
+            if worker.stopping.is_set():
                 return None
             try:
-                latest = starting.recheck(home)
+                latest = worker.recheck(home)
             except LockContended:
                 return None
+            from . import outage_hold
             from .lifecycle import CLOSED, read_thread
             from .router import pinned_to
 
@@ -1490,11 +1459,21 @@ def _start(home: Home, strand: str, thread: str, gen: int,
             if read_thread(home, thread).get("status") in CLOSED:
                 return None
             pin = pinned_to(latest, thread, home)
+            outage = outage_hold.read(room)
+            if outage.get("gen") == gen and outage.get("state") in {"hold", "end"}:
+                return None
             if pin not in (None, home.install_id()) or (pin is None and _fenced(home, latest)):
                 return None
             return latest
 
-        return _execute_body(home, bodies, current, o, c, before_spawn=still_startable)
+        if starting is not None:
+            latest = still_startable()
+            if latest is not None:
+                return _execute_body(home, bodies, latest, o, c, before_spawn=still_startable)
+            return current
+    if lane.job is None:
+        lane.submit(strand, thread, gen, choice, o, c)
+    return current
 
 
 def _refuse_author(home: Home, facts: list[Fact], thread: str) -> bool:
@@ -4153,8 +4132,6 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
     from .router import install_of
     holders = {strand: (thread, gen) for thread, (strand, gen) in fold(facts).holder.items()}
     observations = observations if observations is not None else {}
-    if lane is not None:
-        lane.observed.intersection_update(holders)
     for strand in observations.keys() - holders.keys():
         del observations[strand]
     now = _live_observation_time()
@@ -4877,7 +4854,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         keeper = Keeper(home, _log)
         from .reap import Reaper
         reaper = Reaper(home, _log)
-        router.start_lane = _StartLane(home, reaper)
+        router.start_lane = _StartLane(home)
         from .sampler import Sampler
         sampler = Sampler(home, _log)
         from .cpu import CpuWatch
@@ -4956,9 +4933,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 health.guard("cpu", cpu.step, backoff=False)
                 health.guard("cpu-gauge", cpu_gauge.step, backoff=False)
                 health.guard("memory", memory.step, backoff=False)
-                # A reap already in flight also defers a submitted start.
-                if router.start_lane.job is None:
-                    health.guard("reap", reaper.step, backoff=False)
+                health.guard("reap", reaper.step, backoff=False)
                 if board_port and shell is None:
                     health.guard("board", start_board)
                 if reach_port and reach is None:

@@ -650,10 +650,10 @@ def adopt_room(home: Path, strand: str, parent: str, facts=(), *, before_move=No
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return []
-        return _adopt_locked(home, old, new, facts, before_move)
+        return _adopt_locked(home, old, new, facts, before_move, lock.fileno())
 
 
-def _adopt_locked(home, old, new, facts, before_move):
+def _adopt_locked(home, old, new, facts, before_move, own_lock_fd):
     from .home import Home
     from .loom import body_alive
     from .reap import borrowers, busy, clones
@@ -664,7 +664,7 @@ def _adopt_locked(home, old, new, facts, before_move):
     if bounced(facts, old.name):
         return []
     try:
-        if old.name in busy(old.parent, timeout=ADOPT_PROBE):
+        if old.name in busy(old.parent, timeout=ADOPT_PROBE, own_lock_fd=own_lock_fd):
             return []
     except (OSError, subprocess.SubprocessError):
         return []
