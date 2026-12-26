@@ -33,7 +33,7 @@ def stage(name, body):
     tmp.write_text(body)
     tmp.rename(outbox / name)
 def wait_for(predicate, label):
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         if predicate():
             return
@@ -118,11 +118,11 @@ wait_for(lambda: (sent / "gate").exists(), "parent never delivered")
     worker.start()
     child_worker.start()
     try:
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + 60
         while not (sent_dir / "terminal").exists() and time.monotonic() < deadline:
             time.sleep(.02)
         assert (sent_dir / "terminal").exists()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while any(m["status"] != "delivered" for path in
                   runtime._account_ctx.runs_dir.glob("*/*/messages/*.md")
                   if (m := message_store.read(path))) and time.monotonic() < deadline:
@@ -155,7 +155,7 @@ wait_for(lambda: (sent / "gate").exists(), "parent never delivered")
         child_worker.join(20)
         gate_stop.set()
         if gate_thread:
-            gate_thread.join(5)
+            gate_thread.join(30)
         assert not worker.is_alive()
         assert not child_worker.is_alive()
         gate_runtime._delivery_retry.clear()

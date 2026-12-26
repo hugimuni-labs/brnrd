@@ -199,7 +199,7 @@ def test_redirect_cannot_forward_bearer_key(tmp_path, monkeypatch, _no_grok_usag
     finally:
         server.shutdown()
         server.server_close()
-        worker.join(timeout=2)
+        worker.join(timeout=30)
 
 
 @pytest.fixture

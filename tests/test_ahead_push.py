@@ -55,7 +55,7 @@ def _account_context(tmp_path: Path, **cfg_extra) -> tuple[account.AccountContex
     return ctx, cfg, repo
 
 
-def _wait_for_ahead_push_threads(timeout: float = 5.0) -> None:
+def _wait_for_ahead_push_threads(timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         live = [

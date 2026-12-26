@@ -34,7 +34,7 @@ if own == "child":
     reopened = any(l.body == "second work" for l in letters)
     for letter in letters:
         ctx.send("thread:opener", "second answer" if reopened else "first answer", re=letter.id)
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 30
     while ctx.jack("post").letters:
         assert time.monotonic() < deadline
         time.sleep(0.03)

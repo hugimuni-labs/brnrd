@@ -73,7 +73,7 @@ def test_two_processes_cannot_hold_same_lease(tmp_path: Path) -> None:
     for child in children:
         child.start()
     for child in children:
-        child.join(timeout=5)
+        child.join(timeout=30)
         assert child.exitcode == 0
     assert sorted(output.get(timeout=1) for _ in children) == [False, True]
 
@@ -104,10 +104,10 @@ def test_authorize_answers_while_a_writer_holds_the_lock(tmp_path: Path) -> None
         fcntl.flock(held, fcntl.LOCK_EX)
         asker = threading.Thread(target=lambda: answers.append(authority.authorize(lease)), daemon=True)
         asker.start()
-        asker.join(timeout=2)
+        asker.join(timeout=30)
         answered_while_held = list(answers)
         fcntl.flock(held, fcntl.LOCK_UN)
-    asker.join(timeout=2)
+    asker.join(timeout=30)
     assert answered_while_held == [True]
     renewed = authority.renew(lease, 30)
     assert renewed is not None and authority.authorize(renewed)

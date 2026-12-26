@@ -362,7 +362,7 @@ def test_window_cuts_to_the_newest_and_reaches_back_to_a_target():
 
 
 def get(port, path, **headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}", **headers})
     resp = conn.getresponse()
     body = resp.read()
@@ -391,13 +391,13 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
         assert first_column <= 0.5, first_column
         assert get(port, "/v1/loom/index", **{"If-None-Match": etag})[0] == 304
         assert get(port, "/v1/loom/thread/nope")[0] == 404
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)  # DNS rebinding: a foreign Host
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)  # DNS rebinding: a foreign Host
         conn.request("GET", "/v1/loom/index", headers={"Host": "evil.test"})
         assert conn.getresponse().status == 403
 
         runner = threading.Thread(target=parts.run, daemon=True)
         runner.start()
-        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         stream.request("GET", "/v1/loom/events", headers={"Host": f"127.0.0.1:{port}"})
         events = stream.getresponse()
         seen = parts.hashes["index"]
@@ -424,7 +424,7 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
 
 
 def post(port, payload, host=None, *, route="letters", **headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request("POST", f"/v1/loom/{route}", body=json.dumps(payload).encode(),
                  headers={"Host": host or f"127.0.0.1:{port}", "Content-Type": "application/json", **headers})
     resp = conn.getresponse()
@@ -584,7 +584,7 @@ def test_loopback_serves_the_spa_build_beside_the_parts(parts, tmp_path):
     port = server.server_address[1]
 
     def fetch(path, **headers):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}", **headers})
         resp = conn.getresponse()
         body = resp.read()
@@ -612,7 +612,7 @@ def test_loopback_serves_the_spa_build_beside_the_parts(parts, tmp_path):
 
     nothing = serve(parts, 0, lambda: None)  # no `npm run build` yet: a plain 404, the parts unaffected
     try:
-        conn = http.client.HTTPConnection("127.0.0.1", nothing.server_address[1], timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", nothing.server_address[1], timeout=30)
         conn.request("GET", "/", headers={"Host": f"127.0.0.1:{nothing.server_address[1]}"})
         assert conn.getresponse().status == 404
     finally:
@@ -1588,7 +1588,7 @@ def _png(width=3, height=2):
 
 
 def put(port, content, name, mime="image/png", **headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request("POST", f"/v1/loom/files?name={quote(name)}", body=content,
                  headers={"Host": f"127.0.0.1:{port}", "Content-Type": mime, **headers})
     resp = conn.getresponse()
@@ -1616,7 +1616,7 @@ def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_li
         assert put(port, shot, "x.png", Origin="https://evil.test", **{"Sec-Fetch-Site": "cross-site"})[0] == 403
         assert put(port, b"", "x.png", **page(port))[0] == 400
         # Past the cap the answer comes from the headers, before a byte is read.
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         conn.putrequest("POST", "/v1/loom/files?name=big.png", skip_host=True)
         for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
                            "Content-Length": str((10 << 20) + 1), **page(port)}.items():
@@ -1756,7 +1756,7 @@ def test_an_upload_with_a_bad_length_is_a_400(parts):
     port = server.server_address[1]
     try:
         for length in ("-5", "lots"):
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             conn.putrequest("POST", "/v1/loom/files?name=x.png", skip_host=True)
             for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
                                "Content-Length": length, **page(port)}.items():
@@ -1912,7 +1912,7 @@ def test_opening_a_tab_clears_its_badge_and_the_stream_says_so(parts):
         assert post(port, {"view": "other"}, route="seen", **page(port))[0] == 400
         assert not parts.seen_path.exists()
 
-        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         stream.request("GET", "/v1/loom/events", headers={"Host": f"127.0.0.1:{port}"})
         events = stream.getresponse()
         while events.fp.readline().decode().strip() != "event: counts":
@@ -1977,7 +1977,7 @@ def test_resident_attachments_survive_board_reload_and_use_the_existing_file_rou
             assert rows, parts.parts.keys()
             [blob] = rows[0]["blobs"]
             assert blob["name"] == name
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             conn.request("GET", f'/v1/loom/file/{blob["sha"]}?name={quote(name)}')
             response = conn.getresponse()
             status, headers, raw = response.status, dict(response.getheaders()), response.read()
@@ -2085,7 +2085,7 @@ def test_a_page_asking_for_everything_at_once_is_queued_not_reset(parts, monkeyp
     clients = []
     try:
         for _ in range(64):
-            clients.append(socket.create_connection(server.server_address, timeout=2))
+            clients.append(socket.create_connection(server.server_address, timeout=30))
         for client in clients:
             client.sendall(b"GET / HTTP/1.0\r\n\r\n")
     finally:

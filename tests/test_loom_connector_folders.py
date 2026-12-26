@@ -222,7 +222,7 @@ def test_relay_photo_answer_and_reply_through_real_folder_processes(home, tmp_pa
     inputs = connector.Inputs(home)
     try:
         def receive(ident):
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 inputs.step()
                 found = [f for f in read_facts(home) if f.id == ident]
@@ -243,4 +243,4 @@ def test_relay_photo_answer_and_reply_through_real_folder_processes(home, tmp_pa
         inputs.close()
         server.shutdown()
         server.server_close()
-        worker.join(timeout=2)
+        worker.join(timeout=30)

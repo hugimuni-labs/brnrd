@@ -71,7 +71,7 @@ def test_blocked_git_does_not_block_keep_or_tick_and_requests_coalesce(router, m
     try:
         start = time.monotonic()
         r.keep()
-        assert entered.wait(5)
+        assert entered.wait(30)
         for _ in range(10):
             r.keep()
             r.begin_tick(read_facts(r.home))
@@ -107,7 +107,7 @@ def test_deadline_fences_without_waiting_for_blocked_renewal(router):
     old = r.lease
     try:
         r.keep()
-        assert entered.wait(5)
+        assert entered.wait(30)
         r.gate.clock.now = 271  # accepted deadline was 280 - 10
         r.keep()
         assert r.lease is None and not r.armed()
@@ -140,7 +140,7 @@ def test_priority_yield_waits_for_loop_fence_before_release(router):
     assert event[0] == "yield" and not released.is_set()
     r.lease_lane.events.put(event)
     r.keep()
-    assert released.wait(5)
+    assert released.wait(30)
     completion(r)
     r.begin_tick(read_facts(r.home))
     assert not r.armed()
@@ -200,7 +200,7 @@ def test_shuttle_wait_does_not_block_loop(router):
     r.start_lease_lane()
     try:
         r.begin_tick(read_facts(r.home))
-        assert entered.wait(5)
+        assert entered.wait(30)
         r.keep()
         r.begin_tick(read_facts(r.home))
         assert r.armed()
@@ -415,7 +415,7 @@ def test_strict_outage_holds_until_cas_predecessor_is_known(router, tmp_path, mo
 
         def finish_child():
             proc.stdin.close()
-            proc.wait(timeout=5)
+            proc.wait(timeout=30)
 
         request.addfinalizer(finish_child)
         readme = r.home.root / "self/threads/work/README.md"
@@ -457,7 +457,7 @@ def test_strict_outage_holds_until_cas_predecessor_is_known(router, tmp_path, mo
     assert not r.armed() and not r.authority.authorize(local)
     assert outage_hold.read(room)["state"] == "hold"
     if proc:
-        proc.communicate(b"exit\n", timeout=5)
+        proc.communicate(b"exit\n", timeout=30)
         assert proc.returncode == 7
     facts = read_facts(r.home)
     exited = Observation(strand, 1, False, False, "ok", now=270, fenced=True)

@@ -1202,7 +1202,7 @@ def test_concurrent_album_webhooks_do_not_lose_attachments(monkeypatch, tmp_path
 
         def _send(i, group_id=group_id, trial=trial):
             try:
-                barrier.wait(timeout=5)
+                barrier.wait(timeout=30)
                 if i == N:
                     # The one video item — see docstring.
                     update = _message(

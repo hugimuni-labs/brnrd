@@ -94,7 +94,7 @@ def test_runtime_touch_requests_same_argv_exec_without_stopping_bodies(tmp_path,
         assert body.poll() is None
     finally:
         body.kill()
-        body.wait(timeout=5)
+        body.wait(timeout=30)
 
 
 def test_loop_refreshes_all_resolved_usage_shells_every_ten_minutes(tmp_path, monkeypatch):

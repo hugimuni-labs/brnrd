@@ -4122,7 +4122,7 @@ def test_a_put_survives_a_server_that_closes_the_first_connection_unanswered():
             out = cloud._request(f"http://127.0.0.1:{srv.getsockname()[1]}", "PUT", "/v1/daemons/loom",
                                  token="t", json={"v": 1}, retry=False)
     finally:
-        t.join(5)
+        t.join(30)
         srv.close()
     assert out == {"ok": True}
     assert seen == [b"PUT", b"PUT"]

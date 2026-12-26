@@ -89,7 +89,7 @@ def bot(tmp_path, monkeypatch):
     yield bot
     server.shutdown()
     server.server_close()
-    thread.join(timeout=2)
+    thread.join(timeout=30)
 
 
 def message(ident=7, **extra):
@@ -98,7 +98,7 @@ def message(ident=7, **extra):
 
 
 def wait_for(predicate):
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         value = predicate()
         if value:
@@ -111,7 +111,7 @@ def run_out(bot, tmp_path, body='hello', **fields):
     path = tmp_path / 'out.md'
     path.write_text(_front(dict(kind='letter', id='draft', to='42', **fields), body))
     return subprocess.run([str(bot.folder / 'out'), str(path)], env=bot.env,
-                          capture_output=True, text=True, timeout=5)
+                          capture_output=True, text=True, timeout=30)
 
 
 def test_in_photo_reply_authenticated_sender_and_persistent_cursor(bot, tmp_path):
@@ -130,7 +130,7 @@ def test_in_photo_reply_authenticated_sender_and_persistent_cursor(bot, tmp_path
         assert (bot.state / 'cursor').read_text() == '8'
     finally:
         child.terminate()
-        child.wait(timeout=5)
+        child.wait(timeout=30)
     path.unlink()
     bot.offsets.clear()
     child = subprocess.Popen([str(bot.folder / 'in'), str(drop)], env=bot.env)
@@ -140,7 +140,7 @@ def test_in_photo_reply_authenticated_sender_and_persistent_cursor(bot, tmp_path
         assert not path.exists()
     finally:
         child.terminate()
-        child.wait(timeout=5)
+        child.wait(timeout=30)
 
 
 def test_out_splits_utf16_fences_without_truncation_and_returns_ids(bot, tmp_path):

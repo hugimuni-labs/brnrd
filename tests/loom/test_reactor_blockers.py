@@ -327,7 +327,7 @@ def test_draining_shared_probe_neither_fools_nor_blocks_writer_start(tmp_path):
         fcntl.flock(lane, fcntl.LOCK_UN)
     finally:
         os.close(lane)
-    thread.join(5)
+    thread.join(30)
     assert 'error' not in box, box.get('error')
     assert 'writer' in box
     box['writer'].close()

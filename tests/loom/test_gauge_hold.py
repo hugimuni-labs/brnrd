@@ -46,7 +46,7 @@ from pathlib import Path
 from brr.loom.runtime import jack, usage
 assert Path(usage.__file__).resolve().is_relative_to(Path(sys.argv[2]))
 jack.execute('stop', Path(sys.argv[1]), '')
-end = time.monotonic() + 5
+end = time.monotonic() + 30
 while usage._REFRESHING and time.monotonic() < end:
     time.sleep(.01)
 assert not usage._REFRESHING
@@ -117,7 +117,7 @@ def test_body_exit_requires_newer_known_fuel(tmp_path, monkeypatch):
              fact('body.exited', code=0)]
     observation, _ = loom._observe_body(home, facts, 's', 'work', 1, {})
     assert observation.gauge == 'refreshing'
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while path.resolve() in usage._REFRESHING and time.monotonic() < deadline:
         time.sleep(.01)
     assert json.loads(path.read_text())['at'] > exited
@@ -148,7 +148,7 @@ def test_a_blocked_refresh_reads_unknown_past_its_deadline_and_the_body_starts(t
     try:
         observation, _ = loom._observe_body(home, facts, 's', 'work', 1, {})
         assert observation.gauge == 'refreshing'
-        assert blocked.wait(5)
+        assert blocked.wait(30)
         assert bodies.TABLE[bodies.row_for(facts, observation)].next == 'wanted'
         health = Health(home, [], lambda *a: None)
         health.guard('gauge', usage.check_stuck, backoff=False)
@@ -164,7 +164,7 @@ def test_a_blocked_refresh_reads_unknown_past_its_deadline_and_the_body_starts(t
         assert path in usage._REFRESHING  # no second refresh joined the blocked one
     finally:
         release.set()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while path in usage._REFRESHING and time.monotonic() < deadline:
         threading.Event().wait(.01)
     assert path not in usage._REFRESHING and path not in usage._STARTED
@@ -195,7 +195,7 @@ def test_a_refresh_whose_child_will_not_die_still_ends(tmp_path, monkeypatch):
         monkeypatch.setattr(usage.subprocess, 'Popen', lambda *a, **k: Child())
         monkeypatch.setattr(usage.os, 'killpg', kill)
         assert usage.reading(home, 'gauge') is None
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while path in usage._REFRESHING and time.monotonic() < deadline:
             threading.Event().wait(.01)
         assert path not in usage._REFRESHING

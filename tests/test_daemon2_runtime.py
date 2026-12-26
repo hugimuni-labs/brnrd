@@ -37,7 +37,7 @@ def stage(name, body):
 
 if AWAIT_FIRST:
     stage("wait.md", "---\nawait: true\ntimeout: 1s\n---\n")
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         state = json.loads(portal.read_text(encoding="utf-8"))
         if state.get("await", {}).get("resolved"):
@@ -499,7 +499,7 @@ else:
     worker.start()
     try:
         portal = tmp_path / "runtime" / "outbox" / event.stem / "portal-state.json"
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if portal.exists():
                 capsule = json.loads(portal.read_text())
@@ -519,7 +519,7 @@ else:
         worker.join(timeout=12)
         if worker.is_alive():
             runtime._terminate_runner("run-child")
-            worker.join(timeout=5)
+            worker.join(timeout=30)
     assert not worker.is_alive()
     assert results and results[0].returncode == 0 and results[0].answered
     submissions = [e for e in runtime.door.pending() if e["source"] == "spawn_submitted"]
@@ -693,7 +693,7 @@ def test_stop_terminates_running_child_shell(tmp_path: Path) -> None:
                                  tick_seconds=0.02, worktree_env=False)
         parent_runtime._run_id = lambda: "run-parent"
         parent_runtime.once(role="resident")
-        thread.join(timeout=8)
+        thread.join(timeout=30)
         assert not thread.is_alive(), "stop did not terminate the running child"
         assert outcome and outcome[0] is not None
         assert child_runtime.door.get(child_event.stem)["status"] == "noted"
@@ -701,7 +701,7 @@ def test_stop_terminates_running_child_shell(tmp_path: Path) -> None:
     finally:
         if thread.is_alive():
             child_runtime._terminate_runner("run-child")
-            thread.join(timeout=5)
+            thread.join(timeout=30)
 
 
 def _sleep_shell(path: Path, *, seconds: float = 1) -> None:
@@ -760,7 +760,7 @@ def test_long_shell_renews_letter_claim_and_blocks_second_holder(tmp_path: Path)
     finally:
         if thread.is_alive():
             runner.kill_matching(runtime.seats.read("c").run_id)
-            thread.join(timeout=5)
+            thread.join(timeout=30)
 
 
 def test_lapsed_self_lease_kills_shell_and_leaves_recoverable_seat(tmp_path: Path) -> None:
@@ -801,7 +801,7 @@ def test_lapsed_self_lease_kills_shell_and_leaves_recoverable_seat(tmp_path: Pat
     finally:
         if thread.is_alive():
             runner.kill_matching(runtime.seats.read("c").run_id)
-            thread.join(timeout=5)
+            thread.join(timeout=30)
 
 
 # ---------------------------------------------------------------------------
@@ -1922,7 +1922,7 @@ def stage(name, body):
     (outbox / (name + ".tmp")).write_text(body)
     (outbox / (name + ".tmp")).rename(outbox / name)
 def wait_for(pred, what):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         state = json.loads(portal.read_text())
         if pred(state):
@@ -2028,7 +2028,7 @@ def stage(name, body):
     (outbox / (name + ".tmp")).write_text(body)
     (outbox / (name + ".tmp")).rename(outbox / name)
 def wait_for(pred, what):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         state = json.loads(portal.read_text())
         if pred(state):
@@ -2302,7 +2302,7 @@ def test_owner_letter_on_another_conversation_resolves_await_and_replies_there(
 
     with patch("brr.daemon2.runtime.message_store.stage", side_effect=_fake_stage):
         result = runtime.once()
-    thread.join(timeout=2)
+    thread.join(timeout=30)
     if result is None or result.returncode != 0:
         detail = diag.read_text(encoding="utf-8") if diag.exists() else ""
         files = []

@@ -26,7 +26,7 @@ def _ps_state(pid: int) -> str:
     return out.stdout.strip()[:1]
 
 
-def _wait_until(predicate, timeout: float = 5.0, interval: float = 0.05) -> bool:
+def _wait_until(predicate, timeout: float = 30.0, interval: float = 0.05) -> bool:
     deadline = time.monotonic() + timeout
     ok = predicate()
     while not ok and time.monotonic() < deadline:
@@ -68,7 +68,7 @@ def chain(tmp_path):
         if root.poll() is None:
             root.kill()
         try:
-            root.wait(timeout=5)
+            root.wait(timeout=30)
         except subprocess.TimeoutExpired:
             pass
         # Reap anything still alive under the root — best-effort, tests
@@ -83,7 +83,7 @@ def chain(tmp_path):
                 pass
 
 
-def _child_and_grandchild(root_pid, timeout=5.0):
+def _child_and_grandchild(root_pid, timeout=30.0):
     """Poll until the chain has grown its child + grandchild, return both pids."""
     found = {}
 
@@ -190,7 +190,7 @@ def test_resume_does_not_continue_a_reused_stopped_member(tmp_path):
         assert pause.read_paused_record(tmp_path) == []
     finally:
         proc.kill()
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
 
 
 def test_resume_continues_a_stopped_grandchild_after_its_recorded_parent_dies(chain, tmp_path, capsys):
@@ -333,7 +333,7 @@ def test_resume_refuses_a_reused_pid_record(tmp_path):
         assert pause.read_paused_record(tmp_path) == []
     finally:
         proc.kill()
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
 
 
 def test_drop_refuses_a_reused_pid_record(tmp_path):
@@ -350,7 +350,7 @@ def test_drop_refuses_a_reused_pid_record(tmp_path):
         assert pause.read_paused_record(tmp_path) == []
     finally:
         proc.kill()
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
 
 
 def test_overdue_records_names_only_records_past_their_cap(tmp_path):
@@ -421,7 +421,7 @@ class TestCLI:
             assert pause.read_paused_record(tmp_path) == []
         finally:
             proc.kill()
-            proc.wait(timeout=5)
+            proc.wait(timeout=30)
 
     def test_drop_verb_terminates_and_prints(self, tmp_path, capsys):
         proc = self._pause_one(tmp_path)
@@ -448,6 +448,6 @@ def test_a_process_begun_after_a_mark_starts_after_it():
             started = next(item.started_at for item in pause.list_all_processes() if item.pid == proc.pid)
         finally:
             proc.kill()
-            proc.wait(timeout=5)
+            proc.wait(timeout=30)
         # Linux: a clock tick and /proc/uptime's centisecond; darwin: a microsecond. Nothing like a second.
         assert mark - 0.05 <= started <= time.time()

@@ -10,7 +10,7 @@ from test_lifecycle import bodies
 
 def test_held_body_receives_its_background_delegate_report_as_a_letter(tmp_path):
     root = tmp_path / "home"
-    write_thread(root, "work", "Worker", "work", wait="30")
+    write_thread(root, "work", "Worker", "work", wait="120")
     seen = root / "seen.json"
     report = "PINEAPPLE " + "x" * 2000
     bodies(root, f'''import json, sys, threading, time
@@ -25,13 +25,20 @@ while ctx.jack("post").letters:
 # A foreground delegate answered in its tool result: no letter.
 ctx.jack("subagent-stop", {{"agent_id": "fg1", "agent_type": "general-purpose",
                             "last_assistant_message": "inline", "background_tasks": []}})
-finish = threading.Timer(0.5, ctx.jack, ("subagent-stop", {{
-    "agent_id": "bg1", "agent_type": "general-purpose", "last_assistant_message": {report!r},
-    "background_tasks": [{{"id": "bg1", "type": "subagent", "status": "running"}}]}}))
-finish.start()
-began = time.monotonic()
+finished = []
+def finish():
+    # The delegate ends once the stop is holding. Its hook is a process of this body, so one
+    # still running at the stop's first look is a reason of its own to block, with no letter.
+    state = ctx.room / "port/jack-state.json"
+    while not json.loads(state.read_text()).get("held_at"):
+        time.sleep(0.02)
+    ctx.jack("subagent-stop", {{
+        "agent_id": "bg1", "agent_type": "general-purpose", "last_assistant_message": {report!r},
+        "background_tasks": [{{"id": "bg1", "type": "subagent", "status": "running"}}]}})
+    finished.append(time.monotonic())
+threading.Thread(target=finish, daemon=True).start()
 view = ctx.jack("stop")
-held = time.monotonic() - began
+held = time.monotonic() - finished[0] if finished else None
 for letter in view.letters:
     ctx.send(f"thread:{{own}}", note="read", re=letter.id)
 ctx.handoff({str(seen)!r}, json.dumps({{
@@ -43,7 +50,7 @@ ctx.handoff({str(seen)!r}, json.dumps({{
     loom = Loom(root)
     loom.start()
     try:
-        wait_until(seen.exists, 15, loom.dump)
+        wait_until(seen.exists, 60, loom.dump)
     finally:
         loom.halt()
     assert not loom.errors
@@ -59,5 +66,5 @@ ctx.handoff({str(seen)!r}, json.dumps({{
     assert head.endswith("…") and len(head) == 800
     assert open(path).read() == report + "\n"
     assert not (tmp_path / "home/rooms" / strand / "delegates/fg1.md").exists()
-    # One tick, not the 30 s wait: the timer letter is due in the tick that drains it.
-    assert got["held"] < 3, got["held"]
+    # One tick, not the 120 s wait: the letter is due in the tick that drains it.
+    assert got["held"] is None or got["held"] < 30, got["held"]

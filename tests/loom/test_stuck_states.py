@@ -132,7 +132,7 @@ def test_new_message_can_recover_a_silent_live_body(root):
         reach(lambda: any(f.kind == "shown" for f in loom.facts()), loom)
         (loom.home.thread_dir("work") / "policy").write_text("answer-fast\n")
         fresh = inject_letter(root, to="thread:work", body="please restart")
-        wait_until(lambda: answered(loom, fresh), 2, loom.dump)
+        wait_until(lambda: answered(loom, fresh), 2, loom.dump, exact=True)
 
 
 def test_restart_recovers_a_body_that_outlived_its_loom(root, monkeypatch):
@@ -198,7 +198,7 @@ def test_impossible_router_window_does_not_silently_abandon_messages(root):
         # snapshots(home) as the board does, not always a ledger row.
         from brr.loom.runtime.renewals import snapshots
         reach(lambda: any(f.kind == "router.renewed" for f in snapshots(loom.home)), loom)
-        wait_until(lambda: answered(loom, original), 2, loom.dump)
+        wait_until(lambda: answered(loom, original), 2, loom.dump, exact=True)
 
 
 @pytest.mark.parametrize("destination", ["thread:removed", "nowhere", "thread:inbox"])
@@ -421,7 +421,7 @@ def test_unavailable_home_thread_owner_explains_the_refusal_remotely(root, tmp_p
         reach(lambda: any(f.owner == "operator" and f.reason == "for: other brnrd"
                           for f in letter_owners(loom.facts(), main_snapshot(loom.home)).values()), loom)
         # Respect ownership; the requested outcome is a refusal the person sees.
-        wait_until(lambda: any(p.get("body_markdown") for p in sent), 2, loom.dump)
+        wait_until(lambda: any(p.get("body_markdown") for p in sent), 2, loom.dump, exact=True)
 
 
 def _lose_home_and_write(root, monkeypatch, *bodies):

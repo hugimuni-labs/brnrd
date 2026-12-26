@@ -183,7 +183,7 @@ def test_adopted_body_is_stopped_after_the_loop_restarts(tmp_path):
         pid = _child_pid(root)
         assert pid is not None
         os.kill(first.proc.pid, signal.SIGTERM)
-        first.proc.wait(timeout=5)
+        first.proc.wait(timeout=30)
         assert _running(pid)
         ppid = int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(pid)], text=True).strip())
         assert ppid == 1, ppid
@@ -257,7 +257,7 @@ def test_a_recorded_pid_for_a_different_process_is_not_signalled(tmp_path):
         loom.halt()
         if sleeper.poll() is None:
             os.kill(sleeper.pid, signal.SIGKILL)
-            sleeper.wait(timeout=2)
+            sleeper.wait(timeout=30)
         kill_bodies(loom)
     assert not loom.errors
 

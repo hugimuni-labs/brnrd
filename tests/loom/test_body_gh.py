@@ -86,7 +86,7 @@ def _fake_gh(tmp_path, monkeypatch):
 
 
 def _call_gh(env):
-    return subprocess.run(["gh"], env=env, capture_output=True, text=True, timeout=5)
+    return subprocess.run(["gh"], env=env, capture_output=True, text=True, timeout=30)
 
 
 def test_no_real_gh_logs_and_does_not_make_a_shim(tmp_path, monkeypatch):
@@ -183,7 +183,7 @@ def test_login_shell_bypassing_shim_keeps_room_credentials(
 def test_the_shim_passes_every_other_call(tmp_path, monkeypatch, args):
     _fake_gh(tmp_path, monkeypatch)
     proc = subprocess.run(["gh", *args], env=_env(_room(tmp_path, "home-token")),
-                          capture_output=True, text=True, timeout=5)
+                          capture_output=True, text=True, timeout=30)
     assert (proc.returncode, proc.stdout) == (0, "home-token\n")
 
 

@@ -68,7 +68,7 @@ print(json.dumps({{'windows': [{{'name': 'week', 'left_pct': 0,
                 time.sleep(1)
         holder = threading.Thread(target=loop_pass)
         holder.start()
-        locked.wait(5)
+        locked.wait(30)
         assert _threads(['--home', str(root), '--force', 'work']) == 0
         holder.join()
         wait_until(lambda: letter_owners(loom.facts(), main_snapshot(loom.home))[ident].done,

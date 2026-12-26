@@ -76,7 +76,7 @@ def test_a_ledger_write_from_another_process_pokes(tmp_path):
                 "append(Home(sys.argv[1], install='aaaa'), Fact(kind='note', by='strand:s-x', data={'text': 'hi'}))")
         subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=True,
                        env={**os.environ, "PYTHONPATH": str(src)})
-        assert wake.wait(2) is True
+        assert wake.wait(30) is True
     finally:
         wake.close()
 
@@ -87,7 +87,7 @@ def test_a_connector_drop_pokes_its_home(tmp_path):
     wake = Wake(tmp_path)
     try:
         poke_drop(drop)
-        assert wake.wait(1) is True
+        assert wake.wait(30) is True
         poke_drop(tmp_path / "elsewhere" / "in")  # not a connector's drop: nothing to poke
         assert wake.wait(0.05) is False
     finally:

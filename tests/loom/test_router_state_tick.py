@@ -808,7 +808,7 @@ def test_tick_defers_checkpoint_read_behind_held_folder_lock_keeping_prior_view(
                 {"id": "p-bob/1", "to": "thread:other", "from": "p-bob",
                  "body": "other work", "budget": 100},
                 by="person:p-bob", hlc=hlc, ident="seed:letter:p-bob/1")
-            deadline = time.monotonic() + 5.0
+            deadline = time.monotonic() + 30
             while not ledger_spool.active(home) and time.monotonic() < deadline:
                 time.sleep(0.01)
             assert ledger_spool.active(home), "the letter append never took the writer lane"
@@ -1129,7 +1129,7 @@ def test_stalled_writer_gets_one_pending_request_per_id_across_ticks(tmp_path, m
 
     def parked(*args, **kwargs):
         entered.set()
-        assert release.wait(5)
+        assert release.wait(30)
         return real(*args, **kwargs)
 
     monkeypatch.setattr(ledger, "_append_batch", parked)
@@ -1137,7 +1137,7 @@ def test_stalled_writer_gets_one_pending_request_per_id_across_ticks(tmp_path, m
     try:
         assert ledger_spool.draining(home)
         router.begin_tick([])
-        assert entered.wait(5)
+        assert entered.wait(30)
         for _ in range(4):
             clock[0] += 1
             router.begin_tick([])

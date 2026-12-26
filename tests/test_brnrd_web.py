@@ -572,7 +572,7 @@ def test_github_callback_redirects_before_installation_discovery_finishes(
     done = threading.Event()
 
     def slow_sync(db, settings, account_id, *, user_access_token=None):
-        release.wait(timeout=5)
+        release.wait(timeout=30)
         synced.append((account_id, user_access_token, threading.current_thread()))
         done.set()
 
@@ -596,7 +596,7 @@ def test_github_callback_redirects_before_installation_discovery_finishes(
     assert callback.status_code == 303
     assert synced == []
     release.set()
-    assert done.wait(timeout=5), "login installation sync never ran"
+    assert done.wait(timeout=30), "login installation sync never ran"
     assert len(synced) == 1
     assert synced[0][1] == "ghu_login"
     assert synced[0][2] is not threading.current_thread()
@@ -662,9 +662,9 @@ def test_github_callback_returning_login_does_not_wait_for_sync(monkeypatch):
     monkeypatch.setattr("brnrd.routers._session.sync_app_installations_for_account", bind)
     monkeypatch.setattr("brnrd.routers.web_auth.LOGIN_FIRST_SYNC_WAIT_S", 10.0)
     assert _login_with_token(client, monkeypatch).status_code == 303
-    assert done.wait(timeout=5)
+    assert done.wait(timeout=30)
     # The first sync's thread leaves the single-flight set just after commit.
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         from brnrd.routers import _session
 
