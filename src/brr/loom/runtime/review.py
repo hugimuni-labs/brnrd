@@ -1,10 +1,12 @@
-"""A fresh body of the home thread reads every active goal whole, then picks what to do.
+"""A fresh body of the home thread reads every active goal whole; after a molt it then picks what to do.
 
 The body is new and has sunk nothing; what it used to read first was the last body's "next: do X"
 (a carry, or the README's Now), with the goals folded to "unchanged, whole in goals/" (w-cadiwhazs6rq).
-So the wake prints the goals above both and asks for one recorded choice, and the first rest of the
-gen waits for it. A gen has one lease and one rendered wake: a letter that reaches a warm body builds
-no wake, and once the body has rested the question is not put again. Workers have their wish instead.
+So the first wake of a gen prints the goals above both. A body handed a carry is also asked for one
+recorded choice, and its first rest waits for it: the carry is what would choose for it. A body booted
+cold on a letter answers it and may rest; asking all of them, some 30 a day, would teach empty picks.
+A letter that reaches a warm body builds no wake, and once the body has rested the question is not put
+again. Workers have their wish instead.
 """
 
 from __future__ import annotations
@@ -15,13 +17,21 @@ DEMAND = ('wish <w-id> --pick "<why>", an attempt '
 ASK = f"You are a fresh body: from these, pick what to do next and record it: {DEMAND}."
 #: Closes the line above the carry, in place of its colon.
 CANDIDATE = " by your predecessor, whose next step is one candidate for your pick:"
-#: What :func:`decided` reads of the ledger.
-KINDS = ("lease", "wish.pick", "wish.goal")
+#: What :func:`miss` reads of the ledger.
+KINDS = ("lease", "wish.pick", "wish.goal", "reincarnate")
 
 
-def section(goal_rows: list[str]) -> str:
-    """The goals whole under the one ask; ``""`` when no goal is active."""
-    return TITLE + ASK + "\n" + "".join(f"{row}\n" for row in goal_rows) if goal_rows else ""
+def section(goal_rows: list[str], *, molted: bool) -> str:
+    """The goals whole, under the one ask when a carry was handed over; ``""`` when no goal is active."""
+    return TITLE + (ASK + "\n" if molted else "") + "".join(f"{row}\n" for row in goal_rows) if goal_rows else ""
+
+
+def handed(facts, thread: str, gen: int) -> bool:
+    """The body before this gen molted with a carry (the reading of ``loom._handover``)."""
+    before = {f.data.get("strand") for f in facts if f.kind == "lease"
+              and f.data.get("thread") == thread and f.data.get("gen") == gen - 1}
+    return any(f.kind == "reincarnate" and f.data.get("gen") == gen - 1 and f.data.get("strand") in before
+               and f.data.get("carry") for f in facts)
 
 
 def framed(gone: str) -> str:
@@ -53,9 +63,12 @@ def _landed_now(home, strand: str, started: str) -> bool:
 
 
 def miss(home, strand: str, gen: int) -> str:
-    """What the first rest of a gen is held on, or ``""``."""
+    """What the first rest after a molt is held on, or ``""``."""
     from .idle import active_goals
     from .ledger import read_kinds
-    if not active_goals(home) or decided(home, read_kinds(home, KINDS), strand, gen):
+    if not active_goals(home):
+        return ""
+    facts = read_kinds(home, KINDS)
+    if not handed(facts, home.main_thread(), gen) or decided(home, facts, strand, gen):
         return ""
     return f"pick for {strand}:{gen}: this gen has recorded none. Record what you chose to do next: {DEMAND}."

@@ -14,7 +14,7 @@ from brr.loom.runtime import jack, nextboot
 from brr.loom.runtime.home import home_of_room
 from brr.loom.runtime.ledger import append
 from brr.loom.runtime.port import render_boundary
-from test_goal_confirm import _goal, _lease
+from test_goal_confirm import _goal, _lease, _molt
 from test_jack import STRAND, _letter, _rest_wish, rest_room  # noqa: F401
 from test_next_boot import _REAL_POLL, _land, _row, body  # noqa: F401
 from test_wake import commit
@@ -48,7 +48,8 @@ def test_seven_holds_arrive_as_one_block(body, monkeypatch):  # noqa: F811
     root, room, thread, rows = body
     home = home_of_room(room)
     monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
-    _lease(home, thread, 1)
+    _lease(home, thread, 0)
+    _molt(home, 0)
     _goal(home, "earning", "no invoice yet", "one paid invoice")
     commit(root / "self", "goals")
     _land(root, room, thread, rows + _row(6, 2000))

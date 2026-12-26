@@ -1,4 +1,4 @@
-"""A fresh body of the home thread reads its goals whole above the carry, and its first rest waits for a pick.
+"""A fresh body of the home thread reads its goals whole; handed a carry, its first rest waits for a pick.
 
 The replay is 2026-12-26 15:01Z: a body out of context wrote "in order: do X", the next one read that first,
 with every goal folded to "unchanged, whole in goals/", and began by obeying it. The words here are invented.
@@ -14,7 +14,8 @@ from brr.daemon2.facts import Fact
 from brr.loom.runtime import cuelog, grants, jack, loom, review, selfrepo
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, inject_letter, read_facts
-from test_goal_confirm import _next_gen, _setup, _stop
+from brr.loom.runtime.port import render_boundary
+from test_goal_confirm import _lease, _molt, _next_gen, _setup, _stop
 from test_lifecycle import bodies
 from test_never_quit import STRAND, worker  # noqa: F401
 from test_wake import commit
@@ -86,7 +87,8 @@ ctx.jack("stop")
     assert not running.errors
     for n in (1, 2, 3):
         wake = (root / f"wake-{n}.md").read_text()
-        assert wake.count(review.TITLE) == wake.count(review.ASK) == 1
+        assert wake.count(review.TITLE) == 1
+        assert wake.count(review.ASK) == (n > 1), "a body booted on a letter is asked for nothing"
         # Once, whole: the note is not folded on the second wake, and Held does not repeat the goal.
         assert wake.count("goal earning: ") == wake.count(NOTE) == wake.count(STAKE) == 1
         assert "unchanged, whole in goals/" not in wake
@@ -98,8 +100,11 @@ ctx.jack("stop")
 @pytest.mark.parametrize("act", ["pick", "attempt", "now"])
 def test_the_first_rest_waits_for_a_pick_an_attempt_or_a_landed_now(worker, monkeypatch, act):  # noqa: F811
     room, home = _setup(worker, monkeypatch)
+    _molt(home, 1, room)
     assert _holds(room)
-    # What is not a choice of this gen: another body's pick, a link with no expectation, another body's now.
+    # Not a choice of this gen: a confirm, another body's pick, a link with no expectation, another body's now.
+    append(home, Fact(kind="goal.confirm", by=f"strand:{STRAND}", data={
+        "goal": "earning", "body": f"{STRAND}:2", "why": "waits"}))
     _pick(home, by="s-ab12-other")
     append(home, Fact(kind="wish.goal", by=f"strand:{STRAND}", data={"wish": "w-aaaa", "goal": ""}))
     _write_goal(home.root / "self", now="another body's note")
@@ -116,25 +121,39 @@ def test_the_first_rest_waits_for_a_pick_an_attempt_or_a_landed_now(worker, monk
         commit(home.root / "self", f"goal\n\nLoom-Strand: {STRAND}")
     assert not _holds(room)
     time.sleep(1.1 if act == "now" else 0)
-    _next_gen(room, home)
+    _molt(home, 2, room)
     assert _holds(room), "a new body starts over, and the last one's pick is not its own"
 
 
 def test_a_body_that_rested_is_not_asked_again_when_a_letter_wakes_it_warm(worker, monkeypatch):  # noqa: F811
     room, home = _setup(worker, monkeypatch)
+    _molt(home, 1, room)
     assert _holds(room)
     jack._rested(room, 0)
     assert not _holds(room)
-    _next_gen(room, home)
+    _molt(home, 2, room)
     assert _holds(room)
+
+
+def test_a_body_booted_cold_on_a_letter_may_rest_without_a_pick(worker, monkeypatch):  # noqa: F811
+    room, home = _setup(worker, monkeypatch)
+    assert not _holds(room)
+    _next_gen(room, home)
+    assert not _holds(room)
+    # A molt two gens back is not this body's: the one between has rested.
+    _molt(home, 2)
+    _lease(home, "inbox", 4)
+    (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, 4, "inbox", [], set(), {}))
+    assert not _holds(room)
 
 
 def test_no_goal_and_no_home_thread_ask_nothing(worker, monkeypatch):  # noqa: F811
     room, home = _setup(worker, monkeypatch)
+    _molt(home, 1, room)
     monkeypatch.setenv("BRNRD_THREAD", "work")
     assert not _holds(room)
     monkeypatch.setenv("BRNRD_THREAD", "inbox")
-    _next_gen(room, home)
+    _molt(home, 2, room)
     assert _holds(room)
     for path in (home.root / "self" / "goals").glob("*.md"):
         path.write_text(path.read_text().replace("status: active", "status: paused"))
@@ -169,7 +188,7 @@ def test_the_goals_are_whole_and_only_a_fresh_home_body_gets_them(worker, monkey
 @pytest.mark.parametrize("owed", [True, False])
 def test_the_goals_stand_between_a_persons_words_and_the_carry(owed):
     words = grants.WORDS_TITLE + "- grant:a1 · 2611 of 2026-12-26 01:04Z\n> Make it livelier.\n"
-    goals = review.section(["goal earning: next: one paid invoice · stake: bread"])
+    goals = review.section(["goal earning: next: one paid invoice · stake: bread"], molted=True)
     gone = review.framed("Molted at 01:00Z. Carried across:\nNext: sweep.\n")
     occasion = "## Current decision\nReady w-1\n" + words + goals + "## Held\nx\n## Loom\n" + gone
     _, opened = loom._wake_opening("core\n", occasion, gone, "Next: sweep.\n", "", owed=owed, hand=False)
@@ -178,8 +197,10 @@ def test_the_goals_stand_between_a_persons_words_and_the_carry(owed):
 
 
 def test_the_pick_is_a_named_cue_in_the_wake_and_at_the_stop(worker, monkeypatch):  # noqa: F811
-    room, _home = _setup(worker, monkeypatch)
+    room, home = _setup(worker, monkeypatch)
+    _molt(home, 1, room)
     assert "pick" in cuelog.asks(_stop(room)["reason"])
     row = "goal growth: next: a user · stake: all · unmoved 11d"
-    assert cuelog.wake_asks("x\n" + review.section([row]) + "## Held\ny\n") == ["pick", "goal unmoved"]
+    for molted, said in ((True, ["pick", "goal unmoved"]), (False, ["goal unmoved"])):
+        assert cuelog.wake_asks("x\n" + review.section([row], molted=molted) + "## Held\ny\n") == said
 

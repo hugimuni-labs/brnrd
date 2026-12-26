@@ -14,7 +14,7 @@ from brr.loom.runtime import cuelog, cues, cuesessions, gauge, jack, usage
 from brr.loom.runtime.home import home_of_room
 from brr.loom.runtime.ledger import append, kind_facts, read_facts
 from brr.loom.runtime.port import render_boundary
-from test_goal_confirm import _goal, _lease
+from test_goal_confirm import _goal, _lease, _molt
 from test_jack import STRAND, _letter
 from test_never_quit import worker  # noqa: F401
 from test_next_boot import _land, _row, body  # noqa: F401
@@ -56,7 +56,8 @@ def test_every_hold_of_a_real_stop_is_a_named_cue_and_the_body_sees_nothing_new(
     root, room, thread, rows = body
     home = home_of_room(room)
     monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
-    _lease(home, thread, 1)
+    _lease(home, thread, 0)
+    _molt(home, 0)
     _goal(home, "earning", "no invoice yet", "one paid invoice")
     commit(root / "self", "goals")
     _land(root, room, thread, rows + _row(6, 2000))

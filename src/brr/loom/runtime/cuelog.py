@@ -75,6 +75,7 @@ _LOOKS = "threads|wishes|letter|preview|asks|graph|recall|cost|ledger|trust|scar
 _ASKS = re.compile(rf"brnrd runtime (?!(?:{_LOOKS})\b)[a-z]|\?$")
 _UNMOVED = re.compile(r"^goal \S+: .* · unmoved \d+d$", re.M)
 _HELD = re.compile(r"^## Held\n(.*?)(?=^## |\Z)", re.M | re.S)
+_ASKED = re.compile(r"^## Goals, whole\nYou are a fresh body: ", re.M)
 _GOALS = re.compile(r"^## Goals, whole\n(.*?)(?=^## |\Z)", re.M | re.S)
 
 #: The events where a turn ended: the window after a cue closes at the next one.
@@ -128,9 +129,9 @@ def asks(text: str, *, pre: bool = False) -> list[str]:
 
 
 def wake_asks(text: str) -> list[str]:
-    """The wake's own cues: a goal said to stand unmoved, and a fresh body's pick."""
+    """The wake's own cues: a goal said to stand unmoved, and the pick asked after a molt."""
     parts = [found.group(1) for shape in (_HELD, _GOALS) if (found := shape.search(text))]
-    return [*(["pick"] if _GOALS.search(text) else []),
+    return [*(["pick"] if _ASKED.search(text) else []),
             *(["goal unmoved"] if any(_UNMOVED.search(part) for part in parts) else [])]
 
 

@@ -1556,10 +1556,12 @@ def wishes_foldable(thread: str, section: str) -> int:
 
 
 
-def wake_reads(home, facts, thread: str, *, revision: str = "", names=None, fresh: bool = False):
+def wake_reads(home, facts, thread: str, *, revision: str = "", names=None, fresh: bool = False,
+               molted: bool = False):
     """Everything ``run_wake`` takes from the ledger, as plain text and rows.
 
     ``fresh``: a body's start, where the home thread reads its goals whole (review.py).
+    ``molted``: it was handed a carry, and is asked for a pick.
 
     Apart from the recipe, so a start's worker can have it read on the tick's view.
     """
@@ -1606,7 +1608,7 @@ def wake_reads(home, facts, thread: str, *, revision: str = "", names=None, fres
     if fresh and thread == home.main_thread():
         from . import review
         from .idle import goal_lines
-        goals = review.section(goal_lines(home, told=told, waits=waits, facts=facts, whole=True))
+        goals = review.section(goal_lines(home, told=told, waits=waits, facts=facts, whole=True), molted=molted)
     return SimpleNamespace(
         shell=lease_shell(facts, thread), section=section, decision=decision, compact_decision=compact_decision,
         open_wishes=sorted(w.id for w in told.values() if w.thread == thread and w.open),

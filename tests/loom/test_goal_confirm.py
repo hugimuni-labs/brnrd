@@ -97,6 +97,15 @@ def _next_gen(room, home):
     _lease(home, "inbox", 2)
 
 
+def _molt(home, gen, room=None):
+    """The seat's body of ``gen`` hands a carry to the next one, whose lease (and boundary) this writes."""
+    append(home, Fact(kind="reincarnate", by=f"strand:{STRAND}", data={
+        "strand": STRAND, "gen": gen, "why": "Carried across the molt.", "carry": "Next: sweep the yard."}))
+    _lease(home, "inbox", gen + 1)
+    if room is not None:
+        (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, gen + 1, "inbox", [], set(), {}))
+
+
 def test_a_worker_body_with_the_same_goals_is_not_held(worker):
     room, _now = worker
     home = home_of_room(room)
@@ -142,9 +151,6 @@ def test_a_confirm_is_recorded_once_for_an_active_goal_and_no_stop_asks_for_it(w
     fact, = [fact for fact in read_facts(home) if fact.kind == "goal.confirm"]
     assert fact.by == f"strand:{STRAND}" and fact.data == {"goal": "growth", "why": WHY, "body": f"{STRAND}:1"}
     assert "not an active goal" in command(home, room, "goal", "missing", "--confirm", "--why", WHY, ok=False)
-    # A confirm is a wait, not a choice: the fresh body still owes its pick.
-    jack._set_state(room, stop_blocks=0)
-    assert "pick for" in _stop(room)["reason"]
 
 
 def test_a_stuck_goal_cannot_be_confirmed(worker, monkeypatch):

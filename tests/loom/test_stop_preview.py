@@ -10,7 +10,7 @@ from brr.loom.runtime.__main__ import main
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append
 from test_jack import STRAND, _letter, _reply, _room, _write
-from test_goal_confirm import _attempt, _setup, command, WHY
+from test_goal_confirm import _attempt, _molt, _setup, command, WHY
 from test_never_quit import worker  # noqa: F401
 
 assert Path(stop_preview.__file__).resolve().is_relative_to(Path(__file__).resolve().parents[2])
@@ -139,8 +139,9 @@ def test_parked_goal(worker, monkeypatch, capsys):  # noqa: F811
     dependency = f"file:{home.root / 'proposal'}"
     command(home, room, "wish", "w-aaaa", "--read", "waiting: proposal", "--wait", dependency)
     command(home, room, "goal", "growth", "--confirm", "--why", WHY)
+    _molt(home, 1)
     (room / "port/in/boundary.md").write_text(port.render_boundary(
-        room.name, 1, "inbox", [], set(), {}, waits=waits.thread_lines(home, read_facts(home), "inbox")))
+        room.name, 2, "inbox", [], set(), {}, waits=waits.thread_lines(home, read_facts(home), "inbox")))
     control = home.root.with_name("control")
     shutil.copytree(home.root, control)
     with monkeypatch.context() as patch:

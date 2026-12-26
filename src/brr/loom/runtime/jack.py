@@ -2463,7 +2463,7 @@ def _over(room: Path, line: str) -> str:
 
 
 def _pick_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> str:
-    """The home thread's fresh body has not said what it chose to do (review.py). Read off the ledger until
+    """The home thread's body, handed a carry, has not said what it chose to do (review.py). Read off the ledger until
     it has, or until this gen has rested once; a worker's stop never pays for that read."""
     if not parsed.strand or not parsed.gen or _state(room).get("picked") == parsed.gen:
         return ""

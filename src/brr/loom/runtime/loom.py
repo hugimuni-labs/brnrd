@@ -891,7 +891,8 @@ def _wake_reads(home, facts, step, *, strand, thread, gen, letters, threads, roo
     with one_main():
         out.goals_tip = main_tip(home.root / "self")
         try:
-            out.wake = step("wake_reads", wake_reads, home, facts, thread, revision=out.revision, fresh=True)
+            out.wake = step("wake_reads", wake_reads, home, facts, thread, revision=out.revision, fresh=True,
+                            molted=bool(out.carry))
             out.shell, out.words = out.wake.shell, out.wake.words + out.wake.goals
         except Exception as exc:  # noqa: BLE001 - _build_wake decides: such a wake boots on the minimal one
             out.wake = exc
