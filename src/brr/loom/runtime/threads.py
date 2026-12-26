@@ -12,6 +12,7 @@ from .lifecycle import CLOSED, main_snapshot, main_tree, progressed
 from .owners import active_owners, letter_owners, thread_axes, unanswered_by_thread
 from .project import cached_projection, fold, sender_threads
 from .selfrepo import SelfError, _env_without_pin, git
+from .tally import measured_run
 from .tick_inputs import read_json, read_json_value
 
 
@@ -110,6 +111,15 @@ def _history(repo, tip: str, paths: list[str]):
             lambda path: one(path, '-G', '^status:', '--format=%cs'))
 
 
+def _seats(repo, blobs: set[str]) -> dict[str, str]:
+    """Each seat file's text, in one git call: a call each was 7 s for 640 threads (2026-12-26)."""
+    from .guards import _git_batch
+    found = _git_batch(repo, sorted(blobs), measured_run, _env_without_pin()) if blobs else {}
+    if missing := blobs - found.keys():
+        raise SelfError(f"git cat-file --batch ({repo}): no blob {min(missing)}")
+    return found
+
+
 def _table_inputs(facts, main):
     """Ledger/main-only inputs; physical liveness, gauges and time stay outside."""
     state = fold(facts)
@@ -160,13 +170,15 @@ def _main_rows(home: Home, tip, blobs, main, opened_by: str | None = None) -> li
             unread = [f'threads/{thread}/README.md' for thread, _, readme, seat in keys
                       if thread not in known or known[thread][0] != (readme, seat)]
             stamp_of, date_of = _history(repo, tip, unread)
+            seats = _seats(repo, {seat for thread, _, readme, seat in keys
+                                  if seat and (thread not in known or known[thread][0] != (readme, seat))})
             for thread, data, readme, seat in keys:
                 progressed()
                 key = (readme, seat)
                 cached = known.get(thread)
                 if cached is None or cached[0] != key:
                     path = f'threads/{thread}/README.md'
-                    text = git(repo, 'cat-file', 'blob', seat).stdout if seat else ''
+                    text = seats[seat] if seat else ''
                     created = float(stamp_of(path) or time.time())
                     date = (date_of(path) or '') if data['status'] in CLOSED else ''
                     cached = known[thread] = (key, (data, _body_choice(text), created, date))
@@ -189,8 +201,8 @@ def _main_rows(home: Home, tip, blobs, main, opened_by: str | None = None) -> li
 def warm_main_rows(home: Home, opened_by: str | None = None) -> None:
     """Read main's history for the rows ``thread_table`` will want.
 
-    It needs no ledger, and cold (after a reload) it is 10 s of git for the
-    inbox's children: a start's worker does it, so the tick does not.
+    It needs no ledger, and cold (after a reload) it is seconds of git for the
+    inbox's children: the start worker does it, so the tick does not.
     """
     repo = home.root / 'self'
     if is_git(repo):
