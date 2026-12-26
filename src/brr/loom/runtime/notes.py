@@ -40,6 +40,7 @@ import json
 import re
 import subprocess
 import time
+from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -241,6 +242,26 @@ def touched(notes: list[Note], done: "Act | str") -> list[tuple[Note, str]]:
 
 
 # --- what happened: the loom's line, from marked calls ----------------------
+
+# A file, a folder, a host or an address: what a phrase can name in a file tool, a page or a send.
+_PLACE = re.compile(r"[\w.~$-]*/\S*|[\w-]+(?:\.[\w-]+)+|\w*_\w+|[\w.+-]*[:@][\w.:@+-]*")
+
+
+def unreached(note: Note) -> bool:
+    """Whether no call could open this note: every phrase is a sentence about a situation,
+    or a bare read (``grep``), which names nothing."""
+    from .__main__ import VERBS
+    return not any(_PLACE.fullmatch(p.removeprefix("--to ")) or shellact.callable_phrase(p, VERBS)
+                   for p in note.phrases)
+
+
+def unreached_in(clone: Path, paths: Iterable[str]) -> list[str]:
+    """One line for each of these files at ``HEAD`` that is a note no call could open."""
+    wanted = set(paths)
+    return [f"{note.path} landed, but no call opens it: no phrase in its trigger line is a command, a path, "
+            "a host or an address. Put the command it warns about first, as in `trigger: git push --force`."
+            for note in (_from_self(clone, "HEAD") if wanted else ()) if note.path in wanted and unreached(note)]
+
 
 def _hands_path(room: Path) -> Path:
     from .home import home_of_room

@@ -22,6 +22,8 @@ spells the read out (``gh pr checks``, never ``gh`` or ``grep``).
 from __future__ import annotations
 
 import re
+import shutil
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -74,7 +76,7 @@ DEPTH = {
     "git": 1, "gh": 2, "glab": 2, "brnrd": 1, "npm": 1, "pnpm": 1, "yarn": 1, "bun": 1, "uv": 1, "pip": 1,
     "docker": 1, "podman": 1, "kubectl": 1, "systemctl": 1, "launchctl": 1, "brew": 1, "cargo": 1, "go": 1,
     "scw": 3, "aws": 2, "gcloud": 3, "stripe": 2, "upsun": 1, "flutter": 2, "xcrun": 1, "codex": 1,
-    "claude": 1, "grok": 1, "opencode": 1, "sbx": 1, "ruff": 1, "alembic": 1, "terraform": 1,
+    "claude": 1, "grok": 1, "opencode": 1, "sbx": 1, "ruff": 1, "alembic": 1, "terraform": 1, "playwright": 1,
 }
 #: A first subcommand that has subcommands of its own.
 DEEPER = {("brnrd", "runtime"): 1, ("brnrd", "runtime", "lib"): 1, ("brnrd", "runtime", "kit"): 1,
@@ -416,6 +418,46 @@ def names(phrase: str, command: Command, any_read: bool = False) -> bool:
         if _rest_named(left, command):
             return True
     return False
+
+
+#: The subcommands a phrase may start at, by what stands before them. A phrase that starts at
+#: another one is still matched at the call; :func:`callable_phrase` only cannot vouch for it.
+SUBCOMMANDS = {
+    "git": frozenset({
+        "add", "am", "apply", "bisect", "branch", "checkout", "cherry-pick", "clean", "clone", "commit", "config",
+        "fetch", "gc", "init", "merge", "mv", "pull", "push", "rebase", "remote", "reset", "restore", "revert", "rm",
+        "stash", "submodule", "switch", "tag", "update-ref", "worktree", *READ_VERBS}),
+    "gh pr": frozenset({"checkout", "close", "comment", "create", "edit", "merge", "ready", "reopen", "review",
+                        "update-branch", *READ_VERBS}),
+    "gh": frozenset({"api", "auth", "issue", "pr", "release", "repo", "run", "secret", "workflow"}),
+    "npm": frozenset({"ci", "install", "publish", "run", "test"}),
+    "docker": frozenset({"build", "compose", "exec", "prune", "run"}),
+    "brnrd runtime update": frozenset({"hold", "show", "take"}),
+}
+
+
+def callable_phrase(phrase: str, runtime_verbs: Iterable[str] = ()) -> bool:
+    """Whether some shell call could be named by this phrase: it starts with a program or a
+    subcommand, goes on in arguments and not in prose (``loom suite stalls``), and the command
+    it spells is one :func:`names` answers to."""
+    tokens = _tokens(phrase)
+    if not tokens:
+        return False
+    heads = [prefix for prefix, verbs in SUBCOMMANDS.items() if tokens[0] in verbs]
+    if tokens[0] in runtime_verbs:
+        heads.append("brnrd runtime")
+    if any(tokens[0] in known for known in (DEPTH, READS, WRAPPERS, SHELLS, SCRIPTS)) or shutil.which(tokens[0]):
+        heads.append("")
+    spelled = " ".join(tokens)
+    return any(names(phrase, command) and _arguments(command)
+               for head in heads for command in read(f"{head} {spelled}"))
+
+
+def _arguments(command: Command) -> bool:
+    """Each word is a flag, a flag's value, a word its verb takes, or no plain word: a path, an address, a number."""
+    words, own = command.words, SUBCOMMANDS.get(" ".join(command.chain), frozenset())
+    return all(word.startswith("-") or (i and words[i - 1].startswith("-")) or word in own
+               or not re.fullmatch(r"[A-Za-z'-]+", word) for i, word in enumerate(words))
 
 
 def person(command: Command) -> str:
