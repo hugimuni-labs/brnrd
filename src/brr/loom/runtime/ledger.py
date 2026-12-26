@@ -697,7 +697,9 @@ class LedgerReader:
 
     def refresh(self, home: Home) -> LedgerView:
         root = str(home.root / "ledger" / "facts")
-        with self.lock:
+        from .start_deadline import locked
+
+        with locked(self.lock):
             marker, now = _marker(root), time.monotonic()
             names = self.journal.read(root)
             if names == set():
@@ -713,7 +715,9 @@ class LedgerReader:
     def now(self, home: Home) -> LedgerView:
         """``refresh`` without the marker's grace: every stream is stat'ed now."""
         root = str(home.root / "ledger" / "facts")
-        with self.lock:
+        from .start_deadline import locked
+
+        with locked(self.lock):
             marker, now = _marker(root), time.monotonic()
             view = self._scan(root)
             self.seen = (root, marker, now)
@@ -1098,6 +1102,8 @@ def facts_lock(folder: Path, *, shared: bool, blocking: bool = True):
     :class:`LockContended` instead of waiting, so a tick-thread reader can
     defer its read to the next tick behind a writer.
     """
+    from .start_deadline import flock
+
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / ".lock", "a+") as handle:
         mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
@@ -1110,7 +1116,7 @@ def facts_lock(folder: Path, *, shared: bool, blocking: bool = True):
                 raise LockContended(folder) from None
             if ON_CONTENDED is not None:
                 ON_CONTENDED(folder / ".lock")
-            fcntl.flock(handle.fileno(), mode)
+            flock(handle.fileno(), mode)
         try:
             yield handle
         finally:
@@ -1183,9 +1189,12 @@ def _append_batch(home: Home, facts: list[Fact], *, blocking: bool = True) -> li
     folder lock is waited on: either raises :class:`LockContended` before
     any write, leaving the batch for the caller to retry.
     """
+    from .start_deadline import locked
+
     if blocking:
-        _writer_lock.acquire()
-    elif not _writer_lock.acquire(blocking=False):
+        with locked(_writer_lock):
+            return _append_batch_locked(home, facts, blocking=True)
+    if not _writer_lock.acquire(blocking=False):
         # A same-process append is waiting on the folder lock while holding
         # the mutex; do not wait behind it.
         raise LockContended(home.facts_dir())
@@ -1212,12 +1221,15 @@ def _stored_fact(index, fact: Fact, entry: bytes) -> Fact:
 
 
 def _append_batch_locked(home, facts, *, blocking=True):
+    from .start_deadline import flock, remaining
+
     facts = [Fact.from_row(renamed(fact.row())) if fact.kind in {"lease", "released"} else fact
              for fact in facts]
     for fact in facts:
         admit(fact)
     directory = home.facts_dir()
     while True:
+        remaining()
         index = _writer_index(directory)
         from . import renewals
         renewal_path = directory / renewals.NAME
@@ -1236,7 +1248,7 @@ def _append_batch_locked(home, facts, *, blocking=True):
                     raise LockContended(directory) from None
                 if ON_CONTENDED is not None:
                     ON_CONTENDED(directory / ".lock")
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                flock(lock.fileno(), fcntl.LOCK_EX)
             try:
                 try:
                     current_renewal_stamp = renewal_path.stat()

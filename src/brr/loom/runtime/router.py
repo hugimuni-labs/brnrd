@@ -999,7 +999,8 @@ class Router:
             if holding:
                 self.keep()
             facts = _start(home, strand, thread, gen, bodies, facts, choice,
-                           repos=declared, reader=_compact_reader(facts, self) or self.reader)
+                           repos=declared, reader=_compact_reader(facts, self) or self.reader,
+                           lane=getattr(self, "start_lane", None))
         if not holding or not self.armed():
             return facts
         facts = self._unrouted(facts, set(threads))

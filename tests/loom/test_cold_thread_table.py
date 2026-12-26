@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import lifecycle, loom, threads
+from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.selfrepo import git, init_self
 
@@ -141,3 +142,30 @@ def test_one_pass_over_history_answers_as_a_log_per_thread_did(tmp_path, monkeyp
     assert bulk_date("threads/t00/README.md") == "2026-01-03"  # closed there, edited later
     assert bulk_date("threads/t04/README.md") == "2026-01-02"  # same commit, body only
     assert bulk_date("threads/moved/README.md") == "2026-01-05"
+
+
+def test_cold_opener_loads_history_only_for_its_children(tmp_path, monkeypatch):
+    init_self(tmp_path)
+    home = Home(tmp_path)
+    repo = home.root / "self"
+    for n in range(THREADS):
+        _write(repo, f"t{n:03d}", _readme(f"t{n:03d}").replace("thread:work", "thread:elsewhere"))
+    _write(repo, "child", _readme("child"))
+    _commit(repo, 2)
+    _cold()
+    seen = []
+    real_history = threads._history
+
+    def history(repo, tip, paths):
+        seen.extend(paths)
+        return real_history(repo, tip, paths)
+
+    monkeypatch.setattr(threads, "_history", history)
+    filtered = threads.thread_table(home, [], "thread:work")
+    assert [row["thread"] for row in filtered] == ["child"]
+    assert seen == ["threads/child/README.md"]
+    all_rows = threads.thread_table(home, [])
+    children = [row for row in all_rows if row["opened-by"] == "thread:work"]
+    assert [{k: v for k, v in row.items() if k != "now"} for row in children] == [
+        {k: v for k, v in row.items() if k != "now"} for row in filtered
+    ]

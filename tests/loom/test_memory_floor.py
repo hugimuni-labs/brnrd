@@ -298,3 +298,24 @@ def test_holders_groups_helpers_drops_small_ones_and_never_raises(monkeypatch):
     assert memory.holders() == "WebKit pages 2500 MB (2), Chrome 500 MB (2)"
     monkeypatch.setattr(memory, "footprints", lambda: 1 / 0)
     assert memory.holders() == ""
+
+
+def test_worker_exit_between_admissions_does_not_skip_the_oldest(tmp_path, monkeypatch):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.tick_inputs import tick_inputs
+
+    home = Home(tmp_path, install="aaaa")
+    first = "s-aaaa-first"
+    facts = [Fact(kind="lease", by="loom:aaaa",
+                  data={"thread": "one", "strand": first, "gen": 1})]
+    live = set()
+    monkeypatch.setattr(loom_module, "body_alive", lambda room: room.name in live)
+
+    with tick_inputs():
+        assert not loom_module._worker_live(home, facts, "s-aaaa-second")
+        live.add(first)
+        assert loom_module._worker_live(home, facts, "s-aaaa-second")
+        live.remove(first)
+        assert loom_module._worker_live(home, facts, "s-aaaa-third")
+    with tick_inputs():
+        assert not loom_module._worker_live(home, facts, "s-aaaa-second")

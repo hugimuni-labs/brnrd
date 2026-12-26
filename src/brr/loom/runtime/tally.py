@@ -196,6 +196,11 @@ def stage_counted(name):
 def measured_run(*a, **k):
     """Same subprocess.run, classified only while a measured live step runs."""
     import subprocess
+    from .start_deadline import remaining
+
+    timeout = remaining(k.get("timeout"))
+    if timeout is not None:
+        k["timeout"] = timeout
     if getattr(_split, "state", None) is None:
         return subprocess.run(*a, **k)
     argv = a[0] if a else k.get("args")

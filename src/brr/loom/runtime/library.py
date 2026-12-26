@@ -202,8 +202,10 @@ def _where(entry: Entry, here: str) -> str:
 def _git(folder: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
     """A read in the person's folder: bounded, never raising, None when git could not run."""
     try:
+        from .start_deadline import remaining
+
         return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True,
-                              timeout=20, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+                              timeout=remaining(20), env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
     except (OSError, subprocess.TimeoutExpired):
         return None
 

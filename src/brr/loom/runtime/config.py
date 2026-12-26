@@ -637,11 +637,14 @@ def resolve_secret(spec: str, *, env: dict[str, str] | None = None) -> str:
     """
     source, _, arg = _secret_source(spec).partition(": ")
     if source == "command":
+        from .start_deadline import remaining
+
+        timeout = remaining(_SECRET_TIMEOUT)
         try:
             proc = subprocess.run(["sh", "-c", arg], capture_output=True, text=True,
-                                  timeout=_SECRET_TIMEOUT, stdin=subprocess.DEVNULL, env=env)
+                                  timeout=timeout, stdin=subprocess.DEVNULL, env=env)
         except subprocess.TimeoutExpired:
-            raise ConfigError(f"secret command timed out after {_SECRET_TIMEOUT}s: {arg}") from None
+            raise ConfigError(f"secret command timed out after {timeout:g}s: {arg}") from None
         except OSError:
             raise ConfigError(f"secret command could not start: {arg}") from None
         except UnicodeError:

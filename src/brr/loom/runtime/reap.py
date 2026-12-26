@@ -49,6 +49,8 @@ a body has settled; every other reason still keeps it.
 
 from __future__ import annotations
 
+import fcntl
+
 import argparse
 import ctypes
 import json
@@ -552,7 +554,7 @@ def clear_scratch(room: Path) -> None:
                 pass
 
 
-def busy(rooms: Path, timeout: float = 300) -> set[str]:
+def busy(rooms: Path, timeout: float = 300, *, own_lock_fd: int | None = None) -> set[str]:
     """Rooms some process works in: its cwd, an open file or its command line under the room.
 
     One ``lsof`` and one ``ps`` for the whole pass. A failed probe raises: an
@@ -560,13 +562,29 @@ def busy(rooms: Path, timeout: float = 300) -> set[str]:
     caller on the start path passes a few seconds, since a hung ``lsof``
     (a dead mount, swap) would hold the tick.
     """
+    from .start_deadline import remaining
+
     prefix = str(rooms.resolve()) + os.sep
     plain = str(rooms) + os.sep
-    out = subprocess.run(["lsof", "-n", "-w", "-Fn"], capture_output=True, text=True, timeout=timeout).stdout
+    fields = "-Fn" if own_lock_fd is None else "-Ffn"
+    out = subprocess.run(["lsof", "-n", "-w", fields], capture_output=True, text=True, timeout=remaining(timeout)).stdout
     if not out:
         raise OSError("lsof printed nothing")
+    if own_lock_fd is not None:
+        # The takeover itself holds one predecessor lock. Other descriptors of
+        # this process, and even the same descriptor number in others, count.
+        process = fd = ""
+        names = []
+        for line in out.splitlines():
+            if line.startswith("p"):
+                process, fd = line[1:], ""
+            elif line.startswith("f"):
+                fd = line[1:]
+            elif line.startswith("n") and (process, fd) != (str(os.getpid()), str(own_lock_fd)):
+                names.append(line)
+        out = "\n".join(names)
     out += subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True,
-                          check=True, timeout=min(timeout, 60)).stdout
+                          check=True, timeout=remaining(min(timeout, 60))).stdout
     return {match for base in {prefix, plain}
             for match in re.findall(re.escape(base) + r"([^/\s]+)", out)}
 
@@ -902,42 +920,51 @@ class Reaper:
             if room.name.startswith(".") or not room.is_dir():
                 continue
             try:
-                if key(room) in reaped:
-                    if live is None:
-                        live = self._live_ownership(facts)
-                    self._remove(room, "room", room.name, done=True, facts=facts, live=live)
+                lock = (room / ".starting").open("a")
+            except FileNotFoundError:
+                continue
+            with lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
                     continue
-                why = room_kept(home, facts, room.name, now, settled=settled, holding=holding, seen=seen)
-                if not why:
-                    if live is None:
-                        live = self._live_ownership(facts)
-                    self._remove(room, "room", room.name, facts=facts, live=live)
-                    gone += 1
-                    continue
-            except Exception as exc:
-                why = f"inspection failed: {type(exc).__name__}: {exc}"
-            kept[why.split(":")[0]] = kept.get(why.split(":")[0], 0) + 1
-            if why.startswith(BODY_REASONS):
-                settle[room.name] = why
-            for name, done, bytes_, reason in self.clones(
-                    room, facts, reaped, now, working, latest, settled, seen):
-                if done:
-                    cloned += 1
-                    freed += bytes_
-                    continue
-                if not reason:
-                    continue
-                held[reason.split(":")[0]] = held.get(reason.split(":")[0], 0) + 1
-                if reason.startswith(BODY_REASONS) and room.name not in settle:
-                    settle[room.name] = reason
-            for aside in sorted(room.glob("self.broken-*")):
-                at = asides.get(aside.resolve())
-                if key(aside) in reaped or (at and now - _seconds(at) >= BROKEN_AGE):
-                    self._remove(aside, "self.broken", room.name, done=key(aside) in reaped)
-            for clone in sorted(room.glob(".self-clone-*")):
-                pid = clone.name.split("-")[2]
-                if not (pid.isdigit() and _pid_alive(int(pid))):
-                    self._remove(clone, "self-clone", room.name, done=key(clone) in reaped)
+                try:
+                    if key(room) in reaped:
+                        if live is None:
+                            live = self._live_ownership(facts)
+                        self._remove(room, "room", room.name, done=True, facts=facts, live=live)
+                        continue
+                    why = room_kept(home, facts, room.name, now, settled=settled, holding=holding, seen=seen)
+                    if not why:
+                        if live is None:
+                            live = self._live_ownership(facts)
+                        self._remove(room, "room", room.name, facts=facts, live=live)
+                        gone += 1
+                        continue
+                except Exception as exc:
+                    why = f"inspection failed: {type(exc).__name__}: {exc}"
+                kept[why.split(":")[0]] = kept.get(why.split(":")[0], 0) + 1
+                if why.startswith(BODY_REASONS):
+                    settle[room.name] = why
+                for name, done, bytes_, reason in self.clones(
+                        room, facts, reaped, now, working, latest, settled, seen):
+                    if done:
+                        cloned += 1
+                        freed += bytes_
+                        continue
+                    if not reason:
+                        continue
+                    held[reason.split(":")[0]] = held.get(reason.split(":")[0], 0) + 1
+                    if reason.startswith(BODY_REASONS) and room.name not in settle:
+                        settle[room.name] = reason
+                for aside in sorted(room.glob("self.broken-*")):
+                    at = asides.get(aside.resolve())
+                    if key(aside) in reaped or (at and now - _seconds(at) >= BROKEN_AGE):
+                        self._remove(aside, "self.broken", room.name, done=key(aside) in reaped)
+                for clone in sorted(room.glob(".self-clone-*")):
+                    pid = clone.name.split("-")[2]
+                    if not (pid.isdigit() and _pid_alive(int(pid))):
+                        self._remove(clone, "self-clone", room.name, done=key(clone) in reaped)
         self.log(home, f"reap: {gone} rooms reaped; kept " + (
             ", ".join(f"{n} ({why})" for why, n in sorted(kept.items())) or "none"))
         self.log(home, f"reap: {cloned} clones reaped ({freed / 1024 ** 3:.2f} GB); kept " + (
