@@ -28,7 +28,7 @@ from pathlib import Path
 
 #: The wake's parts by heading, in the order the recipe and the loom print them. The
 #: thread's README (``README``) and notes (``notes``) stand for their path headings.
-PARTS = ("core/identity.md", "memory/stance.md", "loom briefing", "Held", "Grants",
+PARTS = ("core/identity.md", "memory/stance.md", "loom briefing", "Standing words", "Held", "Grants",
          "Hands (blocked in the last day)", "README", "notes", "Wishes", "Queues", "Topics close to this wake",
          "Tree", "People", "Topics", "Loom", "Letters")
 #: What the next letter brings, and the fill cut from the bottom by design.
@@ -120,7 +120,7 @@ def sections(text: str) -> dict[str, str]:
 
 #: What the loom adds around the recipe's output, derived from the ledger at each wake.
 #: A body's upkeep does not change them, so the next boot is measured with them as received.
-ADDED = ("loom briefing", "Held", "Grants", "Hands (blocked in the last day)", "Wishes", "Queues",
+ADDED = ("loom briefing", "Standing words", "Held", "Grants", "Hands (blocked in the last day)", "Wishes", "Queues",
          "Topics close to this wake")
 
 

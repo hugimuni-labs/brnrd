@@ -31,6 +31,9 @@ letter still grants nothing.
 
 A standing grant (``grant.standing``, see :func:`check`) is cited as ``grant:<id>`` and
 stands for the person's letter it quotes; the rest of the rule is unchanged.
+
+A pinned word (``grant.pinned``, see :func:`words`) is the same verb's other half: a
+person's own words kept for one seat and printed whole in its every wake. It permits nothing.
 """
 
 from __future__ import annotations
@@ -339,7 +342,7 @@ class Standing:
     thread: str = ""
 
     def number(self) -> str:
-        return re.split(r"[:/]", self.letter)[-1]
+        return short_id(self.letter)
 
     def line(self) -> str:
         """``- grant:<id> · <hand> · <label> (<letter number>)``, at most :data:`LINE_MAX` chars."""
@@ -348,6 +351,15 @@ class Standing:
         label = " ".join(self.label.split())
         label = label if len(label) <= room else label[:max(0, room - 1)].rstrip() + "…"
         return head + label + tail
+
+
+def short_id(ident: str) -> str:
+    """The shortest form of a letter id every verb takes back (ids.matches): a board draft's
+    100-character last segment as ``draft-`` and eight characters, else the last segment."""
+    from .ids import tail
+    last = tail(ident)
+    draft = re.match(r"draft-[0-9a-f]{8}(?=-)", last)
+    return draft[0] if draft else last
 
 
 def _flat(text: str) -> str:
@@ -461,6 +473,157 @@ def refused_hand(facts: Iterable[Fact], hand: str, by: str) -> str:
     return head + "; no grant on this hand" + others + "\n"
 
 
+# --- pinned words: what a person asked of a seat, in their words, across every molt ------
+#
+# A molt carries what the body writes, and a body writes a paraphrase. On 2026-12-26 a charge
+# was gone after two molts: each carry was true to the one before, and a newer, shorter letter
+# had become "the standing word". ``grant --re <letter> --pin [--quote "<part>"]`` writes
+# ``grant.pinned`` with the exact slice of the letter; :func:`words_section` prints it in every
+# wake of that thread. Nothing but a drop that says why (``--why``, or ``--by <newer letter>``)
+# ends it: not a newer letter, not a newer pin, not a carry.
+#
+# It is not a ``grant.standing``: that one is a permission a final mark cites, for every
+# thread, with its whitespace flattened and dropped without a reason. A charge permits nothing.
+
+PINNED = "grant.pinned"
+WORDS_TITLE = "## Standing words\n"
+WORDS_HELP = ("What a person asked of this seat, quoted by the loom. Your carry does not replace it. Ends only with "
+              "`brnrd runtime grant --drop grant:<id>` and `--why \"<what was done>\"` or `--by <newer letter>`.\n")
+#: One pin's words. A longer letter is pinned by the part that stands.
+WORD_BYTES = 1200
+#: All the words a wake prints whole. Past it the older pins are one line each.
+WORDS_BYTES = 2400
+
+
+@dataclass(frozen=True)
+class Word:
+    id: str
+    letter: str
+    said: str
+    quote: str
+    thread: str
+
+    def _head(self) -> str:
+        when = _when(self.said)
+        stamp = when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%MZ") if when else "an unknown date"
+        return f"- grant:{self.id} · {short_id(self.letter)} of {stamp}"
+
+    def whole(self) -> str:
+        """The words with ``> `` before each line, so none of them reads as a heading of the wake."""
+        return self._head() + "\n" + "".join(f"> {line}\n" for line in self.quote.split("\n"))
+
+    def line(self) -> str:
+        first = " ".join(self.quote.split())
+        first = first if len(first) <= 60 else first[:59].rstrip() + "…"
+        return f"{self._head()} · \"{first}\" · whole: brnrd runtime grant --list\n"
+
+
+def exact(body: str, quote: str) -> str:
+    """The slice of ``body`` that ``quote`` names, as the person typed it, or ``""``."""
+    found = re.search(r"\s+".join(map(re.escape, quote.split())), body, re.IGNORECASE) if quote.split() else None
+    return found[0] if found else ""
+
+
+def words(facts: Iterable[Fact], thread: str | None = None) -> list[Word]:
+    """The pinned words of ``thread`` (of every thread without one), newest pin first.
+
+    A drop that gives no reason ends nothing. As with :func:`standing`, a fact whose words
+    are not in its person's letter stands for nothing."""
+    from .dispositions import held, is_person, letter_index
+    from .ledger import kind_facts
+    pins = [f for f in kind_facts(facts, PINNED) if thread is None or f.data.get("thread") == thread]
+    if not pins:
+        return []
+    ended = {str(f.data.get("grant")) for f in kind_facts(facts, DROPPED)
+             if str(f.data.get("why") or "").strip() or f.data.get("letter")}
+    pins = [f for f in pins if str(f.data.get("grant")) not in ended]
+    if not pins:
+        return []
+    letters = letter_index(kind_facts(facts, "letter"))
+    waiting = held(facts)
+    out = []
+    for f in sorted(pins, key=lambda f: f.at, reverse=True):
+        cited, quote = str(f.data.get("letter") or ""), str(f.data.get("quote") or "")
+        letter = letters.get(cited)
+        if (letter is None or not is_person(letter) or cited in waiting or not quote.strip()
+                or quote not in str(letter.data.get("body") or "")):
+            continue
+        out.append(Word(str(f.data.get("grant")), cited, letter.at, quote, str(f.data.get("thread") or "")))
+    return out
+
+
+def _fit_words(rows: list[Word]) -> tuple[list[Word], list[Word]]:
+    """``(whole, folded)``: the newest pins that fit :data:`WORDS_BYTES`, and every older one."""
+    used = 0
+    for i, row in enumerate(rows):
+        used += len(row.whole().encode("utf-8"))
+        if i and used > WORDS_BYTES:
+            return rows[:i], rows[i:]
+    return rows, []
+
+
+def words_section(facts: Iterable[Fact], thread: str) -> str:
+    """``## Standing words`` for a wake of ``thread``; ``""`` when nothing is pinned."""
+    rows = words(facts, thread)
+    if not rows:
+        return ""
+    whole, folded = _fit_words(rows)
+    text = WORDS_TITLE + WORDS_HELP + "".join(w.whole() for w in whole)
+    text += "".join(w.line() for w in folded[:WAKE_MAX])
+    if len(folded) > WAKE_MAX:
+        text += f"[{len(folded) - WAKE_MAX} older: brnrd runtime grant --list]\n"
+    return text
+
+
+def pin(home, facts: list, cited: str, quote: str | None, thread: str, by: str) -> str:
+    """Pin a person's letter, or the quoted part, to ``thread``; what the verb prints."""
+    from .home import mint
+    from .ledger import append, read_facts
+    if not thread:
+        raise ValueError("grant: --pin keeps words for a thread's seat; run it inside a thread room")
+    named = find_letter(facts, cited)
+    whole = str(named.data.get("body") or "").strip() if named is not None else ""
+    letter = check(facts, cited, quote if quote is not None else whole)
+    text = exact(str(letter.data.get("body") or ""), quote) if quote is not None else whole
+    ident = str(letter.data.get("id", letter.id))
+    if not text:
+        raise ValueError(f"grant: --quote is not in {ident}; copy their words as they wrote them")
+    if (size := len(text.encode("utf-8"))) > WORD_BYTES:
+        raise ValueError(f"grant: {size} bytes to pin, at most {WORD_BYTES}; --quote the part that stands")
+    if same := next((w for w in words(facts, thread) if w.letter == ident and w.quote == text), None):
+        raise ValueError(f"grant: already pinned as grant:{same.id}")
+    pinned = mint(8)
+    append(home, Fact(kind=PINNED, by=by, id=f"{PINNED}:{pinned}",
+                      data={"grant": pinned, "letter": ident, "person": str(letter.data.get("from") or ""),
+                            "quote": text, "thread": thread, "strand": by.removeprefix("strand:")}))
+    rows = words(read_facts(home), thread)
+    said = next(w for w in rows if w.id == pinned).whole()
+    if folded := _fit_words(rows)[1]:
+        said += (f"past {WORDS_BYTES} bytes, one line each in the wake now: "
+                 + ", ".join(f"grant:{w.id}" for w in folded) + "\n")
+    return said
+
+
+def _release(facts: list, word: Word, why: str, newer: str | None, by: str, thread: str) -> dict:
+    """The reason a drop of ``word`` records, or ValueError saying why it may not be dropped."""
+    from .dispositions import held, is_person
+    if by.startswith("strand:") and thread != word.thread:
+        raise ValueError(f"grant: grant:{word.id} is pinned to thread:{word.thread}; only that seat drops it")
+    if not why and not newer:
+        raise ValueError(f"grant: grant:{word.id} is a person's standing word; --drop needs --why \"<what was done>\" "
+                         "or --by <the letter that replaced it>")
+    if not newer:
+        return {"why": why}
+    letter = find_letter(facts, newer)
+    ident = str(letter.data.get("id", letter.id)) if letter is not None else ""
+    if letter is None or not is_person(letter) or ident in held(facts):
+        raise ValueError(f"grant: --by {newer} names no letter of a person's")
+    said, came = _when(word.said), _when(letter.at)
+    if ident == word.letter or said is None or came is None or came <= said:
+        raise ValueError(f"grant: --by {newer} is not newer than {short_id(word.letter)}")
+    return {"letter": ident, **({"why": why} if why else {})}
+
+
 def main(argv: list[str] | None = None) -> int:
     from .home import mint
     from .ledger import append, read_facts
@@ -474,6 +637,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hand", help="the hand it is for: a program, a host, a service")
     parser.add_argument("--list", action="store_true", help="every standing grant")
     parser.add_argument("--drop", metavar="GRANT", help="grant:<id> that no longer stands")
+    parser.add_argument("--pin", action="store_true",
+                        help="print the letter (or --quote) word for word in every wake of this thread; permits nothing")
+    parser.add_argument("--why", help="with --drop: what was done; a pinned word needs this or --by")
+    parser.add_argument("--by", dest="newer", metavar="LETTER", help="with --drop: the person's newer letter that replaced it")
     parser.add_argument("label", nargs="?", help="what it grants, short")
     args = parser.parse_args(argv)
     try:
@@ -488,18 +655,34 @@ def main(argv: list[str] | None = None) -> int:
         facts = read_facts(home)
         if args.list:
             print("".join(g.line() + "\n" for g in standing(facts)) or "no standing grants", end="")
+            if pinned := words(facts):
+                print("\nstanding words:")
+                print("".join(f"thread:{w.thread}\n{w.whole()}" for w in pinned), end="")
             return 0
         strand = by.removeprefix("strand:")
         if args.drop:
             ident = args.drop.removeprefix("grant:")
-            if ident not in {g.id for g in standing(facts)}:
+            word = next((w for w in words(facts) if w.id == ident), None)
+            why = " ".join((args.why or "").split())
+            if word is not None:
+                reason = _release(facts, word, why, args.newer, by, thread or "")
+            elif ident not in {g.id for g in standing(facts)}:
                 raise ValueError(f"grant: no standing grant:{ident}")
+            else:
+                reason = {"why": why} if why else {}
             append(home, Fact(kind=DROPPED, by=by, id=f"{DROPPED}:{mint(12)}",
-                              data={"grant": ident, "thread": thread or "", "strand": strand}))
+                              data={"grant": ident, "thread": thread or "", "strand": strand, **reason}))
             print(f"dropped grant:{ident}")
             return 0
         if not by.startswith("strand:"):
             raise ValueError("grant: only a strand writes a grant, from a person's letter; run it inside a thread room")
+        if args.pin:
+            if not (args.letter or "").strip():
+                raise ValueError("grant: --pin needs --re <the person's letter>")
+            if args.hand or args.label:
+                raise ValueError("grant: --pin keeps their words and permits nothing; leave out --hand and the label")
+            print(pin(home, facts, args.letter, args.quote, thread or "", by), end="")
+            return 0
         missing = [flag for flag, value in (("--re", args.letter), ("--quote", args.quote), ("--hand", args.hand),
                                             ("a label", args.label)) if not (value or "").strip()]
         if missing:

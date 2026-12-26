@@ -72,7 +72,7 @@ SUMMARY = {
     "run": "start a command detached; the post and stop hooks report its end",
     "ask": "ask a person for a decision or an act, --for the wish it unblocks",
     "goal": "confirm that an active goal's route only waits, and on whom, for this body",
-    "grant": "keep a person's standing grant with their words (--re, --quote, --hand); --list",
+    "grant": "keep a person's standing grant (--re, --quote, --hand) or their words for every wake (--re, --pin); --list",
     "recall": "the topic pages (with heads) and threads closest to some words",
     "settle": "close a thread whose work is done",
     "molt": "end the context and carry a file across",

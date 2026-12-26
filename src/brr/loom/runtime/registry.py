@@ -119,7 +119,9 @@ REGISTRY = (
     _kind("guard.refused",     "letter",  "strand gen thread class target",                   "strand",      "global"),
     # A person's standing sentence, kept with their words (grants.check); a final mark cites grant:<id>.
     _kind("grant.standing",    "grant",   "grant letter person quote hand label thread strand", "strand",     "global"),
-    _kind("grant.dropped",     "grant",   "grant thread strand",                              "strand person", "global"),
+    _kind("grant.dropped",     "grant",   "grant thread strand why? letter?",                 "strand person", "global"),
+    # A person's words kept whole for one thread's every wake (grants.words). Its drop carries why or letter.
+    _kind("grant.pinned",      "grant",   "grant letter person quote thread strand",          "strand",        "global"),
     _kind("attempt.ended",     "attempt", "thread strand gen ids cause code dispositions evidence", "loom",  "global",  once=True),
     _kind("wake.sizes",        "wake",    "thread strand gen budget total parts folded? foldable? goals_tip?",     "loom",        "global",  once=True),
     # Measured on the wake a molt opened, at its first act that moved something.
