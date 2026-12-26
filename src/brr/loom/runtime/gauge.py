@@ -7,6 +7,11 @@ read before the body's first line), ``wish.result`` (delivered wishes) and
 bytes are the same ``before_bytes`` already stored on the cost fact, copied
 from ``tooltrace.reads``; this module does not count that trace again.
 An unknown is said, never counted as zero.
+
+Under that line, the cues (cuelog.py): how often each was shown and what the body did
+next. ``--sessions`` adds the days before cues were recorded, read back from the engines'
+own session files; each ``--split`` cuts the window at an instant, to compare the sides;
+``--thread`` keeps one thread's bodies.
 """
 
 from __future__ import annotations
@@ -104,18 +109,60 @@ def _spent(home, facts):
     return spent
 
 
+def cues(home, facts, days: float, *, sessions=False, split=(), thread: str = "",
+         now=None) -> str:
+    """The cue tables of the window: one, and one more for each ``split`` inside it."""
+    from . import cuelog
+    until = (now or datetime.now(timezone.utc)).timestamp()
+    since = until - days * 86400
+    shown, read = cuelog.showings(facts, since), ""
+    if sessions:
+        from . import cuesessions
+        # The files end where the facts begin, so nothing is counted twice.
+        first = min((s.at for s in shown), default=until)
+        past, files = cuesessions.showings(home, facts, since, first)
+        shown += past
+        read = f"\n\n{files} session files read (Claude and Codex harnesses; other engines keep no hook text)"
+    if thread:
+        mine = {str(f.data.get("strand")) for f in kind_facts(facts, "lease") if f.data.get("thread") == thread}
+        shown = [s for s in shown if s.strand in mine]
+    done = cuelog.deeds(facts, cuelog.landings(home, since))
+    edges = [since, until]
+    for cut in split:
+        at = datetime.fromisoformat(cut.replace("Z", "+00:00"))
+        edges.append((at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp())
+        if not since < edges[-1] < until:
+            raise ValueError(f"gauge: --split {cut} is outside the last {days:g} days")
+    edges.sort()
+
+    def when(stamp):
+        return f"{datetime.fromtimestamp(stamp, timezone.utc):%Y-%m-%d %H:%MZ}"
+    return "\n\n".join(cuelog.render(cuelog.table(shown, done, a, b), f"{when(a)} to {when(b)}")
+                       for a, b in zip(edges, edges[1:])) + read
+
+
 def main(argv):
     from .home import home_for
     from .ledger import read_facts
-    from .refusals import Parser
+    from .refusals import Parser, refuse
     parser = Parser(verb="gauge")
     parser.add_argument("--home")
     parser.add_argument("--room")
     parser.add_argument("--days", type=float, default=7)
+    parser.add_argument("--sessions", action="store_true",
+                        help="read cues shown before they were recorded from the engines' session files")
+    parser.add_argument("--split", action="append", default=[], metavar="<when>",
+                        help="cut the cue table at this instant (UTC); may be given again")
+    parser.add_argument("--thread", default="", help="count only this thread's bodies in the cue table")
     args = parser.parse_args(argv)
     home = home_for(args.home, args.room)
     facts = read_facts(home)
+    try:
+        shown = cues(home, facts, args.days, sessions=args.sessions, split=args.split, thread=args.thread)
+    except ValueError as exc:
+        return refuse("gauge", exc)
     print(line(gauge(facts, args.days, spent=_spent(home, facts))))
+    print("\n" + shown)
     return 0
 
 

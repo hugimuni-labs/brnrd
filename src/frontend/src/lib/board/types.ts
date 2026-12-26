@@ -14,12 +14,15 @@ type Verdict = {
 	delivery_id?: string;
 };
 export type Result = {
+	audience?: 'person' | `thread:${string}`;
 	delivery_id?: string;
 	ref?: string;
 	kind?: string;
 	line?: string;
 	at?: string;
 	delivered?: boolean;
+	// the merge that made a noted result count as delivered (wishes.py): nobody handed it over
+	held?: string;
 	// the waiting rows a delivery named as left for later (--not-yet)
 	not_yet?: number[];
 	// what the wish cost, counted at delivery from the engines' records (cost.py stored())
@@ -86,6 +89,8 @@ export type Wish = {
 	goal?: string;
 	parent?: string;
 	yours?: boolean;
+	park?: 'person' | 'stuck';
+	park_phrase?: string;
 	needs?: Needs | null;
 	// the headline's versions, oldest first, when it changed: each with the letters of the stamp that set it
 	versions?: { at: string; line: string; letters: string[] }[];
@@ -196,6 +201,7 @@ export type Step = { text: string; wishes: string[]; receipt: string | null };
 export type BoardState = 'seated' | 'your-call' | 'mine' | 'waiting' | 'quiet' | 'settled';
 
 export type Thread = {
+	computer?: { install: string; name: string; status: string };
 	work?: {
 		owner: string;
 		line: string;
@@ -292,7 +298,13 @@ export type Presence = {
 	starting?: string;
 };
 // The bodies this install can run (snapshot.bodies): `shell` or `shell/core`, the default first.
-export type Bodies = { default?: string; choices?: string[]; commands?: string[] };
+export type Bodies = {
+	unavailable?: Record<string, string>;
+	models?: Record<string, string | null>;
+	default?: string;
+	choices?: string[];
+	commands?: string[];
+};
 export type Fuel = {
 	shell: string;
 	gauges: Gauge[];
@@ -387,6 +399,7 @@ export type Activity = {
 };
 
 export type Index = {
+	ios_alerts?: Record<string, { kind: 'ask' | 'delivery'; thread: string; wish: string }>;
 	reply_times?: DailyTiming[];
 	drafts?: Draft[];
 	closed_drafts?: string[];

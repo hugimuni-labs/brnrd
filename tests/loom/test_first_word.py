@@ -30,7 +30,7 @@ def pre(room, command='rg work'):
         'tool_name': 'Bash', 'tool_input': {'command': command}})) or '{}').get('hookSpecificOutput', {})
 
 
-@pytest.mark.parametrize('age,warning,deny', [(59, False, False), (61, True, False), (121, True, True)])
+@pytest.mark.parametrize('age,warning,deny', [(59, False, False), (61, False, False), (121, True, True)])
 def test_live_age_and_once(tmp_path, monkeypatch, age, warning, deny):
     room, letter = setup_boundary(tmp_path, monkeypatch, age)
     from brr.loom.runtime import grants
@@ -43,8 +43,8 @@ def test_live_age_and_once(tmp_path, monkeypatch, age, warning, deny):
     again = pre(room)
     assert again.get('permissionDecision') != 'deny'
     assert len(records) == int(deny)
-    if warning:
-        assert f'no word back for {age} s' in str(again)
+    # A pre speaks only the refusal: the clock alone is not said again at every call.
+    assert 'no word back for' not in str(again)
 
 
 def test_send_allowed_and_pending_reply_clears_clock(tmp_path, monkeypatch):
@@ -55,16 +55,42 @@ def test_send_allowed_and_pending_reply_clears_clock(tmp_path, monkeypatch):
     assert jack._first_word(room) == ('', False)
 
 
-def test_post_reminds_even_when_boundary_news_is_empty(tmp_path, monkeypatch):
+def test_post_speaks_a_letter_once(tmp_path, monkeypatch):
     room, _ = setup_boundary(tmp_path, monkeypatch, 61)
     monkeypatch.setattr(jack, '_left', lambda *a: '')
     monkeypatch.setattr(jack, '_people', lambda *a: '')
     monkeypatch.setattr(jack, '_touch', lambda *a: None)
     monkeypatch.setattr(jack, '_note_tool', lambda *a: None)
     monkeypatch.setattr(jack, '_lib_changes', lambda *a: '')
-    for _ in range(2):
-        result = json.loads(jack.execute('post', room, '{}'))
-        assert 'no word back for 61 s' in result['hookSpecificOutput']['additionalContext']
+    result = json.loads(jack.execute('post', room, '{}'))
+    assert 'no word back for 61 s' in result['hookSpecificOutput']['additionalContext']
+    # Neither the next call's pre nor its post says the letter again.
+    assert pre(room) == {}
+    assert 'Ada' not in jack.execute('post', room, '{}')
+    assert jack._first_word(room) == ('', False)
+
+
+def test_a_letter_that_waits_is_reminded_once_past_ten_minutes(tmp_path, monkeypatch):
+    room, _ = setup_boundary(tmp_path, monkeypatch, 5)
+    said = post(room, monkeypatch)
+    assert said.startswith('Ada on telegram, just now')
+    monkeypatch.setattr(jack.time, 'time', lambda: 1000 + 121)
+    refused = pre(room)
+    assert refused['permissionDecision'] == 'deny' and '\u201cdo work\u201d' in refused['permissionDecisionReason']
+    monkeypatch.setattr(jack.time, 'time', lambda: 1000 + 599)
+    assert pre(room) == {}
+    monkeypatch.setattr(jack.time, 'time', lambda: 1000 + 661)
+    # The send that may be the answer is not reminded; the next call is, in one line.
+    assert pre(room, 'brnrd runtime send --to thread:test "A note"') == {}
+    out = pre(room)
+    assert out.get('permissionDecision') != 'deny'
+    assert out['additionalContext'].split('\n', 1)[1] == (
+        'Ada still waiting 11 min: brnrd runtime send --re p-ada/one --to channel:cloud/telegram:42 "…"')
+    # The call that was reminded hears nothing at its post, and no later call is reminded.
+    assert 'Ada' not in jack.execute('post', room, '{}')
+    monkeypatch.setattr(jack.time, 'time', lambda: 1000 + 3000)
+    assert pre(room) == {}
+    assert 'Ada' not in jack.execute('post', room, '{}')
 
 
 def test_first_word_is_per_person_letter_and_send_timestamp():
@@ -144,8 +170,7 @@ def test_a_refusal_speaks_the_words_whole_once(tmp_path, monkeypatch):
     room, _ = setup_boundary(tmp_path, monkeypatch, 121, body='tick ' * 60)
     reason = pre(room)['permissionDecisionReason']
     assert reason.count('tick') == 60
-    again = pre(room)['additionalContext']
-    assert 10 < again.count('tick') < 20
+    assert 'tick' not in str(pre(room))
 
 
 def test_an_overdue_refusal_carries_the_words_and_the_send(tmp_path, monkeypatch):
@@ -164,7 +189,9 @@ def test_reading_the_owed_letter_is_never_refused(tmp_path, monkeypatch, tool, a
     out = json.loads(jack.execute('pre', room, json.dumps({'tool_name': tool, 'tool_input': args})) or '{}')
     out = out.get('hookSpecificOutput', {})
     assert out.get('permissionDecision') != 'deny'
-    assert 'no word back for 121 s' in out.get('additionalContext', '')
+    # The read is not held and not spoken at; the next call that is not a read still is.
+    assert 'no word back' not in out.get('additionalContext', '')
+    assert pre(room)['permissionDecision'] == 'deny'
 
 
 def test_a_body_woken_by_a_person_hears_them_first(tmp_path, monkeypatch):

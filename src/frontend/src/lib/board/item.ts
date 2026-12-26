@@ -56,7 +56,12 @@ type Delivery = {
 	said: Letter[];
 };
 export function deliveries(w: Wish, letters: Letter[]): Delivery[] {
-	const done = (w.results || []).filter((r) => r.delivered || r.delivery_id);
+	const all = w.results || [];
+	// a result noted first and delivered in a second step is one delivery, not two (his screenshot, 2026-12-23)
+	const noted = (r: Result) =>
+		r.delivered === false &&
+		all.some((d) => d.delivered && d.ref === r.ref && String(d.at || '') >= String(r.at || ''));
+	const done = all.filter((r) => (r.delivered || r.delivery_id) && !noted(r));
 	const rows = [...done].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
 	return rows.map((result, i) => {
 		const said = letters.filter(

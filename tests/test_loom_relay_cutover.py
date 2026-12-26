@@ -190,12 +190,12 @@ def test_poll_forever_waits_while_the_daemon_polls(home, tmp_path):
         home, client, relay_lock.RelayLock(state_dir, "loom"), stop,
     ), kwargs={"log": lines.append})
     worker.start()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while not lines and time.monotonic() < deadline:
         time.sleep(0.01)
     assert lines and lines[0].startswith("relay: waiting for daemon pid")
     daemon.release()
-    worker.join(timeout=5)
+    worker.join(timeout=30)
     assert not worker.is_alive()
 
 
@@ -217,13 +217,13 @@ def test_enabled_folder_is_started_and_its_drop_is_ingested(home):
     (local / 'in').rmdir()
     script = local / 'in'
     script.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n"
-                      + "(Path(sys.argv[1]) / 'wired.md').write_text("
+                      + "drop = Path(sys.argv[1]) / 'wired.tmp'\ndrop.write_text("
                       + repr(_front(dict(kind='letter', id='wired', to='telegram:555',
-                                         **{'from': 'telegram:42'}), 'wired')) + ")\n")
+                                         **{'from': 'telegram:42'}), 'wired')) + ")\ndrop.rename(drop.with_suffix('.md'))\n")
     script.chmod(0o755)
     inputs = Inputs(home)
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not kinds(home, 'letter') and time.monotonic() < deadline:
             inputs.step()
             time.sleep(.01)

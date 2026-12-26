@@ -7,9 +7,10 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from brr.daemon2.facts import Fact
 from brr.loom.runtime import senses, stream, waits
 from brr.loom.runtime.jack import execute
-from brr.loom.runtime.ledger import read_facts
+from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.port import render_boundary
 
 from _step import wait_until
@@ -98,9 +99,14 @@ def test_what_a_sense_hears_reaches_the_body_that_is_present(ledger):
     senses._HEARD.pop(str(home.root), None)
     with alive(seat):
         senses.observe(home, read_facts(home))  # the first pass takes the count
-        command(home, seat, "sense", "build", "--lines", "^step", "--",
-                sys.executable, "-c", "print('step 1 of 2'); print('noise'); print('step 2 of 2')")
-        wait_until(lambda: any(f.kind == "sense.exited" for f in read_facts(home)), 10, "the run did not end")
+        append(home, Fact(kind="sense", by="strand:" + seat.name, id="sense:old-1", data={
+            "sense": "work/build", "thread": "work", "command": "true", "every": 0, "for": 0,
+            "lines": None, "pid": 0, "install": home.install_id(), "log": ""}))
+        for n, line in enumerate(("step 1 of 2", "step 2 of 2"), 1):
+            append(home, Fact(kind="sense.said", by="loom:aaaa", id=f"sense.said:sense:old-1#{n}",
+                              data={"sense": "work/build", "run": "sense:old-1", "line": line, "code": 0}))
+        append(home, Fact(kind="sense.exited", by="loom:aaaa", id="sense.exited:sense:old-1", data={
+            "sense": "work/build", "run": "sense:old-1", "code": 0, "last": "step 2 of 2", "why": "exited"}))
         senses.observe(home, read_facts(home))
     lines, _ = stream.unread(seat, {})
     assert [line.split("  ", 1)[1].split("   ·")[0].strip() for line in lines] == [

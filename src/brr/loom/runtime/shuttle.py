@@ -7,6 +7,10 @@ the one open segment and a tree, never the whole 19 MB file. Each commit's
 parent is the previous one, so a ref only fast-forwards and "has the reader
 caught up to sha X" is ``merge-base --is-ancestor``.
 
+Blob names are computed here, and git is called once for all the bytes it does
+not hold yet: a loom that just started knows no file's blob, and one
+``hash-object`` per file cost a minute of a core (2026-12-26, 3,652 files).
+
 ``sync`` fetches the peers' refs that moved and writes their trees into
 ``ledger/facts/<peer>/``, appending in place when a file only grew, so the
 ledger reader takes the new lines without re-reading everything. Only
@@ -16,19 +20,22 @@ section 3.2.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
-from .gitlease import LEDGERS, GitLeaseAuthority
+from .gitlease import ALIVE, LEDGERS, GitLeaseAuthority
 from .home import Home, check_install
 from .installs import TRAILER, here
-from .ledger import mark_changed
+from .ledger import bump_generation, facts_lock, mark_changed
 from .renewals import NAME as RENEWAL_STATE
 
 SEGMENT = 1 << 20
 HEARTBEAT = 60.0
+ALIVE_INTERVAL = 120.0
 
 
 def _complete(raw: bytes) -> bytes:
@@ -48,6 +55,10 @@ def segments(raw: bytes, size: int = SEGMENT) -> list[bytes]:
     return out
 
 
+def _blob_sha(raw: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+
+
 class Shuttle:
     def __init__(self, home: Home, gate: GitLeaseAuthority, *,
                  size: int = SEGMENT, heartbeat: float = HEARTBEAT):
@@ -58,12 +69,10 @@ class Shuttle:
         self.mine = home.install_id()
         self.ref = LEDGERS + self.mine
         self.state_path = home.root / "ledger" / "shuttle.json"
-        self.blobs: dict[str, tuple[tuple, str]] = {}  # name -> (stamp | bytes len, blob)
-        self.sealed: list[str] = []  # blob shas of sealed loom segments, in order
-        self.sealed_bytes = 0
-        self.loom_inode = None
+        self._forget()
         self._beat: float | None = None
         self._seeded = False
+        self._alive_beat: float | None = None
 
     # -- local plumbing -------------------------------------------------
 
@@ -72,8 +81,48 @@ class Shuttle:
                               capture_output=True, check=True)
         return proc.stdout.decode().strip()
 
+    def _forget(self) -> None:
+        self.blobs: dict[str, tuple[tuple, str]] = {}  # name -> (stamp, blob)
+        self.sealed: list[str] = []  # blob shas of sealed loom segments, in order
+        self.sealed_bytes = 0
+        self.loom_inode = None
+        self.stored: set[str] | None = None  # the last tree's blobs; None until read
+        self.pending: dict[str, bytes] = {}  # blob -> bytes git does not hold yet
+
     def _blob(self, raw: bytes) -> str:
-        return self._git("hash-object", "-w", "--stdin", stdin=raw)
+        sha = _blob_sha(raw)
+        if sha not in self.stored:
+            self.pending[sha] = raw
+        return sha
+
+    def _store(self) -> None:
+        """Write the pending blobs in one call. The bytes go through stdin, not
+        as paths, so a file that grows meanwhile cannot change its blob."""
+        if len(self.pending) == 1:
+            self._git("hash-object", "-w", "--stdin", stdin=next(iter(self.pending.values())))
+        elif self.pending:
+            stream = b"".join(part for raw in self.pending.values()
+                              for part in (b"blob\ndata %d\n" % len(raw), raw, b"\n"))
+            self._git("fast-import", "--quiet", stdin=stream)
+        self.pending = {}
+
+    def _tree(self, parent: str) -> str:
+        """The folder's tree, every blob stored; "" when the folder is empty."""
+        try:
+            if self.stored is None:
+                listing = self._git("ls-tree", parent) if parent else ""
+                self.stored = {line.split()[2] for line in listing.splitlines()}
+            entries = self._entries()
+            self._store()
+            if not entries:
+                return ""
+            listing = "".join(f"100644 blob {sha}\t{name}\n" for name, sha in entries)
+            tree = self._git("mktree", stdin=listing.encode())
+        except BaseException:
+            self._forget()  # a cached blob may not have been written
+            raise
+        self.stored = {sha for _, sha in entries}
+        return tree
 
     def _local_sha(self, ref: str) -> str:
         try:
@@ -131,7 +180,6 @@ class Shuttle:
     def pack(self) -> str:
         """Commit the folder onto ``refs/ledger/<me>`` when its tree changed;
         the ref's sha either way ("" when the folder is empty)."""
-        entries = self._entries()
         parent = self._local_sha(self.ref)
         if not parent and not self._seeded:
             # A fresh gate repo: start from the remote's copy of our ref, or
@@ -141,10 +189,13 @@ class Shuttle:
             self.gate.git(["fetch", "--no-tags", "--quiet", self.gate.remote,
                            f"+{self.ref}:{self.ref}"])
             parent = self._local_sha(self.ref)
-        if not entries:
+        try:
+            tree = self._tree(parent)
+        except subprocess.CalledProcessError:
+            # The repo lost a blob its last tree names: store every file again.
+            tree = self._tree("")
+        if not tree:
             return parent
-        listing = "".join(f"100644 blob {sha}\t{name}\n" for name, sha in entries)
-        tree = self._git("mktree", stdin=listing.encode())
         if parent and self._git("rev-parse", parent + "^{tree}") == tree:
             return parent
         args = ["-c", "user.name=brnrd", "-c", "user.email=loom@brnrd.dev",
@@ -174,6 +225,14 @@ class Shuttle:
             return []
         self._beat = now
         if not holding:
+            if self._alive_beat is None or now - self._alive_beat >= ALIVE_INTERVAL:
+                self._alive_beat = now
+                try:
+                    alive = self.gate._commit({"at": time.time()})
+                    self.gate.git(["push", "--force", "--porcelain", self.gate.remote,
+                                   f"{alive}:{ALIVE}{self.mine}"])
+                except (OSError, subprocess.SubprocessError):
+                    pass  # Presence failure never blocks the ledger or lease poll.
             sha = self.pack()
             seen = self.gate.seen.get(self.ref)
             if sha and (seen is None or seen.sha != sha):
@@ -236,14 +295,19 @@ class Shuttle:
             else:
                 tmp = folder / f".{name}.tmp"
                 tmp.write_bytes(raw)
-                os.replace(tmp, path)
-            mark_changed(folder.parent)
+                # A replacement is never a prefix growth: bump the folder's
+                # generation under its exclusive lock so every checkpoint
+                # frontier taken before it mismatches by construction.
+                with facts_lock(folder, shared=False):
+                    bump_generation(folder, path)
+                    os.replace(tmp, path)
+            mark_changed(folder.parent, path)
         # Compaction can remove sealed segments. Keeping a prior tree's files
         # would resurrect its archived renewals at every peer cold start.
         for path in folder.glob("*.jsonl"):
             if path.name not in names:
                 path.unlink()
-                mark_changed(folder.parent)
+                mark_changed(folder.parent, path)
 
     def caught_up(self, holder: str, sha: str) -> bool:
         """The previous holder's ledger at ``sha`` is in our folder for it."""

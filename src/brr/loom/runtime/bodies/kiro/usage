@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+import json
+import shutil
+import time
+
+from brr.kiro_quota import account_usage, credit_window, failure
+from brr.loom.runtime.usage import print_windows
+
+exe = shutil.which("kiro-cli")
+if not exe:
+    print_windows([], error="kiro-cli is not on PATH")
+else:
+    usage = account_usage(exe)
+    if window := credit_window(usage, time.time()):
+        print(json.dumps({"windows": [window]}))
+    else:
+        print_windows([], error=failure(usage))

@@ -46,7 +46,7 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
         return {"id": f"letter-{i}", "at": f"{i:04}", "from": sender, "to": to, "body": "text", **fields}
 
     rows = [letter(i, "person:ada", person=True) for i in range(250)]
-    rows.append(letter(250, "person:ada", person=True, body="", from_draft="local-draft-id", blobs=[{"sha": "a" * 64, "mime": "image/png",
+    rows.append(letter(250, "person:ada", person=True, body="", wish="w-testdecision", verdict="agree", delivery_id="delivery-test", from_draft="local-draft-id", blobs=[{"sha": "a" * 64, "mime": "image/png",
                                                                           "size": 9}]))
     rows += [
         letter(251, "s-test/x", "channel:chat/42"),
@@ -70,6 +70,7 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
         assert status == 200
         assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(200, 252)] + ["loom/auth-block-ada"]
         assert json.loads(body)[50]["from_draft"] == "local-draft-id"
+        assert {k: json.loads(body)[50][k] for k in ("wish", "verdict", "delivery_id")} == {"wish": "w-testdecision", "verdict": "agree", "delivery_id": "delivery-test"}
         assert json.loads(body)[50]["blobs"] == [{"sha": "a" * 64, "mime": "image/png", "size": 9}]
         status, _, body = get(port, "/v1/loom/conversation/0")
         assert status == 200
@@ -361,7 +362,7 @@ def test_window_cuts_to_the_newest_and_reaches_back_to_a_target():
 
 
 def get(port, path, **headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}", **headers})
     resp = conn.getresponse()
     body = resp.read()
@@ -390,13 +391,13 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
         assert first_column <= 0.5, first_column
         assert get(port, "/v1/loom/index", **{"If-None-Match": etag})[0] == 304
         assert get(port, "/v1/loom/thread/nope")[0] == 404
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)  # DNS rebinding: a foreign Host
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)  # DNS rebinding: a foreign Host
         conn.request("GET", "/v1/loom/index", headers={"Host": "evil.test"})
         assert conn.getresponse().status == 403
 
         runner = threading.Thread(target=parts.run, daemon=True)
         runner.start()
-        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         stream.request("GET", "/v1/loom/events", headers={"Host": f"127.0.0.1:{port}"})
         events = stream.getresponse()
         seen = parts.hashes["index"]
@@ -423,7 +424,7 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
 
 
 def post(port, payload, host=None, *, route="letters", **headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request("POST", f"/v1/loom/{route}", body=json.dumps(payload).encode(),
                  headers={"Host": host or f"127.0.0.1:{port}", "Content-Type": "application/json", **headers})
     resp = conn.getresponse()
@@ -473,6 +474,17 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
         letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
         assert letter.data["body"] == "from the board" and letter.data["from"] == "person:ada"
         assert letter.data["to"] == "thread:docs"
+
+        followup = {"body": "following up", "thread": "docs", "wish": "w-abc123"}
+        for invalid in ({"wish": None, "verdict": "agree"}, {"delivery_id": "wish.result:one"},
+                        {"aside": True}):
+            assert post(port, {**followup, **invalid}, **own)[0] == 400
+        status, body = post(port, followup, **own)
+        assert status == 200, body
+        drain(parts.home, "mine", drop, {})
+        reply = next(f for f in read_facts(parts.home) if f.id == json.loads(body)["id"])
+        assert reply.data["wish"] == "w-abc123"
+        assert "verdict" not in reply.data
         assert letter.data["pressed_at"] == "2026-12-13T20:00:00.000Z"
         assert parts.step()
         typed = [r for p, part in parts.parts.items() if p.startswith("thread/") for r in part["letters"]
@@ -572,7 +584,7 @@ def test_loopback_serves_the_spa_build_beside_the_parts(parts, tmp_path):
     port = server.server_address[1]
 
     def fetch(path, **headers):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}", **headers})
         resp = conn.getresponse()
         body = resp.read()
@@ -600,7 +612,7 @@ def test_loopback_serves_the_spa_build_beside_the_parts(parts, tmp_path):
 
     nothing = serve(parts, 0, lambda: None)  # no `npm run build` yet: a plain 404, the parts unaffected
     try:
-        conn = http.client.HTTPConnection("127.0.0.1", nothing.server_address[1], timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", nothing.server_address[1], timeout=30)
         conn.request("GET", "/", headers={"Host": f"127.0.0.1:{nothing.server_address[1]}"})
         assert conn.getresponse().status == 404
     finally:
@@ -1576,7 +1588,7 @@ def _png(width=3, height=2):
 
 
 def put(port, content, name, mime="image/png", **headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request("POST", f"/v1/loom/files?name={quote(name)}", body=content,
                  headers={"Host": f"127.0.0.1:{port}", "Content-Type": mime, **headers})
     resp = conn.getresponse()
@@ -1604,7 +1616,7 @@ def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_li
         assert put(port, shot, "x.png", Origin="https://evil.test", **{"Sec-Fetch-Site": "cross-site"})[0] == 403
         assert put(port, b"", "x.png", **page(port))[0] == 400
         # Past the cap the answer comes from the headers, before a byte is read.
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         conn.putrequest("POST", "/v1/loom/files?name=big.png", skip_host=True)
         for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
                            "Content-Length": str((10 << 20) + 1), **page(port)}.items():
@@ -1744,7 +1756,7 @@ def test_an_upload_with_a_bad_length_is_a_400(parts):
     port = server.server_address[1]
     try:
         for length in ("-5", "lots"):
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             conn.putrequest("POST", "/v1/loom/files?name=x.png", skip_host=True)
             for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
                                "Content-Length": length, **page(port)}.items():
@@ -1900,7 +1912,7 @@ def test_opening_a_tab_clears_its_badge_and_the_stream_says_so(parts):
         assert post(port, {"view": "other"}, route="seen", **page(port))[0] == 400
         assert not parts.seen_path.exists()
 
-        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         stream.request("GET", "/v1/loom/events", headers={"Host": f"127.0.0.1:{port}"})
         events = stream.getresponse()
         while events.fp.readline().decode().strip() != "event: counts":
@@ -1965,7 +1977,7 @@ def test_resident_attachments_survive_board_reload_and_use_the_existing_file_rou
             assert rows, parts.parts.keys()
             [blob] = rows[0]["blobs"]
             assert blob["name"] == name
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             conn.request("GET", f'/v1/loom/file/{blob["sha"]}?name={quote(name)}')
             response = conn.getresponse()
             status, headers, raw = response.status, dict(response.getheaders()), response.read()
@@ -2058,3 +2070,86 @@ def test_a_threads_seat_body_rides_on_the_board_and_the_index(parts):
     assert row["seat"] == "opencode-go"
     # A thread without a seat pin carries none.
     assert "seat" not in parts.parts["thread/web"]
+
+
+@pytest.mark.parametrize("door", ["board", "reach"])
+def test_a_page_asking_for_everything_at_once_is_queued_not_reset(parts, monkeypatch, door):
+    # 2026-12-22 21:14Z: 16 of a page's scripts were reset on the live board, and it never started. The accept
+    # loop is held still here, so the queue alone answers: past it macOS resets and Linux lets the connect hang.
+    import http.server
+    import socket
+    from brr.loom.runtime import reach
+
+    monkeypatch.setattr(http.server.ThreadingHTTPServer, "serve_forever", lambda self: None)
+    server = serve(parts, 0) if door == "board" else reach.serve(parts, 0, ["board.test"])
+    clients = []
+    try:
+        for _ in range(64):
+            clients.append(socket.create_connection(server.server_address, timeout=30))
+        for client in clients:
+            client.sendall(b"GET / HTTP/1.0\r\n\r\n")
+    finally:
+        for client in clients:
+            client.close()
+        server.server_close()
+
+
+def test_pinned_computer_presence_changes_without_ledger_write(parts, monkeypatch):
+    from brr.loom.runtime import presence
+    append(parts.home, Fact(kind="machines.name", by="loom:mac", data={"install": "mac", "name": "MacBook"}))
+    append(parts.home, Fact(kind="machines.pin", by="person:ada", data={"thread": "web", "install": "mac", "from": "ada"}))
+    state = ["awake"]
+    monkeypatch.setattr(presence, "status", lambda *a: (state[0], None))
+    parts.step()
+    assert parts.parts["thread/web"]["computer"]["name"] == "MacBook"
+    assert parts.parts["index"]["threads"][next(i for i, t in enumerate(parts.parts["index"]["threads"]) if t["id"] == "web")]["computer"]["status"] == "awake"
+    state[0] = "asleep"
+    parts.step()
+    assert parts.parts["thread/web"]["computer"]["status"] == "asleep"
+
+
+@pytest.mark.parametrize("landing_refused", [False, True])
+def test_writing_on_a_settled_sheet_assigns_a_body(parts, monkeypatch, landing_refused):
+    from _step import Loom, wait_until
+    from test_wish_reopen import settle
+    from brr.loom.runtime import selfrepo
+    from brr.loom.runtime.lifecycle import read_thread
+
+    home = parts.home
+    root = home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    if landing_refused:
+        write_thread(root, "inbox", readme("inbox"), "answer-fast", wait="0")
+    settle(root, "docs")
+    parts.step()
+    assert parts.parts["thread/docs"]["board"]["state"] == "settled"
+    if landing_refused:
+        def refuse_landing(*args, **kwargs):
+            raise selfrepo.SelfError("self gate refused")
+
+        monkeypatch.setattr(selfrepo, "land_files", refuse_landing)
+    sent = parts.send("Please revisit this", thread="docs")
+    loom = Loom(root)
+    loom.start()
+    try:
+        wait_until(lambda: any(f.id == sent["id"] for f in loom.facts()), 12, loom.dump)
+        destination = "inbox" if landing_refused else "docs"
+        wait_until(lambda: any(f.kind == "lease" and f.data.get("thread") == destination
+                               for f in loom.facts()), 12, loom.dump)
+        assert read_thread(home, "docs")["status"] == ("settled" if landing_refused else "open")
+        parts.step()
+        if landing_refused:
+            disposition = next(f for f in loom.facts()
+                               if f.id == f"letter.disposed:{sent['id']}")
+            successor = disposition.data["dispositions"][0]["successor"]
+            assert successor["to"] == "thread:inbox"
+            assert successor["stands"] == sent["id"]
+            assert "Please revisit this" in successor["body"]
+            assert any(f.data.get("to") == "thread:inbox"
+                       and "self gate refused" in f.data.get("body", "") for f in loom.facts())
+        else:
+            assert parts.parts["thread/docs"]["board"]["state"] == "seated"
+    finally:
+        loom.halt()

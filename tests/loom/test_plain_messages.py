@@ -278,6 +278,10 @@ def test_the_web_chat_reads_a_delivery_in_words_and_never_repeats_a_letter_the_p
     _ingest(home)
     assert wishes(read_facts(home))[again].state == "delivered"
     assert not [row for row in chat_page(board) if "first task" in row.get("body", "")]
+    delivery_id = wishes(read_facts(home))[again].results[-1]["delivery_id"]
+    assert board.parts["index"]["ios_alerts"][delivery_id] == {
+        "kind": "delivery", "thread": "work", "wish": again,
+    }
 
 
 def to_chat_on(home, channel, ident):
@@ -309,7 +313,7 @@ def test_first_web_question_refusal_gives_a_runnable_reply(web, onboarding):
         for flags, words, message in (
             (["--for", ask.id], body, "no disposition yet"),
             (["--wish", parent, "--no-need", "--for", parent], body, "an ask needs the wish it unblocks"),
-            (["--for", parent], "Test?", "no disposition yet"),
+            (["--for", parent], "Which test first?", "no disposition yet"),
         ):
             refused = cli([*args, *flags, words])
             assert refused.returncode == 1 and message in refused.stderr, refused.stderr

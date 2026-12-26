@@ -52,7 +52,7 @@ class Proc:
         if self.proc.poll() is None:
             self.proc.kill()
         try:
-            self.proc.wait(timeout=5)
+            self.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             pass
         self.handle.close()

@@ -8,17 +8,6 @@
 	import DraftComments from './DraftComments.svelte';
 	import Face from './Face.svelte';
 	import { tick, untrack } from 'svelte';
-	import {
-		awakeWords,
-		composerPlaceholder,
-		deskSwitch,
-		switchChoices,
-		switchLabel
-	} from '../composerSwitch.ts';
-	// One write box on the screen at every width (board-lens, his rule 1): it always says "to brnrd" and never follows
-	// the screen. `thread` is set where the box stands under a thread (a phone's sheet, or a narrow desktop's thread
-	// column): there the thread's dot is lit until he drops it. What a message is about is a dot (rule 2): a stub and
-	// an x on the box's edge in the thread's colour, and the dot on the message, ask or title it answers.
 	let {
 		thread,
 		onPull,
@@ -42,39 +31,9 @@
 	};
 	const text = $derived(b.draft);
 	const answering = $derived(b.answering);
-	// where the letter goes: the dot's thread, else the thread this box stands under, else the conversation
-	const target = $derived(b.draftThread ?? thread ?? 'inbox');
+	// Only an explicit target routes the draft away from the conversation.
+	const target = $derived(b.draftThread ?? 'inbox');
 	const threadTarget = $derived(target !== 'inbox' ? target : null);
-	// With a thread open on the desk (beside the chat), a second switch offers it beside "to brnrd"; the box never
-	// switches to it by itself.
-	const openThread = $derived(b.onScreen && b.onScreen !== 'inbox' ? b.onScreen : null);
-	const openThreadInfo = $derived(
-		openThread ? b.model?.threads.find((t) => t.id === openThread) : undefined
-	);
-	const toSwitch = $derived(
-		deskSwitch({
-			openThread,
-			boxThread: thread,
-			replying: !!b.replying,
-			answering: b.answering,
-			armed: b.armed,
-			pressedThread: b.draftThread,
-			seat: openThreadInfo?.seat,
-			strands: openThreadInfo?.strands
-		})
-	);
-	// The switch on the pill: who is awake on the open thread, on which fuel, how much is left, and one press on a
-	// choice sends /wake <body> to that thread (the loom answers it, awake or not).
-	let switchOpen = $state(false);
-	const choices = $derived(switchChoices(b.model?.bodies?.choices, b.model?.fuel));
-	const awake = $derived(
-		awakeWords({
-			seat: openThreadInfo?.seat,
-			strands: openThreadInfo?.strands,
-			fuel: b.model?.fuel
-		})
-	);
-	const switchLine = $derived(awake.words || 'body');
 	const callLine = (wish: string | null) =>
 		wish ? b.lists.asks.find(({ call }) => call.wish === wish)?.call.line : undefined;
 	// What the dot is on, in words for a screen reader and the x's title only: never a row on the screen.
@@ -93,12 +52,19 @@
 	const pointed = $derived(!!(b.replying || answering || b.armed));
 	let slashOpen = $state(false);
 	let slashIndex = $state(-1);
-	const suggestions = $derived(slashOpen && !answering ? slashChoices(text, b.model?.bodies) : []);
+	const suggestions = $derived(
+		slashOpen && !answering
+			? slashChoices(text, {
+					commands: b.model?.bodies?.commands ?? [],
+					choices: b.bodyChoices.map((item) => item.choice)
+				})
+			: []
+	);
 	const typed = (value: string) => {
 		slashIndex = -1;
 		slashOpen = true;
 		b.force = false;
-		b.typeDraft(value, thread);
+		b.typeDraft(value);
 		if (b.draft.includes('&') && !b.beads) void b.wantBeads();
 	};
 	const complete = (choice: string) => {
@@ -224,7 +190,7 @@
 	const holdEnd = () => clearTimeout(holdTimer);
 	const sendAs = (aside: boolean) => {
 		closeMenu();
-		void b.send(thread, { aside, chatBubble: chatOutbox });
+		void b.send(undefined, { aside, chatBubble: chatOutbox });
 	};
 	const menuKey = (e: KeyboardEvent) => {
 		const items = [...(sendWrap?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])];
@@ -269,8 +235,9 @@
 		const up = s.y - p.clientY,
 			side = Math.abs(p.clientX - s.x);
 		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) {
-			if (text.trim()) stash();
-			else onPull?.();
+			if (text.trim()) {
+				if (!b.firstAskDraft) stash();
+			} else onPull?.();
 		}
 	};
 	// The box grows with the text up to six lines, then scrolls inside itself. A pane above it that was at its end
@@ -347,7 +314,7 @@
 	const closePage = () => paged?.close();
 	const pageSend = async () => {
 		// kept counts as gone: the box mirrors it until the server answers
-		if ((await b.send(thread, { chatBubble: chatOutbox })) || !b.draft.trim()) closePage();
+		if ((await b.send(undefined, { chatBubble: chatOutbox })) || !b.draft.trim()) closePage();
 	};
 	const pageKeep = () => {
 		void b.saveDraft(true);
@@ -425,6 +392,7 @@
 				onPick={() => takeFresh('pick')}
 				onWrite={() => takeFresh('write')}
 				onTag={() => b.go(freshCard.thread)}
+				onOpen={() => b.showAsk(freshCard.call, freshCard.thread)}
 			/>
 		</div>
 	{/if}
@@ -528,11 +496,20 @@
 			{#if b.fileNote}<span class="file-note" role="status">{b.fileNote}</span>{/if}
 		</div>{/if}
 	{#if shelf.length}<section class="outbox" aria-label="Messages waiting to send">
-			{#each shelf as q, i (q.id)}
+			{#each shelf as q (q.id)}
 				<div class="outbox-message" role="status" data-outbox={q.id}>
 					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
 					<p>{q.held || 'not sent yet, kept on this device'}: {q.body}</p>
-					{#if q.held && i === 0 && b.outbox.length > 1}<p>the others wait for this one</p>{/if}
+					{#if q.blocksQueue && b.outbox.some((entry) => !entry.held && entry.at >= q.at)}
+						<p>the others wait for this one</p>
+					{/if}
+					{#if q.held}
+						<button
+							type="button"
+							disabled={b.activeSend === q.id}
+							onclick={() => b.retryQueued(q.id)}>Retry</button
+						>
+					{/if}
 					<button type="button" disabled={b.activeSend === q.id} onclick={() => b.dropQueued(q.id)}
 						>drop</button
 					>
@@ -548,103 +525,42 @@
 		data-about={about ? target : undefined}
 		onsubmit={(e) => {
 			e.preventDefault();
-			b.send(thread, { chatBubble: chatOutbox });
+			b.send(undefined, { chatBubble: chatOutbox });
 		}}
 	>
 		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
 		<!-- the face at the left of the box on every screen: a tap opens the brnrd chat -->
 		<Face onclick={() => b.go('inbox')} />
 		<span class="to-row">
-			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-			<label
-				for="say"
-				class:aim={!!toSwitch}
-				class:to-thread-on={!!toSwitch?.pressed}
-				title={toSwitch ? 'Write to brnrd only' : undefined}
-				onclick={toSwitch
-					? () => {
-							if (b.draftThread && b.draftThread !== 'inbox') b.dropAbout();
-							ta?.focus();
-						}
-					: undefined}>to brnrd</label
-			>
-			{#if toSwitch}<span class="to-switch">
-					<button
-						type="button"
-						class="to-thread"
-						aria-pressed={toSwitch.pressed}
-						style:--t={threadColour(toSwitch.thread)}
-						title={toSwitch.pressed
-							? 'Press again to write to brnrd'
-							: 'Write to ' + toSwitch.thread + ' only'}
-						disabled={b.enqueuing}
-						onclick={() => {
-							if (toSwitch.pressed) b.dropAbout();
-							else b.talkAbout(toSwitch.thread);
-							ta?.focus();
-						}}>{switchLabel(toSwitch)}</button
-					><button
-						type="button"
-						class="to-body"
-						aria-haspopup="menu"
-						aria-expanded={switchOpen}
-						title={awake.words
-							? `Awake here: ${awake.words}. Change the body`
-							: 'Change the body on this thread'}
-						disabled={b.enqueuing}
-						onclick={() => (switchOpen = !switchOpen)}>{switchLine}</button
-					>
-					{#if switchOpen}
-						<div class="body-menu" role="menu" aria-label={`Switch the body on ${toSwitch.thread}`}>
-							{#each choices as c (c.choice)}
-								<button
-									type="button"
-									role="menuitem"
-									class="body-choice"
-									data-choice={c.choice}
-									data-runnable={c.runnable ? 'true' : 'false'}
-									disabled={!c.runnable || b.enqueuing}
-									title={c.runnable
-										? `Switch ${toSwitch.thread} to ${c.choice}`
-										: `cannot run: ${c.why ?? 'unproven'}`}
-									onclick={() => {
-										switchOpen = false;
-										void b.switchBody(toSwitch.thread, c.choice);
-									}}
-									><span>{c.choice}</span><span class="body-fuel"
-										>{c.runnable ? c.fuel : `cannot run: ${c.why ?? 'unproven'}`}</span
-									></button
-								>
-							{/each}
-						</div>
-					{/if}
-				</span>{/if}
+			<label for="say">to brnrd</label>
 		</span>
-		<input
-			type="file"
-			multiple
-			hidden
-			bind:this={picker}
-			onchange={(e) => {
-				const input = e.currentTarget;
-				if (input.files?.length) b.attach(input.files);
-				input.value = '';
-			}}
-		/><button
-			type="button"
-			class="attach"
-			aria-label="Attach a file"
-			title="Attach a picture or a file, up to 10 MB"
-			disabled={b.enqueuing}
-			onclick={() => picker?.click()}>+</button
-		>
+		{#if !b.demo}
+			<input
+				type="file"
+				multiple
+				hidden
+				bind:this={picker}
+				onchange={(e) => {
+					const input = e.currentTarget;
+					if (input.files?.length) b.attach(input.files);
+					input.value = '';
+				}}
+			/><button
+				type="button"
+				class="attach"
+				aria-label="Attach a file"
+				title="Attach a picture or a file, up to 10 MB"
+				disabled={b.enqueuing}
+				onclick={() => picker?.click()}>+</button
+			>
+		{/if}
 		<span class="say-wrap"
 			><!-- what the box answers, on its top edge (a legend, never a row of its own); the line from the chat meets
 			     the box's left edge at the stub -->{#if about}{#if pointed}<span
 						class="about-stub"
 						aria-hidden="true"
 					></span>{/if}<span class="about-tag"
-					><b aria-hidden="true">{pointed ? '↩' : 'about'}</b><span
+					><b aria-hidden="true">{pointed ? '↩︎' : 'about'}</b><span
 						class="about-words"
 						aria-hidden="true">{about}</span
 					><button
@@ -676,14 +592,14 @@
 					// an answer starts with the kept-drafts shelf shut, so the ask stays in view above the box
 					if (!answering) expanded = true;
 				}}
-				placeholder={composerPlaceholder(toSwitch)}
+				placeholder={threadTarget ? `write to ${threadTarget}…` : 'write to brnrd…'}
 				oninput={(e) => typed(e.currentTarget.value)}
 				onpaste={paste}
 				onkeydown={(e) => {
 					if (e.isComposing || e.keyCode === 229 || slashKey(e)) return;
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
-						b.send(thread, { chatBubble: chatOutbox });
+						b.send(undefined, { chatBubble: chatOutbox });
 					} else if (e.key === 'Escape' && b.about) {
 						// Esc drops the dot first; the desk's Esc (close the thread) waits for the next press
 						e.preventDefault();
@@ -704,7 +620,7 @@
 				aria-expanded="false"
 				onclick={() => (expanded = true)}>{count} {count === 1 ? 'draft' : 'drafts'}</button
 			>{/if}
-		{#if text.trim()}<button
+		{#if text.trim() && !b.firstAskDraft}<button
 				type="button"
 				class="keep-draft"
 				aria-label="Stash this message"
@@ -717,10 +633,10 @@
 				class="send"
 				aria-label="send"
 				disabled={b.enqueuing}
-				aria-haspopup="menu"
+				aria-haspopup={b.demo ? undefined : 'menu'}
 				aria-expanded={menu}
-				title="send; hold for aside"
-				onpointerdown={holdStart}
+				title={b.demo ? 'send' : 'send; hold for aside'}
+				onpointerdown={b.demo ? undefined : holdStart}
 				onpointerup={holdEnd}
 				onpointerleave={holdEnd}
 				onpointercancel={holdEnd}
@@ -734,11 +650,12 @@
 					held = false;
 				}}
 				oncontextmenu={(e) => {
+					if (b.demo) return;
 					e.preventDefault();
 					openMenu(true);
 				}}
 				onkeydown={(e) => {
-					if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+					if (!b.demo && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
 						e.preventDefault();
 						openMenu(true);
 					}
@@ -815,7 +732,7 @@
 					<button
 						type="button"
 						class="wp-keep"
-						disabled={b.enqueuing || !text.trim()}
+						disabled={b.enqueuing || b.firstAskDraft || !text.trim()}
 						onclick={pageKeep}>keep</button
 					>
 				</div>

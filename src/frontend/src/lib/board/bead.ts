@@ -38,3 +38,23 @@ export function forgeHref(r: string | null | undefined): string | null {
 		? `https://github.com/${n[1]}/pull/${n[2]}`
 		: `https://github.com/hugimuni-labs/brnrd/pull/${n[1]}`;
 }
+
+// File results name paths on the self's main branch (loom verify._file).
+// The thread's browse link carries the forge and repository for this board.
+export function selfFileHref(ref: string, threads: { url?: string }[]): string | null {
+	if (/^https?:\/\//.test(ref)) return ref;
+	const path = ref
+		.trim()
+		.replace(/^self\//, '')
+		.replace(/^\.\//, '')
+		.split('/');
+	if (path.some((part) => !part || part === '.' || part === '..')) return null;
+	for (const { url } of threads) {
+		const match = url?.match(
+			/^(https:\/\/(?:github\.com|gitlab\.com|codeberg\.org)\/[\w.-]+\/[\w.-]+)\/(tree\/main|-\/tree\/main|src\/branch\/main)\/threads\//
+		);
+		if (match)
+			return `${match[1]}/${match[2].replace('tree/', 'blob/')}/${path.map(encodeURIComponent).join('/')}`;
+	}
+	return null;
+}

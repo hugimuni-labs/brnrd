@@ -92,8 +92,14 @@ class LocalLeaseAuthority:
 
     def _locked(self, what: str, action: Callable[[Path, dict[str, Any]], T]) -> T:
         path, lock = self._paths(what)
-        self.root.mkdir(parents=True, exist_ok=True)
-        with lock.open("a+b") as guard:
+        try:
+            guard = lock.open("a+b")
+        except FileNotFoundError:
+            # The folder is made on first use, not checked on every call: the
+            # loom authorizes and renews many times a minute.
+            self.root.mkdir(parents=True, exist_ok=True)
+            guard = lock.open("a+b")
+        with guard:
             fcntl.flock(guard, fcntl.LOCK_EX)
             try:
                 return action(path, self._read(path))
@@ -156,7 +162,12 @@ class LocalLeaseAuthority:
         return self._locked(lease.what, action)
 
     def authorize(self, lease: Lease) -> bool:
-        return self._locked(lease.what, lambda _path, row: self._valid(row, lease))
+        """Read the row without the lock. ``_write`` renames a whole row into
+        place, so a plain read sees one complete row, old or new: the answer the
+        lock would give at that instant, which the lock cannot hold past its
+        return either. The loom asks this several times a tick."""
+        path, _lock = self._paths(lease.what)
+        return self._valid(self._read(path), lease)
 
     def release(self, lease: Lease) -> bool:
         def action(path: Path, row: dict[str, Any]) -> bool:

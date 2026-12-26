@@ -40,7 +40,7 @@ def test_an_ask_without_the_wish_it_unblocks_is_refused(ledger):
     home, seat = ledger
     letter = inject_letter(home.root, to="thread:work", body="Please decide")
     root = command(home, seat, "wish", "new", "--line", "Decide", "--say", letter)
-    stderr = command(home, seat, "wish", "new", "--from", "resident", "--line", "Need you", "--say", letter, ok=False)
+    stderr = command(home, seat, "wish", "new", "--from", "resident", "--line", "Need you here", "--say", letter, ok=False)
     assert "ask --for <wish>" in stderr
     raw = Fact(kind="wish", by="strand:s-aaaa-test", id="w-rawask", data={
         "wish": "w-rawask", "says": [[letter, 0, None]], "from": "resident", "line": "x", "thread": "work"})
@@ -49,7 +49,7 @@ def test_an_ask_without_the_wish_it_unblocks_is_refused(ledger):
     # A touch cannot turn a parentless wish into an ask either.
     assert "ask --for <wish>" in command(home, seat, "wish", root, "--from", "resident", ok=False)
     assert view(home, root).sender == "person"
-    ask = command(home, seat, "wish", "new", "--from", "resident", "--line", "Need you", "--parent", root)
+    ask = command(home, seat, "wish", "new", "--from", "resident", "--line", "Need you here", "--parent", root)
     assert view(home, ask).parent == root
     assert set(wishes(read_facts(home))) == {root, ask}
 
@@ -66,9 +66,9 @@ def test_ask_writes_the_wish_and_its_recommendation(ledger):
     assert made.origin == "said"
     bare = command(home, seat, "ask", "Pick a colour", "--for", root)
     assert view(home, bare).state == "heard"
-    assert "no wish w-missing" in command(home, seat, "ask", "x", "--for", "w-missing", ok=False)
-    assert "--home" in command(home, seat, "ask", "x", "--for", root, "--home", str(home.root), ok=False)
-    outside = cli(["ask", "x", "--for", root, "--home", str(home.root)])
+    assert "no wish w-missing" in command(home, seat, "ask", "Which half first?", "--for", "w-missing", ok=False)
+    assert "--home" in command(home, seat, "ask", "Which half first?", "--for", root, "--home", str(home.root), ok=False)
+    outside = cli(["ask", "Which half first?", "--for", root, "--home", str(home.root)])
     assert outside.returncode == 1 and "only a strand asks" in outside.stderr
     assert cli(["ask", "x", "--room", str(seat)]).returncode == 2
     assert len(wishes(read_facts(home))) == 3
@@ -174,7 +174,7 @@ def test_an_ask_goes_to_the_chat_the_person_last_wrote_from(ledger):
     # He writes from the own bot again: the next ask follows him there.
     ingest(home, "mine", dict(id="back", kind="letter", to="channel:mine/42", **{"from": "mine:42"},
                               body="back here", thread="work"), [])
-    third = command(home, leaf, "ask", "Ship it?", "--for", wish)
+    third = command(home, leaf, "ask", "Ship it now?", "--for", wish)
     assert "to: channel:mine/42" in mail(leaf, third)[0]
 
 
@@ -185,12 +185,21 @@ def test_an_ask_says_where_it_went(ledger):
     command(home, seat, "settle", "mid", "--why", "split done")
     out = cli(["ask", "Keep going?", "--for", wish, "--room", str(leaf)])
     assert out.returncode == 0 and "on the board only" in out.stderr
+    from brr.loom.runtime.board import Parts
+
+    board = Parts(home, lambda: load_config(home.root))
+    board.step()
+    ref = next(w.id for w in wishes(read_facts(home)).values() if w.line == "Keep going?")
+    assert board.parts["index"]["ios_alerts"][ref] == {"kind": "ask", "thread": "leaf", "wish": ref}
+    assert cli(["ask", "Keep going?", "--for", wish, "--room", str(leaf)]).returncode == 0
+    board.step()
+    assert set(board.parts["index"]["ios_alerts"]) == {ref}
     (home.root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
     (home.root / "self/people/ada").mkdir(parents=True)
     (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
-    out = cli(["ask", "Go on?", "--for", wish, "--room", str(leaf)])
+    out = cli(["ask", "Go on with it?", "--for", wish, "--room", str(leaf)])
     assert "sent to channel:mine/42" in out.stderr
-    again = cli(["ask", "Go on?", "--for", wish, "--room", str(leaf)])
+    again = cli(["ask", "Go on with it?", "--for", wish, "--room", str(leaf)])
     assert "already sent to channel:mine/42" in again.stderr
 
 
@@ -364,7 +373,7 @@ def test_press_answer_uses_the_board_verdict_letter(ledger):
     (home.root / "self/people/ada").mkdir(parents=True)
     (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
     parent = heard(home, seat, "Get a board decision")
-    ask = command(home, seat, "ask", "Ready?", "--for", parent, "--answered-by", "press", "--choice", "ready")
+    ask = command(home, seat, "ask", "Is it ready?", "--for", parent, "--answered-by", "press", "--choice", "ready")
     assert "to: channel:mine/42" in mail(seat, ask)[0]
     inject_letter(home.root, to="thread:work", body="Yes", re=ask)
     waits.observe_waits(home, read_facts(home), True)
@@ -393,5 +402,5 @@ def test_an_ask_names_its_choices_and_a_press_names_its_one_button(ledger):
                                                  "--answered-by", "press", *named, ok=False)
     assert "no --choice" in command(home, mid, "ask", "Landed?", "--for", wish, "--answered-by",
                                     "merge:hugimuni-labs/brnrd#12", "--choice", "yes", ok=False)
-    assert "at most 4" in command(home, mid, "ask", "Pick?", "--for", wish,
+    assert "at most 4" in command(home, mid, "ask", "Pick a port?", "--for", wish,
                                   *[a for c in "abcde" for a in ("--choice", c)], ok=False)

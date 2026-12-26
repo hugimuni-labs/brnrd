@@ -8,11 +8,12 @@ from datetime import datetime
 from .adapters import body_label
 from .home import Home, is_git, thread_of
 from .ledger import LedgerView
-from .lifecycle import CLOSED, read_thread, main_snapshot, main_tree, progressed, readme_at
+from .lifecycle import CLOSED, main_snapshot, main_tree, progressed
 from .owners import active_owners, letter_owners, thread_axes, unanswered_by_thread
 from .project import cached_projection, fold, sender_threads
 from .selfrepo import SelfError, _env_without_pin, git
-from .tick_inputs import input_stat, read_json
+from .tally import measured_run
+from .tick_inputs import read_json, read_json_value
 
 
 # Main changes on a landed commit, not on every router tick. Cache only its
@@ -53,25 +54,42 @@ def _body_choice(seat: str) -> str:
 def _newest(repo, tip: str, fmt: str, *how: str) -> dict[str, str]:
     """For each thread README, ``fmt`` of the newest commit ``how`` lists it under.
 
-    Read as git writes it, one commit at a time: the pass grows with history, so
-    each commit is a progress point and no timeout ends a pass still moving.
+    On the tick each commit is a progress point. A start's worker has a
+    deadline and spools the output so git cannot hold it past that deadline.
     """
     argv = ['git', '-c', 'core.quotepath=off', 'log', f'--format=@{fmt}', '--name-only', *how,
             tip, '--', _READMES_SPEC]
+    from .start_deadline import remaining
+
     found, value = {}, ''
+
+    def read(lines):
+        nonlocal value
+        for line in lines:
+            line = line.rstrip('\n')
+            if line.startswith('@'):
+                value = line[1:]
+                progressed()
+            elif line:
+                found.setdefault(line, value)
+
     with tempfile.TemporaryFile('w+') as errors:
-        with subprocess.Popen(argv, cwd=repo, env=_env_without_pin(), stdout=subprocess.PIPE,
-                              stderr=errors, text=True) as proc:
-            for line in proc.stdout:
-                line = line.rstrip('\n')
-                if line.startswith('@'):
-                    value = line[1:]
-                    progressed()
-                elif line:
-                    found.setdefault(line, value)
-        if proc.returncode:
+        timeout = remaining()
+        if timeout is None:
+            with subprocess.Popen(argv, cwd=repo, env=_env_without_pin(), stdout=subprocess.PIPE,
+                                  stderr=errors, text=True) as proc:
+                read(proc.stdout)
+            code = proc.returncode
+        else:
+            with tempfile.TemporaryFile('w+') as output:
+                proc = subprocess.run(argv, cwd=repo, env=_env_without_pin(), stdout=output,
+                                      stderr=errors, text=True, timeout=timeout)
+                output.seek(0)
+                read(output)
+            code = proc.returncode
+        if code:
             errors.seek(0)
-            raise SelfError(f"git log ({repo}) -> {proc.returncode}: {errors.read().strip()}")
+            raise SelfError(f"git log ({repo}) -> {code}: {errors.read().strip()}")
     return found
 
 
@@ -93,33 +111,103 @@ def _history(repo, tip: str, paths: list[str]):
             lambda path: one(path, '-G', '^status:', '--format=%cs'))
 
 
+def _seats(repo, blobs: set[str]) -> dict[str, str]:
+    """Each seat file's text, in one git call: a call each was 7 s for 640 threads (2026-12-26)."""
+    from .guards import _git_batch
+    found = _git_batch(repo, sorted(blobs), measured_run, _env_without_pin()) if blobs else {}
+    if missing := blobs - found.keys():
+        raise SelfError(f"git cat-file --batch ({repo}): no blob {min(missing)}")
+    return found
+
+
 def _table_inputs(facts, main):
     """Ledger/main-only inputs; physical liveness, gauges and time stay outside."""
-    from .loom import pending_bodies
-    state, writers = fold(facts), sender_threads(facts)
+    state = fold(facts)
     ownership = letter_owners(facts, main)
     unanswered = unanswered_by_thread(facts, main)
     axes = thread_axes(facts, main, ownership)
-    owed, activity, boundary = {}, {}, {}
+    owed = {}
     debts = active_owners(facts, main) if isinstance(facts, LedgerView) else ownership.values()
     for fate in debts:
         if not fate.done and fate.owner in {'body', 'loom', 'opener'}:
             owed.setdefault(fate.thread, []).append(fate.letter)
-    if isinstance(facts, LedgerView):
-        return state, ownership, axes, owed, state.activity, state.boundary, state.bodies, unanswered
-    for f in state.accepted:
-        strand = f.data.get('strand') or f.by.removeprefix('strand:')
-        thread = writers.get(strand)
-        if f.kind == 'letter':
-            try:
-                thread = thread_of(f.data.get('to'))
-            except ValueError:
-                pass
-        if thread:
-            activity[thread] = max(activity.get(thread, 0), _at(f))
-        if f.kind == 'shown':
-            boundary[strand] = max(boundary.get(strand, 0), _at(f))
-    return state, ownership, axes, owed, activity, boundary, pending_bodies(state.accepted), unanswered
+    # Every fold (full, ledger view, compact shared state) fills activity, boundary
+    # (last shown per strand) and the latest body.* per strand; no second walk.
+    return state, ownership, axes, owed, state.activity, state.boundary, state.bodies, unanswered
+
+
+def _jack_row(path, boundary, count, gen):
+    from .jack import rest_reason
+
+    def project(jack, stamp):
+        recent = boundary
+        if isinstance(jack, dict) and stamp is not None:
+            recent = max(recent, stamp[0] / 1e9)
+        else:
+            jack = {}
+        blocks, held_at = jack.get('stop_blocks'), jack.get('held_at')
+        holding = not count or bool(blocks)
+        rest = rest_reason(jack, gen) if holding and held_at else ''
+        working = not holding and time.time() - recent <= 180
+        # The idle age is refreshed by the normal render TTL.
+        return (blocks, held_at, rest, working), (holding, working, recent, rest)
+
+    return read_json_value(path, project)
+
+
+def _main_rows(home: Home, tip, blobs, main, opened_by: str | None = None) -> list[tuple]:
+    """``(thread, data, body choice, created, settled date)`` off main alone, kept per README and seat."""
+    repo, versioned = home.root / 'self', tip is not None
+    cached_main = _MAIN.get(repo) if versioned else None
+    if cached_main is None or cached_main[0] != tip:
+        candidates = ((thread, data) for thread, data in main.items()
+                      if opened_by is None or (data.get('opened-by') or '—') == opened_by)
+        snapshot = []
+        if versioned:
+            known = _ROWS.setdefault(repo, {})
+            keys = [(thread, data, blobs[f'threads/{thread}/README.md'],
+                     blobs.get(f'threads/{thread}/seat')) for thread, data in candidates]
+            unread = [f'threads/{thread}/README.md' for thread, _, readme, seat in keys
+                      if thread not in known or known[thread][0] != (readme, seat)]
+            stamp_of, date_of = _history(repo, tip, unread)
+            seats = _seats(repo, {seat for thread, _, readme, seat in keys
+                                  if seat and (thread not in known or known[thread][0] != (readme, seat))})
+            for thread, data, readme, seat in keys:
+                progressed()
+                key = (readme, seat)
+                cached = known.get(thread)
+                if cached is None or cached[0] != key:
+                    path = f'threads/{thread}/README.md'
+                    text = seats[seat] if seat else ''
+                    created = float(stamp_of(path) or time.time())
+                    date = (date_of(path) or '') if data['status'] in CLOSED else ''
+                    cached = known[thread] = (key, (data, _body_choice(text), created, date))
+                snapshot.append((thread, *cached[1]))
+        else:
+            for thread, data in candidates:
+                progressed()
+                seat_path = home.thread_dir(thread) / 'seat'
+                text = seat_path.read_text() if seat_path.is_file() else ''
+                path = home.thread_dir(thread) / 'README.md'
+                snapshot.append((thread, data, _body_choice(text), path.stat().st_mtime, ''))
+        if versioned and opened_by is None:
+            _MAIN[repo] = (tip, snapshot)
+            _ROWS[repo] = {thread: known[thread] for thread in main}
+    else:
+        snapshot = cached_main[1]
+    return snapshot
+
+
+def warm_main_rows(home: Home, opened_by: str | None = None) -> None:
+    """Read main's history for the rows ``thread_table`` will want.
+
+    It needs no ledger, and cold (after a reload) it is seconds of git for the
+    inbox's children: the start worker does it, so the tick does not.
+    """
+    repo = home.root / 'self'
+    if is_git(repo):
+        tip, blobs = main_tree(repo)
+        _main_rows(home, tip, blobs, main_snapshot(home, (tip, blobs)), opened_by)
 
 
 def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[dict]:
@@ -141,48 +229,9 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
     main = main_snapshot(home, (tip, blobs) if versioned else None)
     state, ownership, axes, owed, activity, boundary, pending, unanswered = cached_projection(
         facts, "thread-table", repr(main), lambda rows: _table_inputs(rows, main))
-    if not versioned or _MAIN.get(repo, (None, None))[0] != tip:
-        names = (list(blobs) if versioned
-                 else [p.relative_to(repo).as_posix() for p in (repo / 'threads').glob('*/README.md')])
-        snapshot, kept = [], {}
-        if versioned:
-            known = _ROWS.get(repo, {})
-            unread = [p for p in names if p.count('/') == 2 and p.endswith('/README.md')
-                      and (p.split('/')[1], blobs[p], blobs.get(f"threads/{p.split('/')[1]}/seat")) not in known]
-            stamp_of, date_of = _history(repo, tip, unread)
-        for path in names:
-            progressed()
-            parts = path.split('/')
-            if len(parts) != 3 or parts[2] != 'README.md':
-                continue
-            thread = parts[1]
-            if versioned:
-                # A row depends on its README and seat alone, so a commit that
-                # touched neither costs this thread no git call.
-                seat_blob = blobs.get(f'threads/{thread}/seat')
-                key = (thread, blobs[path], seat_blob)
-                row = _ROWS.get(repo, {}).get(key)
-                if row is None:
-                    data = readme_at(home, thread, blobs[path], tip)
-                    if not data:
-                        continue
-                    text = git(repo, 'cat-file', 'blob', seat_blob).stdout if seat_blob else ''
-                    created = float(stamp_of(path) or time.time())
-                    date = (date_of(path) or '') if data['status'] in CLOSED else ''
-                    row = (data, _body_choice(text), created, date)
-                kept[key] = row
-                snapshot.append((thread, *row))
-                continue
-            data = read_thread(home, thread, ref="main")
-            if not data:
-                continue
-            seat_path = home.thread_dir(thread) / 'seat'
-            text = seat_path.read_text() if seat_path.is_file() else ''
-            snapshot.append((thread, data, _body_choice(text), (repo / path).stat().st_mtime, ''))
-        _MAIN[repo] = (tip, snapshot)
-        _ROWS[repo] = kept
+    snapshot = _main_rows(home, tip, blobs, main, opened_by)
     now, rows = time.time(), []
-    from .wishes import plan_word, told as fold_wishes
+    from .wishes import told as fold_wishes
     told = fold_wishes(facts)
     # A gauge depends on its shell alone: read it once per table, not per row.
     tanks = {}
@@ -193,7 +242,7 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
     from .wishes import _short, progress
     parked = {parker(home, facts, wish, read): _short(read['reading'].removeprefix('waiting:').strip(), 60)
               for wish, read in sorted(unresolved(told, facts), key=lambda row: row[1]['at'])}
-    for thread, data, choice, created, date in _MAIN[repo][1]:
+    for thread, data, choice, created, date in snapshot:
         if opened_by is not None and (data.get('opened-by') or '—') != opened_by:
             continue
         why = '—'
@@ -221,25 +270,17 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             value = axes[thread]['cause']
         elif strand and body_alive(home.room(strand)):
             path = home.room(strand) / 'port/jack-state.json'
-            valid, jack = read_json(path)
-            stamp = input_stat(path)
-            recent = boundary.get(strand, 0)
-            if valid and stamp is not None:
-                recent = max(recent, stamp[0] / 1e9)
-            else:
-                jack = {}
-            if not count or jack.get('stop_blocks'):
+            holding, working, recent, rest = _jack_row(
+                path, boundary.get(strand, 0), count, state.holder[thread][1])
+            if holding:
                 value = 'holding'
-                if jack.get('held_at'):
-                    from .jack import rest_reason
-                    rest = rest_reason(jack, state.holder[thread][1])
                 from .usage import fuel
                 if shell not in tanks:
                     tanks[shell] = fuel(home, shell) if shell else ''
                 tank = tanks[shell]
                 if tank:
                     value += ' ' + tank.removeprefix(f'fuel {shell} ')
-            elif now - recent <= 180:
+            elif working:
                 value = 'working'
             else:
                 value = 'idle ' + _age(now - max(last, recent))
@@ -247,14 +288,16 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             count = len(axes[thread]['letters'])
             cause = axes[thread]['cause']
             value = 'idle ' + _age(now - last) if cause == 'idle' else cause
-        rows.append({'thread': thread, 'seat': seat, 'now': value, 'owed': count, 'unanswered': len(unanswered.get(thread, ())),
-                     'opened-by': data.get('opened-by') or '—', 'opened-for': why, 'plan': plan_word(told, thread),
+        plan = progress(told, thread)
+        rows.append({'thread': thread, 'seat': seat, 'now': value, 'activity_at': max(last, created), 'owed': count, 'unanswered': len(unanswered.get(thread, ())),
+                     'opened-by': data.get('opened-by') or '—', 'opened-for': why,
+                     'plan': f"{plan['done']}/{plan['total']}" if plan else '—',
                      'status': data['status'], 'rest': rest, **{k: axes[thread][k] for k in ('owed-by', 'restart', 'control')},
                      'receipts': '; '.join(r.line() for r in shipped.get(thread, ())) or '—',
                      'prs': [card for r in shipped.get(thread, ()) if not r.merge_commit
                              and (card := pr_word(r.number, cards.get(f'{r.repo}#{r.number}'), now))],
                      'waits': parked.get(thread, ''),
-                     'headline': _short((progress(told, thread) or {}).get('next') or '', 60)})
+                     'headline': _short((plan or {}).get('next') or '', 60)})
     for ident, fate in ownership.items():
         if fate.owner == 'operator' and (opened_by is None or (fate.thread or '—') == opened_by):
             rows.append({'thread': 'operator', 'seat': '—', 'now': ident + ': ' + fate.reason,

@@ -103,7 +103,7 @@ def test_progress_is_delivered_and_accepted_over_person_wishes(ledger, capsys):
     dropped = heard(home, seat, "Dropped")
     command(home, seat, "wish", dropped, "--drop", "Not wanted")
     # An ask is the thread's question, not its plan.
-    command(home, seat, "wish", "new", "--from", "resident", "--line", "Decide", "--parent", second)
+    command(home, seat, "wish", "new", "--from", "resident", "--line", "Drop the second build?", "--parent", second)
     assert progress(wishes(read_facts(home)), "work") == {"done": 1, "total": 2, "next": "Second"}
     deliver(home, seat, second)
     assert status(home).endswith("plan 2/2")

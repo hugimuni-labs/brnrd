@@ -17,6 +17,7 @@ from brr.loom.runtime.snapshot import _iso
 from brr.loom.runtime.wishes import wishes
 
 from test_requests_lifecycle import NOW, at, delivered, letter, wish
+from test_wishes import command, heard, ledger  # noqa: F401
 
 GOAL = {"id": "growth", "stands": "s", "next": "n", "now": "w", "stake": "k"}
 BY = (NOW + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -224,7 +225,25 @@ def test_the_goal_tree_shows_attempts_and_verdicts_and_no_deliveries():
     assert "  judged 1 · came true 0" in tree and "done ·" not in tree
     [stopped] = row["judged"]
     assert stopped["sent"] == _iso(at(10)), "the delivery shows under the attempt it served"
-    assert f"(sent {at(10)[5:10]}, judged {at(2)[5:10]})" in tree
+    assert f"(delivered {at(10)[5:10]}, judged {at(2)[5:10]})" in tree
     assert trying["sent"] == "", "a delivery before this attempt began belongs to none of it"
     late = goal_progress([GOAL], wishes(rows), {}, now=NOW.timestamp() + 8 * 86400)[0]
     assert "  overdue · w-runs" in "\n".join(idle.goal_tree(late))
+
+
+def test_wake_labels_an_unjudged_attempts_delivery(ledger):
+    from test_goal_confirm import _goal
+    from test_wake import commit
+
+    home, seat = ledger
+    _goal(home, "growth", "Find a customer", "One paid invoice")
+    commit(home.root / "self", "goals")
+    ident = heard(home, seat, "Ship the offer")
+    command(home, seat, "wish", ident, "--goal", "growth", "--because", PARTS["because"],
+            "--expect", PARTS["expect"], "--by", BY, "--cost", PARTS["cost"])
+    command(home, seat, "wish", ident, "--result", "url:https://example.com/offer",
+            "--line", "Offer shipped", "--deliver")
+    wake = command(home, seat, "wake", "--thread", "work")
+    row = next(line for line in wake.splitlines() if f"trying · {ident}" in line)
+    delivery_date = wishes(read_facts(home))[ident].results[-1]["at"][5:10]
+    assert row.endswith(f" · delivered {delivery_date}")

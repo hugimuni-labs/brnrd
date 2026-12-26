@@ -9,10 +9,11 @@ import shutil
 import subprocess
 
 from brr.daemon2.facts import Fact
+from brr.loom.runtime.gitlease import GitLeaseAuthority
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.router import GATE_MIN_TTL, Router
-from brr.loom.runtime.shuttle import segments
+from brr.loom.runtime.shuttle import Shuttle, segments
 
 
 class Clock:
@@ -53,6 +54,124 @@ def test_a_sealed_segment_keeps_its_cut_when_the_file_grows():
     after = segments(lines + b"x" * 10 + b"\n", 64)
     assert b"".join(before) == lines
     assert after[:-1] == before[:-1] and all(len(s) >= 64 for s in before[:-1])
+
+
+def _offline(home):
+    """A shuttle as a loom that just started has it: no cache, no remote."""
+    gate = GitLeaseAuthority(home.root / "ledger/git", "none",
+                             lambda args: subprocess.CompletedProcess(args, 128, "", ""))
+    if not gate.repo.exists():
+        subprocess.run(["git", "init", "--bare", "-q", str(gate.repo)], check=True)
+    return Shuttle(home, gate, size=64)
+
+
+def _one_by_one(folder, repo, size):
+    """The tree built with one ``hash-object`` per blob, as every loom did
+    before 2026-12-26: what the peers' folders are made of."""
+    def git(*args, stdin=None):
+        return subprocess.run(["git", "-C", str(repo), *args], input=stdin,
+                              capture_output=True, check=True).stdout.decode().strip()
+    subprocess.run(["git", "init", "--bare", "-q", str(repo)], check=True)
+    pieces = {}
+    for path in folder.iterdir():
+        raw = path.read_bytes()
+        raw = raw[:raw.rfind(b"\n") + 1]
+        if path.name == "loom.jsonl":
+            pieces.update({f"loom.{n:04d}.jsonl": s for n, s in enumerate(segments(raw, size))})
+        elif path.suffix == ".jsonl":
+            pieces[path.name] = raw
+    return git("mktree", stdin="".join(
+        f"100644 blob {git('hash-object', '-w', '--stdin', stdin=raw)}\t{name}\n"
+        for name, raw in sorted(pieces.items())).encode())
+
+
+def _tree_of(shuttle, sha):
+    # Listing with sizes opens every blob, so a tree naming an absent one fails.
+    shuttle._git("ls-tree", "-l", sha)
+    shuttle._git("fsck", "--strict", "--no-dangling")
+    return shuttle._git("rev-parse", sha + "^{tree}")
+
+
+def test_a_pack_builds_the_tree_one_hash_per_file_built(tmp_path, monkeypatch):
+    home = Home(tmp_path / "home", install="aaaa")
+    folder = home.facts_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "loom.jsonl").write_bytes(b"".join(b'{"n":%d}\n' % n for n in range(60)) + b'{"cut')
+    (folder / "whole.jsonl").write_bytes(b'{"a":1}\n')
+    (folder / "same.jsonl").write_bytes(b'{"a":1}\n')
+    (folder / "crlf.jsonl").write_bytes(b'{"a":"\xc3\xa9"}\r\n\x00\n')
+    (folder / "partial.jsonl").write_bytes(b'{"a":1}\n{"b":')
+    (folder / "only-partial.jsonl").write_bytes(b'{"b":')
+    grows = folder / "grows.jsonl"
+    grows.write_bytes(b'{"g":1}\n')
+
+    # A cold repo, every blob new; a file grows after its read, before git has it.
+    before = _one_by_one(folder, tmp_path / "before.git", 64)
+    run = subprocess.run
+
+    def growing(args, *a, **kw):
+        if b'{"g":1}' in (kw.get("input") or b""):
+            with grows.open("ab") as handle:
+                handle.write(b'{"late":1}\n')
+        return run(args, *a, **kw)
+
+    shuttle = _offline(home)
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", growing)
+        first = shuttle.pack()
+    assert grows.read_bytes() == b'{"g":1}\n{"late":1}\n'
+    assert _tree_of(shuttle, first) == before
+
+    # The same loom sees the growth, and one that just started agrees.
+    after = _one_by_one(folder, tmp_path / "after.git", 64)
+    assert after != before
+    second = shuttle.pack()
+    assert _tree_of(shuttle, second) == after
+    assert _offline(home).pack() == second
+
+    # Several files and the loom's open segment move between two starts.
+    for name in ("whole", "partial", "loom"):
+        with (folder / f"{name}.jsonl").open("ab") as handle:
+            handle.write(b'1}\n{"half')
+    shuttle = _offline(home)
+    assert _tree_of(shuttle, shuttle.pack()) == _one_by_one(folder, tmp_path / "moved.git", 64)
+
+
+def test_the_first_pack_calls_git_as_often_for_a_thousand_files_as_for_ten(tmp_path, monkeypatch):
+    """Each start of the loom hashed 3,652 files in 3,652 processes (2026-12-26)."""
+    calls = []
+    popen = subprocess.Popen.__init__
+    monkeypatch.setattr(subprocess.Popen, "__init__",
+                        lambda self, args, *a, **kw: calls.append(args) or popen(self, args, *a, **kw))
+    cost = {}
+    for count in (10, 1000):
+        home = Home(tmp_path / str(count), install="aaaa")
+        home.facts_dir().mkdir(parents=True, exist_ok=True)
+        for n in range(count):
+            (home.facts_dir() / f"s-{n}.jsonl").write_text(f'{{"n":{n}}}\n')
+        (home.facts_dir() / "loom.jsonl").write_text('{"n":1}\n' * count)
+        for start in ("new repo", "restart"):
+            shuttle = _offline(home)
+            calls.clear()
+            assert shuttle.pack()
+            # The ledger's repo only: the computer's name is one more call, once.
+            cost[start, count] = sum(str(shuttle.gate.repo) in args for args in calls)
+    assert cost["new repo", 1000] == cost["new repo", 10] <= 8, cost
+    assert cost["restart", 1000] == cost["restart", 10] <= 5, cost
+
+
+def test_a_blob_the_repo_lost_is_stored_again(tmp_path):
+    home = Home(tmp_path / "home", install="aaaa")
+    home.facts_dir().mkdir(parents=True, exist_ok=True)
+    for n in range(3):
+        (home.facts_dir() / f"s-{n}.jsonl").write_text(f'{{"n":{n}}}\n')
+    shuttle = _offline(home)
+    sha = shuttle.pack()
+    blob = shuttle._git("rev-parse", sha + ":s-1.jsonl")
+    (shuttle.gate.repo / "objects" / blob[:2] / blob[2:]).unlink()
+    shuttle = _offline(home)
+    assert shuttle.pack() == sha
+    _tree_of(shuttle, sha)
 
 
 def test_a_peers_folder_arrives_and_then_grows_in_place(tmp_path):
@@ -166,3 +285,146 @@ def test_renewal_state_and_compacted_segments_replace_the_peers_old_tree(tmp_pat
     assert snapshots(b_home) == [legacy[-1]]
     assert not any(f.kind == "router.renewed" for f in read_facts(b_home))
     assert "note:aaaa:1" in {f.id for f in read_facts(b_home)}
+
+
+def test_peer_file_replacement_invalidates_checkpoint(tmp_path):
+    import json
+    import pytest
+    from brr.loom.runtime.checkpoint import Fallback, load_views
+    from brr.loom.runtime.threadviews import Checkpointer
+    remote = _remote(tmp_path)
+    a_home, b_home = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
+    a, b = _router(a_home, 100), _router(b_home, 100)
+    fact = Fact(kind="letter", by="strand:s-aaaa-x", id="s-x/1",
+                hlc=(5, 0, "aaaa"), at="2026-01-01T00:00:05+00:00",
+                data={"id": "s-x/1", "to": "thread:work", "from": "s-aaaa-x",
+                      "body": "A" * 600})
+    path = a_home.facts_dir() / "work.jsonl"
+    line = json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n"
+    path.write_text(line)
+    before_sha = a.shuttle.pack()
+    a.shuttle.gate.git(["push", "--quiet", str(remote), f"{before_sha}:{a.shuttle.ref}"])
+    b.shuttle.gate.repo.mkdir(parents=True, exist_ok=True)
+    b.shuttle.gate.git(["fetch", "--quiet", str(remote), f"{a.shuttle.ref}:{a.shuttle.ref}"])
+    b.shuttle._write("aaaa", before_sha)
+    peer = b_home.root / "ledger" / "facts" / "aaaa" / "work.jsonl"
+    own = Fact(kind="lease", by="loom:bbbb", id="lease:work:1", hlc=(1, 0, "bbbb"),
+               at="2026-01-01T00:00:01+00:00",
+               data={"thread": "work", "strand": "s-work", "gen": 1})
+    (b_home.facts_dir() / "seed.jsonl").write_text(
+        json.dumps(own.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    Checkpointer(b_home).step(force=True)
+    load_views(b_home)
+    raw = path.read_bytes()
+    changed = raw.replace(b'"body":"AAAA', b'"body":"BBBB', 1)
+    assert len(changed) == len(raw) and changed != raw and changed[-256:] == raw[-256:]
+    path.write_bytes(changed)
+    after_sha = a.shuttle.pack()
+    assert after_sha != before_sha
+    a.shuttle.gate.git(["push", "--quiet", str(remote), f"{after_sha}:{a.shuttle.ref}"])
+    b.shuttle.gate.git(["fetch", "--quiet", str(remote), f"{a.shuttle.ref}:{a.shuttle.ref}"])
+    inode = peer.stat().st_ino
+    b.shuttle._write("aaaa", after_sha)
+    assert peer.stat().st_ino != inode
+    with pytest.raises(Fallback, match="generation changed"):
+        load_views(b_home)
+
+
+def test_peer_replacement_with_same_sampled_bytes_falls_back(tmp_path):
+    """Same size, first 4096 bytes and last 256 bytes as the checkpointed peer
+    file: Shuttle._write's replace branch still invalidates the frontier."""
+    import pytest
+    from brr.loom.runtime.checkpoint import Fallback, load_views
+    from brr.loom.runtime.threadviews import Checkpointer
+    from test_checkpoint_reads import initial_rows, row, write_rows
+    remote = _remote(tmp_path)
+    a_home, b_home = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(a_home, 100), _router(b_home, 100)
+    write_rows(a_home, [row(0, 'note', ident='head', data={'body': 'H' * 4300}),
+                        *initial_rows(), row(7, 'note', data={'body': 'T' * 400})], 'work.jsonl')
+    write_rows(b_home, [row(1, 'note', ident='own', data={'body': 'own'}, install='bbbb')])
+    path = a_home.facts_dir() / 'work.jsonl'
+
+    def sync():
+        sha = a.shuttle.pack()
+        a.shuttle.gate.git(['push', '--quiet', str(remote), f'{sha}:{a.shuttle.ref}'])
+        b.shuttle.gate.repo.mkdir(parents=True, exist_ok=True)
+        b.shuttle.gate.git(['fetch', '--quiet', str(remote), f'{a.shuttle.ref}:{a.shuttle.ref}'])
+        b.shuttle._write('aaaa', sha)
+
+    sync()
+    Checkpointer(b_home).step(force=True)
+    assert 'w-work' in load_views(b_home)['wishes'].to_wishes()
+    raw = path.read_bytes()
+    lines = raw.splitlines(keepends=True)
+    i = next(i for i, line in enumerate(lines) if b'"kind":"wish"' in line)
+    lines[i] = lines[i].replace(b'"kind":"wish"', b'"kind":"note"')
+    changed = b''.join(lines)
+    assert changed != raw and len(changed) == len(raw)
+    assert changed[:4096] == raw[:4096] and changed[-256:] == raw[-256:]
+    path.write_bytes(changed)
+    sync()
+    peer = b_home.root / 'ledger' / 'facts' / 'aaaa' / 'work.jsonl'
+    assert peer.read_bytes() == changed
+    with pytest.raises(Fallback, match='generation changed'):
+        load_views(b_home)
+
+
+def test_late_install_history_preserves_the_original_inbox_reply(tmp_path):
+    import json
+
+    import pytest
+
+    from brr.loom.runtime.checkpoint import Fallback
+    from brr.loom.runtime.ledger import LedgerReader
+    from brr.loom.runtime.owners import mail_by_thread
+    from brr.loom.runtime.routerviews import load_shared
+    from brr.loom.runtime.threadviews import Checkpointer
+
+    remote = _remote(tmp_path)
+    home, peer = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
+    local = home.facts_dir()
+    a, b = _router(home, 100), _router(peer, 100)
+
+    def fact(kind, ident, clock, install, data, by=None):
+        return json.dumps(Fact(kind=kind, id=ident, by=by or f"loom:{install}",
+                               hlc=(clock, 0, install), data=data).row()) + "\n"
+
+    def attempt(install, strand):
+        return dict(install=install, strand=strand, gen=624, thread="inbox")
+
+    original = attempt(local.name, "s-local")
+    visiting = attempt("bbbb", "s-other")
+    (local / "loom.jsonl").write_text(
+        fact("router", "router:2033", 30, local.name, {"gen": 2033})
+        + fact("lease", "lease:inbox:624", 40, local.name, dict(original, router_gen=2033))
+        + fact("letter", "ask", 50, local.name, {"id": "ask", "to": "thread:inbox"}, "person:test")
+        + fact("speech", "receipt", 70, local.name, {"state": "sent", "key": "reply"})
+        + fact("released", "released:inbox:624", 80, local.name, original)
+        + fact("lease", "lease:inbox:625", 90, local.name,
+               dict(original, strand="s-next", gen=625, router_gen=2033))
+    )
+    (local / "s-local.jsonl").write_text(
+        fact("letter", "reply", 60, local.name,
+             {"gen": 624, "re": "ask", "to": "channel:test", "id": "reply"}, "strand:s-local")
+    )
+    reader = LedgerReader()
+    main = {"inbox": {"status": "open"}}
+    assert not mail_by_thread(reader.now(home), main).get("inbox")
+
+    (peer.facts_dir() / "loom.jsonl").write_text(
+        fact("router", "router:2032", 10, "bbbb", {"gen": 2032})
+        + fact("lease", "lease:inbox:624", 20, "bbbb", dict(visiting, router_gen=2032))
+        + fact("released", "released:inbox:624", 25, "bbbb", visiting)
+    )
+    checkpointer = Checkpointer(home)
+    checkpointer.step(force=True)
+    assert not mail_by_thread(load_shared(home), main).get("inbox")
+    sha = b.shuttle.pack()
+    b.gate.git(["push", "--quiet", str(remote), f"{sha}:{b.shuttle.ref}"])
+    assert a.shuttle.sync(holding=True) == ["bbbb"]
+    assert not mail_by_thread(reader.now(home), main).get("inbox")
+    with pytest.raises(Fallback, match="late fact"):
+        load_shared(home)
+    checkpointer.step(force=True)
+    assert not mail_by_thread(load_shared(home), main).get("inbox")

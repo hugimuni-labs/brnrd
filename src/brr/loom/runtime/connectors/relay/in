@@ -76,10 +76,11 @@ def pull_once(drop, state, client, cursor, failures=None):
                 from brr.loom.runtime.ask_actions import check_action
                 check_action(wish, ask_action, verdict=verdict, aside=origin.get("aside"),
                              from_draft=origin.get("from_draft"), delivery_id=delivery_id)
-            elif (wish or verdict) and not (re.fullmatch(r'w-[A-Za-z0-9]+', str(wish or ''))
-                                             and verdict in {'agree', 'correct'}):
+            elif (wish is not None or verdict is not None) and not (
+                    re.fullmatch(r'w-[A-Za-z0-9]{1,32}', str(wish or ''))
+                    and verdict in (None, 'agree', 'correct') and not origin.get('aside')):
                 raise ValueError('relay: unsafe loom wish or verdict')
-            if delivery_id and (not wish or not re.fullmatch(r'wish\.result:[A-Za-z0-9_.:-]{1,128}', str(delivery_id))):
+            if delivery_id and (not verdict or not re.fullmatch(r'wish\.result:[A-Za-z0-9_.:-]{1,128}', str(delivery_id))):
                 raise ValueError('relay: unsafe delivery id')
             names = cloud._attachment_names(event.get('attachments'))
             if names is None:
@@ -148,8 +149,9 @@ def pull_once(drop, state, client, cursor, failures=None):
             if ask_action:
                 fields.update(wish=wish, ask_action=ask_action)
             elif wish:
-                # The board's verdict on a delivered wish: agree or correct.
-                fields['wish'], fields['verdict'] = wish, verdict
+                fields['wish'] = wish
+                if verdict:
+                    fields['verdict'] = verdict
             if delivery_id:
                 fields['delivery_id'] = delivery_id
             if missing:

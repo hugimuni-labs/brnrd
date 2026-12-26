@@ -144,8 +144,13 @@ def _session_mark(folder: Path, live: tuple[Path, ...], subagents: Path | None):
     return tuple(marks)
 
 
-def _sum_sessions(folder: Path, engine: str = ""):
+def _sum_sessions(folder: Path, engine: str = "", watch=None):
     """One glob: the total, the live files, their directory, and the sum of the rest."""
+    if watch is not None:
+        watch.update(_stamps([folder]))
+        sessions = list(folder.glob("*/"))
+        watch.update(_stamps(sessions))
+        watch.update(_stamps(folder.glob("*/subagents")))
     files = [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]
     top = [path for path in files if path.parent == folder]
     newest = max(top, key=lambda path: path.stat().st_mtime) if top else None
@@ -153,12 +158,14 @@ def _sum_sessions(folder: Path, engine: str = ""):
     if sub is not None and not sub.is_dir():
         sub = None
     live = tuple(path for path in files if path == newest or (sub is not None and path.parent == sub))
+    if watch is not None:
+        watch.update(_stamps(files))
     total = sum(_claude_rows(path, engine) for path in files)
     historical = total - sum(_claude_rows(path, engine) for path in live)
     return total, live, sub, historical
 
 
-def claude_spent(room: Path, engine: str = "") -> float:
+def claude_spent(room: Path, engine: str = "", *, watch=None) -> float:
     """Every session Claude Code kept for the body's working directory.
 
     A body runs in ``<room>/self``; Claude names its folder by that path with
@@ -167,13 +174,15 @@ def claude_spent(room: Path, engine: str = "") -> float:
     picks the weight table: OpenCode Go bodies write Claude transcripts too.
     """
     folder = _session_folder(room)
+    if watch is not None:
+        watch.update(_stamps([folder]))
     if not folder.is_dir():
         return 0.0
     now = time.monotonic()
     key = (folder, _table(engine))
     state = _SESSIONS.get(key)
     # (full_at, marks, live, subagents, total, historical)
-    if state is not None and now - state[0] < HOLD:
+    if watch is None and state is not None and now - state[0] < HOLD:
         marks = _session_mark(folder, state[2], state[3])
         if marks is not None and marks == state[1]:
             return state[4]
@@ -181,7 +190,7 @@ def claude_spent(room: Path, engine: str = "") -> float:
             total = state[5] + sum(_claude_rows(path, engine) for path in state[2])
             _SESSIONS[key] = (state[0], marks, state[2], state[3], total, state[5])
             return total
-    total, live, sub, historical = _sum_sessions(folder, engine)
+    total, live, sub, historical = _sum_sessions(folder, engine, watch)
     _SESSIONS[key] = (now, _session_mark(folder, live, sub), live, sub, total, historical)
     return total
 
@@ -225,20 +234,27 @@ def _codex_total(path: Path) -> float:
     return reader.total
 
 
-def codex_spent(room: Path, engine: str = "") -> float:
+def codex_spent(room: Path, engine: str = "", *, watch=None) -> float:
     """Each ``codex exec`` names its session in the body log's ``thread.started``."""
+    log = Path(room) / "port" / "body.log"
+    if watch is not None:
+        watch.update(_stamps([log]))
     try:
-        text = (Path(room) / "port" / "body.log").read_text(errors="replace")
+        text = log.read_text(errors="replace")
     except OSError:
         return 0.0
     total = 0.0
     for ident in dict.fromkeys(re.findall(r'"type":"thread\.started","thread_id":"([0-9a-f-]+)"', text)):
-        if ident not in _ROLLOUTS or _ROLLOUTS[ident] is None:
+        if not (rollout := _ROLLOUTS.get(ident)) or not rollout.is_file():
             found = sorted([*(codex_home() / "sessions").glob(f"*/*/*/rollout-*-{ident}.jsonl"),
                             *(codex_home() / "archived_sessions").glob(f"rollout-*-{ident}.jsonl")])
             _ROLLOUTS[ident] = found[-1] if found else None
         if _ROLLOUTS[ident] is not None:
+            if watch is not None:
+                watch.update(_stamps([_ROLLOUTS[ident]]))
             total += _codex_total(_ROLLOUTS[ident])
+        elif watch is not None:
+            watch[None] = None  # The rollout may not have been created yet.
     return total
 
 
@@ -249,6 +265,26 @@ READERS = {"claude": claude_spent, "codex": codex_spent}
 # live session's stamp moves, or HOLD has passed.
 TTL = 15.0
 _THREADS: dict[tuple[str, str], tuple[float, int | None]] = {}
+
+
+# Released is a ledger state, not evidence that every writer has flushed.
+# Keep the total while its inputs are unchanged. Metadata checks also catch
+# a subagent created after release without walking the historical sessions.
+_RELEASED: dict[tuple[Path, str], tuple[str, float, dict]] = {}
+
+
+def _stamp(path):
+    if path is not None:
+        try:
+            st = path.stat()
+            return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+        except FileNotFoundError:
+            return None
+    return False
+
+
+def _stamps(paths):
+    return {path: _stamp(path) for path in paths}
 
 
 def thread_spent(home, facts, thread: str) -> int | None:
@@ -262,16 +298,37 @@ def thread_spent(home, facts, thread: str) -> int | None:
     if cached and time.monotonic() - cached[0] < TTL:
         return cached[1]
     strands = {}
-    for lease in kind_facts(facts, "lease"):
-        if lease.kind == "lease" and lease.data.get("thread") == thread:
-            strands[lease.data.get("strand")] = lease.data.get("shell")
+    active = {}
+    released = set()
+    for fact in kind_facts(facts, "lease", "released"):
+        strand = fact.data.get("strand")
+        if fact.kind == "lease":
+            active[strand] = fact
+            if fact.data.get("thread") == thread:
+                strands[strand] = fact
+        elif fact.data.get("thread") == thread:
+            released.add((strand, fact.data.get("gen")))
     total, known = 0.0, False
-    for strand, shell in strands.items():
-        engine = str(shell or "")
+    for strand, lease in strands.items():
+        engine = str(lease.data.get("shell") or "")
         reader = READERS.get(harness(engine))
-        if reader and strand:
-            known = True
-            total += reader(home.room(strand), engine)
+        if not reader or not strand:
+            continue
+        known = True
+        room = home.room(strand)
+        cache_key = room, engine
+        if active[strand] != lease or (strand, lease.data.get("gen")) not in released:
+            _RELEASED.pop(cache_key, None)
+            total += reader(room, engine)
+            continue
+        prior = _RELEASED.get(cache_key)
+        if prior and prior[0] == lease.id and all(_stamp(path) == mark for path, mark in prior[2].items()):
+            total += prior[1]
+            continue
+        watch = {}
+        value = reader(room, engine, watch=watch)
+        _RELEASED[cache_key] = lease.id, value, watch
+        total += value
     value = int(total) if known else None
     _THREADS[key] = (time.monotonic(), value)
     return value

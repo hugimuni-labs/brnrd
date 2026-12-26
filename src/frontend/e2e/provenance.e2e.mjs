@@ -214,8 +214,9 @@ for (const browserType of [chromium, webkit]) {
 			await ancestors.first().waitFor({ state: 'attached' });
 			assert.equal(await ancestors.count(), 2);
 			assert.ok((await setAside(timeline)) > 0);
-			assert.ok(await picked.getByRole('button', { name: 'agree', exact: true }).isVisible());
-			assert.ok(await picked.getByRole('button', { name: 'correct', exact: true }).isVisible());
+			assert.equal(await picked.locator('[data-act]').count(), 0);
+			assert.ok(await card.getByRole('button', { name: 'Agree', exact: true }).isVisible());
+			assert.ok(await card.getByRole('button', { name: 'Correct', exact: true }).isVisible());
 			assert.ok(await chat.isVisible());
 			assert.equal(await chat.locator('.conversation-wish').count(), 0);
 			assert.equal(await B.page.getByRole('region', { name: 'the picked card' }).count(), 0);

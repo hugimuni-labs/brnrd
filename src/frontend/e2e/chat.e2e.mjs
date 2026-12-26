@@ -1,4 +1,4 @@
-// Piece 3 of Yours, Work, Made (yours-agreed, "The conversation" and "Agreed later"): at 390 px there is one chat, called
+// Piece 3 of the board's three-place design (yours-agreed, "The conversation" and "Agreed later"): at 390 px there is one chat, called
 // brnrd, with the face on top of it and at the left of the write box, awake while a body works and quiet when none
 // does. Three ways in: tap the face, pull the box up, or send with no thread picked. A phone's board never scrolls
 // sideways and mounts no conversation column; the chat opens as its own screen and Back returns to the tab.
@@ -139,10 +139,23 @@ test('send with no thread picked: the letter goes to brnrd and the chat opens wi
 	await back(B);
 });
 
-test('a thread on the screen takes the box: the letter goes into that thread and the chat stays shut', async () => {
+test('an open thread leaves the composer addressed to brnrd until explicitly selected', async () => {
+	await B.page.evaluate(() => window.__board.go('bravo'));
+	await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
+	const box = B.page.getByPlaceholder('write to brnrd…');
+	await box.fill('To brnrd with Bravo open');
+	await B.page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
+	await chat(B).getByText('To brnrd with Bravo open', { exact: true }).waitFor();
+	equal(B.loom.sent.at(-1).thread, undefined);
+	await back(B);
+});
+
+test('the thread control sends the letter into that thread and the chat stays shut', async () => {
 	await B.page.evaluate(() => window.__board.go('bravo'));
 	await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
 	equal(await B.page.locator('#say').getAttribute('placeholder'), 'write to brnrd…');
+	await B.page.getByRole('button', { name: 'Write to this thread' }).click();
+	await B.page.locator('#compose[data-about="bravo"]').waitFor();
 	await B.page.locator('#say').fill('Into bravo');
 	await B.page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
 	await B.page.waitForFunction(() => !document.querySelector('#say').value);

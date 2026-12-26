@@ -153,3 +153,65 @@ export function links(text: string): LinkRun[] {
 	if (last < s.length) out.push({ text: s.slice(last) });
 	return out;
 }
+
+// Inline formatting only: code is opaque, underscores are ordinary text.
+export type InlineRun = { text: string; kind: 'text' | 'code' | 'bold' };
+// Recognize links as whole units before interpreting their labels. Code is opaque.
+export type FormattedRun = InlineRun & { href?: string };
+export function formattedRuns(text: string): FormattedRun[] {
+	const tokens: FormattedRun[] = [];
+	const label = (value: string, href: string) => {
+		let pos = 0;
+		for (const m of value.matchAll(/`([^`\n]*)`/g)) {
+			if (m.index! > pos) tokens.push({ kind: 'text', text: value.slice(pos, m.index), href });
+			tokens.push({ kind: 'code', text: m[1], href });
+			pos = m.index! + m[0].length;
+		}
+		if (pos < value.length) tokens.push({ kind: 'text', text: value.slice(pos), href });
+	};
+	const plain = (value: string) =>
+		tokens.push(...links(value).map((r) => ({ ...r, kind: 'text' as const })));
+	let pos = 0;
+	for (const m of text.matchAll(/`([^`\n]*)`|\[([^\]\n]+)\]\((https?:\/\/[^\s]+?)\)/g)) {
+		plain(text.slice(pos, m.index));
+		if (m[1] !== undefined) tokens.push({ kind: 'code', text: m[1] });
+		else label(m[2], m[3]);
+		pos = m.index! + m[0].length;
+	}
+	plain(text.slice(pos));
+	// Pair emphasis across link boundaries; code contributes opaque placeholders.
+	const visible = tokens
+		.map((r) => (r.kind === 'code' ? '\ufffc'.repeat(r.text.length) : r.text))
+		.join('');
+	const bold = [...visible.matchAll(/\*\*(?=\S)([^\n]*?\S)\*\*/g)].map((m) => [
+		m.index!,
+		m.index! + m[0].length
+	]);
+	const out: FormattedRun[] = [];
+	let offset = 0;
+	for (const token of tokens) {
+		const end = offset + token.text.length;
+		if (token.kind === 'code') out.push(token);
+		else {
+			const cuts = new Set([offset, end]);
+			for (const [a, b] of bold)
+				for (const cut of [a, a + 2, b - 2, b]) if (cut > offset && cut < end) cuts.add(cut);
+			const points = [...cuts].sort((a, b) => a - b);
+			for (let i = 0; i < points.length - 1; i++) {
+				const a = points[i],
+					b = points[i + 1];
+				if (
+					bold.some(([start, end]) => (a >= start && b <= start + 2) || (a >= end - 2 && b <= end))
+				)
+					continue;
+				out.push({
+					...token,
+					text: token.text.slice(a - offset, b - offset),
+					kind: bold.some(([start, end]) => a >= start + 2 && b <= end - 2) ? 'bold' : 'text'
+				});
+			}
+		}
+		offset = end;
+	}
+	return out;
+}

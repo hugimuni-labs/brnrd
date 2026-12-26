@@ -22,19 +22,104 @@ class RaiseError(ValueError):
     pass
 
 
-def questions(body: str) -> list[str]:
-    """Lines ending in ``?``, skipping quoted (``>``) and code lines."""
-    found, fenced = [], False
+#: How long an ask's line may be: it is shown in lists, notices and the write box, never in place of the letter.
+LINE_CHARS = 160
+#: The shortest line that still says what it asks about ("Which port?"). Of 252 asks in the first home's ledger
+#: two were shorter, "Drop them?" and "Which one?"; the shortest others are 12 ("Members: ok?") and 19 (2026-12-26).
+LINE_FLOOR = 11
+_ITEM = re.compile(r"(?:[-*+•]|\d{1,3}[.)])\s+")
+_ASKED = re.compile(r"\?[\"'”’)\]*_`]*(?=\s|$)")
+_SENTENCE = re.compile(r"(?<=[!?])\s+|(?<=\w{3}\.)\s+(?=[^a-z])")
+
+
+def _said(body: str) -> list[str]:
+    """The body's own lines, stripped: no quoted (``>``) and no code lines."""
+    said, fenced = [], False
     for raw in body.splitlines():
         line = raw.strip()
         if line.startswith("```"):
             fenced = not fenced
             continue
-        if fenced or raw.startswith(("    ", "\t")) or line.startswith(">"):
-            continue
+        if not fenced and not raw.startswith(("    ", "\t")) and not line.startswith(">"):
+            said.append(line)
+    return said
+
+
+def questions(body: str) -> list[str]:
+    """Lines ending in ``?``, skipping quoted (``>``) and code lines."""
+    return [line for line in _said(body) if line.endswith("?")]
+
+
+def ask_line(body: str) -> str:
+    """The line an ask made from ``body`` goes by: its first question whole, and how many more it asks.
+
+    A list item counts even when words follow its question ("1. Which one? Pick any."), and loses its number or
+    bullet. One question too long for a line keeps the sentence that asks, cut at a word if that is still too long."""
+    asked = []
+    for line in _said(body):
+        text = _ITEM.sub("", line, count=1) if _ITEM.match(line) else line
         if line.endswith("?"):
-            found.append(line)
-    return found
+            asked.append(text)
+        elif text != line and (ends := list(_ASKED.finditer(text))):
+            asked.append(text[:ends[-1].end()])
+    if not asked:
+        return ""
+    first, more = asked[0], len(asked) - 1
+
+    def tail() -> str:
+        return f" (+{more} more)" if more else ""
+
+    if len(first + tail()) > LINE_CHARS:
+        asking = [s for s in _SENTENCE.split(first) if _ASKED.search(s)]
+        if asking:
+            first, more = asking[0], more + len(asking) - 1
+    if len(first + tail()) > LINE_CHARS:
+        room = LINE_CHARS - len(tail()) - 1
+        cut = first[:room + 1]
+        first = (cut.rsplit(None, 1)[0] if " " in cut else cut[:room]).rstrip(" ,;:") + "…"
+    return first + tail()
+
+
+def alone(line: str) -> str:
+    """``line`` when it can be read alone; refused when it is too short to name what it asks about.
+
+    An ask is read in lists, days after its letter. A number is a name: "Merge #12?" passes."""
+    said = " ".join((line or "").split())
+    if len(said) < LINE_FLOOR and not re.search(r"\d", said):
+        raise ValueError(f"the ask would read, whole, \"{said}\": in a list nobody can tell what it is about. "
+                         "Put the thing asked about in the question itself, "
+                         "e.g. \"Drop the 25 Time Machine snapshots?\"")
+    return line
+
+
+_PULL = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)|(?<![\w/.-])((?:[\w.-]+/)?[\w.-]+)?#(\d+)\b")
+#: "Merge #12?", "May I merge it?", "ready for you to merge", "Your merge publishes it"; not "merged", "do not merge".
+_MERGE = re.compile(r"(?<!not )(?<!n't )(?<!n’t )\bmerge\b", re.IGNORECASE)
+_READY = re.compile(r"\bready for (?:you to|your) merge\b", re.IGNORECASE)
+_TWO = re.compile(r"\band (?:who|what|which|when|where|how|may|shall|should|can|could|do|does|will)\b|\(\+\d+ more\)",
+                  re.IGNORECASE)
+
+
+def merge_of(line: str, kind: str | None, repo) -> str:
+    """``owner/repo#N`` when the ask is one question, whether to merge one pull request; else "".
+
+    ``repo(number)`` names the repo of a bare ``#N``. The kind says it is a merge; without one the words must:
+    the question itself, or a sentence that opens with it. An ask that asks a second thing is not over when
+    the pull request is merged, so it gets none."""
+    line = line or ""
+    named = {(m[1] or m[3] or "", m[2] or m[4]) for m in _PULL.finditer(line)}
+    if len({number for _, number in named}) != 1 or line.count("?") > 1 or _TWO.search(line):
+        return ""
+    if kind != "merge" and not _READY.search(line) and not any(
+            _MERGE.search(s) and (s.rstrip().endswith("?") or _MERGE.match(s)) for s in _SENTENCE.split(line)):
+        return ""
+    number = next(iter(named))[1]
+    said = max((name for name, _ in named), key=len)
+    owner = said if "/" in said else repo(number) or ""
+    # "brnrd#12" says which repo; a different one with the same number is not it.
+    if "/" not in owner or said and owner != said and owner.rpartition("/")[2] != said:
+        return ""
+    return f"{owner}#{number}"
 
 
 def _links(data: dict) -> list[str]:
@@ -177,14 +262,16 @@ _ANSWER_STOP = frozenset("""
     mean believe understand plan proceed permission ahead use using used
     run ran running send sent says said letter reply ask asked open clean
     setup update updated updates check record recording commands command
+    good question change review small too
 """.split())
 
 
 def plausible_answers(asks, letter, letters: dict) -> list[tuple[object, str]]:
     """Asks that bulk disposal must leave to an explicit verdict.
 
-    A direct raise is strong evidence even for 'yes'. Otherwise score overlap
-    with the line/card: a rare word of six characters is enough, two shorter
+    A direct raise is strong evidence at any age, even for 'yes'. Otherwise
+    score overlap only for asks up to 48 hours old or whose age is unknown.
+    A rare word of six characters is enough, two shorter
     terms are enough, and terms shared by many candidate asks weigh less.
     This only requires review; it never infers an answer or closes an ask.
     """
@@ -196,8 +283,15 @@ def plausible_answers(asks, letter, letters: dict) -> list[tuple[object, str]]:
 
     parent = letters.get(str(letter.data.get("re") or ""))
     raised = set(_links(parent.data)) if parent else set()
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
     documents = {}
     for ask in asks:
+        try:
+            born = datetime.fromisoformat(str(ask.born).replace("Z", "+00:00"))
+        except ValueError:
+            born = None
+        if born is not None and born.tzinfo is not None and born < cutoff:
+            continue
         text = f"{ask.line} {ask.rec} {' '.join(ask.steps)}"
         # The card also shows the surrounding words of the first raise.
         first = next((f for f in letters.values()
@@ -212,7 +306,7 @@ def plausible_answers(asks, letter, letters: dict) -> list[tuple[object, str]]:
         if ask.id in raised:
             out.append((ask, "raised in the letter this person replied to"))
             continue
-        shared = incoming & documents[ask.id]
+        shared = incoming & documents.get(ask.id, set())
         score = sum((2 if len(word) >= 6 else 1) / frequency[word] for word in shared)
         if score >= 2:
             out.append((ask, "shared distinctive words: " + ", ".join(sorted(shared))))
@@ -229,7 +323,7 @@ def ask_lines(asks, now: datetime | None = None) -> list[str]:
             born = datetime.fromisoformat(str(ask.born).replace("Z", "+00:00"))
         except ValueError:
             return "?"
-        return _age((now - born).total_seconds())
+        return _age((now - born).total_seconds()) if born.tzinfo is not None else "?"
 
     ordered = sorted(asks, key=lambda a: str(a.born), reverse=True)
     return [f"  {a.id} · {age(a)} · \"{a.line[:80]}\"" for a in ordered]
@@ -243,10 +337,9 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
     ``ask_for``, else the thread's only open person wish; the home thread
     relays for every thread, so it always names ``--for``.
     """
-    from .verbs_wishes import wish_fact
+    from .verbs_wishes import _repo, wish_fact
     from .wishes import steer_candidates, wishes
-    asked = questions(body)
-    if not asked or thread is None:
+    if not questions(body) or thread is None:
         return None
     found = wishes(facts)
     if linked_asks(found, links):
@@ -261,9 +354,10 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
                 + (f"name one: {named}" if rows else "name it with --for <w-id>")
                 + ", or --chatter if it asks nothing")
         parent = rows[0].id
-    line = " ".join(asked)
-    fact = wish_fact(facts, by=by, ident="new", line=line[:160], thread=thread,
+    fact = wish_fact(facts, by=by, ident="new", line=alone(ask_line(body)), thread=thread,
                      sender="resident", parent=parent)
+    if merges := merge_of(fact.data["line"], None, lambda number: _repo(facts, number)):
+        fact.data["merges"] = merges
     if choices:
         fact.data["choices"] = list(choices)
     return fact

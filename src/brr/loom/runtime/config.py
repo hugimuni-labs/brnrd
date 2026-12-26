@@ -51,7 +51,7 @@ class Key:
     (a number >= 0), ``dollars`` (a number >= 0; unset and ``off`` when the default is None),
     ``positive`` (a number > 0), ``percent`` (0 or more, and
     at most ``ceiling`` when the key sets one), ``hour`` (an integer 0 to 23,
-    or ``off``), ``count`` (a whole number >= 0), ``words`` (an array of
+    or ``off``), ``quiet_hours`` (positive hours or ``off``), ``count`` (a whole number >= 0), ``words`` (an array of
     commands) or ``choice``."""
 
     name: str
@@ -140,16 +140,17 @@ KEYS: tuple[Key, ...] = (
         "is degraded, reaps rooms at once and prunes package caches."),
     Key("memory_floor", "choice", "on",
         "on: while macOS reports memory pressure critical, or warn with more than memory_swap_gb "
-        "of swap used, the loom is degraded and starts no new body (a wanted one waits, live ones "
-        "are untouched). "
+        "of swap used, the loom is degraded and worker threads take turns: a wanted one starts "
+        "when no other worker is live, and a live one at rest leaves for it. The inbox always starts. "
         "off: bodies start whatever the pressure. Elsewhere it reads nothing.",
         choices=("on", "off")),
     Key("memory_swap_gb", "positive", 6.0,
-        "GB of swap used past which a warn pressure holds new bodies (memory_floor). An absolute "
+        "GB of swap used past which a warn pressure makes workers take turns (memory_floor). An absolute "
         "amount: macOS grows its swap total on demand, so a share of it is nearly always high."),
     Key("max_held", "positive", None,
         "Most live bodies this install keeps warm, the home thread's not counted. Past it, the "
-        "body held longest with nothing to do leaves at its stop hook; a working body is never "
+        "body held longest with nothing to do leaves at its stop hook, once it has held a minute; one "
+        "holding on its own run goes last, and not in its first 20 minutes. A working body is never "
         "cut, and the next letter to its thread starts a fresh one. Unset: every body holds."),
     Key("warm_body_seconds", "seconds", 1800.0,
         "Seconds a parked body may stay warm with nothing to do. Past it the loom asks it to leave "
@@ -163,9 +164,14 @@ KEYS: tuple[Key, ...] = (
         "Seconds between a park's turns. A park that needs someone’s word (letter:, wish:, pr:, prose) "
         "wakes its thread once a turn while the week's fuel is ahead of pace and the thread has acts "
         "it could move; the park stays. 0: parks carry no turn."),
-    Key("pass_hour", "hour", 8,
-        "Local hour, 0 to 23, when the morning pass wakes the home thread; off sends none. "
-        "The machine's local clock. A missed hour fires later that day; a missed day is not made up."),
+    Key("pass_hour", "hour", "off",
+        "Fixed local pass hour, 0 to 23. A missed hour fires later that day. "
+        "Off learns the daily hour and uses pass_quiet_hours."),
+    Key("pass_quiet_hours", "quiet_hours", 4,
+        "Hours after the home thread's last body rests for a pass when fuel is ahead of pace. "
+        "Whatever the pace, one daily pass comes about an hour before you usually start writing, "
+        "learned from your letters of the last 14 days, or 24 hours after the last pass until then. "
+        "Off disables both. An explicit pass_hour takes precedence."),
     Key("initiative_share", "percent", 100.0,
         "Percent of each engine's week the resident may spend on its own initiative. "
         "Default 100. initiative_share_<shell> (for example initiative_share_codex) overrides one engine. "
@@ -206,7 +212,7 @@ KEYS: tuple[Key, ...] = (
     Key("heavy", "words", DEFAULT_HEAVY,
         "Commands that count as heavy, each the words it starts with after any env, npx, uv run, "
         "python -m or perl -e launcher (options may sit between: npm --prefix web run build). "
-        "A body's shell call and brnrd runtime job running one of them wait for heavy_limit."),
+        "A body's shell call and brnrd runtime run running one of them wait for heavy_limit."),
     Key("board_port", "text", None,
         "Loopback port the board's parts are served on (127.0.0.1); unset, the board is off. Read at start."),
     Key("reach_port", "text", None,
@@ -322,6 +328,14 @@ def _coerce(key: Key, value: object, path: Path) -> object:
     if key.kind == "choice":
         if value not in key.choices:
             raise refuse(" or ".join(f'"{c}"' for c in key.choices))
+        return value
+    if key.kind == "quiet_hours":
+        from math import isfinite
+
+        if value == "off":
+            return "off"
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value or not isfinite(value):
+            raise refuse('a positive number of hours, or "off"')
         return value
     if key.kind == "hour":
         if value == "off":
@@ -624,11 +638,14 @@ def resolve_secret(spec: str, *, env: dict[str, str] | None = None) -> str:
     """
     source, _, arg = _secret_source(spec).partition(": ")
     if source == "command":
+        from .start_deadline import remaining
+
+        timeout = remaining(_SECRET_TIMEOUT)
         try:
             proc = subprocess.run(["sh", "-c", arg], capture_output=True, text=True,
-                                  timeout=_SECRET_TIMEOUT, stdin=subprocess.DEVNULL, env=env)
+                                  timeout=timeout, stdin=subprocess.DEVNULL, env=env)
         except subprocess.TimeoutExpired:
-            raise ConfigError(f"secret command timed out after {_SECRET_TIMEOUT}s: {arg}") from None
+            raise ConfigError(f"secret command timed out after {timeout:g}s: {arg}") from None
         except OSError:
             raise ConfigError(f"secret command could not start: {arg}") from None
         except UnicodeError:

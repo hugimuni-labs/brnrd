@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import io
 import json
+import marshal
 import os
 import re
 import threading
 import time
+import weakref
 from collections import defaultdict, OrderedDict
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 from brr.daemon2.facts import Fact, keep, union
 
-from .home import Home, mint, thread_of
+from .home import Home, atomic_write, mint, thread_of
 from .registry import admit, resource_of
 from .tally import counted
 
@@ -45,7 +49,7 @@ def _freeze(data: dict) -> dict:
 _LOOM_KINDS = {
     "connector.declared", "loom.github-credential",
     "letter.presence", "lease", "released", "attention", "router", "router.renewed",
-    "speech", "speech.part", "sense.said", "sense.exited", "run.ended", "thread.closed", "attempt.ended", "port.drained", "letter.disposed", "letter.due",
+    "speech", "speech.part", "sense.said", "sense.exited", "run.ended", "thread.closed", "attempt.ended", "core.refilled", "port.drained", "letter.disposed", "letter.due",
     "loom.started", "home.migrated", "loom.degraded", "loom.recovered", "loom.moved", "loom.pruned", "loom.stopped", "lease.fenced", "lease.handed", "machines.prefer", "machines.pin", "machines.name", "self.healed",
     "update.offered", "update.decided", "update.checked",
     "library.problem", "library.cleared", "place.offered", "interview.offer", "interview.offered",
@@ -90,6 +94,20 @@ FRESH_MOLT = "Fresh molt: start from main."
 LEGACY_FRESH_MOLT = "Fresh reincarnation: start from main."
 
 
+def _fact_row(body: bytes):
+    """The JSON object on one ledger line, or None if the line is not an object.
+
+    Invalid JSON still raises ValueError: a failed parse must stay visible.
+    """
+    row = json.loads(body)
+    return row if isinstance(row, dict) else None
+
+
+def attempt_fact_id(kind: str, thread: str, gen: int, strand: str) -> str:
+    """A thread generation is only unique within one install's known history."""
+    return f"{kind}:{thread}:{gen}:{strand}"
+
+
 def renamed(row: dict) -> dict:
     """The one place an old name is read: kind ``molt``, a letter's ``molt`` marker, the
     ``molted`` ending map to the existing schema. Fresh control letters use molt wording."""
@@ -97,6 +115,10 @@ def renamed(row: dict) -> dict:
     if kind == "molt":
         row = {**row, "kind": "reincarnate"}
     if isinstance(data, dict):
+        if kind in {"lease", "released"}:
+            thread, gen, strand = (data.get(key) for key in ("thread", "gen", "strand"))
+            if strand and row.get("id") == f"{kind}:{thread}:{gen}":
+                row = {**row, "id": attempt_fact_id(kind, thread, gen, strand)}
         if "molt" in data:
             data = {("reincarnate" if key == "molt" else key): value for key, value in data.items()}
         if kind == "attempt.ended" and data.get("cause") == "molted":
@@ -129,7 +151,10 @@ def _parse_lines(raw: bytes, select=None) -> list[Fact]:
             continue
         if select is not None and not select(body):
             continue
-        facts.append(Fact.from_row(renamed(json.loads(body))))
+        row = _fact_row(body)
+        if row is None:
+            continue
+        facts.append(Fact.from_row(renamed(row)))
     return facts
 
 
@@ -194,9 +219,10 @@ def select_kinds(kinds):
         if match is not None:
             return match.group(1) in wanted
         try:
-            return json.loads(line).get("kind") in kinds
+            row = json.loads(line)
         except ValueError:
             return True  # let the normal decode raise on a malformed row
+        return isinstance(row, dict) and row.get("kind") in kinds
 
     return select
 
@@ -221,9 +247,10 @@ def fact_order(fact):
 def newest_renewals(facts) -> list:
     """``facts`` with each (install, gen)'s ``router.renewed`` cut to its newest.
 
-    A renewal only says its lease was alive until ``until``; the router reads
-    the newest per generation (``_prior_visible``) and nothing names one in
-    ``after``. On 2026-10-30 they were 107k of the ledger's 155k facts. The
+    A renewal only says its lease was alive until ``until``; the router row
+    for a generation is what grants (never a renewal), only a generation's
+    newest deadline is ever read, and nothing names one in ``after``. On
+    2026-10-30 they were 107k of the ledger's 155k facts. The
     files keep every one; only a built view drops the superseded.
     """
     facts = list(facts)
@@ -443,8 +470,6 @@ class LedgerView(list):
         keeps the result. Without ``kinds`` a name falls back to the table below,
         then to ``semantic_revision``: any fact but a renewal rebuilds it.
         """
-        from .wishes import WISH_KINDS
-
         if kinds is not None:
             kinds = tuple(kinds)
             revision = tuple(len(self.by_kind[kind]) for kind in kinds)
@@ -486,7 +511,18 @@ def kind_facts(facts, *kinds):
             prior = facts.merged_kinds[kinds] = (counts, sorted(
                 (f for kind in kinds for f in facts.by_kind[kind]), key=lambda f: facts.positions[f.id]))
         return prior[1]
+    if hasattr(facts, "rows_of_kind"):
+        return facts.rows_of_kind(*kinds)
     return [f for f in facts if f.kind in kinds]
+
+
+def has_fact(facts):
+    """``ident -> bool`` over the view's own id index; only a plain list is walked."""
+    if isinstance(facts, LedgerView):
+        return facts.by_id.__contains__
+    if hasattr(facts, "has_id"):
+        return facts.has_id
+    return {f.id for f in facts}.__contains__
 
 
 # Every write into ledger/facts touches this after its bytes are down, so a
@@ -498,17 +534,87 @@ FULL_EVERY = 2.0
 TAIL = 256
 
 
-def mark_changed(facts_root) -> None:
-    """Stamp the folder for readers, and poke the home's loop (``wake.py``)."""
-    path = os.path.join(str(facts_root), MARKER)
-    try:
-        os.utime(path, ns=(time.time_ns(), time.time_ns()))
-    except FileNotFoundError:
-        with open(path, "a"):
-            pass
+def mark_changed(facts_root, stream=None) -> None:
+    """Publish a stream name; serialize rotation with all journal appends."""
+    root = Path(facts_root)
+    with open(root / ".changed.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = root / MARKER
+        if stream is None:
+            path.touch()
+        else:
+            name = Path(stream).relative_to(root).as_posix()
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                if os.fstat(fd).st_size > 65536:
+                    replacement = root / ".changed.next"
+                    replacement.write_bytes(b"")
+                    os.replace(replacement, path)
+                    os.close(fd)
+                    fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+                os.write(fd, (name + "\n").encode())
+            finally:
+                os.close(fd)
     from .wake import poke
-    # ``<home>/ledger/facts``: the loop's pipe is ``<home>/loom/wake``.
-    poke(Path(facts_root).parent.parent)
+    poke(root.parent.parent)
+
+
+class ChangeJournal:
+    """A cursor advances only over complete names, never over a partial line."""
+    def __init__(self):
+        self.key = None
+        self.offset = 0
+        self.stamp = None
+        self.full_at = 0.0
+        self.named = False
+
+    def read(self, root):
+        now = time.monotonic()
+        try:
+            with open(Path(root) / MARKER, "rb") as handle:
+                stat = os.fstat(handle.fileno())
+                key = (str(root), stat.st_ino)
+                stamp = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+                reset = key != self.key or stat.st_size < self.offset
+                handle.seek(0 if reset else self.offset)
+                raw = handle.read()
+        except FileNotFoundError:
+            return None
+        complete = raw[:raw.rfind(b"\n") + 1]
+        try:
+            names = complete.decode().splitlines()
+        except UnicodeDecodeError:
+            names = []
+            reset = True
+        if any(len(name.split("/")) != 2 or name.startswith(".") or
+               any(part in ("", ".", "..") for part in name.split("/")) for name in names):
+            reset = True
+            names = []
+        if stamp != self.stamp:
+            self.named = bool(complete and names)
+        full = (reset or (stamp != self.stamp and not complete) or
+                now - self.full_at >= (30.0 if self.named else FULL_EVERY))
+        self.key, self.stamp = key, stamp
+        self.offset = (0 if reset else self.offset) + len(complete)
+        if full:
+            self.full_at = now
+            return None
+        return set(names)
+
+
+def _directory_stamps(directory):
+    """List and stat relative names without allocating a Path for each call."""
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        result = {}
+        for name in os.listdir(fd):
+            if name.endswith(".jsonl"):
+                stat = os.stat(name, dir_fd=fd)
+                result[name] = (stat.st_dev, stat.st_ino, stat.st_size,
+                                stat.st_mtime_ns, stat.st_ctime_ns)
+        return result
+    finally:
+        os.close(fd)
 
 
 def _marker(root: str):
@@ -528,6 +634,39 @@ def _names(directory, *, dirs=False):
         return []
 
 
+class ScanStopped(Exception):
+    """A stop Event set during a ledger scan (shutdown); the view is not used."""
+
+
+class FactPool:
+    """Share historical rows without extending their lifetime.
+
+    The writer resumes a router checkpoint, the tick loads it independently,
+    and the board decodes the ledger. Only reuse after each reader has done
+    its own validation. Letters can gain a body in place during hydration.
+    """
+
+    def __init__(self):
+        self.rows = weakref.WeakValueDictionary()
+        self.lock = threading.Lock()
+
+    def share(self, fact):
+        if fact.kind == "letter" or not isinstance(fact.id, str):
+            return fact
+        with self.lock:
+            prior = self.rows.get(fact.id)
+            if prior is None:
+                self.rows[fact.id] = fact
+                return fact
+        # Plain decoded rows only. Equality alone conflates True, 1 and
+        # 1.0, signed zero, and dictionaries with different insertion order.
+        # Marshal v2 preserves these distinctions without reference tags
+        # depending on which strings a decoder happened to intern.
+        if prior == fact and marshal.dumps(prior.row(), 2) == marshal.dumps(fact.row(), 2):
+            return prior
+        return fact
+
+
 class LedgerReader:
     """Process-local incremental view; the files remain authoritative.
 
@@ -538,14 +677,18 @@ class LedgerReader:
     new view, so a walker on another thread never sees one half-rebuilt.
     """
 
-    def __init__(self, *, select=None):
+    def __init__(self, *, select=None, stop=None, pool=None):
+        self.pool = pool
         # A read-only projection can discard unrelated JSONL rows before decoding.
         self.select = select
+        # Optional threading.Event checked during a scan (shutdown).
+        self.stop = stop
         self.streams = {}
         self.listing = (None, [])
         self.ordered = LedgerView()
         self.revision = 0
         self.seen = (None, None, 0.0)
+        self.journal = ChangeJournal()
         # One scan at a time: the loop, the board and every read_facts share a reader.
         self.lock = threading.Lock()
 
@@ -554,39 +697,53 @@ class LedgerReader:
 
     def refresh(self, home: Home) -> LedgerView:
         root = str(home.root / "ledger" / "facts")
-        with self.lock:
-            # Read before the scan: a write landing during it moves the marker again.
+        from .start_deadline import locked
+
+        with locked(self.lock):
             marker, now = _marker(root), time.monotonic()
-            if (marker is not None and self.seen[:2] == (root, marker)
-                    and now - self.seen[2] < FULL_EVERY):
+            names = self.journal.read(root)
+            if names == set():
                 return self.ordered
-            view = self._scan(root)
+            try:
+                view = self._scan(root, names)
+            except BaseException:
+                self.journal.key = None
+                raise
             self.seen = (root, marker, now)
             return view
 
     def now(self, home: Home) -> LedgerView:
         """``refresh`` without the marker's grace: every stream is stat'ed now."""
         root = str(home.root / "ledger" / "facts")
-        with self.lock:
+        from .start_deadline import locked
+
+        with locked(self.lock):
             marker, now = _marker(root), time.monotonic()
             view = self._scan(root)
             self.seen = (root, marker, now)
             return view
 
     @counted("scan")
-    def _scan(self, root: str) -> LedgerView:
+    def _scan(self, root: str, selected=None) -> LedgerView:
         # Path.glob plus a Path sort costs more than the stats below; keep the parts order.
-        names = sorted((directory, name) for directory in _names(root, dirs=True)
-                       for name in _names(f"{root}/{directory}") if name.endswith(".jsonl"))
-        if self.listing[0] != (root, names):
-            self.listing = ((root, names), [Path(root, *parts) for parts in names])
-        paths = self.listing[1]
-        streams = {}
-        changed = set(paths) != set(self.streams)
-        repair = bool(set(self.streams) - set(paths))
+        if selected is None:
+            names = sorted((directory, name) for directory in _names(root, dirs=True)
+                           for name in _names(f"{root}/{directory}") if name.endswith(".jsonl"))
+            if self.listing[0] != (root, names):
+                self.listing = ((root, names), [Path(root, *parts) for parts in names])
+            paths = self.listing[1]
+            streams = {}
+            changed = set(paths) != set(self.streams)
+            repair = bool(set(self.streams) - set(paths))
+        else:
+            paths = [Path(root, name) for name in sorted(selected) if name.endswith(".jsonl")]
+            streams = dict(self.streams)
+            changed = repair = False
         additions = []
         renewals = {}
         for path in paths:
+            if self.stop is not None and self.stop.is_set():
+                raise ScanStopped()
             prior = self.streams.get(path)
             if prior is not None:
                 # An unchanged stream costs one stat, not an open: hundreds of streams, every body, every tick.
@@ -594,11 +751,21 @@ class LedgerReader:
                     stat = os.stat(prior[2])
                 except FileNotFoundError:
                     stat = None
-                if stat is not None and prior[0] == (stat.st_dev, stat.st_ino, stat.st_size,
+                if stat is None:
+                    repair = changed = True
+                    streams.pop(path, None)
+                    continue
+                if prior[0] == (stat.st_dev, stat.st_ino, stat.st_size,
                                                      stat.st_mtime_ns, stat.st_ctime_ns):
                     streams[path] = prior
                     continue
-            with path.open("rb") as handle:
+            try:
+                handle = path.open("rb")
+            except FileNotFoundError:
+                repair = changed = True
+                streams.pop(path, None)
+                continue
+            with handle:
                 stat = os.fstat(handle.fileno())
                 stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
                          stat.st_ctime_ns)
@@ -614,6 +781,8 @@ class LedgerReader:
                     # are decoded into Fact objects.
                     offset, tail = 0, b""
                     while True:
+                        if self.stop is not None and self.stop.is_set():
+                            raise ScanStopped()
                         line = handle.readline()
                         if not line.endswith(b"\n"):
                             break
@@ -631,7 +800,11 @@ class LedgerReader:
                             if old is None or order > old[0]:
                                 renewals[key] = (order, body)
                             continue
-                        additions.append(Fact.from_row(renamed(json.loads(body))))
+                        row = _fact_row(body)
+                        if row is None:
+                            continue
+                        fact = Fact.from_row(renamed(row))
+                        additions.append(self.pool.share(fact) if self.pool else fact)
                     streams[path] = (stamp, offset, str(path), tail)
                     continue
                 raw = None
@@ -651,17 +824,21 @@ class LedgerReader:
                     repair = repair or prior is not None
                     handle.seek(0)
                     raw = handle.read()
+                if self.stop is not None and self.stop.is_set():
+                    raise ScanStopped()
                 complete = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
                 added = _parse_lines(complete, self.select)
                 tail = ((prior[3] if prior is not None and offset else b"") + complete)[-TAIL:]
                 streams[path] = (stamp, offset + len(complete), str(path), tail)
                 additions.extend(added)
         for _key, (_order, body) in renewals.items():
-            additions.append(Fact.from_row(renamed(json.loads(body))))
+            row = _fact_row(body)
+            if row is not None:
+                additions.append(Fact.from_row(renamed(row)))
         if changed:
             if repair:
                 duplicates = []
-                self.ordered = LedgerView(union(*(read_file(path, self.select) for path in paths),
+                self.ordered = LedgerView(union(*(read_file(path, self.select) for path in sorted(streams)),
                                                 duplicates=duplicates))
                 self.ordered.duplicates = duplicates
             else:
@@ -684,7 +861,13 @@ _SHARED_LOCK = threading.Lock()
 def shared_reader(home: Home) -> LedgerReader:
     """The process's one reader of a home's ledger."""
     with _SHARED_LOCK:
-        return _SHARED.setdefault(str(home.root / "ledger" / "facts"), LedgerReader())
+        return _SHARED.setdefault(str(home.root / "ledger" / "facts"),
+                                  LedgerReader(pool=getattr(home, "fact_pool", None)))
+
+
+def _content_key(fact: Fact) -> bytes:
+    """A compact fingerprint of a fact's content (id-independent, as _content is)."""
+    return hashlib.blake2b(_content(fact).encode(), digest_size=16).digest()
 
 
 def release_reader(home: Home) -> None:
@@ -696,50 +879,119 @@ def release_reader(home: Home) -> None:
 
 
 class WriterIndex:
-    """Process-shared ID/content and HLC cache, prepared outside the fact lock."""
+    """Process-shared ID/content and HLC cache, prepared outside the fact lock.
+
+    ``existing`` maps each row id to a content digest and a packed file position in place of the
+    decoded Fact, so the writer's cold index stays a small fraction of the
+    ledger in memory; a duplicate append reads its stored row back from the
+    file only when one actually recurs.
+    """
     def __init__(self):
         self.stamps = {}
         self.existing = {}
         self.clocks = {}
+        self.files = []
+        self.file_numbers = {}
+        self.names = {}
+        self.journal = ChangeJournal()
 
     def refresh(self, directory):
-        stamps, additions = {}, []
-        paths = sorted(directory.glob('*.jsonl'))
-        repair = bool(set(self.stamps) - set(paths))
+        selected = self.journal.read(directory.parent)
+        full = selected is None
+        metadata = _directory_stamps(directory) if full else {}
+        if full:
+            paths = [self.names.get(name) or directory / name for name in sorted(metadata)]
+        else:
+            paths = [self.names.get(name.split("/")[1]) or directory / name.split("/")[1]
+                     for name in sorted(selected) if name.split("/")[0] == directory.name
+                     and name.endswith(".jsonl")]
+        stamps = {} if full else dict(self.stamps)
+        changed = []
+        repair = full and bool(set(self.stamps) - set(paths))
         for path in paths:
-            with path.open('rb') as handle:
-                stat = os.fstat(handle.fileno())
-                stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-                prior = self.stamps.get(path)
-                if prior and prior[0] == stamp:
-                    stamps[path] = prior
-                    continue
-                grows = prior and prior[0][:2] == stamp[:2] and stamp[2] > prior[0][2]
-                repair |= bool(prior and not grows)
-                offset = prior[1] if grows else 0
-                handle.seek(offset)
-                raw = handle.read()
-                complete = raw[:raw.rfind(b'\n') + 1]
-                additions.extend(Fact.from_row(renamed(json.loads(line))) for line in complete.splitlines() if line.strip())
-                stamps[path] = (stamp, offset + len(complete))
+            prior = self.stamps.get(path)
+            try:
+                if full:
+                    stamp = metadata[path.name]
+                else:
+                    stat = path.stat()
+                    stamp = (stat.st_dev, stat.st_ino, stat.st_size,
+                             stat.st_mtime_ns, stat.st_ctime_ns)
+            except OSError:
+                repair = True
+                continue
+            if prior and prior[0] == stamp:
+                stamps[path] = prior
+                continue
+            grows = bool(prior and prior[0][:2] == stamp[:2] and stamp[2] > prior[0][2])
+            if prior and not grows:
+                repair = True
+            changed.append((path, stamp, prior[1] if grows else 0))
+        if repair and not full:
+            self.journal.key = None
+            return self.refresh(directory)
         if repair:
-            additions = [f for path in paths for f in read_file(path)]
             existing, clocks = {}, {}
+            files, file_numbers = [], {}
         else:
             existing, clocks = self.existing, self.clocks
-        # Validate before publishing cursor progress, including conflicts.
-        batch = {}
-        for fact in additions:
-            old = batch.get(fact.id, existing.get(fact.id))
-            if old is not None and _content(old) != _content(fact):
-                raise LedgerConflict(f'conflicting fact id: {fact.id}')
-            batch[fact.id] = fact
-        for fact in additions:
-            existing[fact.id] = fact
-            if fact.hlc:
-                install = fact.hlc[2]
-                clocks[install] = max(clocks.get(install, (-1, -1)), fact.hlc[:2])
+            files, file_numbers = self.files, self.file_numbers
+        streams = changed
+        if repair:
+            # Rebuild every file from row zero using its fresh metadata.
+            streams = []
+            for path in paths:
+                try:
+                    stat = path.stat()
+                    stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
+                             stat.st_ctime_ns)
+                except OSError:
+                    continue
+                streams.append((path, stamp, 0))
+            stamps = {}
+        for path, stamp, offset in streams:
+            try:
+                with path.open('rb') as handle:
+                    handle.seek(offset)
+                    raw = handle.read()
+            except OSError:
+                continue
+            complete = raw[:raw.rfind(b'\n') + 1]
+            if path not in file_numbers:
+                file_numbers[path] = len(files)
+                files.append(path)
+            file_number = file_numbers[path]
+            stream = io.BytesIO(complete)
+            while line := stream.readline():
+                body = line[:-1] if line.endswith(b'\n') else line
+                if not body.strip():
+                    continue
+                row = _fact_row(body)
+                if row is None:
+                    continue
+                fact = Fact.from_row(renamed(row))
+                key = _content_key(fact)
+                old = existing.get(fact.id)
+                if old is not None and old[:16] != key:
+                    raise LedgerConflict(f'conflicting fact id: {fact.id}')
+                if fact.hlc:
+                    install = fact.hlc[2]
+                    clocks[install] = max(clocks.get(install, (-1, -1)), fact.hlc[:2])
+                position = offset + stream.tell() - len(line)
+                if old is not None:
+                    old_path = files[int.from_bytes(old[16:20], "little")]
+                    try:
+                        preferred = directory / fact_filename(fact)
+                    except ValueError:
+                        preferred = None
+                    if old_path == preferred or (path != preferred and old_path <= path):
+                        continue
+                existing[fact.id] = (key + file_number.to_bytes(4, "little")
+                                     + position.to_bytes(8, "little"))
+            stamps[path] = (stamp, offset + len(complete))
         self.existing, self.clocks, self.stamps = existing, clocks, stamps
+        self.files, self.file_numbers = files, file_numbers
+        self.names = {path.name: path for path in stamps}
 
     def next_hlc(self, install):
         ms = int(time.time() * 1000)
@@ -760,7 +1012,11 @@ def _writer_index(directory):
         _writer_indexes[key] = index
         while len(_writer_indexes) > 32:
             _writer_indexes.popitem(last=False)
-        index.refresh(directory)
+        try:
+            index.refresh(directory)
+        except BaseException:
+            _writer_indexes.pop(key, None)
+            raise
         return index
 
 
@@ -798,6 +1054,75 @@ def _heal_tail(path: Path) -> None:
 ON_CONTENDED = None
 
 
+def generation_path(path: Path) -> Path:
+    """Sidecar file holding a fact file's replacement generation token."""
+    return path.with_name(f".{path.name}.gen")
+
+
+def read_generation(path: Path) -> str:
+    """A fact file's replacement generation; empty until a product path replaces it.
+
+    The sidecar sits beside the fact file, so a copied home carries the token
+    with the bytes it names.
+    """
+    try:
+        return generation_path(path).read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def bump_generation(folder: Path, path: Path) -> str:
+    """Give a fact file a fresh token. Caller holds ``folder/.lock`` exclusive.
+
+    The token is durable before the caller's ``os.replace``: a crash in between
+    leaves the old bytes under a new token, which invalidates old frontiers
+    instead of letting them match the replacement.
+    """
+    token = os.urandom(16).hex()
+    atomic_write(generation_path(path), token + "\n", sync_directory=True)
+    return token
+
+
+class LockContended(Exception):
+    """``facts_lock`` was asked not to wait and another holder had the lock."""
+
+    def __init__(self, folder: Path):
+        super().__init__(f"{folder}/.lock")
+        self.folder = folder
+
+
+@contextmanager
+def facts_lock(folder: Path, *, shared: bool, blocking: bool = True):
+    """``folder/.lock``: held exclusive by appends, compaction and peer writes.
+
+    Product paths replacing a fact file hold it exclusive across bumping the
+    generation token and ``os.replace``. Checkpoint readers hold it shared
+    while they read a file's token and the bytes they pair with it, so the two
+    never disagree. With ``blocking=False`` a held lock raises
+    :class:`LockContended` instead of waiting, so a tick-thread reader can
+    defer its read to the next tick behind a writer.
+    """
+    from .start_deadline import flock
+
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "a+") as handle:
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        try:
+            fcntl.flock(handle.fileno(), mode | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not blocking:
+                # Deferred, not waited on: the caller keeps its prior view and
+                # tries again later. ON_CONTENDED is the wait hook, not called.
+                raise LockContended(folder) from None
+            if ON_CONTENDED is not None:
+                ON_CONTENDED(folder / ".lock")
+            flock(handle.fileno(), mode)
+        try:
+            yield handle
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 @counted("append")
 def append(home: Home, fact: Fact) -> Fact:
     """Append ``fact``. Same id + same content is a no-op; different content raises.
@@ -812,9 +1137,30 @@ def append(home: Home, fact: Fact) -> Fact:
     return commit(home, fact)
 
 
-def _append_direct(home: Home, fact: Fact) -> Fact:
-    """Offline and single-writer commit; never decode while holding facts/.lock."""
-    result = _append_batch(home, [fact])[0]
+#: ``try_append`` result: a live writer lane durably took the request and
+#: commits it when the folder lock frees; the row is not stored yet.
+QUEUED = object()
+
+
+def try_append(home: Home, fact: Fact):
+    """Append without waiting on another holder.
+
+    Returns the stored :class:`Fact` when committed now; :data:`QUEUED` when a
+    live writer lane durably took the request; raises :class:`LockContended`
+    when the folder lock is held and nothing was written, for the caller to
+    retry on a later pass. Never waits and never calls ``ON_CONTENDED``.
+    """
+    admit(fact)
+    from .ledger_spool import try_commit
+    return try_commit(home, fact)
+
+
+def _append_direct(home: Home, fact: Fact, *, blocking: bool = True) -> Fact:
+    """Offline and single-writer commit; never decode while holding facts/.lock.
+
+    With ``blocking=False`` a held folder lock raises :class:`LockContended`
+    without touching anything."""
+    result = _append_batch(home, [fact], blocking=blocking)[0]
     if isinstance(result, LedgerConflict):
         raise result
     return result
@@ -822,35 +1168,68 @@ def _append_direct(home: Home, fact: Fact) -> Fact:
 
 def _index_current(index, directory):
     """Metadata-only validation against a legacy writer that bypasses the spool."""
-    paths = set(directory.glob("*.jsonl"))
-    if paths != set(index.stamps):
+    try:
+        stamps = _directory_stamps(directory)
+    except OSError:
         return False
-    for path in paths:
-        stat = path.stat()
-        if index.stamps[path][0] != (stat.st_dev, stat.st_ino, stat.st_size,
-                                      stat.st_mtime_ns, stat.st_ctime_ns):
-            return False
-    return True
+    return (stamps.keys() == index.names.keys() and
+            all(index.stamps[index.names[name]][0] == stamp
+                for name, stamp in stamps.items()))
 
 
-def _append_batch(home: Home, facts: list[Fact]) -> list[Fact | LedgerConflict]:
+def _append_batch(home: Home, facts: list[Fact], *, blocking: bool = True) -> list[Fact | LedgerConflict]:
     """Commit a bounded batch, syncing each touched fact file once.
 
     Refresh before locking, then validate file metadata under the lock. A
     legacy append racing that refresh causes a retry outside the lock. No
     receipt may be published until every file has reached durable storage.
     After an I/O failure the index is discarded; replay deduplicates any
-    complete rows that reached disk before the failure.
+    complete rows that reached disk before the failure. With
+    ``blocking=False`` neither the process-local writer mutex nor a held
+    folder lock is waited on: either raises :class:`LockContended` before
+    any write, leaving the batch for the caller to retry.
     """
-    with _writer_lock:
-        return _append_batch_locked(home, facts)
+    from .start_deadline import locked
+
+    if blocking:
+        with locked(_writer_lock):
+            return _append_batch_locked(home, facts, blocking=True)
+    if not _writer_lock.acquire(blocking=False):
+        # A same-process append is waiting on the folder lock while holding
+        # the mutex; do not wait behind it.
+        raise LockContended(home.facts_dir())
+    try:
+        return _append_batch_locked(home, facts, blocking=blocking)
+    finally:
+        _writer_lock.release()
 
 
-def _append_batch_locked(home, facts):
+@counted("duplicate_read")
+def _stored_fact(index, fact: Fact, entry: bytes) -> Fact:
+    """Read the indexed row while the writer holds the validated folder lock."""
+    path = index.files[int.from_bytes(entry[16:20], "little")]
+    offset = int.from_bytes(entry[20:], "little")
+    with path.open("rb") as handle:
+        handle.seek(offset)
+        line = handle.readline()
+        row = _fact_row(line[:-1]) if line.endswith(b"\n") else None
+    if row is not None:
+        row = renamed(row)
+    if row is None or row.get("id") != fact.id:
+        raise LedgerConflict(f"stored fact not found for duplicate id: {fact.id}")
+    return Fact.from_row(row)
+
+
+def _append_batch_locked(home, facts, *, blocking=True):
+    from .start_deadline import flock, remaining
+
+    facts = [Fact.from_row(renamed(fact.row())) if fact.kind in {"lease", "released"} else fact
+             for fact in facts]
     for fact in facts:
         admit(fact)
     directory = home.facts_dir()
     while True:
+        remaining()
         index = _writer_index(directory)
         from . import renewals
         renewal_path = directory / renewals.NAME
@@ -863,9 +1242,13 @@ def _append_batch_locked(home, facts):
             try:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if not blocking:
+                    # Deferred, not waited on: nothing was admitted, no wait
+                    # hook is called, and the caller retries on its next pass.
+                    raise LockContended(directory) from None
                 if ON_CONTENDED is not None:
                     ON_CONTENDED(directory / ".lock")
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                flock(lock.fileno(), fcntl.LOCK_EX)
             try:
                 try:
                     current_renewal_stamp = renewal_path.stat()
@@ -873,6 +1256,9 @@ def _append_batch_locked(home, facts):
                     current_renewal_stamp = None
                 if (not _index_current(index, directory) or
                         current_renewal_stamp != renewal_stamp):
+                    # A legacy writer may bypass the journal entirely. Retry
+                    # with a whole refresh, outside the exclusive lock.
+                    index.journal.key = None
                     continue
                 results, rows, staged = [], defaultdict(list), {}
                 if renewal is not None:
@@ -886,14 +1272,20 @@ def _append_batch_locked(home, facts):
                 for fact in facts:
                     old = staged.get(fact.id, index.existing.get(fact.id))
                     if old is not None:
-                        same = _content(old) == _content(fact)
-                        results.append(old if same else LedgerConflict(f"conflicting fact id: {fact.id}"))
-                        if same and renewal is not None and old.id == renewal.id:
+                        if isinstance(old, Fact):
+                            same = _content(old) == _content(fact)
+                            existing_fact = old
+                        else:
+                            same = old[:16] == _content_key(fact)
+                            existing_fact = _stored_fact(index, fact, old) if same else None
+                        results.append(existing_fact if same else LedgerConflict(
+                            f"conflicting fact id: {fact.id}"))
+                        if same and renewal is not None and existing_fact.id == renewal.id:
                             sync_renewal = True
-                        if same and old.id not in staged:
+                        if same and existing_fact.id not in staged:
                             # Recovery after a failed fsync must reaffirm the
                             # complete row's durability before acknowledging it.
-                            rows[directory / fact_filename(old)]
+                            rows[directory / fact_filename(existing_fact)]
                         continue
                     install = home.install_id()
                     ms = int(time.time() * 1000)
@@ -920,8 +1312,7 @@ def _append_batch_locked(home, facts):
                         from .home import atomic_write
                         atomic_write(renewal_path, json.dumps(next_renewal.row()) + "\n",
                                      sync_directory=True)
-                        if not rows:
-                            mark_changed(directory.parent)
+                        mark_changed(directory.parent, renewal_path)
                     for path, lines in rows.items():
                         _heal_tail(path)
                         with path.open("a") as handle:
@@ -935,7 +1326,8 @@ def _append_batch_locked(home, facts):
                             os.fsync(fd)
                         finally:
                             os.close(fd)
-                        mark_changed(directory.parent)
+                        for path in rows:
+                            mark_changed(directory.parent, path)
                 except BaseException:
                     _writer_indexes.pop(directory.resolve(), None)
                     raise

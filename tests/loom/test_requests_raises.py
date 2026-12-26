@@ -13,7 +13,7 @@ from brr.loom.runtime.loom import _prepare
 from brr.loom.runtime.project import sender_threads
 from brr.loom.runtime.selfrepo import room
 from brr.loom.runtime.port import fact_from_port, parse_frontmatter
-from brr.loom.runtime.raises import questions
+from brr.loom.runtime.raises import ask_line, questions
 from brr.loom.runtime.wishes import wishes
 from test_wake import cli
 from test_wishes import command, ledger  # noqa: F401  (ledger is a fixture)
@@ -42,6 +42,33 @@ def channel(home):
 def test_questions_skip_quoted_and_code_lines():
     body = "Done.\nMerge it?\n> did you mean?\n```\nwhy?\n```\n    also?\nok"
     assert questions(body) == ["Merge it?"]
+
+
+def test_an_asks_line_is_its_first_question_whole_and_counts_the_rest():
+    # A clean single question keeps its words.
+    assert ask_line("Parser is green.\nMerge it now?") == "Merge it now?"
+    assert ask_line("It needs Ada once. Can you sign in tonight?") == "It needs Ada once. Can you sign in tonight?"
+    # Numbered: the first is whole though words follow its question; the number goes; prose around it is not asked.
+    numbered = ("**Why it stalls**\nThe form is long.\n\n"
+                "1. When did the kiln stop at the right heat, or run past it? Tell one story.\n"
+                "2. You fire it every day. What did that teach you?\n"
+                "3. Where does it still crack? What would you fix?\n"
+                "4. Why clay, and not glass?\n\nSend me the four.")
+    assert ask_line(numbered) == "When did the kiln stop at the right heat, or run past it? (+3 more)"
+    assert ask_line("Pick:\n- Keep the old glaze?\n* Buy the new one?") == "Keep the old glaze? (+1 more)"
+    # Quoted and code lines are someone else's questions.
+    assert ask_line("> 1. did you mean this?\n```\nwhy?\n```\n1) Ship it?") == "Ship it?"
+
+
+def test_an_asks_line_too_long_keeps_the_question_and_cuts_at_a_word():
+    context = "The kiln was fired nine times this week and every shelf held. " * 3
+    assert ask_line(context + "Shall I fire it again, e.g. Monday?") == "Shall I fire it again, e.g. Monday?"
+    long = "Shall I fire the kiln again " + "with another shelf of small bowls " * 8 + "tonight?"
+    for body, tail in ((long, ""), (f"1. {long}\n2. Or wait?", " (+1 more)")):
+        line = ask_line(body)
+        assert len(line) <= 160 and line.endswith("…" + tail)
+        kept = line.removesuffix("…" + tail)
+        assert long.startswith(kept + " "), "cut between words"
 
 
 def test_a_question_to_a_person_files_an_ask_under_the_threads_one_wish(ledger):
@@ -75,7 +102,7 @@ def test_an_unchanged_ask_is_raised_once_a_day_until_the_person_writes(ledger):
     home, seat = ledger
     channel(home)
     person_wish(home, seat, "Ship the parser")
-    first = command(home, seat, "send", "--to", TO, "Merge it?")
+    first = command(home, seat, "send", "--to", TO, "Merge the parser?")
     ask, = asks(home)
     # Linking the ask is a raise of it, never a second ask.
     stderr = command(home, seat, "send", "--to", TO, f"Still: merge it? &{ask.id}", ok=False)
@@ -119,7 +146,6 @@ def test_a_reply_to_a_letter_from_a_thread_with_an_open_ask_says_whether_it_answ
     note = command(home, seat, "send", "--to", TO, "Renames are cheap.")
     append(home, fact_from_port(sent(seat, note), "s-aaaa-test", 1))
     aside = inject_letter(home.root, to="thread:work", body="how was lunch", re=note)
-    assert second.id in command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "fine", ok=False)
     passed = command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "--not-answer", second.id, "fine")
     append(home, fact_from_port(sent(seat, passed), "s-aaaa-test", 1))
     command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "and dessert")
@@ -134,7 +160,7 @@ def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledge
     home, seat = ledger
     channel(home)
     person_wish(home, seat, "Ship the parser")
-    for question in ("Cut a?", "Rename b?", "Drop c?"):
+    for question in ("Cut the alpha?", "Rename bravo?", "Drop charlie?"):
         command(home, seat, "send", "--to", TO, question)
     first, *rest = sorted(asks(home), key=lambda w: w.born)
     assert len(rest) == 2
@@ -143,10 +169,11 @@ def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledge
     assert sorted(fm["about"].split()) == sorted(a.id for a in asks(home))
     append(home, fact_from_port(fm, "s-aaaa-test", 1))
 
-    reply = inject_letter(home.root, to="thread:work", body="yes cut a", re=status)
+    reply = inject_letter(home.root, to="thread:work", body="yes cut alpha", re=status)
     refused = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "ok", ok=False)
+    # With no flag only the plausible answer is asked for (the two tests below).
     listed = [line for line in refused.splitlines() if line.startswith("  w-")]
-    assert len(listed) == 3 and "--not-answer all" in refused
+    assert len(listed) == 1 and first.id in listed[0] and "--not-answer all" in refused
 
     result = cli(["send", "--room", str(seat), "--re", reply, "--to", TO,
                   "--wish", first.id, "--not-answer", "all", "cutting a"])
@@ -160,6 +187,32 @@ def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledge
     assert all(found[a.id].open for a in rest)
     command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "and done")
     assert all(wishes(read_facts(home))[a.id].open for a in rest)
+
+
+def test_a_reply_with_no_verdict_leaves_asks_it_plainly_does_not_answer_open(ledger):
+    """2026-12-26: every letter to the person carries every open ask as ``about``, so each reply
+    owed a verdict on all of them. With no flag, an ask the reply is no plausible answer to
+    (raises.plausible_answers) is recorded as not answered and printed, as --not-answer all would."""
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    for question in ("Cut the alpha?", "Rename bravo?"):
+        command(home, seat, "send", "--to", TO, question)
+    status = command(home, seat, "send", "--to", TO, "Where it stands.")
+    fm = sent(seat, status)
+    assert sorted(fm["about"].split()) == sorted(a.id for a in asks(home)) and "links" not in fm
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+
+    aside = inject_letter(home.root, to="thread:work", body="how was lunch", re=status)
+    result = cli(["send", "--room", str(seat), "--re", aside, "--to", TO, "--chatter", "fine"])
+    assert result.returncode == 0, result.stderr
+    assert "not answering 2 ask(s), each stays open:" in result.stderr
+    assert all(a.id in result.stderr for a in asks(home))
+    fm = sent(seat, result.stdout.strip())
+    assert sorted(fm["not_answer"].split()) == sorted(a.id for a in asks(home))
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+    command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "and dessert")
+    assert all(a.open and not a.answer for a in asks(home))
 
 
 def test_the_open_asks_list_puts_the_oldest_last_with_its_age():
@@ -206,7 +259,7 @@ def test_a_question_names_its_short_replies_with_choice(ledger):
     assert ask.choices == ["merge", "not yet"]
     for refused, why in ((["--choice", "other"], "the card's own button"), (["--choice", " "], "empty"),
                          (["--choice", "x" * 41], "at most 40 characters")):
-        assert why in command(home, seat, "send", "--to", TO, "--for", root, *refused, "Again?", ok=False)
+        assert why in command(home, seat, "send", "--to", TO, "--for", root, *refused, "Ask it once again?", ok=False)
     assert "--choice goes with --for" in command(home, seat, "send", "--to", TO, "--choice", "yes", "Fine?",
                                                  ok=False)
     assert len(asks(home)) == 1
@@ -277,9 +330,9 @@ def test_cross_thread_ask_links_and_must_be_dispositioned_in_a_reply(ledger, exp
     _prepare(home, strand, "other", 1, [letter], sender_threads(facts), facts, "hand")
     wake = (other / "port/wake.md").read_text()
     assert "unsettled asks carried by the letter this person replied to:" in wake
-    assert "recent open asks raised to this person (last 7 days):" in wake
-    row = next(row for row in wake.splitlines() if row.startswith(f"  {ask.id} · thread:work"))
-    assert " · raised " in row and f' ago · "{ask.line}"' in row
+    # The one open ask is the carried one: it is listed there and not again as a recent raise.
+    assert "recent open asks raised to this person" not in wake
+    assert sum(row.strip().startswith(f"{ask.id} · ") for row in wake.splitlines()) == 1
 
     refused = command(home, other, "send", "--re", reply, "--to", TO, "--chatter", "A clean setup.", ok=False)
     assert f"--not-answer {ask.id}" in refused
@@ -292,6 +345,29 @@ def test_cross_thread_ask_links_and_must_be_dispositioned_in_a_reply(ledger, exp
         append(home, fact_from_port(sent(other, settled), strand, 1))
         assert wishes(read_facts(home))[ask.id].open
         command(home, other, "send", "--re", reply, "--to", TO, "--chatter", "I'll send the recording.")
+
+
+def test_an_ask_the_replied_letter_carries_is_not_also_a_recent_raise(ledger, monkeypatch):
+    from brr.loom.runtime import raises, wishes as wishes_module
+    from brr.loom.runtime.loom import _reply_context
+    from brr.loom.runtime.wishes import Wish
+
+    home, seat = ledger
+    carried = Wish("w-carried", thread="work", sender="resident", line="Merge it?")
+    reply = inject_letter(home.root, to="thread:work", body="Hm.", re="s-aaaa-test/sent")
+    facts = read_facts(home)
+    letter = next(f for f in facts if f.id == reply)
+    rows = ["recent open asks raised to this person (last 7 days):",
+            '  w-carried · thread:work · raised 5m ago · "Merge it?"']
+    monkeypatch.setattr(wishes_module, "wishes", lambda facts: {carried.id: carried})
+    monkeypatch.setattr(raises, "unsettled", lambda *a: [carried])
+    monkeypatch.setattr(raises, "recent_by_person", lambda home, facts, found, people: {p: rows for p in people})
+    context = _reply_context(facts, "work", [letter], seat)[reply]
+    assert context.count("w-carried") == 1 and "recent open asks" not in context
+    rows.append('  w-other · thread:work · raised 9m ago · "Ship it?"')
+    context = _reply_context(facts, "work", [letter], seat)[reply]
+    assert context.count("w-carried") == 1 and context.count("w-other") == 1
+    assert context.index("unsettled asks carried") < context.index("recent open asks raised") < context.index("w-other")
 
 
 def test_recent_asks_are_ranked_by_raise_across_only_that_persons_channels(ledger):
@@ -482,3 +558,48 @@ sys.exit(main())
         active, = [row for row in wish.needs.values() if row["state"] == "open"]
         assert active["words"] == ("Assess the cold-start rig" if wish.id == assess.id else words)
         assert active["source"]["letter"] == incoming
+
+
+@pytest.mark.parametrize("may_deliver", [False, True])
+def test_worker_ask_routes_through_opener_unless_granted(ledger, may_deliver):
+    from brr.loom.runtime.selfrepo import land_files
+
+    home, seat = ledger
+    channel(home)
+    (home.root / "self/people/ada").mkdir(parents=True)
+    (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    path = "threads/work/README.md"
+    original = (home.root / "self" / path).read_text()
+    land_files(home.root, {path: original.replace("status: open", "status: open\nopened-by: thread:inbox")},
+               "Set worker opener\n\n")
+    root = person_wish(home, seat, "Ship the parser")
+    if may_deliver:
+        append(home, Fact(kind="lease", by="loom:aaaa",
+                          data={"thread": "inbox", "strand": "s-aaaa-inbox", "gen": 1,
+                                "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": []}))
+        append(home, Fact(kind="wish.delivery.grant", by="strand:s-aaaa-inbox",
+                          data={"thread": "work", "wishes": [root]}))
+    ident = command(home, seat, "ask", "May I ship?", "--for", root)
+    outgoing, = (seat / "port/out").glob("*.md")
+    letter = parse_frontmatter(outgoing.read_text())
+    assert letter["to"] == (TO if may_deliver else "thread:inbox")
+    assert ident in letter["links"].split()
+    command(home, seat, "ask", "May I ship?", "--for", root)
+    assert list((seat / "port/out").glob("*.md")) == [outgoing]
+
+
+def test_person_reply_carrying_a_wish_does_not_reopen_its_settled_thread(ledger):
+    from brr.loom.runtime.lifecycle import read_thread
+
+    home, seat = ledger
+    channel(home)
+    root = person_wish(home, seat, "Ship the parser")
+    reply = inject_letter(home.root, to="thread:work", body="Keep that on file.")
+    command(home, seat, "settle", "work", "--word", reply, "--why", "Done")
+    assert read_thread(home, "work")["status"] == "settled"
+    letter = command(home, seat, "send", "--to", TO, "--re", reply,
+                     "--wish", root, "--no-need", "Recorded.")
+    assert sent(seat, letter)["re"] == reply
+    assert reply in {say.letter for say in wishes(read_facts(home))[root].says}
+    assert read_thread(home, "work")["status"] == "settled"
+    assert not any(f.kind == "thread.reopened" for f in read_facts(home))

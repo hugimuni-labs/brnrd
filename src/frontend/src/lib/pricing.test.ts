@@ -1,9 +1,9 @@
 import { ok } from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { after, test } from 'node:test';
-import { compile } from 'svelte/compiler';
+import { test } from 'node:test';
+import { compilePublicPageForTest } from './compilePublicPageForTest.ts';
 import { render } from 'svelte/server';
 import {
 	TAX_NOTE,
@@ -23,50 +23,12 @@ const routePath = join(here, '..', 'routes', 'pricing', '+page.svelte');
 // the source would pass on a page that imports the constant and never renders
 // it. These assertions run against the HTML the component actually emits.
 async function renderRoute(): Promise<ReturnType<typeof render>> {
-	const source = readFileSync(routePath, 'utf8');
-	const compiled = compile(source, { generate: 'server', runes: true, name: 'PricingPage' });
-	const generated = join(here, '.pricingRoute.generated.mjs');
-	// The page wears the scene's band (SceneBand.svelte): compile it beside the
-	// route so the nav and the head render in these assertions too, not a stub.
-	const band = compile(readFileSync(join(here, 'SceneBand.svelte'), 'utf8'), {
-		generate: 'server',
-		runes: true,
-		name: 'SceneBand'
-	});
-	const bandGenerated = join(here, '.pricingBand.generated.mjs');
-	writeFileSync(
-		bandGenerated,
-		band.js.code.replace(
-			/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/,
-			'const resolve = (path) => path;'
-		)
-	);
-	const runnable = compiled.js.code
-		.replace(/'\$lib\/SceneBand\.svelte'/g, "'./.pricingBand.generated.mjs'")
-		.replace(/'\$lib\/searchMetadata'/g, "'./searchMetadata.ts'")
-		.replace(/'\$lib\/pricing'/g, "'./pricing.ts'")
-		.replace(/'\$lib\/accountPage'/g, "'./accountPage.ts'")
-		.replace(/'\$lib\/legalNotice'/g, "'./legalNotice.ts'")
-		.replace(/'\$lib\/install'/g, "'./install.ts'")
-		.replace(/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/, 'const resolve = (path) => path;');
-	writeFileSync(generated, runnable);
-	try {
-		const module = await import(`${generated}?t=${process.pid}`);
-		return render(module.default);
-	} finally {
-		rmSync(generated, { force: true });
-		rmSync(bandGenerated, { force: true });
-	}
+	return render(await compilePublicPageForTest('PricingPage', readFileSync(routePath, 'utf8')));
 }
-
-after(() => {
-	rmSync(join(here, '.pricingRoute.generated.mjs'), { force: true });
-	rmSync(join(here, '.pricingBand.generated.mjs'), { force: true });
-});
 
 test('the paid tier on /pricing carries a tax disclosure, in euros', async () => {
 	const { body: html } = await renderRoute();
-	ok(html.includes('€12'), 'the premium price did not render');
+	ok(/class="figure[^"]*">\s*€12<span/.test(html), 'the premium price did not render');
 	ok(html.includes(TAX_NOTE), 'the premium price rendered without the tax note');
 	ok(!/\$\d/.test(html), 'a dollar figure is still on a euro page');
 });
@@ -84,6 +46,39 @@ test('the page offers exactly two tiers: free with the install line, premium', a
 	ok(free.includes(INSTALL_LINE), 'the free tier does not carry the install line');
 	ok(free.includes('every guard and every receipt'), 'the trust product is not in free');
 	ok(free.includes('unlimited repositories'), 'free still reads as capped');
+});
+
+test('both pricing cards show their price and included benefits', async () => {
+	const { body: html } = await renderRoute();
+	const free = html.match(/data-pricing-plan="free"[^>]*>(.*?)<\/article>/s)?.[1] ?? '';
+	const premium = html.match(/data-pricing-plan="premium"[^>]*>(.*?)<\/article>/s)?.[1] ?? '';
+	ok(/class="figure[^"]*">€0<\/p>/.test(free));
+	for (const benefit of [
+		'using your own AI subscription',
+		'unlimited repositories and threads',
+		'the board on your computer',
+		'every guard and every receipt',
+		'a tunnel you set up'
+	]) {
+		ok(free.includes(benefit), benefit);
+	}
+	for (const benefit of [
+		'everything in free',
+		'reach your computer from anywhere',
+		'brnrd.dev: your board in any browser',
+		'the Telegram bot',
+		'the GitHub connection',
+		'several computers, when that is ready'
+	]) {
+		ok(premium.includes(benefit), benefit);
+	}
+	ok(premium.includes('/mo per person'));
+});
+
+test('the pricing footer links to the privacy notice', async () => {
+	const { body: html } = await renderRoute();
+	const footer = html.match(/<footer>(.*?)<\/footer>/s)?.[1] ?? '';
+	ok(footer.includes('href="/privacy"'));
 });
 
 test('premium is a founding price with the lock written on the page', async () => {

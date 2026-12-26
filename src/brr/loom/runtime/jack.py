@@ -190,6 +190,65 @@ def _ageless(line: str) -> str:
     return _AGE.sub("", line)
 
 
+_TICK = r"(?:<1 min|\d+h \d+ min|\d+h|\d+ min)"
+_BODY = re.compile(rf" \(for {_TICK}(?:, long)?\)| for {_TICK}| \(long\)| \(dip \d+ since [\d:]+Z\)"
+                   r"|(?<=\()dip \d+ since [\d:]+Z; |(?<=swap) [\d.]+ of [\d.]+ \w+")
+_HELD = re.compile(r"(?<=; held by )[^;]+")
+_SIZE = re.compile(r" \d+ MB(?: \(\d+\))?$")
+
+
+def _steady(line: str) -> str:
+    """A ``body:`` line without its counters: a minute passing, a dip counted or swap
+    moving is not news; a degraded state entered, or its kind changing, is. Who holds the
+    memory is kept by name, in one order: sizes that pass each other are no news either."""
+    return _HELD.sub(lambda held: ", ".join(sorted(_SIZE.sub("", name) for name in held[0].split(", "))),
+                     _BODY.sub("", line))
+
+
+PRICE = "<!-- rest price: "
+_LAPSE = re.compile(r" [\d.]+%(?: at \S+ [\d:]+Z)?")
+
+
+def _said_key(line: str) -> str:
+    """What makes a boundary line news. Ages, ticking counters and a gauge's percent and reset
+    clock are not: a rolling window's reset moves every minute it stands unused."""
+    if line.startswith(("opened: ", "asks: ")):
+        return _ageless(line)
+    if line.startswith("body: "):
+        return _steady(line)
+    if line.startswith(("held next: ", PRICE)):
+        return _LAPSE.sub("", line)
+    return line
+
+
+_ASK_HEADS = ("  unsettled asks carried by the letter this person replied to:",
+              "  recent open asks raised to this person")
+_ASK_AGE = re.compile(r' · (?:raised \S+ ago|\S+)(?= · ")')
+
+
+def _asks_once(unit: list[str], seen: dict[str, str]) -> list[str]:
+    """A letter's unit with each ask block an earlier letter already showed cut to one line.
+
+    The key is the block without its ages; ``seen`` maps it to the letter it was shown with."""
+    ident = _ITEM_LINE.match(unit[0]).group(1)
+    out, i = [unit[0]], 1
+    while i < len(unit):
+        j = i + 1
+        if unit[i].startswith(_ASK_HEADS):
+            while j < len(unit) and unit[j].startswith("    "):
+                j += 1
+            key = _ASK_AGE.sub("", "\n".join(unit[i:j]))
+            if key in seen:
+                line = f"  open asks: unchanged since {seen[key]}"
+                out.extend([] if line in out else [line])
+                i = j
+                continue
+            seen[key] = ident
+        out.extend(unit[i:j])
+        i = j
+    return out
+
+
 def _slot(key: str) -> str:
     """The place a line holds: a line that changed in place (``body:``, ``asks:``,
     one ``opened:`` thread, the session pace) is said anew, never also as gone."""
@@ -207,8 +266,8 @@ def _slot(key: str) -> str:
 
 
 def _news(text: str, state: dict, plan_changed: bool, *,
-          letters_only: bool = False) -> tuple[str, list[str], list[str]]:
-    """The boundary minus what an earlier boundary already said: (news, said, told).
+          letters_only: bool = False) -> tuple[str, list[str], list[str], dict[str, str]]:
+    """The boundary minus what an earlier boundary already said: (news, said, told, asks).
 
     The wake shows everything; a post shows a line only when it is new, the
     status line only when the plan moved, and an owed letter only the first
@@ -217,19 +276,23 @@ def _news(text: str, state: dict, plan_changed: bool, *,
     shown here; one ``owed:`` line names the ones still owed from before.
     """
     header = _HEADER_LINE.search(text)
+    asks = dict(state.get("asks_said") or {})
     if header is None:
-        return "", [], []
+        return "", [], [], asks
+    before = set(state.get("said", []))
+    said: list[str] = []
     units: list[list[str]] = []
     for line in text[header.end():].splitlines():
         if line.startswith("  ") and units:
             units[-1].append(line)
-        elif line.startswith(("first-word: ", "next wake: ", "<!-- rest price: ", "runs: ")):
+        elif line.startswith(PRICE):
+            # Only a stop says it (``_stop_footer``); once said it stays said until it changes.
+            said.extend({_said_key(line)} & before)
+        elif line.startswith(("first-word: ", "next wake: ", "runs: ")):
             continue
         elif line.strip() and line != "owed:":
             units.append([line])
-    before = set(state.get("said", []))
     known = set(state.get("told", []))
-    said: list[str] = []
     told: list[str] = []
     body: list[str] = []
     letters: list[str] = []
@@ -244,13 +307,14 @@ def _news(text: str, state: dict, plan_changed: bool, *,
             if item.group(1) in known:
                 skipped.append(item.group(1))
             else:
-                letters.extend(unit)
+                letters.extend(_asks_once(unit, asks))
             continue
         if letters_only:
             continue
         status = unit[0].startswith("status:")
         key = ("status: · plan " + unit[0].partition(" · plan ")[2] if status
-               else _ageless(unit[0]) if unit[0].startswith(("opened: ", "asks: ")) else "\n".join(unit))
+               else _said_key(unit[0]) if unit[0].startswith(("opened: ", "asks: "))
+               else _said_key("\n".join(unit)))
         said.append(key)
         if (plan_changed if status else key not in before):
             body.extend(unit)
@@ -260,9 +324,9 @@ def _news(text: str, state: dict, plan_changed: bool, *,
     footer_prefixes = ("wakes at: ", "held next: ")
     body.extend("gone: " + key.split("\n")[0] for key in state.get("said", [])
                 if not letters_only and key not in said and _slot(key) not in slots
-                and not key.startswith(("status:", *footer_prefixes)))
+                and not key.startswith(("status:", PRICE, *footer_prefixes)))
     if not body and not letters:
-        return "", said, told
+        return "", said, told, asks
     shown = [item.group(1) for line in letters if (item := _ITEM_LINE.match(line))]
     owed = (["owed: " + " ".join(skipped) + " (shown before)"] if skipped and not letters_only else []) \
         + (["owed:"] if letters else [])
@@ -272,7 +336,7 @@ def _news(text: str, state: dict, plan_changed: bool, *,
         # A status line at the foot shows only when its text changed since it was last shown.
         footer = [line for line in body if line.startswith(footer_prefixes)]
         body = [line for line in body if not line.startswith(footer_prefixes)]
-    return "\n".join([head, *body, *owed, *letters, *footer, ""]), said, told
+    return "\n".join([head, *body, *owed, *letters, *footer, ""]), said, told, asks
 
 
 def attend_letters(room: Path) -> str:
@@ -287,11 +351,11 @@ def attend_letters(room: Path) -> str:
     if not unshown:
         return ""
     known.update(set(parsed.ids) - unshown | answered(room))
-    news, _, _ = _news(text, {"told": known}, False, letters_only=True)
+    news, _, _, asks = _news(text, {"told": known, "asks_said": state.get("asks_said")}, False, letters_only=True)
     if news:
         shown = parse_boundary(news)
         _shown(room, shown, _boundary_reading(room, "attend"), shown.ids)
-        _set_state(room, told=sorted(set(state.get("told", [])) | set(shown.ids)))
+        _set_state(room, told=sorted(set(state.get("told", [])) | set(shown.ids)), asks_said=asks)
         news = _with(news, _kits_in_letters(room, news))
     return news
 
@@ -310,11 +374,11 @@ def _stop_news(room: Path, text: str, parsed: Boundary, dropped: str | None = No
     state = _state(room)
     if "said" not in state:
         return dropped + "".join(line for line in text.splitlines(keepends=True)
-                                 if not line.startswith("<!-- rest price: "))
+                                 if not line.startswith(PRICE))
     plan = next((line.partition(" · plan ")[2] for line in text.splitlines()
                  if line.startswith("status:")), "")
-    news, said, told = _news(text, state, plan != state.get("plan", ""))
-    _set_state(room, said=said, told=told, plan=plan)
+    news, said, told, asks = _news(text, state, plan != state.get("plan", ""))
+    _set_state(room, said=said, told=told, plan=plan, asks_said=asks)
     header = _HEADER_LINE.search(text)
     if not news and parsed.ids and header:
         news = (f"<!-- port {header.group(1)} gen {header.group(2)} · {clock()} · owed  -->\n"
@@ -537,29 +601,39 @@ def _boundary_line(text: str, prefix: str) -> str:
                  if line.startswith(prefix)), "")
 
 
-def _stop_footer(text: str, *, resting: bool) -> str:
+def _stop_footer(room: Path, text: str, *, resting: bool) -> str:
+    """The held move and the price of resting, each only when it changed since this
+    session last showed it (at the wake, after a call or at a stop): ``said`` in the state."""
     move = _boundary_line(text, "held next: ")
     if not move:
         return ""
-    price = _boundary_line(text, "<!-- rest price: ").removesuffix(" -->")
-    if move.startswith("rest costs ") or " · rest costs " in move:
-        return f"{move} · before resting, name what you and the person need most now and what its route waits on"
-    keep = f"keep going on what you and the person need most now, not on what is next · top held: {move}"
-    if resting and price and move != f"rest costs {price}":
-        return f"rest price: {price}\n{keep}"
-    return keep
+    said = _state(room).get("said") or []
+    price = _boundary_line(text, PRICE).removesuffix(" -->")
+    lines, keys = [], []
+    if (key := _said_key(f"{PRICE}{price} -->")) not in said and resting and price and move != f"rest costs {price}":
+        lines.append(f"rest price: {price}")
+        keys.append(key)
+    if (key := _said_key(f"held next: {move}")) not in said:
+        lines.append(f"{move} · before resting, name what you and the person need most now and what its route waits on"
+                     if move.startswith("rest costs ") or " · rest costs " in move else
+                     f"keep going on what you and the person need most now, not on what is next · top held: {move}")
+        keys.append(key)
+    if keys:
+        _set_state(room, said=[*said, *keys])
+    return "\n".join(lines)
 
 
-def _poll(room: Path, stdin_text: str = '') -> str:
+def _poll(room: Path, stdin_text: str = '', *, ceiling: float | None = None) -> str:
     from .usage import dry_until_for
     home = home_of_room(room)
     shell = os.environ.get("BRNRD_BODY_SHELL")
     begun = time.monotonic()
     # Leave before the shell kills this hook: a killed hook ends the body.
-    ceiling = begun + max(_stop_timeout() - MARGIN, 0.0)
+    if ceiling is None:
+        ceiling = begun + max(_stop_timeout() - MARGIN, 0.0)
     wait = _wait(room, stdin_text)
     deadline = ceiling if wait is None else min(begun + wait, ceiling)
-    parked = released = False
+    parked = released = rested = False
     # Held since the first stop with nothing to do; a keepalive turn keeps the
     # mark, real work clears it. The loom displaces the longest held first.
     if not _state(room).get("held_at"):
@@ -575,6 +649,8 @@ def _poll(room: Path, stdin_text: str = '') -> str:
     from .ledger import release_reader
     release_reader(home_of_room(room))
     while True:
+        if shell in {"claude", "codex"} and _wait_outage(room, ceiling) == "end":
+            return ""
         order = _order(room)
         if _state(room).get("reincarnated") or order == "end":
             return ""
@@ -608,16 +684,22 @@ def _poll(room: Path, stdin_text: str = '') -> str:
                 deadline = ceiling
         done = answered(room) if parsed.ids else set()
         if dropped and set(parsed.ids) - done:
-            return _block(room, _stop_news(room, text, parsed, dropped), parsed)
+            news = _stop_news(room, text, parsed, dropped)
+            note = _in_flight_note(room)
+            return _block(room, "\n\n".join(filter(None, (news.rstrip(), note))), parsed)
         if (set(parsed.ids) - done if _hand() else
                 any(not letter.compact and letter.id not in done for letter in parsed.letters)):
-            return _block(room, _stop_news(room, text, parsed), parsed)
+            news = _stop_news(room, text, parsed)
+            note = _in_flight_note(room)
+            return _block(room, "\n\n".join(filter(None, (news.rstrip(), note))), parsed)
         # A run ending wins the hold, as a letter does; while runs are still
         # going the stop keeps holding up to its deadline (see below).
         ended_runs, running_runs = _soft(room, _runs_pending, room, default=(0, 0))
         if ended_runs:
             return _block(room, "", parsed, cap=False)
         if recorded and not running_runs:
+            if not rested:
+                _soft(room, _rested, room, 0)
             # Explicit rest, and nothing owed on this boundary. Leave. An idle
             # card is not a reason to start a turn on the way out.
             return ""
@@ -654,7 +736,46 @@ def _poll(room: Path, stdin_text: str = '') -> str:
                 rest + news + (extra + "\n" if extra else ""))
             _boundary_reading(room, "stop")
             return _json({"decision": "block", "reason": reason})
+        if not rested:
+            rested = True
+            _soft(room, _rested, room, running_runs)
         time.sleep(min(0.2, remaining))
+
+
+def _rested(room: Path, running: int) -> None:
+    """This stop ends the turn: one ``cue.shown`` fact with no cue in it, and the fuel there was."""
+    _set_state(room, rested_gen=parse_boundary(_boundary_text(room)).gen)  # A body woken warm is not a fresh one.
+    _record_cues(room, "rest", [], running)
+
+
+def _record_cues(room: Path, event: str, found: list[str], running: int = 0) -> None:
+    """What this output asked of the body, counted for the gauge (cuelog.py). The body never sees it."""
+    header = _HEADER_LINE.search(_boundary_text(room))
+    if header is None:
+        return
+    from .cuelog import record
+    record(room, event, found, strand=header.group(1), gen=int(header.group(2)),
+           shell=os.environ.get("BRNRD_BODY_SHELL") or "", runs=running)
+
+
+def _count_cues(room: Path, event: str, out: str) -> None:
+    """The cues in one finished hook output."""
+    if not out and event != "start":
+        return
+    from .cuelog import HELD, asks, wake_asks
+    if event == "start":
+        wake = room / "port" / "received.md"
+        if wake.is_file() and (found := wake_asks(wake.read_text(encoding="utf-8"))):
+            _record_cues(room, "wake", found)
+    if not out:
+        return
+    text = out
+    if out.startswith("{"):
+        payload = json.loads(out)
+        hook = payload.get("hookSpecificOutput") or {}
+        text = payload.get("reason") or hook.get("additionalContext") or hook.get("permissionDecisionReason") or ""
+    if found := asks(text, pre=event == "pre"):
+        _record_cues(room, "woke" if event == "stop" and not HELD.search(text) else event, found)
 
 
 def _unease(room: Path) -> str:
@@ -1181,6 +1302,31 @@ def _run_report(room: Path, event: str, stdin_text: str = "") -> tuple[str, list
     return runrail.report_block(claimed), rids, expect
 
 
+def _in_flight_note(room: Path) -> str:
+    """The runs a stop block leaves going while a letter is owed, named.
+
+    A stop that blocks on an owed letter returns at once so the body can answer
+    it; it does not hold on a run still in flight. Naming the run here says it
+    is still going and that its end will be delivered, so the body is not left
+    thinking the guard ignored the run; the end reaches it at the next post or
+    stop, as with any undelivered run.
+    """
+    try:
+        context = _runs_context(room)
+        if context is None:
+            return ""
+        home, thread, _strand, _gen = context
+        if not thread:
+            return ""
+        from . import runs as runrail
+        block = runrail.in_flight_block(runrail.in_flight(home, thread))
+        if not block:
+            return ""
+        return block + "\n  Answer the letter first; the run's end will be delivered when it finishes."
+    except Exception:  # noqa: BLE001 - a missing run record never costs the stop block
+        return ""
+
+
 def _runs_pending(room: Path) -> tuple[int, int]:
     """(ended and reportable now, still running) for this thread's undelivered runs."""
     context = _runs_context(room)
@@ -1557,25 +1703,6 @@ def _gated(room: Path, stdin_text: str) -> dict | None:
         return None
 
 
-def _first_hands(room: Path, stdin_text: str) -> str:
-    """The hands list once per body, at its first call behind a wall: the engine's manual is the
-    last thing a Claude body read before acting, so the record speaks after it (threads/hands-truth).
-    A body with no wall (codex) has no wall text to answer; its wake carries the list."""
-    from . import mark, notes
-    if os.environ.get(mark.WALL) != "1":
-        return ""
-    try:
-        payload = json.loads(stdin_text)
-        body = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
-        if not body or _state(room).get("hands_shown") == body:
-            return ""
-        _set_state(room, hands_shown=body)
-        from .selfrepo import HANDS_SHARE, wake_budget
-        return notes.hands_section(room, wake_budget() // HANDS_SHARE)
-    except Exception:  # noqa: BLE001 - the list is a bonus; the call never pays for it
-        return ""
-
-
 def _cant(room: Path, stdin_text: str) -> str:
     """A message to a person saying a hand is missing, held once per wake (cant.py)."""
     from . import cant
@@ -1624,11 +1751,24 @@ def _refused_hand(room: Path, payload: dict | str, by: str) -> str:
 
 
 def _site_refused(room: Path, stdin_text: str) -> str:
-    """A marked call that left the room and failed: its hand and grants, once per hand per body."""
+    """Report an explicit remote access refusal once per hand per body."""
     from . import notes
     try:
         payload = json.loads(stdin_text)
         if not isinstance(payload, dict) or payload.get("hook_event_name") != "PostToolUseFailure":
+            return ""
+        response = payload.get("tool_response")
+        stderr = response.get("stderr", "") if isinstance(response, dict) else ""
+        diagnostic = f"{payload.get('error', '')}\n{stderr}"
+        if not re.search(
+            r"\bHTTP(?:/[\d.]+)?[ :]+(?:401|403)\b"
+            r"|\b(?:401\s+Unauthorized|403\s+Forbidden)\b"
+            r"|\bGraphQL:\s*Resource not accessible by integration\b"
+            r"|\bthe requested URL returned error:\s*(?:401|403)\b"
+            r"|\bPermission to [^\s]+ denied\b"
+            r"|(?:^|\n)(?:gh:\s*)?Bad credentials\b",
+            diagnostic, re.IGNORECASE,
+        ):
             return ""
         key = notes._hand_key(payload)
         shown = list(_state(room).get("refused_hands") or ())
@@ -1751,7 +1891,7 @@ def _saw(room: Path, stdin_text: str) -> None:
         if not why and failed:
             response = payload.get("tool_response")
             why = str(response.get("stderr", "") if isinstance(response, dict) else response or "")
-        notes.saw(room, payload, failed, why.strip().splitlines()[-1] if why.strip() else "")
+        notes.saw(room, payload, failed, why)
     except Exception:  # noqa: BLE001
         return
 
@@ -1801,7 +1941,7 @@ def _lib_changes(room: Path) -> str:
 SPOKEN = 400
 
 
-def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "") -> str:
+def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "", remind: bool = False) -> str:
     """A person's owed letter as speech: who, where, when, their words, and the send that answers.
 
     The clock is the backstop, never the headline: a body hears a person talking
@@ -1809,6 +1949,7 @@ def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "") -
     boundary or an earlier refusal showed the letter whole) the words shrink to
     their head: the status line, not the letter again. ``mark`` leads the send when a
     refusal holds the body for this letter: the line runs as printed (seen-marks, qfbik).
+    ``remind`` is the one line a pre says once the letter has waited ten minutes.
     """
     reply = letter.reply if letter is not None else ""
     who = (letter.sender if letter is not None else "").split(":", 1)[-1].removeprefix("p-") or "someone"
@@ -1828,6 +1969,8 @@ def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "") -
     send = f'brnrd runtime send --re {ident} --to {reply} "…"' if reply and reply != "-" else ""
     if send and mark and reply.startswith("channel:"):
         send = f"{mark} {send}"
+    if remind:
+        return f"{who} still waiting {age // 60} min" + (": " + send if send else "")
     tail = f"live chat, {who} is waiting for you" if where else f"{who} is waiting for you"
     if age > 60:
         tail += f", no word back for {age} s"
@@ -1844,32 +1987,22 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
         # A missing/corrupt clock must not bypass the independent act guards.
         return "", False
     done = answered(room)
-    late = []
     waiting = []
     letters = {letter.id: letter for letter in parsed.letters}
     for ident, at in parsed.first_words.items():
         if ident in done or ident not in parsed.ids:
             continue
-        age = max(0, int(time.time() - datetime.fromisoformat(at).timestamp()))
-        waiting.append((ident, age))
-        if age > 60:
-            late.append((ident, age))
-    # A pre is not a boundary: it speaks only once the clock runs, and words a refusal must carry.
-    spoken = waiting if not refuse else late
-    # A start or post shows the letter whole in its own block; a pre shows no letters,
-    # so a refusal is where the words come whole, once.
-    heard = set(_state(room).get("heard") or ())
-    refused = set(_state(room).get("first_word_refused", []))
-    marks = {}
-    if refuse:
-        from .verbs_loom import ready_mark
-        marks = {ident: ready_mark(room, ident) for ident, age in late if age > 120 and ident not in refused}
-    text = "\n".join(_speech(letters.get(ident), ident, age, not refuse or ident in heard, marks.get(ident, ""))
-                     for ident, age in spoken)
-    if refuse and spoken and not heard.issuperset(ident for ident, _ in spoken):
-        _set_state(room, heard=sorted(heard | {ident for ident, _ in spoken}))
+        waiting.append((ident, max(0, int(time.time() - datetime.fromisoformat(at).timestamp()))))
+    # Each letter is spoken once; ``spoken`` holds its stage: 0 said, 1 reminded past ten minutes.
+    spoken = dict(_state(room).get("spoken") or {})
+    stages = dict(spoken)
     if not refuse:
-        return text, False
+        # A start or post shows the letter whole in its own block, so the speech is its head.
+        lines = [_speech(letters.get(ident), ident, age, True) for ident, age in waiting if ident not in spoken]
+        stages.update((ident, int(age > 600)) for ident, age in waiting if ident not in spoken)
+        if stages != spoken:
+            _set_state(room, spoken=stages)
+        return "\n".join(lines), False
     tool = ""
     try:
         payload = json.loads(stdin_text or "{}")
@@ -1889,9 +2022,24 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
     # Reading what the person sent, a photo included, is how a reply starts: never held for one.
     reading = tool == "Read" or (len(words) >= 3 and Path(words[0]).name == "brnrd"
                                  and words[1:3] == ["runtime", "letter"])
-    if sending or reading:
-        return text, False
-    overdue = [ident for ident, age in late if age > 120 and ident not in refused]
+    refused = set(_state(room).get("first_word_refused", []))
+    overdue = [ident for ident, age in waiting
+               if age > 120 and ident not in refused and not sending and not reading]
+    # A pre is not a boundary and shows no letters: it speaks only the words a refusal
+    # must carry, whole, and one line once a letter has waited ten minutes. A send is the answer.
+    from .verbs_loom import ready_mark
+    lines = []
+    for ident, age in waiting:
+        if ident in overdue:
+            lines.append(_speech(letters.get(ident), ident, age, False, ready_mark(room, ident)))
+        elif age > 600 and spoken.get(ident, 0) < 1 and not sending:
+            lines.append(_speech(letters.get(ident), ident, age, remind=True))
+        else:
+            continue
+        stages[ident] = int(age > 600)
+    if stages != spoken:
+        _set_state(room, spoken=stages)
+    text = "\n".join(lines)
     if not overdue:
         return text, False
     from .grants import refused as record_refusal
@@ -1903,6 +2051,24 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
         refused.add(ident)
     _set_state(room, first_word_refused=sorted(refused))
     return text, True
+
+
+def _wait_outage(room: Path, deadline: float) -> str:
+    """Wait outside all ledger and hook state locks."""
+    from . import outage_hold
+
+    state = outage_hold.read(room).get("state", "")
+    if state != "hold":
+        return state
+    from .ledger import release_reader
+    release_reader(home_of_room(room))
+    while state == "hold":
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or _order(room) == "end":
+            return "end"
+        time.sleep(min(0.25, remaining))
+        state = outage_hold.read(room).get("state", "")
+    return state
 
 
 def execute(event: str, room: Path, stdin_text: str) -> str:
@@ -1920,6 +2086,12 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                 _soft(room, _confirm_run_block, room, event, stdin_text)
                 _soft(room, _confirm_pending_runs, room, stdin_text, event == "stop")
     shell = os.environ.get("BRNRD_BODY_SHELL")
+    outage_ceiling = None
+    if event in {"post", "stop"} and shell in {"claude", "codex"}:
+        outage_ceiling = time.monotonic() + max(_stop_timeout() - MARGIN, 0)
+        if _wait_outage(room, outage_ceiling) == "end":
+            return ""
+
     if event in {"pre", "post"} and shell in {"grok", "vibe"}:
         # Grok calls the jack directly; Vibe's adapter also translates, so
         # this shared normalization must be idempotent. Every reader below
@@ -1941,6 +2113,11 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Not a boundary: letters wait for the call's result. A delegate's
         # call is guarded too, since the act is the strand's.
         said, refuse = _guard_warnings(room, "pre", stdin_text)
+        if shell in {"claude", "codex"}:
+            from . import outage_hold
+            if outage_hold.read(room).get("state") == "end":
+                refuse = True
+                said = "Inbox authority passed through another lease. End this attempt."
         guard_refused = refuse
         _soft(room, _read, room)
         first, first_refuse = _first_word(room, stdin_text, refuse=True)
@@ -1949,7 +2126,6 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         decision, payload = _marked(room, stdin_text)
         marked = decision.record() if decision else None
         by = "refused by a guard:\n" if refuse else "refused:\n"
-        said = "\n".join(filter(None, (said, _first_hands(room, stdin_text))))
         held = _cant(room, stdin_text)
         if held:
             said = "\n".join(filter(None, (said, held)))
@@ -2027,12 +2203,26 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     elif event == "start":
         from .reincarnate import base, heads, readme_hash
         _set_state(room, boundary_at=time.time(), turn_open=True, turn_at=time.time(),
-                   booted_at=time.time(), stops=0, scroll={}, mark_at=None, declared=None,
+                   booted_at=time.time(), stops=0, stop_holds=[], scroll={}, mark_at=None, declared=None,
                    transcript=_transcript_path(stdin_text),
                    heads=_soft(room, heads, room, default={}),
                    readme_seen=_soft(room, readme_hash, room, os.environ.get("BRNRD_THREAD") or ""),
                    readme_base=_soft(room, base, room, default=""))
-    text = _boundary_text(room)
+    text = ordinary = _boundary_text(room)
+    startup = None
+    if event == "start":
+        from .port import opened_line
+        try:
+            startup_path = room / "port" / "in" / "start-opened.md"
+            snapshot = startup_path.read_text()
+            startup_path.unlink()
+            startup = snapshot
+        except OSError:
+            pass
+        else:
+            lines = [line for line in text.splitlines(keepends=True) if not opened_line(line)]
+            lines[2:2] = [startup] if startup else []
+            text = "".join(lines)
     parsed = parse_boundary(text)
     opened = [[line.split()[1], line.split()[2], _ageless(line.rpartition(" · owed ")[2])]
               for line in text.splitlines() if line.startswith("opened: ")]
@@ -2051,15 +2241,19 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         boundary = _boundary_reading(room, "wake")
         text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
         if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left
-                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")):
+                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")
+                or _boundary_line(text, "idle: ")):
             return ""
         if parsed.ids:
             _shown(room, parsed, boundary, parsed.ids)
         _over(room, next((line for line in text.splitlines() if line.startswith("budget: ")), ""))
+        # The next post compares against the ordinary boundary so folded rows
+        # only surface when they actually change.
+        baseline = ordinary if startup is not None else text
         _set_state(room, plan=plan,
-                   **dict(zip(("said", "told"), _news(text, {}, True)[1:])))
+                   **dict(zip(("said", "told", "asks_said"), _news(baseline, {}, True)[1:])))
         text = "".join(line for line in text.splitlines(keepends=True)
-                       if not line.startswith("<!-- rest price: "))
+                       if not line.startswith(PRICE))
         return _clocked(text if text.endswith("\n") else text + "\n")
     if event == "post":
         state = _state(room)
@@ -2078,7 +2272,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             _set_state(room, left_said=left)
         # Every line is news the first time it appears; only the status line waits on the plan.
         dropped = _undelivered(room, stdin_text)
-        news, said, told = _news(text, state, plan_changed)
+        news, said, told, asks = _news(text, state, plan_changed)
         with _state_lock(room) as locked:
             if locked:
                 runs_text, runs_ids, _expect = _soft(room, _run_report, room, "post", stdin_text,
@@ -2086,7 +2280,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                 _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped), runs_ids)
             else:
                 runs_text, runs_ids = "", []
-        boundary = _boundary_reading(room, "post", said=said, told=told)
+        boundary = _boundary_reading(room, "post", said=said, told=told, asks_said=asks)
         if not news:
             if parsed.ids:
                 _shown(room, parsed, boundary, [])
@@ -2127,14 +2321,22 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     path = _transcript_path(stdin_text) or state.get("transcript") or ""
     _set_state(room, stops=int(state.get("stops") or 0) + 1, transcript=path)
     _soft(room, _turn, room, stdin_text)
-    out = _stop_block(room, text, plan) or _rest_hold(room, parsed)
+    # A stop with a run in flight ends the turn: the hold is the wait. A one-shot
+    # notice (next boot, README, mark, rest price) waits for a stop with no run
+    # going, so it never spends the first bare stop and the run's end comes back
+    # through the hold, as the rail text promises.
+    _ended, running = _soft(room, _runs_pending, room, default=(0, 0))
+    out = _stop_block(room, text, plan, notices=not running) or _rest_hold(room, parsed, running=running)
     resting = not out
     if resting:
-        out = _poll(room, stdin_text)
+        if outage_ceiling is None:
+            out = _poll(room, stdin_text)
+        else:
+            out = _poll(room, stdin_text, ceiling=outage_ceiling)
     if out:
         out = _soft(room, _attach_runs, room, out, parsed.gen, stdin_text, default=out)
         _opened(room)
-        footer = _stop_footer(_boundary_text(room), resting=resting)
+        footer = _stop_footer(room, _boundary_text(room), resting=resting)
         if footer:
             payload = json.loads(out)
             if isinstance(payload.get("reason"), str):
@@ -2148,8 +2350,14 @@ def rest_reason(state: dict, gen: int) -> str:
     return f"resting because {said['why']}" if said.get("gen") == gen else ""
 
 
-def _rest_hold(room: Path, parsed: Boundary) -> str:
-    """Hold once per generation and top wish, then record the reason for resting."""
+def _rest_hold(room: Path, parsed: Boundary, *, running: bool = False, beside: bool = False):
+    """Hold once per generation and top wish, then record the reason for resting.
+
+    ``running``: a run is in flight, so the stop belongs to the run hold in
+    ``_poll``. A pending rest reason is still recorded; the rest-price notice waits.
+    ``beside``: other holds block this stop, so nothing rests: return the hold as a
+    ``(name, text)`` section for their block, or nothing, and record no reason.
+    """
     from brr.daemon2.facts import Fact
 
     from .adapters import burn_fuel
@@ -2168,6 +2376,9 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
     pending = state.get("rest_pending") or {}
     if pending.get("gen") != parsed.gen:
         pending = {}
+    if beside and pending:
+        # The body already said why it rests: the reason is written at the stop that rests.
+        return ""
     home = home_of_room(room)
     fuel = burn_fuel(home)
     if not (fuel or pending or held_wishes):
@@ -2187,7 +2398,10 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
         queue = queues(found, waits_on(found, main_snapshot(home)))
         parked = {wish.id for wish, _ in unresolved(found, facts)}
         free = [wish.id for wish in movable(queue, thread, parked)]
-    if not pending and free and free[0] in held_wishes:
+    asked = bool(free) and free[0] in held_wishes
+    if beside and asked:
+        return ""
+    if not pending and asked:
         pending = {"id": f"rest.why:{parsed.strand}:{parsed.gen}:{free[0]}", "why": "no reason given"}
     if pending:
         if not any(fact.id == pending["id"] for fact in kind_facts(facts, "rest.why")):
@@ -2196,16 +2410,37 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
                                     "why": pending["why"], "wishes": free}))
         _set_state(room, rest_pending=None, rest_reason={"gen": parsed.gen, "why": pending["why"]})
         return ""
+    if running:
+        # The run hold wins; the rest-price notice comes at the next stop with no run going.
+        return ""
     if not free or not fuel:
         return ""
     shell, left = fuel
-    preview = _first_preview(room, state)
+    name = f"{free[0]} can move"
+    text = (f"Rest held: {name} and {shell} has {left:g}% left. "
+            + (f"Also movable: {', '.join(free[1:])}. " if free[1:] else "")
+            + "Before stopping, decide what most needs to move across the goals you hold. "
+            "Take that step, park on its actual dependency, or record why it must wait with "
+            '`brnrd runtime rest --why "<reason>"`.')
+    if beside:
+        _set_state(room, rest_held={"gen": parsed.gen, "wishes": [*held_wishes, free[0]]})
+        return name, text
+    preview = _first_preview(room, state, [name])
+    since = _holds_since(room, [name])
     _working(room, rest_held={"gen": parsed.gen, "wishes": [*held_wishes, free[0]]})
-    return _json({"decision": "block", "reason":
-                  f"Rest held: {free[0]} can move and {shell} has {left:g}% left. "
-                  "Before stopping, decide what most needs to move across the goals you hold. "
-                  "Take that step, park on its actual dependency, or record why it must wait with "
-                  '`brnrd runtime rest --why "<reason>"`.' + ("\n\n" + preview if preview else "")})
+    return _json({"decision": "block", "reason": "\n\n".join(filter(None, (since, text, preview)))})
+
+
+def _holds_since(room: Path, names: list[str]) -> str:
+    """Which holds are new since the last block of this session and which of its holds are
+    gone, so a hold that shows only once another is cleared is named; the names are kept."""
+    last = _state(room).get("stop_holds") or []
+    _set_state(room, stop_holds=names)
+    new = [name for name in names if name not in last]
+    gone = [name for name in last if name not in names]
+    if not (last and new):
+        return ""
+    return f"New since the last held stop: {', '.join(new)}." + (f" Held then, not now: {', '.join(gone)}." if gone else "")
 
 
 _OVER = re.compile(r" of (\S+), \+(\d+)%\)")
@@ -2227,24 +2462,19 @@ def _over(room: Path, line: str) -> str:
     return line
 
 
-def _goal_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> str:
-    """The home thread's body, through the one cue seam. A worker is not held.
-
-    The thread is the body's own (``BRNRD_THREAD``), so a worker's stop never reads
-    the ledger here; only the home thread's body pays for that read.
-    """
-    if not parsed.strand or not parsed.gen:
+def _pick_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> str:
+    """The home thread's body, handed a carry, has not said what it chose to do (review.py). Read off the ledger
+    until this gen has rested once; a worker's stop never pays for that read. Writes nothing: the preview asks too."""
+    if not parsed.strand or not parsed.gen or _state(room).get("rested_gen") == parsed.gen:
         return ""
     try:
         home = home_of_room(room)
     except ValueError:
         return ""
-    if thread is None:
-        thread = os.environ.get("BRNRD_THREAD")
-    if thread != home.main_thread():
+    if (os.environ.get("BRNRD_THREAD") if thread is None else thread) != home.main_thread():
         return ""
-    from .cues import goal_cues
-    return goal_cues(home, f"{parsed.strand}:{parsed.gen}")
+    from .review import miss
+    return miss(home, parsed.strand, parsed.gen)
 
 
 def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
@@ -2261,14 +2491,14 @@ def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
 STOP = "Rest held on {n}. Clear each, then stop. Full list repeated at each stop until cleared."
 
 
-def _first_preview(room: Path, state: dict) -> str:
+def _first_preview(room: Path, state: dict, holds: list[str]) -> str:
     if state.get("stops") != 1:
         return ""
     from .stop_preview import first_stop
-    return _soft(room, first_stop, room, state, default="Stop preview unavailable")
+    return _soft(room, first_stop, room, state, holds, default="Stop preview unavailable")
 
 
-def _stop_block(room: Path, text: str, plan: str) -> str:
+def _stop_block(room: Path, text: str, plan: str, *, notices: bool = True) -> str:
     """Everything the stop holds on, in one block (stop-list).
 
     Each miss is a section with its exact command: owed letters, a left in
@@ -2276,10 +2506,14 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     moved, an end not yet said, a broken guard, a kept folder's writes, an
     irreversible act with no receipt, a known folder touched, a paused call
     still undecided. The block comes back whole at
-    every stop after a call until it is empty. A stop again with no call and
-    the same misses passes: a body that has read the list and cannot clear it
+    every stop after a call until it is empty. The notices said once and the
+    movable wish (``_rest_hold``) come in the same block, never a stop later.
+    A stop again with no call and the same misses passes: a body that has read the list and cannot clear it
     is never trapped; the wishes asked about become ``left.asked`` facts then,
     and the wake shows them stale.
+
+    ``notices`` False: the once-per-generation notices (README, mark, next boot)
+    are not asked — a run in flight owns the stop and ``_poll`` holds it.
     """
     if _dry(room):
         # A turn without fuel fails; the hold sleeps instead.
@@ -2289,39 +2523,52 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     if parsed.settled is not None:
         return ""
     paused = describe(read_paused_record(room / "port")).rstrip("\n")
-    sections = [
-        _letter_miss(room, parsed, answered(room)),
-        # A goal read that fails costs the goal line, never the stop's other sections.
-        _soft(room, _goal_miss, room, parsed, default=""),
-        _left(room, True).rstrip("\n"),
-        _soft(room, _session_miss, room, parsed, default=""),
-        LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else "",
-        _end_miss(room, plan),
-        _guard_miss(room),
-        _kept_miss(room),
-        _receipt_miss(room),
-        paused,
-    ]
-    sections = [section for section in sections if section]
+    letters = _letter_miss(room, parsed, answered(room))
+    held = [(name, section) for name, section in (
+        ("owed letters", letters),
+        # A read that fails costs this line, never the stop's other sections.
+        ("pick", _soft(room, _pick_miss, room, parsed, default="")),
+        ("left in room", _left(room, True).rstrip("\n")),
+        ("session processes", _soft(room, _session_miss, room, parsed, default="")),
+        ("steps left", LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else ""),
+        ("open work", _end_miss(room, plan)),
+        ("broken guard", _guard_miss(room)),
+        ("kept folder", _kept_miss(room)),
+        ("receipts", _receipt_miss(room)),
+        ("paused call", paused),
+    ) if section]
     state = _state(room)
-    if not sections:
-        sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state),
-                                            _soft(room, _boot_miss, room, parsed, state, default="")] if section]
     count = int(state.get("stop_blocks") or 0)
     # Ages move between two stops with no call between them; they are not a new miss.
-    seen = _ageless("\n\n".join(sections))
-    if (count >= 3) if _hand() else (count and seen == state.get("stop_said")):
+    seen = _ageless("\n\n".join(section for _, section in held))
+    # A list the body has read and done nothing about passes as it is: no notice is spent on it.
+    same = bool(count) and seen == state.get("stop_said")
+    # Said once each, beside whatever else holds, and never part of ``seen``.
+    once = [(name, section) for name, section in (
+        ("context mark", _mark_miss(room, state)),
+        ("next boot", _soft(room, _boot_miss, room, parsed, state, default="")),
+        ("old asks", _soft(room, _old_asks, room, parsed, state, default="")),
+        ("README", _readme_miss(room, state)),
+    ) if section] if notices and not (count >= 3 if _hand() else same and held) else []
+    if (count >= 3) if _hand() else (same and not once):
         # Stopped again with nothing done since the same list: let it through.
         _asked(room, parsed, [ident for ident, _ in lefts])
         return ""
     known = _known_miss(room)
-    if sections or known:
+    if held or once or known:
         # The hand line rides a stop that already holds; alone it never holds one (notes.py).
         known = "\n\n".join(filter(None, (known, _hand_miss(room, state))))
-    if not sections and not known:
+    if not held and not once and not known:
         return ""
-    sections = [*sections, known] if known else sections
-    preview = _first_preview(room, state)
+    row = _soft(room, lambda: _rest_hold(room, parsed, beside=True)) if notices else None
+    # The README stays last: an act after its landing asks for it again.
+    named = [*held, *([("known folder", known)] if known else []), *([row] if row else []), *once]
+    if len(named) > 1 and named[-1][0] == "README":
+        named[-1] = ("README", named[-1][1] + "\nDo this one last: an act after it asks again.")
+    sections = [section for _, section in named]
+    names = [name for name, _ in named]
+    since = _holds_since(room, names)
+    preview = _first_preview(room, state, names)
     news = _stop_news(room, text, parsed) if parsed.ids else ""
     boundary = _boundary_reading(room, "stop")
     if parsed.ids:
@@ -2329,8 +2576,11 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     _working(room, stop_blocks=count + 1, stop_said=seen)
     head = STOP.format(n=f"{len(sections)} thing{'s' * (len(sections) > 1)}")
     people = _soft(room, _people, room, parsed, "stop", default="")
+    running = _in_flight_note(room) if letters else ""
     return _json({"decision": "block", "reason": "\n\n".join(
-        [head, *([preview] if preview else []), *sections, *([news] if news else []), *([people] if people else [])])})
+        [head, *([since] if since else []), *([preview] if preview else []), *sections,
+         *([running] if running else []),
+         *([news] if news else []), *([people] if people else [])])})
 
 
 END = """Work left on this thread (plan {plan}), with no disposition recorded. Choose one:
@@ -2363,6 +2613,23 @@ def _readme_miss(room: Path, state: dict) -> str:
     _set_state(room, readme_acts=[])
     facts = _soft(room, _readme_facts, room, thread, state, default="")
     return README.format(did=", ".join(did), thread=thread, facts=f"\n  {facts}" if facts else "")
+
+
+#: Seconds between two looks for asks grown too old: an age in days needs no reading at every stop.
+OLD_ASKS_EVERY = 3600.0
+
+
+def _old_asks(room: Path, parsed: Boundary, state: dict) -> str:
+    """At the home thread's stop, the asks to a person that stopped being a reason to wait (unasked.tell_old)."""
+    now = time.time()
+    if not parsed.strand or not parsed.gen or now - float(state.get("old_asks_at") or 0) < OLD_ASKS_EVERY:
+        return ""
+    home = home_of_room(room)
+    if os.environ.get("BRNRD_THREAD") != home.main_thread():
+        return ""
+    from .unasked import tell_old
+    _set_state(room, old_asks_at=now)
+    return tell_old(home, parsed.strand, parsed.gen)
 
 
 def _boot_miss(room: Path, parsed: Boundary, state: dict) -> str:
@@ -2518,7 +2785,10 @@ def log_error(room: Path) -> None:
 def run(event: str, room: Path, stdin_text: str) -> tuple[int, str]:
     """Fail open: exit 0 and no stdout, with the traceback in jack-errors.log."""
     try:
-        return 0, execute(event, room, stdin_text)
+        out = execute(event, room, stdin_text)
     except Exception:
         log_error(room)
         return 0, ""
+    if event in {"start", "pre", "post", "stop"}:
+        _soft(Path(room), _count_cues, Path(room), event, out)
+    return 0, out

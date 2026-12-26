@@ -61,13 +61,13 @@
 }
 
 /* a phone's Start slide is taller than the screen, so "Get started" (#start) comes to rest with its
-   buttons along the bottom edge. There the control lives in the nav's second row, beside the mark,
-   where no slide comes to rest */
+   buttons along the bottom edge. There the control is one word in the menu, where no slide comes to
+   rest and nothing can sit under it */
 @media (max-width: 760px) {
 	.landing-scene-pause {
-		top: 2.65rem;
-		right: auto;
-		bottom: auto;
-		left: 5.75rem;
+		position: static;
+	}
+	.landing-scene-pause span {
+		display: none;
 	}
 }

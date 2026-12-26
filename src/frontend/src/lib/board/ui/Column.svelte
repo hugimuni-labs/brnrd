@@ -1,5 +1,5 @@
 <script lang="ts">
-	import CallCard from './CallCard.svelte';
+	import BodyMenu from './BodyMenu.svelte';
 	import { bst, STATE_LABEL } from '../order.ts';
 	import { WORDS } from '../../marks.ts';
 	import RenderScope from './RenderScope.svelte';
@@ -14,8 +14,6 @@
 	import LetterTree from './LetterTree.svelte';
 	import Ledger from './Ledger.svelte';
 	import Calls from './Calls.svelte';
-	import Ref from './Ref.svelte';
-	import { strip } from '../calls.ts';
 	import { rowsTitle, threadRows } from '../needs.ts';
 
 	import { board, WINDOW } from './board.svelte.ts';
@@ -25,31 +23,11 @@
 	const B = $derived(t.board || {});
 	// A thread drawn as the phone's thread screen: rolled up over the first screen on a phone, the thread column on a
 	// desktop (desk-flow: the same chronological timeline at every width).
-	const chatSheet = $derived(!inbox && (b.sheet === t.id || b.third === t.id));
-	// the box's dot on this thread's title (board-lens): pressed, or the box stands under this thread and nothing
-	// more specific holds the dot
+	const chatSheet = $derived(b.sheet === t.id || b.third === t.id);
 	const titleDot = $derived(
-		!inbox &&
-			!b.replying &&
-			!b.answering &&
-			!b.armed &&
-			(b.draftThread === t.id ||
-				(b.draftThread === undefined &&
-					(b.sheet === t.id || (!b.phone && !b.wide && b.third === t.id))))
+		!inbox && !b.replying && !b.answering && !b.armed && b.draftThread === t.id
 	);
 	const colour = $derived(chatSheet ? threadColour(t.id) : hue(t.id));
-	const sheeted = $derived(chatSheet);
-	const sheetCard = $derived.by(() => {
-		if (!sheeted || (chatSheet && !b.sheetWish)) return;
-		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
-		const mine = [...b.lists.asks, ...b.lists.judge].filter(
-			(card) =>
-				card.thread === t.id ||
-				(card.thread === 'inbox' &&
-					(wishes.has(card.call.wish) || wishes.has(card.call.parent ?? '')))
-		);
-		return mine.find((card) => card.call.wish === b.sheetWish) ?? mine[0];
-	});
 	const strand = $derived((t.strands || []).slice(-1)[0]);
 	const rows = $derived(inbox ? null : threadRows(b.model?.wishes ?? [], t.id));
 	const now = $derived(
@@ -99,7 +77,8 @@
 		const at = landing && !inbox ? landAt(b.place.y[t.id]) : null;
 		landing = false;
 		/* only the inbox reads in time and sticks to its newest; a thread opens at its top, the wish that waits first */
-		const bottom = inbox && (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40);
+		const bottom =
+			inbox && !chatSheet && (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40);
 		first = false;
 		if (at != null && !chatSheet) tick().then(() => pane && (pane.scrollTop = at));
 		else if (bottom) tick().then(() => pane && (pane.scrollTop = pane.scrollHeight));
@@ -119,7 +98,7 @@
 		if (back !== undefined) {
 			b.returnTop.delete(t.id);
 			tick().then(() => (scroll.scrollTop = back));
-		} else if (!sheetCard && (!openedChat || (near && !fetchingOlder)))
+		} else if (!openedChat || (near && !fetchingOlder))
 			tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
 		openedChat = true;
 	});
@@ -131,7 +110,7 @@
 	let atTop = $state(false),
 		atEnd = $state(true);
 	$effect(() => {
-		if (!pane || !inbox) return;
+		if (!pane || !inbox || chatSheet) return;
 		const p = pane;
 		const keep = () => {
 			low = p.scrollHeight - p.clientHeight - p.scrollTop < 40;
@@ -160,24 +139,38 @@
 	async function previous() {
 		if (!pane || fetchingOlder || !b.store.threads.get(t.id)?.more) return;
 		const scroll = pane;
+		const anchor = scroll.querySelector<HTMLElement>(
+			'[data-item="' + CSS.escape(b.activeCallTrace?.item ?? '') + '"]'
+		);
+		const anchorTop = anchor?.getBoundingClientRect().top;
 		const height = scroll.scrollHeight;
 		const top = scroll.scrollTop;
 		fetchingOlder = true;
 		try {
 			if (!(await b.older(t.id))) return;
 			await tick();
-			scroll.scrollTop = top + scroll.scrollHeight - height;
+			if (anchor && anchorTop !== undefined && anchor.isConnected) {
+				scroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+			} else {
+				scroll.scrollTop = top + scroll.scrollHeight - height;
+			}
 		} finally {
 			fetchingOlder = false;
 		}
 	}
 	async function onscroll() {
-		if (chatSheet && pane && pane.scrollTop < 80 && pane.scrollHeight > pane.clientHeight) {
+		if (
+			chatSheet &&
+			pane &&
+			b.highlight !== b.activeCallTrace?.item &&
+			pane.scrollTop < 80 &&
+			pane.scrollHeight > pane.clientHeight
+		) {
 			await previous();
 			return;
 		}
 		if (jumped) return void (jumped = false);
-		if (!pane || !inbox || !more || pane.scrollTop > 200) return;
+		if (!pane || !inbox || chatSheet || !more || pane.scrollTop > 200) return;
 		const h = pane.scrollHeight;
 		if (hidden) b.shown.set(t.id, (b.shown.get(t.id) ?? WINDOW) + WINDOW);
 		else if (!(await b.older(t.id))) return;
@@ -189,7 +182,7 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -- the forge url -->
 <section
 	class="column"
-	aria-label={inbox ? 'conversation' : t.id}
+	aria-label={inbox ? 'Main conversation' : b.demo ? (t.title ?? t.id) : t.id}
 	class:inbox
 	class:threadcol={!inbox}
 	class:red={B.red || (!inbox && (t.work?.red || t.work?.owner === 'nobody'))}
@@ -201,19 +194,21 @@
 	onmouseleave={() => b.hovered === t.id && (b.hovered = null)}
 >
 	<div class="heading">
+		{#if t.computer}<div class="computer">
+				{t.computer.name}{t.computer.status === 'asleep' ? ' · asleep' : ''}
+			</div>{/if}
 		<h2>
 			<button type="button" class="home" aria-label="back to the overview" onclick={() => b.home()}
 				>‹</button
 			>{#if !inbox}<Mark m={{ kind: 'thread', state: 'one' }} />{/if}<span class="name"
-				>{inbox ? 'conversation' : t.id}</span
+				>{inbox ? 'Main conversation' : t.id}</span
 			>{#if !inbox}<button
 					type="button"
 					class="about-title"
 					data-about-thread={t.id}
 					aria-pressed={titleDot}
-					aria-label={titleDot ? 'Drop: what you write is about ' + t.id : 'Write about ' + t.id}
-					title={titleDot ? 'what you write is about this thread' : 'write about this thread'}
-					onclick={() => (titleDot ? b.dropAbout() : b.talkAbout(t.id))}><i></i></button
+					onclick={() => (titleDot ? b.dropAbout() : b.talkAbout(t.id))}
+					>Write to this thread</button
 				>{/if}{#if B.state === 'settled'}<button
 					type="button"
 					class="unsettle"
@@ -238,40 +233,48 @@
 					aria-label="open on the forge">↗</a
 				>{/if}
 		</h2>
-		<div
-			class="state"
-			data-say={line.kind || undefined}
-			title={!inbox && t.work?.title
-				? t.work.title
-				: strand
-					? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
-					: undefined}
-		>
+		<div class="thread-status">
 			{#if strand?.state === 'working' || strand?.state === 'holding'}<span
 					class="pulse"
 					class:hold={strand.state === 'holding'}
-				></span>{/if}<span class="say">{line.text}</span>{#if !inbox && t.work?.plan}
-				· <span class="plan">{t.work.plan}</span>
-			{:else if (inbox || !t.work) && t.plan?.total}
-				{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span
-				>{/if}{#if rows}
-				{line.text || t.plan?.total ? ' · ' : ''}<span
-					class="rows"
-					class:due={rows.met < rows.total}
-					title={rowsTitle(rows)}
-					style:--met="{(100 * rows.checked) / rows.total}%"
-					style:--word="{(100 * rows.met) / rows.total}%"
-					>rows {rows.met}/{rows.total}<i class="rows-bar" aria-hidden="true"></i></span
-				>{#if rows.yours}
-					· <span class="rows-yours" title="proposed rows: each waits on your word"
-						>{rows.yours} waits on you</span
-					>{/if}{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
-				· <span
-					class="bytes"
-					class:over={t.plan.bytes > t.plan.cap * 0.9}
-					title="Plan bytes, carried at every wake; the conversation's README keeps it under {t.plan
-						.cap}">{t.plan.bytes}/{t.plan.cap} B</span
-				>{/if}
+				></span>{/if}
+			<div
+				class="state"
+				data-say={line.kind || undefined}
+				title={!inbox && t.work?.title
+					? t.work.title
+					: strand
+						? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
+						: undefined}
+			>
+				<span class="say"
+					>{strand?.body && line.text.startsWith(strand.body + ' ')
+						? line.text.slice(strand.body.length + 1)
+						: line.text}</span
+				>{#if !inbox && t.work?.plan}
+					· <span class="plan">{t.work.plan}</span>
+				{:else if (inbox || !t.work) && t.plan?.total}
+					{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span
+					>{/if}{#if rows}
+					{line.text || t.plan?.total ? ' · ' : ''}<span
+						class="rows"
+						class:due={rows.met < rows.total}
+						title={rowsTitle(rows)}
+						style:--met="{(100 * rows.checked) / rows.total}%"
+						style:--word="{(100 * rows.met) / rows.total}%"
+						>rows {rows.met}/{rows.total}<i class="rows-bar" aria-hidden="true"></i></span
+					>{#if rows.yours}
+						· <span class="rows-yours" title="proposed rows: each waits on your word"
+							>{rows.yours} waits on you</span
+						>{/if}{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
+					· <span
+						class="bytes"
+						class:over={t.plan.bytes > t.plan.cap * 0.9}
+						title="Plan bytes, carried at every wake; the conversation's README keeps it under {t
+							.plan.cap}">{t.plan.bytes}/{t.plan.cap} B</span
+					>{/if}
+			</div>
+			{#if !b.demo}<BodyMenu thread={t.id} />{/if}
 		</div>
 		{#if B.why && !folded}<div class="why {B.state === 'waiting' ? 'waiting' : 'mine'}">
 				{B.why}
@@ -288,44 +291,10 @@
 				{/each}
 			</div>{/if}
 	</div>
-	{#if inbox}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope>{/if}
+	{#if inbox && !chatSheet}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope
+		>{/if}
 	<div class="messages" bind:this={pane} {onscroll}>
-		{#if sheetCard}
-			{@const sheetCall = sheetCard.call}
-			{@const sheetResult = strip(sheetCall, b.model?.wishes ?? [])}
-			<div class="sheet-call">
-				<CallCard
-					call={sheetCall}
-					thread={t.id}
-					{colour}
-					goal={sheetCard.goal}
-					sending={b.sending.has(sheetCall.wish)}
-					onPick={() =>
-						b.answer(
-							sheetCall.wish,
-							sheetCall.kind === 'ask' ? 'done' : 'agree',
-							sheetCall.delivery_id
-						)}
-					onWrite={() => b.answer(sheetCall.wish, 'correct', sheetCall.delivery_id)}
-					onTag={() => b.go(t.id)}
-					pinned
-				>
-					{#snippet result()}
-						{#if sheetResult}
-							<div class="opened-result" data-result={sheetResult.kind}>
-								<b>{sheetResult.label}</b>
-								{#if sheetResult.detail}<p>{sheetResult.detail}</p>{/if}
-								{#if sheetResult.kind === 'picture' && /^https?:/.test(sheetResult.ref)}
-									<img src={sheetResult.ref} alt={sheetResult.detail || sheetResult.label} />
-								{/if}
-								<p class="ref-line"><Ref ref={sheetResult.ref} /></p>
-							</div>
-						{/if}
-					{/snippet}
-				</CallCard>
-			</div>
-		{/if}
-		{#if !inbox}
+		{#if !inbox || chatSheet}
 			{#if chatSheet}
 				{#if b.store.threads.get(t.id)?.more}
 					<button type="button" class="chat-page" onclick={previous} disabled={b.loading.has(t.id)}>
@@ -345,15 +314,7 @@
 		{:else if more}<div class="empty older">
 				{b.loading.has(t.id) ? 'loading…' : '▴ older'}
 			</div>{/if}
-		{#if inbox}
-			{#if b.conversationWish}<div class="conversation-wish">
-					<button
-						type="button"
-						class="close"
-						aria-label="close the wish"
-						onclick={() => (b.conversationWish = null)}>×</button
-					><Ledger {t} letters={[]} only={b.conversationWish} />
-				</div>{/if}
+		{#if inbox && !chatSheet}
 			<div class="chat"><LetterTree {letters} col={t.id} {inbox} bind:hidden /></div>
 			{#if !atTop || !atEnd}<div class="jumps">
 					<div>

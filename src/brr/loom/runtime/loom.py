@@ -28,23 +28,24 @@ from brr.daemon2.facts import Fact
 
 from .adapters import body_label, resolve
 from .clock import beside_z, person_time
-from .bodies import COMMANDS, TABLE, Observation, decide, fact_for, row_for, state_of
+from .bodies import COMMANDS, STARTABLE, TABLE, Observation, decide, fact_for, row_for, state_of
 from .faces import propose, proposal_line
 from .health import Health, body_line
 from .roomsense import room_line
 from .library import problem_line
 from .since import since_gone
 from .receipts import source_root
-from .tally import counted, laps
+from .tally import (add as tally_add, checkpoint_fallback, counted, laps, partitioned,
+                    stage, stage_counted, measured_run, measured_popen, measured_wait)
 from .update import Updater, moved_line, offer_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
-from .ledger import LedgerView, kind_facts, LedgerConflict, append, read_facts
+from .ledger import LedgerConflict, LedgerView, append, attempt_fact_id, kind_facts, read_facts, try_append
 from .registry import KINDS
 from .port import (
     fact_from_port, fact_from_taint, letter_attachments, letter_replies,
     parse_boundary, parse_frontmatter, render_boundary,
 )
-from .tick_inputs import stat as _stat, tick_inputs, watch_inputs
+from .tick_inputs import ValueStamp, read_json as _read_json, stat as _stat, tick_inputs, watch_inputs, watch_stamp
 from .project import cached_projection, projection_cache, fold, generation, is_notice, reply_channels, sender_threads
 from .owners import active_owners, letters_for, letter_owners
 from .lifecycle import keeping, main_snapshot
@@ -54,7 +55,7 @@ from .conditions import observe_conditions
 from .welcome import observe_welcome
 from .waits import Watcher, forge_wants, observe_waits, shown_lines as wait_lines
 from .selfrepo import (
-    AUTHOR_EMAIL, AUTHOR_NAME, SelfError, _env_without_pin, git,
+    AUTHOR_EMAIL, AUTHOR_NAME, RoomStartDeferred, SelfError, _env_without_pin, git,
     ensure_room, forge_threads, repaired_line, run_wake, seed_root,
 )
 
@@ -243,10 +244,16 @@ def _write_jack(room: Path, line: str) -> Path:
     ``$BRNRD_JACK`` is a single word: zsh, which Codex runs commands through,
     never splits an unquoted variable, so a whole command line there was one
     file name that did not exist (letter 11405).
+
+    It first leaves its pid in ``port/hooks``, which every ``exec`` after it keeps, so a stop
+    knows the body's other hooks from a process the body left running (``running.hooks``).
     """
+    from .running import HOOKS
     path = room / "port" / "jack"
-    text = f"#!/bin/sh\nexec {line} \"$@\"\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    marks = room / "port" / HOOKS
+    # ``true``, not ``:``: a failed redirection on a special builtin would end the hook.
+    text = f"#!/bin/sh\ntrue 2>/dev/null >{shlex.quote(str(marks))}/$$\nexec {line} \"$@\"\n"
+    marks.mkdir(parents=True, exist_ok=True)
     if not (path.is_file() and path.read_text() == text):
         atomic_write(path, text)
     path.chmod(0o755)
@@ -314,6 +321,11 @@ def _record(home: Home, kind: str, data: dict, fact_id: str) -> Fact:
     return append(home, Fact(kind=kind, by=_by(home), data=data, id=fact_id))
 
 
+def _try_record(home: Home, kind: str, data: dict, fact_id: str):
+    """Record without waiting on another holder: stored Fact, QUEUED, or LockContended."""
+    return try_append(home, Fact(kind=kind, by=_by(home), data=data, id=fact_id))
+
+
 class WakeFailure(SelfError):
     """Preparation belongs to the home unless an input is intrinsically too big."""
 
@@ -322,11 +334,13 @@ class WakeFailure(SelfError):
         self.letter_ids = tuple(letter_ids)
 
 
-def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None, *, revision=""):
+def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None,
+                facts=None, *, revision="", carry="", reads=None):
     with tempfile.TemporaryFile(mode="w+") as wake, tempfile.TemporaryFile(mode="w+") as why:
         code = run_wake(clone, thread, owed_path, loom_part=part_path, repos=repo_file,
                         core=core_path, stdout=wake, stderr=why, recipe=recipe,
-                        sizes=core_path.with_name("sizes.json"), revision=revision)
+                        sizes=core_path.with_name("sizes.json"), facts=facts,
+                        revision=revision, carry=carry, **({"reads": reads} if reads is not None else {}))
         wake.seek(0)
         why.seek(0)
         return code, wake.read(), why.read().strip()
@@ -343,7 +357,8 @@ def _loom_line(home, facts) -> str:
         return ""
 
 
-def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path, repo_file, core_path, *, revision=""):
+def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
+                repo_file, core_path, facts=None, *, revision="", carry="", reads=None):
     """Run the recipe; a start is never refused for the home's sake (11737, 11739).
 
     The resident is who repairs its home, and it can only do that awake. A letter
@@ -352,11 +367,14 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
     are left for the first boundary, which shows unread letters whole. A wake no
     recipe can build, for any reason, boots on the loom's minimal wake (core, the
     loom part and the letters). ``owed.json`` ends as the letters the wake carried.
+    ``reads`` is what the ledger said (``_wake_reads``); without it, it is read here.
     """
     def attempt(carried, text, recipe):
         atomic_write(owed_path, json.dumps(carried))
         atomic_write(part_path, text)
-        return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe, revision=revision)
+        return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe,
+                           facts=facts, revision=revision, carry=carry,
+                           reads=reads.wake if reads is not None else None)
 
     from .converge import WAKE_FALLBACK, record
     rows = _cut_letters(home, strand, gen, rows, owed_path.parent / "letters")
@@ -409,11 +427,13 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
     atomic_write(owed_path, json.dumps(rows))
     atomic_write(part_path, part)
     try:
-        floor = wake_floor(home, thread)
+        floor = wake_floor(home, thread) if reads is None else reads.floor()
     except Exception as exc:  # noqa: BLE001 - a floor that cannot be read still boots
         _log(home, f"start {strand}: floor unreadable ({exc})")
         floor = ""
-    core, occasion = minimal_wake(clone, thread, owed_path, part_path, repo_file, broken, home, floor)
+    core, occasion = minimal_wake(clone, thread, owed_path, part_path, repo_file, broken, home, floor,
+                                  **({"shell": reads.shell, "words": reads.words} if reads is not None else {}))
+    occasion = carry + occasion
     atomic_write(core_path, core)
     atomic_write(core_path.with_name("sizes.json"), json.dumps({
         "total": len((core + occasion).encode("utf-8")),
@@ -451,21 +471,29 @@ def _cut_letters(home, strand, gen, rows, folder):
     return out
 
 
-def _record_sizes(home, room, strand, gen, thread, wake):
+def _record_sizes(home, room, strand, gen, thread, wake, facts=None, *, goals_tip=""):
     """``wake.sizes``, the wake gauge's fact for this boot; a failure costs the fact, never the wake."""
     try:
         sizes = json.loads((room / "port" / "sizes.json").read_text())
         total = len(wake.encode("utf-8"))
         parts = dict(sizes["parts"])
-        # A carry the Loom part shows cut also opens the wake whole, on top of the recipe's count.
+        # Account for any bytes added after the recipe measured the wake.
         if extra := total - sum(parts.values()):
-            parts["carry"] = extra
+            parts["opening"] = extra
         data = {"thread": thread, "strand": strand, "gen": gen,
                 "budget": int(os.environ.get("LOOM_BUDGET_BYTES") or 24000),
                 "total": total, "parts": parts}
+        if goals_tip:
+            data["goals_tip"] = goals_tip
         if sizes.get("folded"):
             data["folded"] = list(sizes["folded"])
-        _record(home, "wake.sizes", data, f"wake.sizes:{strand}:{gen}")
+        if sizes.get("foldable"):
+            data["foldable"] = int(sizes["foldable"])
+        stored = _record(home, "wake.sizes", data, f"wake.sizes:{strand}:{gen}")
+        # The compact state carries wake.sizes rows now; fold this local write
+        # so the tail advance does not meet it later as a late fact.
+        if facts is not None and hasattr(facts, "append"):
+            facts.append(stored)
     except Exception as exc:  # noqa: BLE001
         _log(home, f"start {strand}: wake sizes not recorded ({exc})")
 
@@ -509,7 +537,14 @@ def notice(home: Home, facts: list[Fact], kind: str, subject: str, what: str, ca
     callable says which earlier ones the new one covers.
     """
     ident = notice_id(kind, subject)
-    if (ident in facts.by_id if isinstance(facts, LedgerView) else any(fact.id == ident for fact in facts)):
+    if isinstance(facts, LedgerView):
+        known = ident in facts.by_id
+    elif hasattr(facts, "has_id"):
+        # The tick's compact state: one id lookup, not a walk of every stored row.
+        known = facts.has_id(ident)
+    else:
+        known = any(fact.id == ident for fact in facts)
+    if known:
         return False
     from .labels import Label, SELF_AUDIENCE, _sender_label, join, strand_label
     label = Label(taint, SELF_AUDIENCE)
@@ -642,24 +677,34 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
 
 
 def _closures(home: Home, facts: list[Fact], threads: list[str]) -> list[Fact]:
-    from .lifecycle import CLOSED, closing_commit, landed_reader, main_tree
+    from .lifecycle import CLOSED, closing_commits, landed_reader, main_tree
     writers = sender_threads(facts)
-    ids = facts.by_id if isinstance(facts, LedgerView) else {fact.id for fact in facts}
+    if isinstance(facts, LedgerView):
+        ids = facts.by_id
+    elif hasattr(facts, "has_id"):
+        ids = None
+    else:
+        ids = {fact.id for fact in facts}
     read_thread = landed_reader(home)
-    tree = None
+    closed = []
     for thread in threads:
         data = read_thread(thread)
-        if data.get("status") not in CLOSED:
-            continue
-        # main is read once for the pass: ~180 closed threads each asked for it.
-        tree = tree or main_tree(home.root / "self")
-        commit, why, writer = closing_commit(home, thread, tree)
+        if data.get("status") in CLOSED:
+            closed.append((thread, data))
+    if not closed:
+        return facts
+    # One history walk answers every closed thread still missing from the cache.
+    tree = main_tree(home.root / "self")
+    commits = closing_commits(home, [thread for thread, _ in closed], tree)
+    for thread, data in closed:
+        commit, why, writer = commits[thread]
         ident = f"thread.closed:{thread}:{commit}"
-        if ident not in ids:
+        present = ident in ids if ids is not None else facts.has_id(ident)
+        if not present:
             facts.append(_record(home, "thread.closed", {
                 "thread": thread, "status": data["status"], "why": why, "commit": commit,
             }, ident))
-            if not isinstance(facts, LedgerView):
+            if isinstance(ids, set):
                 ids.add(ident)
         opener = str(data.get("opened-by", ""))
         if opener.startswith("thread:") and writers.get(writer) != opener.removeprefix("thread:"):
@@ -685,8 +730,10 @@ def _policy(home: Home, thread: str) -> str | None:
 
 
 def _handover(facts: list[Fact], thread: str, gen: int, threads: dict[str, str],
-              home: Home | None = None) -> tuple[str, str, str]:
-    """The carried text, the written record, and its last known writing time."""
+              landed: tuple[str, int, str] | None = None) -> tuple[str, str, str]:
+    """The carried text, the written record, and its last known writing time.
+
+    ``landed`` is the README's last landing (``_landed``)."""
     lease = next((f for f in reversed(facts) if f.kind == "lease" and str(f.data.get("thread")) == thread
                   and int(f.data.get("gen") or 0) == gen - 1), None)
     if lease is None:
@@ -700,7 +747,6 @@ def _handover(facts: list[Fact], thread: str, gen: int, threads: dict[str, str],
         lines.append(str(reincarnate.data.get("why", "")))
     if reincarnate is None:
         lines.append("See the thread README and the remaining steps on its wishes.")
-    landed = _landed(home, thread) if home is not None else None
     written = landed[1] if landed else 0
     if reincarnate is None:
         last_note = next((f for f in reversed(facts) if f.kind == "note"
@@ -779,10 +825,128 @@ def _read_by_predecessors(facts: list[Fact], thread: str, strand: str,
     )
 
 
+def _ask_here(facts):
+    """``ask`` for a caller that holds the ledger itself: the read runs at once."""
+    return lambda name, read: read(facts, lambda _part, fn, *args, **kwargs: fn(*args, **kwargs))
+
+
+def _wake_reads(home, facts, step, *, strand, thread, gen, letters, threads, room, landed, shelf, fuel):
+    """Everything a wake and its first boundary take from the ledger, read at one moment.
+
+    A start's worker has this run by the tick, on the tick's own view
+    (``_StartLane.ask``), so the answer holds only text and immutable facts: no
+    row of a view that the tick goes on changing. It writes nothing. ``step``
+    names each part for the line that says which one was slow.
+    """
+    from types import SimpleNamespace
+
+    from .dispositions import is_person
+    from .home import one_main
+    from .lifecycle import main_tip
+    from .moltcost import wake_line
+    from .port import opened_lines
+    from .runs import in_flight_lines
+    from .selfrepo import _floor_block, goal_rows_for, wake_reads
+    from .threads import thread_table
+
+    out = SimpleNamespace(letters=letters)
+    attachments = step("letter_attachments", letter_attachments, home.root, facts)
+    reply_context = step("reply_context", _reply_context, facts, thread, letters, room)
+    ordered = out.ordered = sorted(letters, key=lambda letter: (
+        not is_person(letter), bool(letter.data.get("reincarnate"))))
+    owners = step("letter_owners", letter_owners, facts, main_snapshot(home)) if ordered else {}
+    out.rows = [dict(letter.data, attachments=list(attachments.get(letter.id, [])),
+                     reply_context=reply_context.get(letter.id, ""),
+                     reply_to=owners[letter.id].reply_to)
+                for letter in ordered]
+    out.inherited = step("read_by_predecessors", _read_by_predecessors, facts, thread, strand, letters, threads)
+    out.carry, out.context_note, last_written = step("handover", _handover, facts, thread, gen, threads, landed)
+    out.gone = step("since_gone", since_gone, facts, strand, gen, thread, threads, home.install_id(),
+                    note=out.context_note, carry=out.carry, last_written=last_written)
+    if out.carry and thread == home.main_thread():
+        from .review import framed
+        out.gone = framed(out.gone)
+    out.revision = step("loom_line", _loom_line, home, facts)
+    out.waits = step("wait_lines", wait_lines, home, facts, thread)
+    out.unlisted = []
+    if thread == home.main_thread():
+        try:
+            from .library import unlisted
+            out.unlisted = step("unlisted", unlisted, facts, shelf)
+        except Exception as exc:  # noqa: BLE001 - a wake never fails on this line
+            _log(home, f"start {strand}: touched places not offered: {exc}")
+    from .drafts import summary as drafts_summary
+    out.drafts = step("drafts", drafts_summary, facts, strand)
+    out.cost = step("molt_cost", wake_line, facts, thread)
+
+    def floor():
+        if not isinstance(out.wake, Exception):
+            return _floor_block(out.wake.compact_goals)
+        if isinstance(out.spare, Exception):
+            raise out.spare
+        return out.spare
+
+    out.floor, out.shell, out.spare, out.words = floor, "", "", ""  # words: what the minimal wake prints too
+    # The goal rows and the tip recorded beside them are read off one main.
+    with one_main():
+        out.goals_tip = main_tip(home.root / "self")
+        try:
+            out.wake = step("wake_reads", wake_reads, home, facts, thread, revision=out.revision, fresh=True,
+                            molted=bool(out.carry))
+            out.shell, out.words = out.wake.shell, out.wake.words + out.wake.goals
+        except Exception as exc:  # noqa: BLE001 - _build_wake decides: such a wake boots on the minimal one
+            out.wake = exc
+            try:
+                from .grants import words_section
+                out.words = words_section(facts, thread)
+            except Exception as again:  # noqa: BLE001 - a wake without them still boots
+                _log(home, f"start {strand}: standing words unreadable ({again})")
+            try:
+                from .briefing import lease_shell
+                from .wishes import waits_on, wishes as fold_wishes
+                out.shell = lease_shell(facts, thread)
+                told = fold_wishes(facts)
+                out.spare = _floor_block(goal_rows_for(home, thread, told, waits_on(told, main_snapshot(home)), facts))
+            except Exception as again:  # noqa: BLE001 - a floor that cannot be read still boots
+                out.spare = again
+    state = step("fold", fold, facts)
+    shown = state.shown.get(strand, set())
+    opened = step("thread_table", thread_table, home, facts, f"thread:{thread}")
+    forge = _forge(home)
+    out.startup = opened_lines(thread, opened, forge,
+                               opened_since=step("opened_since", _opened_since, home, facts, state, strand, gen, thread))
+    main = main_snapshot(home)
+    out.boundary = str(render_boundary(
+        strand, gen, thread, letters, shown, threads,
+        fuel=fuel, channels=step("reply_channels", reply_channels, facts, home),
+        runs=step("runs", in_flight_lines, home, facts, thread),
+        heavy_holds=_heavy_holds(),
+        opened=opened, forge=forge, plan=step("plan", _plan, home, thread, facts),
+        replies={f.letter.id: f.reply_to for f in active_owners(facts, main)},
+        attachments=attachments, reply_context=reply_context,
+        next_wake=step("next_wake", _next_wake, home, facts, state, thread),
+        **step("held_boundary", _held_boundary, home, facts, main, thread),
+        repaired=_repaired(facts, strand, gen),
+        body=body_line(facts, home.install_id()), room=step("room_line", room_line, facts),
+        library=problem_line(facts, home.install_id()),
+        moved="\n".join(filter(None, (moved_line(facts, strand, gen, home.install_id()),
+            offer_line(facts, home.install_id(), source_root())))),
+        face=proposal_line(propose(facts, strand, gen, thread)),
+        left=step("left", _left, facts, thread, strand),
+        **step("pull", _pull, home, facts, thread, strand, room),
+        **step("budget", _budget, home, thread, facts, strand)))
+    return out
+
+
 def _prepare(home: Home, strand: str, thread: str, gen: int,
              letters: list[Fact], threads: dict[str, str],
              facts: list[Fact], jack: str, *, fuel: str = "",
-             repos: list[tuple[str, str]] | None = None) -> Path:
+             repos: list[tuple[str, str]] | None = None, before_adopt=None,
+             ask=None, mail=None) -> Path:
+    """Make the room and write its wake. ``facts`` needs only this body's rows
+    and its parent's when ``ask`` reads the rest: ``ask(name, read)`` returns
+    ``read(facts, step)`` on a whole view. ``mail(facts)`` then finds the
+    letters and the senders' threads in that same read."""
     room = home.room(strand).resolve()
     lease = next((f for f in reversed(facts) if f.kind == "lease"
                   and f.data.get("strand") == strand and f.data.get("gen") == gen), None)
@@ -792,7 +956,8 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     repaired: list[Fact] = []
 
     def ensure() -> None:
-        _clone, repair = ensure_room(home.root, strand, gen, thread, parent, facts)
+        _clone, repair = ensure_room(home.root, strand, gen, thread, parent, facts,
+                                     **({"before_adopt": before_adopt} if before_adopt else {}))
         if repair is not None:
             _log(home, f"start {strand}: {repaired_line(repair)}")
             repaired.append(repair)
@@ -806,36 +971,46 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
         if fact.data.get("source") not in (f"strand/{parent}", None):
             _log(home, f"start {strand}: seeded from {fact.data['source']} "
                        f"({fact.data.get('error', 'no error')})")
-    # Both are on the ledger already. On the tick's view they join it as every
-    # hand's append does: a list copy drops every incremental projection, and
-    # each read below then replays the whole ledger (seconds per body start on
-    # a long-lived home, so a burst of starts outran the router lease).
-    if isinstance(facts, LedgerView):
-        facts.extend([*repaired, *fell])
-    else:
-        facts = [*facts, *repaired, *fell]
     clone = room / "self"
     owed_path = room / "port" / "owed.json"
-    attachments = letter_attachments(home.root, facts)
-    reply_context = _reply_context(facts, thread, letters, room)
-    from .dispositions import is_person
-    ordered_letters = sorted(letters, key=lambda letter: (
-        not is_person(letter), bool(letter.data.get("reincarnate"))))
-    rows = [dict(letter.data, attachments=attachments.get(letter.id, []),
-                 reply_context=reply_context.get(letter.id, ""),
-                 reply_to=letter_owners(facts, main_snapshot(home))[letter.id].reply_to)
-            for letter in ordered_letters]
+    from . import kits, library
+    shelf = library.entries(home)[0]
+    landed = _landed(home, thread)
+    from .threads import warm_main_rows
+    warm_main_rows(home, f"thread:{thread}")
+    wrote = [*repaired, *fell]
+
+    def read(view, step):
+        found, senders = letters, threads
+        # Both are on the ledger already. On the tick's view they join it as every
+        # hand's append does: a list copy drops every incremental projection, and
+        # each read below then replays the whole ledger (seconds per body start on
+        # a long-lived home, so a burst of starts outran the router lease).
+        if isinstance(view, LedgerView) or hasattr(view, "extend"):
+            view.extend(wrote)
+        else:
+            view = [*view, *wrote]
+        if mail is not None:
+            found, senders = step("letters", mail, view)
+        return _wake_reads(home, view, step, strand=strand, thread=thread, gen=gen, letters=found,
+                           threads=senders, room=room, landed=landed, shelf=shelf, fuel=fuel)
+
+    reads = (ask or _ask_here(facts))("wake", read)
+    letters, ordered_letters, rows = reads.letters, reads.ordered, reads.rows
     atomic_write(owed_path, json.dumps(rows))
     part_path = room / "port" / "loom.md"
-    inherited = _read_by_predecessors(facts, thread, strand, letters, threads)
-    carry, context_note, last_written = _handover(facts, thread, gen, threads, home)
-    gone = since_gone(facts, strand, gen, thread, threads, home.install_id(),
-                      note=context_note, carry=carry, last_written=last_written)
+    inherited, carry, context_note, gone = reads.inherited, reads.carry, reads.context_note, reads.gone
+    handover = ""
+    if carry:
+        header, _, rest = gone.partition("\n")
+        whole = carry if carry.endswith("\n") else carry + "\n"
+        if rest.startswith(whole):
+            handover = header + "\n" + whole
     from .reap import kept_line
     gone += kept_line(home, thread, threads)
     forge = forge_threads(home.root / "self")
-    revision = _loom_line(home, facts)
-    part = gone + inherited + (
+    revision = reads.revision
+    part = gone.removeprefix(handover) + inherited + (
         f"strand {strand} · thread {thread}"
         + (f" ({forge}/{thread})" if forge else "")
         # How to reply, settle, leave and end is the loom briefing's, in the core (briefing.py).
@@ -843,7 +1018,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
            'steps and `"$BRNRD_JACK" --event stop` before ending; read each returned boundary\n'
            if jack == "hand" else "\n")
     ) + revision
-    part += "".join(line + "\n" for line in wait_lines(home, facts, thread))
+    part += "".join(line + "\n" for line in reads.waits)
     atomic_write(part_path, part)
     if repos is None:
         from .adapters import repos as seat_repos, seat_text
@@ -852,14 +1027,12 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     repo_text, failures = prepare_repos(home, strand, thread, repos, parent)
     if any((room / name / ".git").exists() for name, _ in repos):
         repo_text += PUBLISH_HINT
-    from . import kits, library
     repo_text += library.wake_text(home, room)
     repo_text += kits.wake_text(home.root)
-    shelf = library.entries(home)[0]
     if thread == home.main_thread():
         # The seat that talks to the person hears, once, where work landed outside the library.
         try:
-            repo_text += library.offer_text(home, facts, shelf)
+            repo_text += library.offer_text(home, facts, shelf, fresh=reads.unlisted)
         except Exception as exc:  # noqa: BLE001 - a wake never fails on this line
             _log(home, f"start {strand}: touched places not offered: {exc}")
     library.write_room_list(room, shelf)
@@ -876,22 +1049,22 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     if repo_text:
         repo_file = room / "port" / "repos"
         atomic_write(repo_file, repo_text)
-    from .drafts import summary as drafts_summary
-    if line := drafts_summary(facts, strand):
-        part += "\n" + line + "\n"
+    if reads.drafts:
+        part += "\n" + reads.drafts + "\n"
     from .adapters import PIN_FALLBACK
     source = str(lease.data.get("body_source") or "") if lease else ""
     if source.startswith(PIN_FALLBACK):
         part += f"\n{source}.\n"
     core_path = room / "port" / "core.md"
-    occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
-                           repo_file, core_path, revision=revision)
+    from .home import one_main
+    with one_main():
+        occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
+                               repo_file, core_path, facts=facts, revision=revision, carry=handover, reads=reads)
     # The core rides in a body's system slot, where automated turns and
     # compaction do not wear it down. wake.md stays whole, so a body that
     # reads only BRNRD_WAKE never loses it. An older recipe writes no core.
     core = core_path.read_text() if core_path.is_file() else ""
-    from .moltcost import wake_line
-    cost = wake_line(facts, thread)
+    cost = reads.cost
     # The handover letter wakes the room. Only actual mail needs the rich opening.
     owed = any(not letter.data.get("reincarnate") for letter in letters)
     # A note deliberately written after the carry updates its instructions.
@@ -902,32 +1075,11 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     core, occasion = _wake_opening(core, occasion, gone, carry, cost,
                                   owed=owed or amended, hand=jack == "hand",
                                   live_letter=live_letter)
-    _record_sizes(home, room, strand, gen, thread, core + occasion)
     write_wake(room, core, built, occasion)
-    from .threads import thread_table
-    from .runs import in_flight_lines
-    state = fold(facts)
-    shown = state.shown.get(strand, set())
-    atomic_write(
-        room / "port" / "in" / "boundary.md",
-        render_boundary(strand, gen, thread, letters, shown, threads,
-                        fuel=fuel, channels=reply_channels(facts, home),
-                        runs=in_flight_lines(home, facts, thread),
-                        opened=thread_table(home, facts, f"thread:{thread}"), forge=_forge(home), plan=_plan(home, thread, facts),
-                        replies={f.letter.id: f.reply_to for f in active_owners(facts, main_snapshot(home))},
-                        attachments=attachments, reply_context=reply_context,
-                        next_wake=_next_wake(home, facts, state, thread),
-                        **_held_boundary(home, facts, main_snapshot(home), thread),
-                        repaired=_repaired(facts, strand, gen),
-                        body=body_line(facts, home.install_id()), room=room_line(facts),
-                        library=problem_line(facts, home.install_id()),
-                        moved="\n".join(filter(None, (moved_line(facts, strand, gen, home.install_id()),
-                            offer_line(facts, home.install_id(), source_root())))),
-                        face=proposal_line(propose(facts, strand, gen, thread)),
-                        left=_left(facts, thread, strand),
-                        **_pull(home, facts, thread, strand, room),
-                        **_budget(home, thread, facts, strand)),
-    )
+    _record_sizes(home, room, strand, gen, thread, core + occasion, facts=facts, goals_tip=reads.goals_tip)
+    incoming = room / "port" / "in"
+    atomic_write(incoming / "start-opened.md", "".join(line + "\n" for line in reads.startup))
+    atomic_write(incoming / "boundary.md", reads.boundary)
     return room
 
 
@@ -938,8 +1090,7 @@ def write_wake(room: Path, core: str, built: str, occasion: str) -> None:
     boundary, whose text a shell may cut (Claude Code keeps 2 KB of a hook's output over
     about 10,000 characters). ``received.md`` is the same wake in the order the recipe and
     the loom built it (``built``, before the opening moved the mail and the carry to the
-    front). A carry that opens the wake whole while the Loom part shows it cut is in
-    ``received.md`` once, as the Loom part shows it.
+    front).
     """
     port = Path(room) / "port"
     atomic_write(port / "core.md", core)
@@ -950,7 +1101,21 @@ def write_wake(room: Path, core: str, built: str, occasion: str) -> None:
 
 
 def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, live_letter=""):
-    """Move live mail first, then current decision evidence ahead of a quiet carry."""
+    """Move live mail first, then current decision evidence ahead of a quiet carry.
+
+    A person's standing words and a fresh body's goals stay above the carry in both orders:
+    the carry is the last body's account of them."""
+    from .grants import WORDS_TITLE
+    from .review import TITLE as GOALS_TITLE
+
+    def take(text, heading):
+        """The part under ``heading`` when ``text`` opens with it, and what follows."""
+        if not text.startswith(heading):
+            return "", text
+        end = text.find("\n## ", len(heading) - 1)
+        end = end + 1 if end >= 0 else len(text)
+        return text[:end], text[end:]
+
     receipt = cost + "\n" if cost else ""
     occasion = occasion.removeprefix(receipt)
     mail = ""
@@ -964,18 +1129,18 @@ def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, live_letter=
         opening = header + (carry if carry.endswith("\n") else carry + "\n")
         if core and not owed:
             rest = occasion.replace(opening, "", 1)
-            front = ""
-            heading = "## Current decision\n"
-            if rest.startswith(heading):
-                end = rest.find("\n## ", len(heading) - 1)
-                end = end + 1 if end >= 0 else len(rest)
-                front, rest = rest[:end], rest[end:]
-            initial = receipt + front + opening
+            front, rest = take(rest, "## Current decision\n")
+            words, rest = take(rest, WORDS_TITLE)
+            goals, rest = take(rest, GOALS_TITLE)
+            initial = receipt + front + words + goals + opening
             if hand:
                 initial += '\nCall `"$BRNRD_JACK" --event start` to read the room.\n'
             return core, initial + rest
         if opening in occasion:
-            occasion = opening + occasion.replace(opening, "", 1)
+            front, rest = take(occasion.replace(opening, "", 1), "## Current decision\n")
+            words, rest = take(rest, WORDS_TITLE)
+            goals, rest = take(rest, GOALS_TITLE)
+            occasion = words + goals + opening + front + rest
     return core, mail + receipt + occasion
 
 
@@ -991,7 +1156,7 @@ def _collect_exit(body: Body, home: Home | None = None) -> int | None:
     if body.proc is None:
         return None
     try:
-        code = body.proc.wait(timeout=0.1)
+        code = measured_wait(body.proc, timeout=0.1)
     except subprocess.TimeoutExpired:
         pass
     else:
@@ -1022,7 +1187,7 @@ def _collect_exit(body: Body, home: Home | None = None) -> int | None:
         except OSError:
             pass
     try:
-        code: int | None = body.proc.wait(timeout=1)
+        code: int | None = measured_wait(body.proc, timeout=1)
     except subprocess.TimeoutExpired:
         code = None
     if home is not None:
@@ -1068,7 +1233,7 @@ def _ps_field(pid: int, field: str) -> str | None:
     so the locale's layout never has to be parsed.
     """
     try:
-        out = subprocess.run(
+        out = measured_run(
             ["ps", "-ww", "-p", str(pid), "-o", f"{field}="],
             capture_output=True, text=True, timeout=2, check=False,
             # One layout for ``lstart`` whoever started the loop: a login
@@ -1111,7 +1276,7 @@ def _holds_body_file(room: Path, pid: int) -> bool:
                 return True
         return False
     try:
-        out = subprocess.run(
+        out = measured_run(
             ["lsof", "-a", "-p", str(pid), "-t", "--", str(path)],
             capture_output=True, text=True, timeout=2, check=False,
         )
@@ -1253,6 +1418,8 @@ def _end_group(pid: int, *, home: Home | None = None, strand: str = "", path: st
 
 def _spawn(room: Path, argv: list[str], shell: str, thread: str,
            tank: str = "plan") -> tuple[subprocess.Popen, object]:
+    from .start_deadline import remaining
+
     log = open(room / "port" / "body.log", "ab")
     # Acquire before publishing a start: the first tick must see the lock.
     # pass_fds carries it through exec; only the child retains it afterwards.
@@ -1262,9 +1429,14 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str,
         env = _env(room)
         env["BRNRD_THREAD"] = thread
         env["BRNRD_BODY_SHELL"] = shell
+        from brr.runner_cores import shell_version
+        version_wait = remaining(2.0)
+        version = shell_version(shell, timeout=version_wait) if version_wait < 2 else shell_version(shell)
+        env["BRNRD_BODY_CLI_VERSION"] = version or ""
         env["BRNRD_TANK"] = tank
         env["BRNRD_BODY_JACK"] = (Path(argv[0]).parent / "jack").read_text().strip()
-        proc = subprocess.Popen(
+        remaining()
+        proc = measured_popen(
             argv, cwd=room / "self", env=env, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             pass_fds=(lock,),
@@ -1280,37 +1452,278 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str,
 FORCE_LOCK_WAIT = 30.0
 
 
+#: Seconds one answer to a start may hold the tick before the log names it.
+ANSWER_CAP = 1.0
+
+
+class _StartLane:
+    """One preparation at a time, beside the tick, with its own child table.
+
+    The worker keeps no view of the ledger: a second one cost 300 MiB and 3 s
+    per start (2026-12-26). It asks, and the tick answers from the view it
+    already has, between two of its own steps. Only the worker ever waits.
+    """
+
+    def __init__(self, home):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.home = home
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="loom-start")
+        self.job = None
+        self.strand = None
+        self.failed = None
+        self.request = None
+        self.stopping = threading.Event()
+
+    def submit(self, strand, thread, gen, observation, context, rows):
+        if self.stopping.is_set():
+            return
+        self.strand = strand
+        self.job = self.executor.submit(self._run, strand, thread, gen, observation, context, rows)
+
+    def warm(self):
+        """As the loom comes up: main's history, read here before a boundary needs it on the tick.
+
+        Cold, the inbox's first boundary after a reload held the tick for 10 s (2026-12-26).
+        """
+        self.executor.submit(self._warm)
+
+    def _warm(self):
+        from .start_deadline import start_deadline
+        from .threads import warm_main_rows
+
+        try:
+            with start_deadline():
+                warm_main_rows(self.home)
+        except Exception as exc:  # noqa: BLE001 - the table then reads it itself, late but right
+            _log(self.home, f"main's history was not read ahead: {exc}")
+
+    def ask(self, name, read):
+        """On the worker: ``read(facts, step)`` run by the tick, or what it raised.
+
+        The facts are the tick's, advanced after this call: they hold whatever
+        this worker appended before it. The result must not be a live part of them.
+        """
+        from types import SimpleNamespace
+
+        from .selfrepo import RoomStartDeferred
+        from .start_deadline import remaining
+        from .wake import poke
+
+        request = SimpleNamespace(name=name, read=read, done=threading.Event(), dropped=False,
+                                  result=None, error=None)
+        self.request = request
+        poke(self.home.root)
+        try:
+            while not request.done.wait(remaining(0.2)):
+                if self.stopping.is_set():
+                    raise RoomStartDeferred
+        finally:
+            request.dropped = True
+        if request.error is not None:
+            raise request.error
+        return request.result
+
+    def take(self):
+        """On the tick, before it reads the ledger: the question this pass will answer."""
+        return self.request
+
+    def answer(self, request, facts):
+        """On the tick, with the facts read after ``take``."""
+        if request is None or request is not self.request:
+            return
+        self.request = None
+        if request.dropped:
+            return
+        parts, started = [], time.monotonic()
+
+        def step(part, fn, *args, **kwargs):
+            began = time.monotonic()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                parts.append((time.monotonic() - began, part))
+
+        try:
+            request.result = request.read(facts, step)
+        except Exception as exc:  # noqa: BLE001 - it is the start's failure, not the tick's
+            request.error = exc
+        took = time.monotonic() - started
+        request.done.set()
+        if took > ANSWER_CAP:
+            slow = ", ".join(f"{part} {seconds:.2f}s" for seconds, part in sorted(parts, reverse=True)[:3])
+            _log(self.home, f"start {self.strand}: its {request.name} read held the tick {took:.2f}s, "
+                            f"over the {ANSWER_CAP:g}s cap" + (f": {slow}" if slow else ""))
+
+    def _run(self, strand, thread, gen, observation, context, rows):
+        from .selfrepo import RoomStartDeferred
+        from .start_deadline import start_deadline
+
+        home, bodies = self.home, {}
+        try:
+            with start_deadline():
+                self.failed = _start_booked(home, self, strand, thread, gen, bodies, observation, context, rows)
+        except RoomStartDeferred:
+            pass  # The loom is stopping; nothing was spawned.
+        except Exception as exc:
+            _log(home, f"start {strand}: background start failed: {exc}")
+            body = bodies.get(strand)
+            if body is not None and body.proc is not None:
+                # A child whose start receipt failed must not keep running.
+                # This is our own unreaped child in its own session.
+                if body.proc.poll() is None:
+                    try:
+                        os.killpg(body.proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                try:
+                    body.proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass  # The tick keeps the handle until it can collect it.
+                else:
+                    body.close_log()
+                    bodies.pop(strand)
+        return bodies
+
+    def collect(self, bodies):
+        if self.job is not None and self.job.done():
+            bodies.update(self.job.result())
+            self.job = None
+            if self.failed is None:
+                self.strand = None
+
+    def settle(self, bodies, facts):
+        """On the tick: end an attempt whose start failed. Ending one reads the whole ledger."""
+        if self.job is not None or self.failed is None:
+            return facts
+        o, c = self.failed
+        room = self.home.room(o.strand)
+        with (room / ".starting").open("a") as lock:
+            if not _take_start_lock(lock):
+                return facts
+            self.failed = self.strand = None
+            state = state_of(facts, o.strand, o.gen)
+            if (fold(facts).holder.get(c.thread) != (o.strand, o.gen) or state.released
+                    or state.name == "ended" or body_alive(room)):
+                return facts
+            return _execute_body(self.home, bodies, facts, o, c)
+
+    def close(self, bodies):
+        """The tick is over: a worker still asking gives its start up for the next loom."""
+        self.stopping.set()
+        self.executor.shutdown()
+        self.collect(bodies)
+
+
+def _take_start_lock(lock, wait: float = 0) -> bool:
+    """The room's start lock, tried for ``wait`` seconds."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+
+def _launch_rows(facts, strand: str) -> list[Fact]:
+    """The few rows a start decides on away from the ledger: its strand's and its parent's own."""
+    own = [f for f in facts if f.data.get("strand") == strand]
+    parents = {f.data.get("parent") for f in own if f.kind == "lease"} - {None, ""}
+    if not parents:
+        return own
+    return [f for f in facts if f.data.get("strand") == strand or f.data.get("strand") in parents]
+
+
+def _may_start(home: Home, facts, strand: str, thread: str, gen: int) -> list[Fact] | None:
+    """The start's rows while it still has the authority to go on, else None."""
+    from . import outage_hold
+    from .lifecycle import CLOSED, read_thread
+    from .router import pinned_to
+
+    if fold(facts).holder.get(thread) != (strand, gen):
+        return None
+    room = home.room(strand)
+    state = state_of(facts, strand, gen)
+    if state.name not in STARTABLE or state.released or body_alive(room):
+        return None
+    if read_thread(home, thread).get("status") in CLOSED:
+        return None
+    pin = pinned_to(facts, thread, home)
+    outage = outage_hold.read(room)
+    if outage.get("gen") == gen and outage.get("state") in {"hold", "end"}:
+        return None
+    if pin not in (None, home.install_id()) or (pin is None and _fenced(home, facts)):
+        return None
+    return _launch_rows(facts, strand)
+
+
+def _start_booked(home: Home, lane, strand: str, thread: str, gen: int,
+                  bodies: dict[str, Body], o, c, rows: list[Fact]):
+    """On the worker: prepare and spawn. A failed start's observation and context, for the tick to end."""
+    from .selfrepo import RoomStartDeferred
+
+    def may_start():
+        try:
+            return lane.ask("authority", lambda facts, _step: _may_start(home, facts, strand, thread, gen))
+        except RoomStartDeferred:
+            return None
+
+    with (home.room(strand) / ".starting").open("a") as lock:
+        # Another caller may have moved the lease since the tick booked this:
+        # look again under the lock, before the port of a room is touched.
+        if not _take_start_lock(lock) or not may_start():
+            return None
+        x = _execute_body(home, bodies, rows, o, c, before_spawn=may_start, ask=lane.ask)
+    return (x.o, x.c) if isinstance(x, _Run) and x.o.failure else None
+
+
+@stage_counted("execute")
 def _start(home: Home, strand: str, thread: str, gen: int,
            bodies: dict[str, Body], facts: list[Fact], choice=None, *, force=False,
-           repos: list[tuple[str, str]] | None = None, reader=None) -> list[Fact]:
+           repos: list[tuple[str, str]] | None = None, reader=None,
+           lane=None) -> list[Fact]:
     """Serialize starts with the operator's explicit gauge override."""
+    if lane is not None and lane.strand == strand:
+        return facts
     room = home.room(strand)
     room.mkdir(parents=True, exist_ok=True)
     with (room / ".starting").open("a") as lock:
         # The loop only tries: its next tick comes. An operator's force waits
         # out the loop's own pass over the same paced start, then rechecks below.
-        deadline = time.monotonic() + (FORCE_LOCK_WAIT if force else 0)
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    return facts
-                time.sleep(0.05)
+        if not _take_start_lock(lock, FORCE_LOCK_WAIT if force else 0):
+            return facts
         # Still refresh under the start lock: another caller may have moved
         # the lease. The loop reader preserves unchanged fact identities.
-        current = reader.refresh(home) if reader is not None else read_facts(home)
+        # A held folder lock leaves the view un-advanced; do not decide the
+        # holder check on stale facts, leave this start for the next tick.
+        from .ledger import LockContended
+        if reader is None:
+            current = read_facts(home)
+        else:
+            try:
+                current = reader.recheck(home) if hasattr(reader, "recheck") else reader.refresh(home)
+            except LockContended:
+                return facts
         if fold(current).holder.get(thread) != (strand, gen):
             return current
         if force:
             pending = pending_bodies(fold(current).accepted).get(strand)
             if not pending or pending.kind != "body.parked":
                 return current
-        return _advance_body(home, strand, thread, gen, bodies, current, choice=choice, force=force)
+        if lane is None:
+            return _advance_body(home, strand, thread, gen, bodies, current, choice=choice, force=force)
+        o, c = _observe_body(home, current, strand, thread, gen, bodies, choice=choice, force=force)
+        if "prepare" not in TABLE[row_for(current, o)].commands:
+            return _execute_body(home, bodies, current, o, c)
+    if lane.job is None and lane.failed is None:
+        lane.submit(strand, thread, gen, o, c, _launch_rows(current, strand))
+    return current
 
 
-def _refuse_author(home: Home, facts: list[Fact], thread: str) -> bool:
+def _refuse_author(home: Home, facts: list[Fact], thread: str, ask=None) -> bool:
     """True when this start must not run. The notice is the router's.
 
     ``route`` writes it before taking a lease. A pending or parked body is
@@ -1325,7 +1738,10 @@ def _refuse_author(home: Home, facts: list[Fact], thread: str) -> bool:
             hint = "choose an author that is not an enrolled person"
         else:
             hint = "set author in loom/config.toml to Name <email>"
-        notice(home, facts, "body", thread, f"thread {thread}: {exc}", hint, thread=thread)
+        why = f"thread {thread}: {exc}"
+        # The notice looks for its earlier self in the whole ledger.
+        (ask or _ask_here(facts))("author notice", lambda view, _step: bool(
+            notice(home, view, "body", thread, why, hint, thread=thread)))
         return True
     return False
 
@@ -1419,6 +1835,7 @@ def _ingest(home: Home, facts: list[Fact] | None = None, ttl: float | None = Non
             continue
         paths = _port_files(room)
         if not any(path.suffix == ".md" or path.name.startswith("taint-") and path.suffix == ".json"
+                   or path.name.startswith("stop-") and path.suffix == ".json"
                    for path in paths):
             # A stamp read in the last second can still move inside the same tick (coarse clocks).
             if time.time_ns() - st.st_mtime_ns > 1_000_000_000:
@@ -1439,6 +1856,16 @@ def _ingest(home: Home, facts: list[Fact] | None = None, ttl: float | None = Non
                 elif path.name.startswith("taint-") and path.suffix == ".json":
                     fact = fact_from_taint(path.read_text(), strand, f"{strand}/{path.stem}")
                     facts.append(append(home, fact))
+                elif path.name.startswith("stop-") and path.suffix == ".json":
+                    # A blind caller's stop request: served here, where processes are visible.
+                    # runs.serve_stop drops the file itself once the loom could judge it, so
+                    # it is not unlinked below and a drain never rejects it.
+                    from .runs import serve_stop
+                    try:
+                        serve_stop(home, strand, path)
+                    except Exception:  # noqa: BLE001 - a stop request never rejects the outbox
+                        pass
+                    continue
                 else:
                     continue
             except Exception as exc:
@@ -1469,7 +1896,7 @@ def _forge(home: Home) -> str:
 def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     """The thread's wishes, delivered or accepted over all; no wishes, no plan."""
     from .owners import unanswered_by_thread
-    from .wishes import progress, told, waits_on
+    from .wishes import progress, told
     main, plan = main_snapshot(home), progress(told(facts), thread)
     if plan is None and main.get(thread, {}).get("plan_rows") is None:
         # Neither wishes nor a Plan: the thread is not asked for one.
@@ -1479,21 +1906,33 @@ def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     if unanswered:
         parts.append("unanswered: " + ", ".join(unanswered))
     found = told(facts)
-    blocker = _goal_blocker(home, found, waits_on(found, main), thread, facts=facts)
+    blocker = _goal_blocker(home, found, _heads(found, main, facts), thread, facts=facts)
     if blocker or plan and plan.get("next"):
         parts.append(f"next: {blocker[:100] if blocker else plan['next'][:60]}")
     return " · ".join(parts)
 
 
+def _heads(found, main, facts) -> dict[str, str]:
+    """Who each open ask waits on, read once for all of a tick's boundaries."""
+    from .tick_inputs import once_per_view
+    from .wishes import waits_on
+    return once_per_view("heads", facts, lambda: waits_on(found, main), found, main)
+
+
 def _goal_blocker(home, found, waits, thread: str, *, facts=None) -> str:
     """The top goal's blocker for this thread (board.goal_blocker); a self with no goals says nothing."""
-    from .board import goal_blocker
+    from .board import goal_blocker, goal_progress
     from .idle import active_goals
+    from .tick_inputs import once_per_view
     try:
         goals = active_goals(home)
     except Exception:  # noqa: BLE001 - a goal file that cannot be read never costs the boundary
         return ""
-    return goal_blocker(goals, found, waits, thread, home.main_thread(), facts=facts) if goals else ""
+    if not goals:
+        return ""
+    rows = once_per_view("goals:" + repr(goals), facts,
+                         lambda: goal_progress(goals, found, waits, facts=facts), found, waits)
+    return goal_blocker(goals, found, waits, thread, home.main_thread(), facts=facts, rows=rows)
 
 
 def _left(facts, thread: str, strand: str) -> str:
@@ -1547,9 +1986,12 @@ def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dic
         reads = reads_line(self_dir, person) if person and self_dir is not None else ""
         asks = unsettled(found, indexed, ident, ()) if person and letter.data.get("re") else []
         obligations = ["unsettled asks carried by the letter this person replied to:", *ask_lines(asks)] if asks else []
+        # An ask the replied-to letter carries is listed there, never again as a recent raise.
+        carried = {ask.id for ask in asks}
+        raised = [row for row in recent.get("person:" + person, ()) if row.split()[0] not in carried]
         joined = "\n".join(part for part in (
             reads, context.get(ident, ""), provenance(letter, owner),
-            *obligations, *recent.get("person:" + person, ()),
+            *obligations, *(raised if len(raised) > 1 else ()),
         ) if part)
         if joined:
             context[ident] = joined
@@ -1611,6 +2053,7 @@ def _over(home: Home, thread: str, facts, strand: str | None) -> dict:
     return out
 
 
+@stage_counted("account")
 def _over_notice(home: Home, facts, thread: str, strand: str) -> dict[str, str] | None:
     """At the crossing the door hears it once per allocation: a raise then a new breach is news."""
     from .spend import over_notice
@@ -1629,7 +2072,7 @@ def _release(home, facts, strand, thread, gen):
     facts.append(_record(home, "released", {
         "thread": thread, "strand": strand, "gen": gen,
         "why": "body ended", "install": home.install_id(),
-    }, f"released:{thread}:{gen}"))
+    }, attempt_fact_id("released", thread, gen, strand)))
     return facts
 
 
@@ -1780,9 +2223,13 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
     room = home.room(strand)
     tail = _body_tail(room, failure)
     from brr.runner_failures import AUTH_ERROR, classify_failure
-    failure_kind = classify_failure(detail=tail) if cause == "failed" else ""
     from .body_limits import limit_evidence
-    limit = limit_evidence(facts, strand, gen, tail, home=home) if cause == "failed" and failure_origin != "home" else {}
+    lease = fact_for(facts, "lease", strand, gen)
+    probe_refused = (lease and lease.data.get("probe_core") and code not in (0, None)
+                     and cause in {"idle", "paced"})
+    failure_kind = classify_failure(detail=tail) if cause == "failed" or probe_refused else ""
+    limit = (limit_evidence(facts, strand, gen, tail, home=home)
+             if (cause == "failed" or probe_refused) and failure_origin != "home" else {})
     shown = fold(facts).shown.get(strand, set())
     # Failed preparation is an attempted start even if no wake reached a body.
     ids = sorted(shown | {f.id for f in letters})
@@ -1841,7 +2288,6 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                f"repair the home's wake recipe or context; its letters remain owed on {thread}",
                thread=repair_thread)
     auth_block = None
-    lease = fact_for(facts, "lease", strand, gen)
     if (failure_kind == AUTH_ERROR and failure_origin != "home" and lease
             and lease.data["shell"] == "claude"
             and re.search(r"oauth|not (?:logged in|authenticated)|login required|failed to authenticate", tail, re.I)):
@@ -1854,6 +2300,15 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
                    "Your message is kept. I’ll retry automatically.", about=letter,
                    channel=channel, passive=True)
+    if limit and lease and lease.data.get("probe_core"):
+        command = lease.data.get("wake_letter")
+        for letter, channel in _person_dms(home, facts, thread, include=command):
+            if letter.id == command:
+                label = body_label(lease.data["shell"], lease.data["core"], lease.data.get("tank") or "")
+                notice(home, facts, "wake-limit", command,
+                       f"{label} reached its provider limit on this start. Your work stays queued.", "",
+                       about=letter, channel=channel)
+
     from .adapters import PIN_FALLBACK, SEAT_PIN, _pin_fallback, body_pinned, failed_at_start
     source = lease.data.get("body_source") if lease else None
     pinned = source == SEAT_PIN or (
@@ -1870,7 +2325,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
         cause = "failed"
         data = lease.data
         pin = (data["shell"], data["core"], data.get("tank") or ("key" if source == "API credits" else ""))
-        fallback = _pin_fallback(facts, thread, pin, source, ending)
+        fallback = _pin_fallback(home, facts, thread, pin, source, ending)
     for letter in letters:
         ident, author = letter.id, str(letter.data.get("from", ""))
         if cause == "failed" and failure_origin == "home" and ident not in failure_letters:
@@ -1879,9 +2334,9 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             if author.startswith(("p-", "person:")) and channel:
                 _start_failed_notice(home, facts, thread, gen, letter, channel)
             continue
-        if fallback and author.startswith(("p-", "person:")):
+        if fallback:
             channel = channels.get(ident)
-            if channel:
+            if channel and author.startswith(("p-", "person:")):
                 notice(home, facts, "start-failed", f"{thread}:{ident}",
                        "The pinned body couldn't start." + _body_origin(facts, strand, gen),
                        "Your message stays queued on this thread.",
@@ -1946,7 +2401,9 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                              f"failed attempt limit or no opener: {failure or tail}"})
     try:
         from .reap import clear_scratch
-        clear_scratch(room)
+        from .runs import room_has_in_flight_run
+        if not room_has_in_flight_run(home, strand):
+            clear_scratch(room)
     except Exception as exc:  # noqa: BLE001 - leftover scratch beats an attempt that never ends
         _log(home, f"scratch {strand}: {type(exc).__name__}: {exc}")
     facts.append(_record(home, "attempt.ended", {
@@ -2049,6 +2506,7 @@ def _fenced(home, facts) -> bool:
     return False
 
 
+@stage_counted("observe")
 def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, force=False, alive=None):
     from .config import load_config
     from .lifecycle import CLOSED, closing_commit, read_thread
@@ -2064,21 +2522,27 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     start = fact_for(facts, "body.started", strand, gen)
     closed = read_thread(home, thread).get("status") in CLOSED
     from .router import pinned_to
-    pin = pinned_to(facts, thread)
+    pin = pinned_to(facts, thread, home)
     away = pin not in (None, home.install_id())
     # A thread pinned here runs whoever leads, so losing inbox does not fence it.
     # A real loss refuses outward acts and lets a running body finish; a
     # requested handover (prefer) still sends seated bodies away.
     handed = _handed_away(home, facts) and pin is None
     fenced = (_lease_lost(home, facts) or handed) and pin is None
+    from . import outage_hold
+    outage = outage_hold.read(room)
+    if outage.get("gen") == gen and outage.get("state") == "end":
+        fenced = True
     default = choice or ("fake", "haiku")
     shell, core = lease.get("shell", default[0]), lease.get("core", default[1])
     # A park consumes no fuel; retain the post-exit reading through its TTL.
     if isinstance(facts, LedgerView):
         after = facts.latest_at.get(("body.exited", strand), 0)
     else:
-        after = max((datetime.fromisoformat(f.at).timestamp() for f in facts
-                     if f.data.get("strand") == strand and f.kind == "body.exited"), default=0)
+        # By kind: the shared view indexes it. Iterating every row was 15 of the
+        # tick's 189 samples on 2026-12-21 (141k rows, per body, per tick).
+        after = max((datetime.fromisoformat(f.at).timestamp() for f in kind_facts(facts, "body.exited")
+                     if f.data.get("strand") == strand), default=0)
     # A live body asleep in its own stop hook is parked too: the jack waits
     # for fuel there rather than lose the conversation (jack.py, _poll).
     held = state.name == "running" and alive and not fenced and _held_dry(room)
@@ -2086,10 +2550,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # A person's "wake" on their own DM is `threads --force`, said in a word;
     # "wake <shell>[/<core>]" ends this park so the next gen runs on that body.
     commands = _commands(home, facts, thread, (shell, core), parked=state.name == "parked", held=held) if not (closed or fenced or away) else []
-    same = any(named[:2] == (shell, core) for named in commands)
-    if same and held:
-        atomic_write(room / "port/in/hold", "release\n")
-    force = force or same and not held
+    same = any(isinstance(named, tuple) and named[:2] == (shell, core) for named in commands)
     handled = fold(facts).handled if commands else set()
     dms = [(letter, channel) for letter, channel in dms if letter.id not in handled]
     woken = _wake_choice(facts, thread)
@@ -2098,6 +2559,10 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         last = max((i for i, f in enumerate(facts) if f.kind == "lease" and f.data.get("thread") == thread), default=-1)
         restart = any(d.get("restart") and d.get("thread") == thread for f in facts[last + 1:]
                       if f.kind == "letter.disposed" for d in f.data.get("dispositions", ()))
+    if same and not restart:
+        if held:
+            atomic_write(room / "port/in/hold", "release\n")
+        force = force or not held
     if woken == (shell, core) and not restart:
         if held:
             atomic_write(room / "port/in/hold", "release\n")
@@ -2114,13 +2579,16 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         closed = True
     # A parked body reads the gauge like any other: a refill is seen when it
     # happens, and the park's `until` only guards a gauge that reads nothing.
-    gauge = {"windows": []} if force else reading(home, shell, 0 if alive else after)
+    probe = state.name == "wanted" and lease.get("probe_core")
+    quota_override = force or probe
+    gauge = {"windows": []} if quota_override else reading(home, shell, 0 if alive else after)
     if gauge:
         tanks.note_usage(home, shell, gauge, now)
     named = requested if requested in {"key", "native"} else ""
     tank_problem = (tanks.tank_problem(home, shell, named, gauge, config, now)
-                    if named and not force else None)
-    empty = tanks.binding_window(home, shell, gauge, config, on_key=on_key, tank=named, now=now)
+                    if named and (named == "key" or not quota_override) else None)
+    empty = (None if quota_override else
+             tanks.binding_window(home, shell, gauge, config, on_key=on_key, tank=named, now=now))
     if tank_problem and empty is None:
         empty = {"name": named, "left_pct": 0}
     if held and not on_key and empty and not force and tanks.key_needed(home, shell, gauge, config, now):
@@ -2139,9 +2607,11 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         else:
             until = dry_until_for(home, shell, on_key=on_key, tank=named) or now + 900
     shell_empty = empty is not None
-    from .body_limits import dry_core
-    limit = dry_core(facts, shell, core)
-    if limit and not force:
+    from .body_limits import reconcile_limit
+    limit = reconcile_limit(home, facts, shell, core, gauge, now)
+    # An earlier refusal gates admission. It must not classify the exit of
+    # a process that did start as shell pacing or mask its new refusal.
+    if limit and state.name in {"wanted", "parked"} and gauge is not None and not quota_override:
         empty = {"name": core or shell, "left_pct": 0}
         until = limit["until"]
         gauge = {"windows": [empty]}
@@ -2197,24 +2667,38 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     woken="/".join(woken) if woken else "", fenced=fenced, held=held, away=away,
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
-    if row.next == "parked" and not (fenced or target) and (
+    # A pending sample can clear the refusal or enable fallback. Wait for
+    # it before announcing that work is parked on this core's reset.
+    if row.next == "parked" and not (fenced or target or (limit and gauge is None)) and (
             state.name == "parked" or not _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, empty)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
                      (empty["name"], empty["left_pct"], until) if empty else
                      (park.data["window"], park.data["left_pct"], park.data["until"]),
                      dms or _person_dms(home, facts, thread))
-    elif held and empty:
+    elif held and dms:
         # Only letters this body has not been shown wait on its fuel.
         shown = fold(facts).shown.get(strand, set())
-        _park_notice(home, facts, thread, (shell, core), (empty["name"], empty["left_pct"], until),
-                     [(letter, channel) for letter, channel in dms if letter.id not in shown], held=True)
+        waiting = [(letter, channel) for letter, channel in dms if letter.id not in shown]
+        if waiting:
+            # The stop hook stays dry during a refresh. Use the last reading
+            # for the notice only, leaving lifecycle decisions on fresh fuel.
+            notice_window, notice_until = empty, until
+            if notice_window is None and gauge is None:
+                from .usage import dry_window
+                previous = dry_window(home, shell, on_key=on_key, tank=named, held=True)
+                if previous:
+                    notice_window, notice_until = previous
+            if notice_window:
+                _park_notice(home, facts, thread, (shell, core),
+                             (notice_window["name"], notice_window["left_pct"], notice_until),
+                             waiting, held=True)
     elif row.observed == "memory pressed" and row.next == "wanted":
         _memory_hold(home, facts, thread, squeeze, _person_dms(home, facts, thread))
     return o, context
 
 
-MEMORY_WORD = "Heard you. This machine is short on memory; I'll answer as soon as it clears."
+MEMORY_WORD = "Heard you. This machine is short on memory, so threads take turns; I'll answer when this one's comes."
 
 
 def _memory_hold(home, facts, thread, squeeze, letters):
@@ -2233,8 +2717,8 @@ def _memory_hold(home, facts, thread, squeeze, letters):
         return
     episode = str(streak.data.get("episode") or streak.data.get("since"))
     notice(home, facts, "memory-held", f"{thread} {episode}",
-           f"Thread {thread} resumes when memory pressure clears ({squeeze.held}).",
-           f"to start it anyway: brnrd runtime threads --force {thread}", thread=home.main_thread())
+           f"Thread {thread} starts when the live worker ends or memory pressure clears ({squeeze.held}).",
+           f"to start it now: brnrd runtime threads --force {thread}", thread=home.main_thread())
     for letter, channel in letters:
         notice(home, facts, "memory", f"{channel} {episode}", MEMORY_WORD,
                f"Your letter is kept on thread {thread}.", about=letter, channel=channel, passive=True)
@@ -2243,16 +2727,29 @@ def _memory_hold(home, facts, thread, squeeze, letters):
 def _worker_live(home, facts, strand) -> bool:
     """Another body of this install is live on a thread that is not the inbox."""
     from .router import install_of
-    return any(thread != home.main_thread() and other != strand and install_of(other) == home.install_id()
-               and body_alive(home.room(other)) for thread, (other, _gen) in fold(facts).holder.items())
+    from .tick_inputs import once
+
+    # A worker can exit between the oldest waiting lease and the next one.
+    # Preserve a positive observation until the next pass so the younger lease
+    # cannot take that slot. A negative is never cached: a start may fill it.
+    seen = once("live-workers-under-pressure", home.root, set)
+    if seen - {strand}:
+        return True
+    for thread, (other, _gen) in fold(facts).holder.items():
+        if (thread != home.main_thread() and other != strand
+                and install_of(other) == home.install_id() and body_alive(home.room(other))):
+            seen.add(other)
+            return True
+    return False
 
 
 def _held_dry(room: Path) -> bool:
-    """The jack says its body sleeps in the stop hook for fuel."""
-    try:
-        return bool(json.loads((room / "port/jack-state.json").read_text()).get("dry"))
-    except (OSError, ValueError, AttributeError):
-        return False
+    """The jack says its body sleeps in the stop hook for fuel.
+
+    Read through the tick's shared inputs: the boundary render reads the same
+    file in the same tick, and each open waits behind the board thread."""
+    valid, jack = _read_json(room / "port" / "jack-state.json")
+    return bool(valid and isinstance(jack, dict) and jack.get("dry"))
 
 
 def _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, window=None):
@@ -2286,7 +2783,7 @@ def _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, w
             window=window)
         if found:
             return found[0], found[1], found[2], ""
-    alt = ((next_core(facts, shell, core) if limit and not shell_empty else None)
+    alt = ((next_core(facts, shell, core, home=home) if limit and not shell_empty else None)
            or quota_target(home, thread, shell))
     if not alt:
         return None
@@ -2414,6 +2911,9 @@ WAKE_VERB = "/?(?:" + "|".join(WAKE_VERBS) + ")"
 WAKE = re.compile(WAKE_VERB + r"(?:\s+([A-Za-z0-9][A-Za-z0-9._@-]*)(?:/(\S+))?)?", re.IGNORECASE)
 
 
+CONTINUE_REFRESHING = object()
+
+
 def _commands(home, facts, thread, default, *, parked=False, held=False, authorize=None):
     """Consume direct-chat controls before any state-specific routing."""
     from .adapters import at_birth
@@ -2423,6 +2923,16 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
         if not any(inputs):
             return []
         revision = (*inputs, parked, held)
+        key = ("command-scan", thread)
+        if facts.cache.get(key) == revision:
+            return []
+        cache_revision = (key, revision)
+    elif getattr(facts, "person_inputs", None) is not None and hasattr(facts, "cache"):
+        # The compact shared state (#3261) counts person inputs since it loaded,
+        # so a thread gets its first scan whatever the count; after an empty scan
+        # it is skipped until its direct chat or a broadcast moves, as above.
+        # Without this every routed thread scanned main and its letters each tick.
+        revision = (facts.person_inputs.get(thread, 0), facts.person_inputs.get("*", 0), parked, held)
         key = ("command-scan", thread)
         if facts.cache.get(key) == revision:
             return []
@@ -2452,6 +2962,7 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
     consumed = []
     holder = thread in fold(facts).holder
     freed = max((i for i, f in enumerate(facts) if f.kind == "released" and f.data.get("thread") == thread), default=-1)
+    composer_picks = None
     for letter, channel in dms:
         # Composer choices accompany work; on a live seat they keep their
         # established meaning. Exact text controls apply in every state: the
@@ -2464,11 +2975,30 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
                 continue
             if not holder and facts.index(letter) < freed:
                 continue
+            if composer_picks is None:
+                # The relay has no pick event ID. Compare against the last
+                # admitted label from this author on this thread, even after
+                # release or restart. A plain letter can omit the sticky pick.
+                admitted = {
+                    ident.removesuffix("#wake")
+                    for f in kind_facts(facts, "letter.disposed")
+                    for d in f.data.get("dispositions", ())
+                    if (ident := d.get("id")) and ident.endswith("#wake")
+                }
+                composer_picks = {
+                    f.data["from"]: f.data["wake"] for f in kind_facts(facts, "letter")
+                    if f.id in admitted and f.data.get("to") == letter.data.get("to")
+                    and f.data.get("wake")
+                }
+            if composer_picks.get(letter.data["from"]) == letter.data["wake"]:
+                continue
         named = _wake_letter(home, facts, thread, leased, letter, channel, parked=parked, held=held, authorize=authorized if authorize is not None else None)
         if named is not None:
             consumed.append(named)
+            if letter.data.get("wake"):
+                composer_picks[letter.data["from"]] = letter.data["wake"]
     # A fenced pass must leave the same input eligible for the next router tick.
-    if cache_revision is not None and not refused:
+    if cache_revision is not None and not refused and CONTINUE_REFRESHING not in consumed:
         facts.cache[cache_revision[0]] = cache_revision[1]
     return consumed
 
@@ -2479,6 +3009,8 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     The word is the whole letter, or the body a brnrd.dev composer letter
     chose; that letter's text stays owed, so its disposition has its own id.
     """
+    from brr.runner_cores import CLAUDE_ALIASES
+
     chosen = letter.data.get("wake")
     text = str(letter.data.get("body", "")).strip()
     continuation = CONTINUE.fullmatch(text) if not chosen else None
@@ -2495,9 +3027,21 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         named = _continue_body(home, facts, thread, leased, continuation)
     else:
         named = _wake_body(home, facts, thread, leased, said)
+    if named is CONTINUE_REFRESHING:
+        return named
     disposition = {"id": ident, "outcome": "done"}
     molt = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
-    restart = molt
+    names_core = said and said[1] and (
+        said[2] or said[1].lower().partition("@")[0] in CLAUDE_ALIASES
+    )
+    probe = bool(names_core) and not isinstance(named, str)
+    if probe and named[0] == "claude" and named[2] != "key":
+        auth = _auth_block(facts, thread, home.install_id())
+        if auth and time.time() < auth["retry_at"]:
+            named = CLAUDE_LOGIN
+    # Renew a parked seat for a named retry so the authorization survives
+    # preparation delays and belongs to the new attempt.
+    restart = molt or (probe and not isinstance(named, str) and named[:2] == leased)
     # A named tank that differs from the tank paying now is a switch even on the
     # same shell and core (plan to key, key back to plan).
     if (not isinstance(named, str) and named[:2] == leased and named[2]
@@ -2519,6 +3063,8 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         disposition.update(reason=f"wake: on {label}", thread=thread, body=label)
         if restart:
             disposition["restart"] = True
+        if probe:
+            disposition["probe_core"] = True
     if not isinstance(named, str) and (continuation or said[1]):
         # A named molt continues on that body. A named wake selects one lease
         # and clears the standing continuation.
@@ -2534,7 +3080,8 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
 
 def _continue_body(home, facts, thread, leased, said):
     from brr.runner_cores import CLAUDE_ALIASES
-    from .body_limits import dry_core
+    from .body_limits import dry_core, reconcile_limit
+    from .usage import reading
 
     shell, core = said[1].lower(), said[2]
     if core is None and shell in CLAUDE_ALIASES:
@@ -2548,9 +3095,14 @@ def _continue_body(home, facts, thread, leased, said):
     if shell == "claude" and _auth_block(facts, thread, home.install_id()):
         # Keep the requested body while login recovery already owns the wake.
         return body
-    if ((shell == leased[0] and not (core and dry_core(facts, body[0], body[1])))
-            or (not dry_core(facts, body[0], body[1]) and any(
-                target[0] == shell for target in _continue_targets(home, facts, thread, leased)))):
+    if shell == leased[0] and core is None:
+        return body
+    limit = dry_core(facts, *body[:2])
+    gauge = reading(home, shell, after=limit["refused_at"], fresh=True) if limit else None
+    if limit and gauge is None:
+        return CONTINUE_REFRESHING
+    if not reconcile_limit(home, facts, *body[:2], gauge, time.time()) and (
+            shell == leased[0] or any(target[0] == shell for target in _continue_targets(home, facts, thread, leased))):
         return body
     return (f"{_subscription_name(shell)} isn't available with a healthy limit right now. "
             f"Reply wake {body_label(body[0], body[1], body[2]) if core else shell} to start it anyway.")
@@ -2607,8 +3159,12 @@ def _wake_catalog(home, facts, thread, leased, *, checked=None):
 
 def _wake_shells(home, leased):
     """Shells a wake may name: the leased one, and every folder with a gauge."""
+    from .service import _body_binary
     from .usage import shells
-    return sorted(set(shells(home)) | {leased})
+    available = set(shells(home)) | {leased}
+    if "kiro" in available and _body_binary("kiro") is None:
+        available.remove("kiro")
+    return sorted(available)
 
 
 def _core_for(home, facts, thread, shell, leased):
@@ -2642,7 +3198,10 @@ def _wake_body(home, facts, thread, leased, said):
         shell, core, tank = parse_choice(label)
     except ValueError as exc:
         return f"Invalid body argument {label!r}: {exc}. {_wake_catalog(home, facts, thread, leased)}"
+    from brr.runner_cores import CLAUDE_ALIASES
     shell = shell.lower()
+    if not core and shell in CLAUDE_ALIASES:
+        shell, core = "claude", shell
     valid = _wake_shells(home, leased[0])
     if shell not in valid:
         return f"No body {said[1]!r} here. {_wake_catalog(home, facts, thread, leased)}"
@@ -2709,6 +3268,8 @@ def _wake_selection_full(facts, thread):
     if isinstance(facts, LedgerView):
         from .threadviews import read
         return read(facts).wake(thread)
+    if hasattr(facts, "wake_choice"):
+        return facts.wake_choice(thread)
     return _uncached_wake_choice_full(facts, thread)
 
 
@@ -2853,9 +3414,57 @@ def _seen_alive(room, alive):
     return alive
 
 
+# The parts of a boundary's render key, named in the gauge when one moved.
+_BOUNDARY_KEY = ("strand", "gen", "revision", "thread", "fuel", "why")
+
+
+def _read_class(path):
+    """A read path as a gauge word: ``room.port/in``, ``loom.gauges``; no strand, no file name."""
+    parts = Path(path).parts
+
+    def after(name):
+        # The last one: a home may itself sit under a room (a test's tmp in a room).
+        return parts[len(parts) - parts[::-1].index(name):]
+    if "rooms" in parts:
+        rest = after("rooms")[1:]
+        return "room." + "/".join(rest[:2]) if rest else "room"
+    if "loom" in parts:
+        rest = after("loom")
+        return "loom." + rest[0] if rest else "loom"
+    return "other"
+
+
+def _render_miss(prior, key, facts, checked_stat):
+    """The first keep-condition a kept render fails, as a gauge word; None to keep it."""
+    if prior is None:
+        return "first"
+    if prior[5] is not facts:
+        return "facts"
+    if prior[0] != key:
+        moved = [name for name, was, now in zip(_BOUNDARY_KEY, prior[0], key) if was != now]
+        return "key." + (moved[0] if moved else "shape")
+    if time.monotonic() - prior[1] >= RENDER_MAX_AGE:
+        return "age"
+    for path, stamp in prior[2].items():
+        if isinstance(stamp, ValueStamp):
+            changed = stamp.current() != stamp.value
+        else:
+            changed = checked_stat(path) != stamp
+        if changed:
+            return "read." + _read_class(path)
+    if any(body_alive(Path(room)) != alive for room, alive in prior[3].items()):
+        return "alive"
+    return None
+
+
 def _rendered(facts, key, render):
-    """``render()``, or its last text when nothing it read has changed since."""
+    """``render()``, or its last text when nothing it read has changed since.
+
+    Each call adds one ``render.<why>`` row to the gauge with its thread CPU:
+    ``render.kept`` for a reuse, else the first keep-condition that failed.
+    """
     stats = _RENDER_STATS.get()
+    started = time.thread_time()
 
     def checked_stat(path):
         if stats is None:
@@ -2865,11 +3474,17 @@ def _rendered(facts, key, render):
         return stats[path]
 
     prior = _RENDERS.get(key[0])
-    if (prior is not None and prior[5] is facts and prior[0] == key
-            and time.monotonic() - prior[1] < RENDER_MAX_AGE
-            and all(checked_stat(path) == stat for path, stat in prior[2].items())
-            and all(body_alive(Path(room)) == alive for room, alive in prior[3].items())):
+    miss = _render_miss(prior, key, facts, checked_stat)
+    if miss is None:
+        tally_add("render.kept", time.thread_time() - started)
         return prior[4]
+    try:
+        return _render_and_keep(facts, key, render, stats)
+    finally:
+        tally_add("render." + miss, time.thread_time() - started)
+
+
+def _render_and_keep(facts, key, render, stats):
     reading = _READING[0] = (threading.get_ident(), set(), {})
     try:
         with watch_inputs() as watched:
@@ -2892,17 +3507,138 @@ def _rendered(facts, key, render):
 _BOUNDARY_BUDGETS: dict[Path, tuple[int, dict[str, str]]] = {}
 
 
+def _semantic_revision(facts):
+    """A long-lived view's revision without renewals; None for a list, which has no stable identity.
+
+    Since the checkpoint (#3261) the tick runs on ``SharedFacts``, which is no
+    ``LedgerView``: keyed on the type alone, every live body's boundary
+    re-rendered on every tick (2026-12-21, about 11 s of each minute's ticks).
+    """
+    if isinstance(facts, LedgerView):
+        return facts.semantic_revision
+    views = sys.modules.get("brr.loom.runtime.routerviews")
+    if views is not None and isinstance(facts, views.SharedFacts):
+        return facts.semantic_revision
+    return None
+
+
+def _boundary_local_counts(rows):
+    shown, runs, unknown = {}, {}, 0
+    for fact in rows:
+        d = fact.data
+        if fact.kind == "shown":
+            target = d.get("strand")
+            if isinstance(target, str) and target:
+                shown[target] = shown.get(target, 0) + 1
+            else:
+                unknown += 1
+        elif fact.kind in {"run", "run.ended"}:
+            target = d.get("thread")
+            if isinstance(target, str) and target:
+                runs[target] = runs.get(target, 0) + 1
+            else:
+                unknown += 1
+    return shown, runs, unknown
+
+
+class _BoundaryCounts:
+    """Commutative counts: read each kind's appended suffix, without merging it.
+
+    Keep the source list alive and its last consumed row. Replacement, shrink
+    or a late insertion across the cursor rebuilds that kind. A new facts
+    view owns a new projection, so checkpoint reloads cannot retain cursors.
+    """
+
+    def __init__(self):
+        self.parts = {}
+        self.result = None
+
+    def read(self, facts):
+        sources = {kind: kind_facts(facts, kind) for kind in ("shown", "run", "run.ended")}
+        if self.result is not None and all(
+                (prior := self.parts[kind])[0] is rows and prior[1] == len(rows)
+                and (not rows or prior[2] is rows[-1]) for kind, rows in sources.items()):
+            return self.result
+        shown, runs, unknown = {}, {}, 0
+        for kind, rows in sources.items():
+            prior = self.parts.get(kind)
+            if (prior is None or prior[0] is not rows or len(rows) < prior[1]
+                    or (prior[1] and rows[prior[1] - 1] is not prior[2])):
+                offset, counts, bad = 0, {}, 0
+            else:
+                _, offset, _, counts, bad = prior
+            if len(rows) != offset:
+                added_shown, added_runs, added_bad = _boundary_local_counts(rows[offset:])
+                counts = dict(counts)
+                for name, count in (added_shown if kind == "shown" else added_runs).items():
+                    counts[name] = counts.get(name, 0) + count
+                bad += added_bad
+            self.parts[kind] = (rows, len(rows), rows[-1] if rows else None, counts, bad)
+            target = shown if kind == "shown" else runs
+            for name, count in counts.items():
+                target[name] = target.get(name, 0) + count
+            unknown += bad
+        self.result = shown, runs, unknown
+        return self.result
+
+
+def _boundary_strands(rows):
+    found = {}
+    for fact in rows:
+        if fact.kind == "lease" and fact.data.get("thread") and fact.data.get("strand"):
+            found.setdefault(fact.data["thread"], set()).add(fact.data["strand"])
+    return found
+
+
+@stage_counted("key")
+def _boundary_revision(home, facts, strand, thread):
+    from .project import revision_excluding
+    from .owners import mail_by_thread
+    excluded = {"shown", "run", "run.ended", "router.renewed"}
+    revision = revision_excluding(facts, excluded)
+    if revision is None:
+        return _semantic_revision(facts)
+    main = main_snapshot(home)
+    threads = {thread, *(name for name, row in main.items()
+                         if row.get("opened-by") == f"thread:{thread}")}
+    strands = cached_projection(facts, "boundary-strands", (), _boundary_strands, kinds=("lease",))
+    visible_strands = {strand}
+    for name in threads:
+        visible_strands.update(strands.get(name, ()))
+    counts = cached_projection(facts, "boundary-count-reader", (), lambda _: _BoundaryCounts(), kinds=())
+    shown, runs, unknown = counts.read(facts)
+    # Any body's receipt can settle a passive notice. Retain the observable
+    # mail result as well as local receipt counts, including opened children.
+    mail = mail_by_thread(facts, main)
+    return (revision, unknown,
+            tuple((name, shown.get(name, 0)) for name in sorted(visible_strands)),
+            tuple((name, runs.get(name, 0), tuple(f.id for f in mail.get(name, ())))
+                  for name in sorted(threads)))
+
+
+def _heavy_holds():
+    from .gate import long_holds
+    from .tick_inputs import once
+
+    return once("heavy-gate", None, lambda: tuple(long_holds()))
+
+
+@stage_counted("render")
 def _boundary(home, facts, strand, gen, context):
+    heavy_holds = _heavy_holds()
     room = home.room(strand)
     budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
     prior = budget if budget_gen == gen else {}
     def render():
-        return _render_boundary(home, facts, strand, gen, context, defer_budget=True)
+        return _render_boundary(home, facts, strand, gen, context,
+                                defer_budget=True, heavy_holds=heavy_holds)
 
-    if isinstance(facts, LedgerView):
-        # The view is replaced on repair and only appended to otherwise; a
-        # renewal is the one append no boundary reads.
-        key = (strand, gen, facts.semantic_revision, context.thread, context.fuel, context.why)
+    revision = _boundary_revision(home, facts, strand, context.thread)
+    if revision is not None:
+        # The view (a LedgerView or the tick's compact SharedFacts) is replaced
+        # on repair or fallback and only appended to otherwise; a renewal is
+        # the one append no boundary reads.
+        key = (strand, gen, revision, context.thread, context.fuel, context.why, heavy_holds)
         boundary = _rendered(facts, key, render)
     else:
         boundary = render()
@@ -2913,10 +3649,12 @@ def _boundary(home, facts, strand, gen, context):
     # Publish mail before either, then refresh the display only if it changed.
     current = _over_notice(home, facts, context.thread, strand)
     if current is not None and current != prior:
-        atomic_write(path, boundary.with_budget(**current))
+        with stage("port"):
+            atomic_write(path, boundary.with_budget(**current))
         _BOUNDARY_BUDGETS[room] = (gen, current)
 
 
+@stage_counted("port")
 def _write_boundary(path, text):
     if not path.is_file() or path.read_text() != text:
         atomic_write(path, text)
@@ -2927,23 +3665,52 @@ def _write_boundary(path, text):
 
 def _held_boundary(home, facts, main, thread):
     from .usage import lapsing_fuel
-    from .wishes import told, waits_on
+    from .wishes import told
 
     found = told(facts)
-    heads = waits_on(found, main)
+    heads = _heads(found, main, facts)
     moves = _available_moves(found, heads, facts, thread)
     rest_price = f"{lapsing_fuel(home)} · {len(moves)} movable rows"
     blocker = _goal_blocker(home, found, heads, thread, facts=facts)
+    if parked := _parked_decision(found, heads, facts, thread, blocker):
+        blocker = parked
     row = moves[0] if moves else f"rest costs {rest_price}"
     held_next = f"{blocker} · then {row}" if blocker and moves else " · ".join(filter(None, (blocker, row)))
     return {"held_next": held_next, "rest_price": rest_price if moves else ""}
 
 
+def _parked_decision(found, heads, facts, thread, blocker):
+    """Keep the queue's parked lead as context for the seat's actual decision."""
+    from .queues import queues
+    from .waits import unresolved
+    from .wishes import _short
+
+    local = {ident: wish for ident, wish in found.items() if wish.thread == thread or ident in heads}
+    queue = queues(local, heads)
+    parks = {wish.id: read for wish, read in unresolved(found, facts)}
+    top = queue.next.id if queue.next else ""
+    if top not in parks:
+        top = next((ident for ident in parks if f" · {ident} waits on " in blocker), "")
+    if not top:
+        return ""
+    read = parks[top]
+    wait = read["wait"].get("on") or read["reading"].removeprefix("waiting:").strip()
+    picks = [w for w in (*queue.mine, *queue.idle) if w.pick and w.id not in parks and w.id not in queue.blocked]
+    if picks:
+        picked = max(picks, key=lambda w: w.pick["at"])
+        day = picked.pick["at"][5:10]
+        choice = f"picked {day} {picked.id}: {_short(picked.pick['why'] or picked.line, 160)}"
+    else:
+        choice = "no pick recorded"
+    return f"{choice} · parked: {top} waits on {wait}"
+
+
 def _available_moves(found, heads, facts, thread):
     from .queues import held_move, movable, queues
+    from .tick_inputs import once_per_view
     from .waits import unresolved
 
-    queue = queues(found, heads)
+    queue = once_per_view("queues", facts, lambda: queues(found, heads), found, heads)
     parked = {wish.id for wish, _ in unresolved(found, facts)}
     return [f"{wish.id} · {held_move(wish, queue.blocked.get(wish.id, []))}"
             for wish in movable(queue, thread, parked)]
@@ -2955,19 +3722,28 @@ def _pace_line(home, facts, context) -> str:
     return lines_for(home, facts, getattr(context, "shell", "") or "", context.thread)
 
 
-def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
+@stage_counted("assemble")
+def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False, heavy_holds=()):
     # One main for the whole render: parked wishes ask it once each otherwise.
     from .home import one_main
     with one_main():
-        return _render_boundary_once(home, facts, strand, gen, context, defer_budget=defer_budget)
+        return _render_boundary_once(home, facts, strand, gen, context,
+                                     defer_budget=defer_budget, heavy_holds=heavy_holds)
 
 
-def _runs_in_flight(home, facts, thread):
+def _opened_since(home, facts, state, strand, gen, thread) -> float:
+    from .since import _cut
+    _, predecessor = _cut(facts, strand, gen, thread)
+    if predecessor is None:
+        return 0
+    previous, _ = predecessor
+    _, jack = _read_json(home.room(previous) / "port" / "jack-state.json")
+    at = jack.get("boundary_at") if isinstance(jack, dict) else None
+    return max(state.boundary.get(previous, 0), at if isinstance(at, (int, float)) else 0)
+
+
+def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False, heavy_holds=()):
     from .runs import in_flight_lines
-    return in_flight_lines(home, facts, thread)
-
-
-def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False):
     from .threads import thread_table
     main, state = main_snapshot(home), fold(facts)
     owed = letters_for(facts, main, context.thread)
@@ -2996,7 +3772,8 @@ def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=Fal
         idle=_idle_acts(home, facts, strand, context, proposal, opened),
         left=_left(facts, context.thread, strand),
         pace=_pace_line(home, facts, context),
-        runs=_runs_in_flight(home, facts, context.thread),
+        runs=in_flight_lines(home, facts, context.thread),
+        heavy_holds=heavy_holds,
         **_pull(home, facts, context.thread, strand, home.room(strand)),
         defer_budget=defer_budget,
         **({} if defer_budget else _budget(home, context.thread, facts, strand)),
@@ -3005,14 +3782,15 @@ def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=Fal
 
 
 def _next_wake(home, facts, state, thread: str) -> str:
-    from .conditions import next_pass
+    from .conditions import next_pass, pass_after_rest
     from .home import HOME_THREAD
     from .timers import parse_instant
     from .waits import parker, unresolved
     from .wishes import told
 
     now = datetime.now(timezone.utc)
-    timed = facts.timed.values() if isinstance(facts, LedgerView) else kind_facts(facts, "letter")
+    timed = facts.timed.values() if isinstance(facts, LedgerView) else cached_projection(
+        facts, "timed-letters", (), lambda rows: [f for f in rows if f.data.get("at")], kinds=("letter",))
     next_time = min((at for fact in timed
                      if fact.data.get("to") == f"thread:{thread}" and fact.id not in state.handled
                      and (at := parse_instant(fact.data.get("at"))) is not None and at > now),
@@ -3023,9 +3801,13 @@ def _next_wake(home, facts, state, thread: str) -> str:
     wake = rest_parks(parks)
     if next_time:
         wake.append(f"the timed letter at {next_time:%Y-%m-%d %H:%MZ}{beside_z(next_time, '%Y-%m-%d %H:%M')}")
-    drive = next_pass(home, facts, now)
+    after = pass_after_rest(home, facts, now)
+    drive = None if after else next_pass(home, facts, now)
+    if after:
+        # A running home body's pass counts from its rest: the interval, not a clock time that moves.
+        wake.append(f"the pass in {HOME_THREAD}, {after.total_seconds() / 3600:g}h after its body rests")
     if drive:
-        wake.append(f"{drive:%H:%MZ}{beside_z(drive)} (morning pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
+        wake.append(f"{drive:%H:%MZ}{beside_z(drive)} (pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
     return ", or ".join([*wake, "the next letter"])
 
 
@@ -3040,7 +3822,7 @@ def pace_shell(facts, config, thread: str) -> str:
     """The shell a thread's initiative is priced on.
 
     Its latest lease's shell, else the configured body before the first slash.
-    The morning pass and a park's pace both use this, so a share of 0 lands
+    The pass and a park's pace both use this, so a share of 0 lands
     on the same engine.
     """
     shell = next((str(f.data["shell"]) for f in reversed(kind_facts(facts, "lease"))
@@ -3049,7 +3831,7 @@ def pace_shell(facts, config, thread: str) -> str:
 
 
 def _turn_pace(home, facts, config):
-    """``pace(thread)`` for a park's turn and the morning pass.
+    """``pace(thread)`` for a park's turn and the pass.
 
     The week's pace when the shell that thread runs on is inside its initiative
     share, else ``""``. The shell is :func:`pace_shell`. The share is that shell's.
@@ -3070,10 +3852,9 @@ def _turn_pace(home, facts, config):
 def _idle_acts(home, facts, strand, context, proposal, children) -> str:
     """Writes ``port/in/idle.md`` for the jack's keepalive and ``port/in/unease.md``.
 
-    Both files are stamped by their own mtime and derived at most once per
-    ``idle.EVERY``. Returns the idle block when the face is quiet and the week
-    is ahead of pace (w-i1xohccy9ht0), plus the one unease line whenever the
-    face is quiet. The line is not gated on pace and is not stored in
+    A stale unease receipt queues a measure for a later boundary. Returns the
+    idle block when the face is quiet and the week is ahead of pace
+    (w-i1xohccy9ht0), plus the available unease line whenever the face is quiet. The line is not gated on pace and is not stored in
     ``idle.md``. A show is one quiet face: the proposal's fact is the mark, and
     the same mark does not count again. The jack's keepalive passes no mark,
     so each stop counts. Information only: a failure costs no boundary.
@@ -3103,24 +3884,30 @@ def _idle_acts(home, facts, strand, context, proposal, children) -> str:
                 atomic_write(path, block)
         unease_path = room / "port" / "in" / "unease.md"
         try:
-            fresh_unease = time.time() - unease_path.stat().st_mtime < idle.EVERY
-        except OSError:
-            fresh_unease = False
-        if not fresh_unease:
-            try:
-                key, line = idle.unease(home, facts, thread, room)
-                idle.publish_unease(room, key, line)
-            except Exception as exc:  # noqa: BLE001 - the acts still show if the one line cannot be built
-                _log(home, f"unease: skipped ({type(exc).__name__}: {exc})")
+            stamp = unease_path.stat()
+        except FileNotFoundError:
+            stamp = None
+        watch_stamp(unease_path, (stamp.st_mtime_ns, stamp.st_size, stamp.st_ino) if stamp else None)
+        readme = home.root / "self" / "threads" / thread / "README.md"
+        readme_stamp = idle._readme_stamp(readme)
+        fresh_unease = (stamp is not None and time.time() - stamp.st_mtime < idle.EVERY
+                        and (readme_stamp is None or readme_stamp[2] <= stamp.st_mtime_ns))
         quiet = bool(proposal) and proposal["face"] == PROPOSED["quiet"]
-        if not quiet:
-            return ""
-        try:
-            shown = idle.present_unease(room, mark=proposal.get("fact"))
-        except Exception as exc:  # noqa: BLE001 - a count that fails leaves the acts as they were
-            _log(home, f"unease: skipped ({type(exc).__name__}: {exc})")
-            shown = ""
-        return idle.close_block(block, shown)
+        shown = ""
+        if quiet:
+            try:
+                shown = idle.present_unease(room, mark=proposal.get("fact"))
+            except Exception as exc:  # noqa: BLE001 - information only
+                _log(home, f"unease: skipped ({type(exc).__name__}: {exc})")
+        if fresh_unease:
+            watch_stamp(readme, ValueStamp(readme_stamp, lambda: idle._readme_stamp(readme)))
+        else:
+            # Even a discarded measurement must retire this render so the next
+            # boundary can queue again. A receipt written meanwhile also retires it.
+            pending = idle.queue_unease(home, facts, thread, room)
+            watch_stamp(readme, ValueStamp((readme_stamp, bool(pending)), lambda: (
+                idle._readme_stamp(readme), idle.unease_pending(home, thread))))
+        return idle.close_block(block, shown) if quiet else ""
     except Exception as exc:  # noqa: BLE001 - information only; never costs a boundary
         _log(home, f"idle: skipped ({type(exc).__name__}: {exc})")
         return ""
@@ -3215,6 +4002,8 @@ class _Run:
     letters: list = field(default_factory=list)
     folder: Path | None = None
     proc: subprocess.Popen | None = None
+    before_spawn: object = None
+    ask: object = None
 
 
 # A hand performs one command. It returns None to go on, False to drop the
@@ -3228,20 +4017,33 @@ def _failed(x, exc):
 
 
 def _hand_prepare(x, command, step):
+    from .start_deadline import StartTimeout
+
     c = x.c
-    if _refuse_author(x.home, x.facts, c.thread):
+    if _refuse_author(x.home, x.facts, c.thread, x.ask):
         return False
+
+    def mail(facts):
+        x.letters = letters_for(facts, main_snapshot(x.home), c.thread)
+        return x.letters, dict(sender_threads(facts))
+
     try:
         x.folder = resolve(x.home, c.shell)
-        x.letters = letters_for(x.facts, main_snapshot(x.home), c.thread)
-        x.room = _prepare(x.home, x.o.strand, c.thread, x.o.gen, x.letters, sender_threads(x.facts), x.facts,
-                          (x.folder / "jack").read_text().strip(), fuel=c.fuel, repos=c.repos)
+        x.room = _prepare(x.home, x.o.strand, c.thread, x.o.gen, [], {}, x.facts,
+                          (x.folder / "jack").read_text().strip(), fuel=c.fuel, repos=c.repos, mail=mail,
+                          **({"ask": x.ask} if x.ask else {}),
+                          **({"before_adopt": x.before_spawn} if x.before_spawn else {}))
         # Shown is what the wake carried; a letter left out arrives at a boundary.
         carried = {str(row.get("id")) for row in json.loads((x.room / "port/owed.json").read_text())}
         x.letters = [f for f in x.letters if str(f.data.get("id", f.id)) in carried]
         policy = _policy(x.home, c.thread)
         if policy is not None:
             atomic_write(x.room / "port/policy", policy + "\n")
+    except StartTimeout as exc:
+        _log(x.home, f"start {x.o.strand}: {exc}")
+        return False
+    except RoomStartDeferred:
+        return False
     except Exception as exc:
         return _failed(x, exc)
 
@@ -3383,6 +4185,8 @@ def _hand_collect(x, command, step):
         # A re-exec keeps its children but not their Popen: wait on the pid,
         # or the body stays <defunct> under the loom for good (2026-10-30: ~130).
         x.values["code"] = _wait_inherited(x.c.pid)
+    from . import simulators
+    simulators.after_exit(getattr(x, "home", None), x.facts, x.o.strand, x.o.gen, _log)
 
 
 def _wait_inherited(pid: int) -> int | None:
@@ -3403,7 +4207,7 @@ def _reap_inherited() -> int:
     main = sys.modules.get("__main__")
     if getattr(getattr(main, "__spec__", None), "name", "") != "brr.loom.runtime.__main__":
         return 0
-    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True,
+    out = measured_run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True,
                          text=True, timeout=10, check=False).stdout
     reaped = 0
     for line in out.splitlines():
@@ -3535,6 +4339,8 @@ def _hand_drained(x, command, step):
 
 def _hand_release(x, command, step):
     from brr import pause
+    from . import outage_hold
+    outage_hold.clear(x.room)
     # A body gone with its call paused: nobody is left to resume it.
     pause.release_all(x.room / "port")
     x.facts = _release(x.home, x.facts, x.o.strand, x.c.thread, x.o.gen)
@@ -3547,14 +4353,27 @@ HANDS = {
 }
 
 
-def _execute_body(home, bodies, facts, o, c):
-    """Perform what the table decided: each command's declared hand, in order."""
+@stage_counted("execute")
+def _execute_body(home, bodies, facts, o, c, *, before_spawn=None, ask=None):
+    """Perform what the table decided: each command's declared hand, in order.
+
+    With ``ask`` this is a start's worker, whose ``facts`` are only its own
+    rows: it returns its run, and a failure stays on it for the tick to end.
+    """
+    from . import outage_hold
+    room = home.room(o.strand)
+    outage = outage_hold.read(room)
+    if outage.get("gen") == o.gen and outage.get("state") == "hold":
+        if not (o.closed or o.away or o.handed):
+            return facts
+        outage_hold.record(room, o.gen, "end")
     empty = c.empty or {}
     x = _Run(home, bodies, facts, o, c, home.room(o.strand), {
         "strand": o.strand, "gen": o.gen, "shell": c.shell, "core": c.core, "pid": c.pid, "code": None,
         "failure_origin": getattr(c, "failure_origin", ""),
         "failure_letters": getattr(c, "failure_letters", ()),
-        "window": empty.get("name"), "left_pct": empty.get("left_pct"), "until": o.until})
+        "window": empty.get("name"), "left_pct": empty.get("left_pct"), "until": o.until},
+        before_spawn=before_spawn, ask=ask)
     commands = decide(facts, [o])
     if o.alive:
         if c.shell == "codex":
@@ -3564,12 +4383,18 @@ def _execute_body(home, bodies, facts, o, c):
         _pause_for_letters(home, o.strand, c)
     for command in commands:
         step = COMMANDS[command.name]
-        again = HANDS[step.hand](x, command, step)
+        if command.name == "shown" and before_spawn is not None and not before_spawn():
+            break
+        with stage("hands"):
+            again = HANDS[step.hand](x, command, step)
         if again is False:
             break
+        if again is not None and ask is not None:
+            x.o = again
+            break
         if again is not None:
-            return _execute_body(home, bodies, x.facts, again, c)
-    return x.facts
+            return _execute_body(home, bodies, x.facts, again, c, before_spawn=before_spawn)
+    return x if ask is not None else x.facts
 
 
 def _advance_body(home, strand, thread, gen, bodies, facts, *, choice=None, force=False):
@@ -3581,16 +4406,25 @@ LIVE_OBSERVE_EVERY = 0.8
 _live_observation_time = time.monotonic
 
 
-def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None, keep=None):
+@partitioned("bodycpu", ("observe", "render", "assemble", "port", "execute", "hands",
+                         "git", "subprocess", "key", "account"))
+def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None, keep=None, lane=None):
     from .router import install_of
     holders = {strand: (thread, gen) for thread, (strand, gen) in fold(facts).holder.items()}
     observations = observations if observations is not None else {}
     for strand in observations.keys() - holders.keys():
         del observations[strand]
     now = _live_observation_time()
-    for strand in holders.keys() | bodies.keys():
+    # Oldest lease first: under memory pressure one worker starts at a time, and a
+    # set's order would let a newer thread pass one that already waits.
+    def leased(strand):
+        lease = fact_for(facts, "lease", strand, holders[strand][1]) if strand in holders else None
+        return (lease.at if lease is not None else "", strand)
+    for strand in sorted(holders.keys() | bodies.keys(), key=leased):
         if keep is not None:
             keep()
+        if lane is not None and lane.strand == strand:
+            continue
         if install_of(strand) == home.install_id():
             if strand in holders:
                 thread, gen = holders[strand]
@@ -3609,7 +4443,7 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
                     # This observation can only advance a live generation. Keep
                     # starts and exits on the locked path with its lease refresh.
                     observed_facts = facts
-                    revision = facts.semantic_revision if isinstance(facts, LedgerView) else None
+                    revision = _semantic_revision(facts)
                     prior = observations.get(strand)
                     # Probe the lock above on every tick, even inside the observation window.
                     if (revision is not None and prior is not None and prior[0] is facts
@@ -3624,16 +4458,39 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
                         observations[strand] = (observed_facts, gen, revision, now + LIVE_OBSERVE_EVERY)
                 else:
                     observations.pop(strand, None)
-                    facts = _start(home, strand, thread, gen, bodies, facts, choice, reader=reader)
+                    facts = _start(home, strand, thread, gen, bodies, facts, choice, reader=reader, lane=lane)
     return facts
+
+
+#: Seconds a parked worker keeps its place before another may take it. A stop writes
+#: ``held_at`` before it has looked for letters and ended runs, so a younger mark is
+#: often a body about to go back to work.
+YIELD_AFTER = 60.0
+
+#: Seconds a body holding on its own run is kept past ``max_held``. The run's end wakes
+#: the thread, so letting the body go saves its memory only for the rest of the run and
+#: costs a cold boot. Twenty minutes covers three of four CI watches (273 runs, median
+#: 16 min, 2026-12); past it the run is a long one and the memory is worth the boot.
+RUN_HOLD = 1200.0
+
+
+def _run_in_flight(home: Home, thread: str) -> bool:
+    from .runs import in_flight
+    try:
+        return bool(in_flight(home, thread))
+    except Exception:  # noqa: BLE001 - an unreadable run record protects nobody and costs no tick
+        return False
 
 
 def _displace(home: Home, facts: list[Fact]) -> None:
     """Over ``max_held`` live bodies, the ones held longest are asked to leave.
 
     The home thread's body is not counted and never displaced. Only a body
-    parked in its stop hook (``held_at`` in its jack state) is marked, so work
-    in flight is never cut; the count settles as working bodies park.
+    parked in its stop hook (``held_at`` in its jack state) for ``YIELD_AFTER``
+    is marked, so work in flight is never cut; the count settles as working
+    bodies park. A body holding on its own run goes after every other parked
+    one, and not before ``RUN_HOLD``: until then the loom stays over the limit.
+    Real memory pressure does not wait for that (``_yield_turn``).
     """
     from .config import load_config
     from .jack import DISPLACED
@@ -3650,19 +4507,59 @@ def _displace(home: Home, facts: list[Fact]) -> None:
     over = len(live) - int(limit) - marked
     if over <= 0:
         return
-    held = []
+    held, now = [], time.time()
     for thread, strand, room in live:
         try:
             held_at = json.loads((room / "port" / "jack-state.json").read_text()).get("held_at")
         except (OSError, ValueError):
             continue
-        if held_at and not (room / "port" / DISPLACED).exists():
-            held.append((float(held_at), thread, strand, room))
-    now = time.time()
-    for held_at, thread, strand, room in sorted(held)[:over]:
+        if not held_at or now - float(held_at) < YIELD_AFTER or (room / "port" / DISPLACED).exists():
+            continue
+        on_run = _run_in_flight(home, thread)
+        if on_run and now - float(held_at) < RUN_HOLD:
+            continue
+        held.append((on_run, float(held_at), thread, strand, room))
+    for on_run, held_at, thread, strand, room in sorted(held)[:over]:
         atomic_write(room / "port" / DISPLACED, f"{len(live)} live bodies, max_held {limit:g}\n")
-        _log(home, f"displace {strand} thread {thread}: held {(now - held_at) / 60:.0f} min,"
-                   f" {len(live)} live bodies over max_held {limit:g}")
+        _log(home, f"displace {strand} thread {thread}: held {(now - held_at) / 60:.0f} min"
+                   f"{' on its own run' if on_run else ''}, {len(live)} live bodies over max_held {limit:g}")
+
+
+def _yield_turn(home: Home, facts: list[Fact]) -> None:
+    """Under memory pressure, workers that only rest leave for a worker that waits.
+
+    A resting body is alive, so without this the queue stood still until
+    ``warm_body_seconds``. The same marker as ``_displace``: the wait stays in the
+    ledger and its next letter starts a fresh body. While any worker works, nobody
+    leaves: the slot would not open, and the turn comes when that one rests or ends.
+    """
+    from .config import load_config
+    from .jack import DISPLACED
+    from .memory import pressed
+    from .router import install_of
+    if pressed(home.root, load_config(home.root)) is None:
+        return
+    waiting, resting, now = [], [], time.time()
+    for thread, (strand, gen) in fold(facts).holder.items():
+        if thread == home.main_thread() or install_of(strand) != home.install_id():
+            continue
+        room = home.room(strand)
+        if not body_alive(room):
+            if state_of(facts, strand, gen).name == "wanted":
+                waiting.append(thread)
+            continue
+        try:
+            state = json.loads((room / "port" / "jack-state.json").read_text())
+            held_at = 0.0 if state.get("turn_open") is True else float(state.get("held_at") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return
+        if not held_at or now - held_at < YIELD_AFTER:
+            return
+        resting.append((thread, strand, room))
+    for thread, strand, room in resting if waiting else ():
+        if not (room / "port" / DISPLACED).exists():
+            atomic_write(room / "port" / DISPLACED, f"memory pressure, {waiting[0]} waits\n")
+            _log(home, f"yield {strand} thread {thread}: at rest under memory pressure, {waiting[0]} waits")
 
 
 def _release_warm(home: Home, facts: list[Fact]) -> None:
@@ -3712,10 +4609,25 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
 
     ``router`` is omitted only by callers that have not opened one yet;
     ``run`` always passes the process's router.
+
+    The whole tick shares one ``tick_inputs`` scope, so a read deferred inside
+    this pass counts as one deferral per folder however many attempts it makes.
     """
+    with tick_inputs():
+        _tick_once(home, bodies, adapter, core, router)
+
+
+def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
+               router) -> None:
     from .router import Router
     if router is None:
         router = Router(home)
+    lane = getattr(router, "start_lane", None)
+    asked = None
+    if lane is not None:
+        lane.collect(bodies)
+        # Taken before the read below, so the answer sees all the worker wrote before it asked.
+        asked = lane.take()
     timed = laps("tick")
 
     def lap(stage: str) -> None:
@@ -3723,11 +4635,55 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         router.keep()
 
     _unstick(home)
-    facts = router.reader.refresh(home)
+    from .checkpoint import Fallback as CheckpointFallback, LockContended, checkpoint_exists
+    shared = None
+    deferred = False
+    mod = sys.modules.get("brr.loom.runtime.routerviews")
+    if checkpoint_exists(home):
+        from . import routerviews as mod
+        prior = mod.held_shared(home, getattr(router, "shared", None))
+        if prior is not None:
+            try:
+                if prior.advance(home, blocking=False):
+                    shared = prior
+            except LockContended:
+                # A writer holds the folder lock: keep the view this state
+                # already has and try the advance again next tick. Never fall
+                # back to a full ledger read here, which is the same wait.
+                shared = prior
+                deferred = True
+        if shared is None and not deferred:
+            try:
+                shared = mod.load_shared(home, blocking=False)
+            except CheckpointFallback as exc:
+                checkpoint_fallback("load", str(exc))
+                shared = None
+            except LockContended:
+                shared = None
+                deferred = True
+    if deferred and shared is None:
+        # No checkpointed view to serve yet and a writer holds the folder lock:
+        # leave the whole tick for the next one; the lease still gets renewed.
+        router.keep()
+        return
+    if shared is not None:
+        if router.shared is not shared:
+            router.projection_revision = -1  # another state counts its revisions from its own load
+        router.shared = shared
+        mod.remember_shared(home, shared)
+        facts = shared
+        revision = shared.revision
+    else:
+        router.shared = None
+        if mod is not None:
+            mod.forget_shared(home)
+        facts = router.reader.refresh(home)
+        revision = router.reader.revision
     lap("read")
-    if router.projection_revision != router.reader.revision:
+    if router.projection_revision != revision:
         router.projections.clear()
-        router.projection_revision = router.reader.revision
+        router.projection_revision = revision
+    compact_reader = mod.CompactReader(shared, router=router) if shared is not None else None
     with projection_cache(router.projections), tick_inputs(), keeping(router.keep):
         facts = router.begin_tick(facts)
         lap("ingest.begin")
@@ -3737,37 +4693,66 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         lap("ingest.landed")
         facts = _grant_opened(home, facts)
         lap("ingest.opened")
+        # A view a held lock kept from advancing decides nothing: the next pass answers.
+        if lane is not None and not deferred:
+            lane.answer(asked, facts)
+            facts = lane.settle(bodies, facts)
+            lap("starts")
         # A shared input needs one cache validation per tick across all boundaries.
         render_stats = _RENDER_STATS.set({})
         try:
-            facts = _advance_bodies(home, bodies, facts, (adapter, core), reader=router.reader,
-                                    observations=router.live_observations, keep=router.keep)
+            facts = _advance_bodies(home, bodies, facts, (adapter, core),
+                                    reader=compact_reader or router.reader,
+                                    observations=router.live_observations, keep=router.keep, lane=lane)
         finally:
             _RENDER_STATS.reset(render_stats)
         lap("bodies")
+        # One authority read for the observe block. A yes leaves the lease at least
+        # max_skew + margin before its end, and no other holder can take it sooner,
+        # so asking again per observer only reopens the lease file (seven times a
+        # tick, each a lock-file open that waits behind the board thread).
+        observe_lap = laps("observe")
+        armed = router.armed()
+        observe_lap("armed")
         presence = getattr(router, "presence", None)
         if presence is not None:
-            presence.update(facts, armed=router.armed())
+            presence.update(facts, armed=armed)
+        observe_lap("presence")
         _displace(home, facts)
+        observe_lap("displace")
+        _yield_turn(home, facts)
+        observe_lap("yield-turn")
         _release_warm(home, facts)
+        observe_lap("release-warm")
         # Time enters the owner table once, using only the facts already held.
-        facts = observe_due(home, facts, router.armed())
+        facts = observe_due(home, facts, armed)
+        observe_lap("due")
         # A park's condition is checked the same way; the forge is read off the loop.
         watcher = getattr(router, "watcher", None)
-        facts = observe_waits(home, facts, router.armed(), watcher.states if watcher else None,
+        facts = observe_waits(home, facts, armed, watcher.states if watcher else None,
                               pace=_turn_pace(home, facts, router.config))
+        observe_lap("waits")
+        # A child at rest while its opener rests on a letter wait owes the opener one notice.
+        from .quiet import observe_rests
+        facts = observe_rests(home, facts, armed)
+        observe_lap("rests")
         # A run that ended is recorded, and wakes its thread with a notice when the body is gone.
         from .runs import observe as observe_runs
-        facts = observe_runs(home, facts, router.armed())
+        facts = observe_runs(home, facts, armed)
+        observe_lap("runs")
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
-        facts = observe_conditions(home, facts, router.armed())
+        facts = observe_conditions(home, facts, armed)
+        observe_lap("conditions")
         # A fresh local page gets one welcome and an onboarding first wake, read from the ledger.
-        facts = observe_welcome(home, facts, router.armed())
+        facts = observe_welcome(home, facts, armed)
+        observe_lap("welcome")
         # A fuel collector's error is an ask to the person, with the act that fixes it.
-        facts = observe_collectors(home, facts, router.armed())
+        facts = observe_collectors(home, facts, armed)
+        observe_lap("collectors")
         # What a sense heard reaches the body that is present (stream.py); it wakes nobody.
         from .senses import observe as observe_senses
         observe_senses(home, facts)
+        observe_lap("senses")
         lap("observe")
         if watcher is not None:
             from .comments import claims, observe_comments
@@ -3898,13 +4883,30 @@ def _source_fingerprint():
     ]).encode()).hexdigest()
 
 
+def _holders(home: Home, *, strict=False):
+    """The holder table from the compact state when its checkpoint is valid, else full.
+
+    Loop-thread callers: the compact read never waits on a folder lock. With
+    ``strict=False`` it serves the retained view when a writer holds the lock;
+    with ``strict=True`` a held lock raises ``LockContended`` so a decision
+    (``_idle``) never reads stale holders. It also raises ``LockContended``
+    when there is no retained view to serve and the checkpoint cannot be read
+    now; callers then defer their own decision.
+    """
+    from .routerviews import retained_shared
+    shared = retained_shared(home, strict=strict)
+    if shared is not None:
+        return shared.fold_state().holder
+    from .ledger import shared_reader
+    return fold(shared_reader(home).refresh(home)).holder
+
+
 def _live_bodies(home: Home) -> int:
     """This install's bodies that are running. Not ``len(bodies)``, the processes this image
     started: after a re-exec it holds none of those it inherited, and the gauge read 0."""
-    from .ledger import shared_reader
     from .router import install_of
     return sum(install_of(strand) == home.install_id() and body_alive(home.room(strand))
-               for strand, _gen in fold(shared_reader(home).refresh(home)).holder.values())
+               for strand, _gen in _holders(home).values())
 
 
 #: An open call older than this is a lost post hook, not a body at work.
@@ -3916,11 +4918,17 @@ def _idle(home: Home, young: float | None = None) -> bool:
     (``None``: none open at all): the loom may move its code."""
     limit = IDLE_STALE if young is None else min(young, IDLE_STALE)
     from . import tooltrace
-    from .ledger import shared_reader
     from .router import install_of
-    # The shared view folds only what it has not seen: this runs every LOOK_EVERY seconds
-    # for as long as a checked move waits, and a copied list would be folded whole each time.
-    for strand, _gen in fold(shared_reader(home).now(home)).holder.values():
+    # The compact state advances only the tail when its checkpoint is valid; on any
+    # invalidation it drops to the full reader so a move is never decided on stale holders.
+    from .ledger import LockContended
+    try:
+        holders = _holders(home, strict=True)
+    except LockContended:
+        # The folder lock is held and the retained view cannot be advanced:
+        # holders are unknown, so not idle now.
+        return False
+    for strand, _gen in holders.values():
         room = home.room(strand)
         if install_of(strand) != home.install_id() or not body_alive(room):
             continue
@@ -3968,14 +4976,22 @@ def _converge_forge_token(home: Home) -> None:
 SPEECH_SETTLE = 15.0
 
 
-def _reexec(bodies, inputs, speaker=None) -> bool:
+def _reexec(bodies, inputs, speaker=None, *, router=None) -> bool:
     if speaker is not None:
         # Do not cut an intended send into maybe-sent before its connector runs.
         # Keep the loop alive and retry the update after the hand has drained.
         if not speaker.settle(0):
             return False
+    lane = getattr(router, "start_lane", None)
+    if lane is not None:
+        lane.stopping.set()
+        lane.collect(bodies)
+        if lane.job is not None:
+            return False
     inputs.close()
     _shutdown(bodies)
+    if router is not None:
+        router.promise_restart()
     from .entry import reexec_argv
     argv = reexec_argv() or [sys.executable, *sys.orig_argv[1:]]
     os.execv(argv[0], argv)
@@ -4018,6 +5034,20 @@ def _serve_reach(board, port, hosts):
 BREATH = 10
 
 
+def _startup_state(home):
+    """The checkpointed startup state for Health and record_start, or None.
+
+    None means no usable checkpoint (missing, legacy, or stale): the callers
+    read the full ledger as before. A malformed startup blob raises Fallback
+    inside load_startup and is caught here the same way.
+    """
+    from .checkpoint import Fallback, load_startup
+    try:
+        return load_startup(home)
+    except Fallback:
+        return None
+
+
 def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         tick: float = 0.2, stop=None, install: str | None = None,
         breath: float | None = None) -> None:
@@ -4044,6 +5074,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         # Opened before the first pass: a write during it pokes the second.
         ear = Wake(home.root)
         from . import ledger
+        home.fact_pool = ledger.FactPool()
         ledger.ON_CONTENDED = _free_ledger
         from .ledger_spool import Writer
         from .config import load_config
@@ -4054,6 +5085,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         _migrate_gates(home)
         _converge_forge_token(home)
         _refresh_stand_ins(home)
+        from . import modelcatalog
+        modelcatalog.start()
         from .config import ConfigError, config_path, load_config, tick_config
         from . import usage
         path = config_path(home.root)
@@ -4064,6 +5097,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         fingerprint = _source_fingerprint()
         next_source, source_moved = time.monotonic() + SOURCE_EVERY, False
         next_usage = 0
+        from . import projectviews, routerviews, wishviews  # noqa: F401 - preload before the first tick
         from .router import Router
         router = Router(home, config)
         from .speech import Speaker
@@ -4081,7 +5115,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         inputs = Inputs(home, authorize=router.armed)
         router.start_lease_lane()
         router.presence = inputs.presence
-        health = Health(home, read_facts(home), _log)
+        startup = _startup_state(home)
+        health = Health(home, None if startup is not None else read_facts(home), _log, state=startup)
         from .github_health import CredentialCheck
         github = CredentialCheck(home, _log)
         from .snapshot import Publisher
@@ -4093,7 +5128,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .gates import state_dir
         if config.board_port or config.reach_port or state_dir(home.root, config):
             from .board import Parts, Pusher
-            board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE)
+            board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE, gate=router.gate)
             threading.Thread(target=board.run, name="board", daemon=True).start()
             pusher = Pusher(board)
             # brnrd.dev's chat pictures, answered live from blobs/ (board.FileAnswers); the cloud stores none.
@@ -4131,6 +5166,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         keeper = Keeper(home, _log)
         from .reap import Reaper
         reaper = Reaper(home, _log)
+        router.start_lane = _StartLane(home)
+        router.start_lane.warm()
         from .sampler import Sampler
         sampler = Sampler(home, _log)
         from .cpu import CpuWatch
@@ -4148,7 +5185,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .receipts import record_start
         try:
             # Each start and re-exec: which merged pull requests this code holds.
-            record_start(home, read_facts(home))
+            record_start(home, None if startup is not None else read_facts(home), state=startup)
         except Exception:
             _log(home, traceback.format_exc().rstrip())
         from .launcher import healthy
@@ -4172,7 +5209,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 # a shared self. Never start its new relay on the old authority.
                 router._fence_local()
                 _log(home, "lease settings changed; re-executing loom before inputs")
-                if _reexec(bodies, inputs, router.speaker):
+                if _reexec(bodies, inputs, router.speaker, router=router):
                     return
                 if _pause(stop, tick, ear, breath):
                     break
@@ -4225,8 +5262,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             with lock as available:
                 if available:
                     reconciled = updater.reconciled
-                    if router.armed():
-                        health.guard("update", updater.step, config, functools.partial(_idle, home), backoff=False)
+                    health.guard("update", functools.partial(updater.step,
+                                 following=None if router.armed() else router.following),
+                                 config, functools.partial(_idle, home), backoff=False)
                     if reconciled != updater.reconciled:
                         fingerprint = _source_fingerprint()
                     if (updater.moved is None and not updater.pending and not updater.loading
@@ -4235,13 +5273,17 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                         source_moved = _source_fingerprint() != fingerprint
             if updater.moved is not None or source_moved:
                 _log(home, "runtime source changed; re-executing loom")
-                if _reexec(bodies, inputs, router.speaker):
+                if _reexec(bodies, inputs, router.speaker, router=router):
                     return
             if _pause(stop, tick, ear, breath):
                 break
     finally:
+        lane = getattr(router, "start_lane", None)
+        if lane is not None:
+            lane.close(bodies)
         if router is not None and getattr(router, "lease_lane", None) is not None:
             router._fence_local()
+            router._finish_outage(resume=False)
             router.lease_lane.close()
         if router is not None and getattr(router, "speaker", None) is not None:
             router.speaker.settle(SPEECH_SETTLE)

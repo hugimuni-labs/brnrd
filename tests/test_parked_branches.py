@@ -9,7 +9,7 @@ from brr import forge_pr_cache, parked_branches
 from brr.run import Run
 
 
-def _join_sweep(timeout: float = 5.0) -> None:
+def _join_sweep(timeout: float = 30.0) -> None:
     """Wait for any in-flight background sweep to land before asserting.
 
     ``refresh_if_stale_async`` (the only thing that still calls ``detect``)

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>Climair</title><style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth}
+html[lang=fr] span[lang=en],html[lang=en] span[lang=fr]{display:none}
+body{margin:0}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer}
+button,a,input,textarea,select{outline-offset:5px}
+a{color:inherit}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px clamp(20px,5vw,80px);border-bottom:1px solid currentColor;font:14px Arial,sans-serif}
+header button,.outline{color:inherit;background:transparent;border:1px solid currentColor;min-height:44px;padding:8px 14px}
+.hero{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+h1{margin:0 0 16px}
+.lead{font-size:clamp(16px,2vw,24px);margin:0 0 18px}
+.cta{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;text-decoration:none;font:600 14px Arial,sans-serif}
+.hero figure{margin:0}
+.art{position:relative}
+.art img{display:block;width:100%;height:auto}
+figcaption{font:13px Arial,sans-serif;margin:8px 0}
+.panel{max-width:820px;margin:55px auto;padding:30px 24px;border-top:1px solid currentColor}
+h2{font:400 clamp(32px,6vw,64px)/1 Georgia,serif;margin:0 0 26px}
+fieldset{border:0;padding:0;margin:0 0 20px}
+fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;border-bottom:1px solid #8886}
+input[type=checkbox],input[type=radio]{accent-color:#41618e;width:18px;height:18px}
+textarea,input[type=text],input[type=number]{display:block;width:100%;padding:12px;margin:8px 0 16px;color:#171723;background:#fff;border:1px solid #706e72}
+textarea{min-height:145px}
+footer{margin-top:24px;display:grid;gap:8px;overflow-wrap:anywhere}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
+.status{min-height:1.3em}
+@media(max-width:740px){.hero{grid-template-columns:1fr!important}
+.hero figure{min-width:0}
+header{font-size:12px}
+.hero figcaption{padding-inline:6px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}
+}
+@media print{body{color:#111!important;background:white!important}
+body>header,.hero,footer,.actions,form,.status{display:none!important}
+.panel{margin:0;border:0}
+}
+body{background:#151aa5;color:#f2f4ff;font-family:"Helvetica Neue",Arial,sans-serif}
+.hero{min-height:75vh;grid-template-columns:.75fr 1.25fr;gap:0}
+.hero .intro{padding:clamp(20px,5vw,92px)}
+.hero figure{margin:0}
+.art img{aspect-ratio:1.12;object-fit:cover}
+h1{font-size:clamp(64px,9vw,154px);font-weight:500;line-height:.78;letter-spacing:-.095em}
+.cta{background:#e8f4ff;color:#141784}
+.panel{background:#f1f3ff;color:#151857;padding-inline:clamp(18px,4vw,64px)}
+h1{line-height:1;letter-spacing:-.046em}
+.hero{position:relative;display:grid;grid-template-columns:1fr!important;min-height:clamp(600px,75vw,840px);overflow:hidden;background:#151aa5;isolation:isolate}
+.hero figure{position:absolute;inset:0;z-index:-1}
+.hero .art,.hero .art img{width:100%;height:100%;aspect-ratio:auto;object-fit:cover;object-position:70% 54%}
+.hero .art:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#090e6bee 0%,#0b1169be 28%,transparent 68%),linear-gradient(0deg,#090e6bbb,transparent 24%)}
+.hero figcaption{position:absolute;bottom:15px;right:24px}
+.intro #language{display:block;background:#101672;color:#f2f4ff;border:0;border-bottom:1px solid #aebafa;min-height:44px;padding:0 6px;margin-bottom:32px}
+.hero .intro{align-self:center;max-width:680px}
+@media(max-width:740px){.hero{min-height:610px}
+.hero .intro{align-self:start;padding:22px}
+.hero .art:after{background:linear-gradient(180deg,#0b1169e8,transparent 65%,#0b1169bd)}
+.hero .art img{object-position:56% center}
+}
+.room{padding:14px;border:1px solid #8385b0}.room label{display:block;border:0}.room input{margin-bottom:12px;width:100%;min-width:0}.room legend{padding:0 6px}#add-room,form [type=submit]{margin:0 6px 10px 0}
+
+#lang, .intro #language, header #language {
+  min-height:44px;
+  min-width:44px;
+  white-space:nowrap;
+}
+#lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+html[lang=fr] button[lang=en] bdi[lang=fr],
+html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+html[lang=fr] #project span[lang=en],html[lang^=en] #project span[lang=fr]{display:none}
+#project [hidden]{display:none!important}
+#request label{display:block;margin:0 0 16px;padding:0;border:0;min-height:0}
+#request input:not([type=checkbox]),#request select,#request textarea{display:block;width:100%;min-height:46px;padding:10px 12px;margin:6px 0 0;font-family:inherit;font-size:16px;line-height:1.4;color:#221b1b;background:#fff;border:1px solid #777;border-radius:0}
+#request textarea{min-height:96px}
+#request fieldset{margin:0 0 16px;padding:0;border:0}
+#request fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;margin:0}
+#project .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:0}
+#project .send{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;font:600 14px Arial,sans-serif;cursor:pointer;background:#151857;color:#ffffff;border:1px solid #151857}
+#project .send.second{background:transparent;color:inherit;border-color:currentColor}
+#project .note{font:13px/1.5 Arial,sans-serif}
+#message{white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.6 Georgia,serif;padding:14px;color:#221b1b;background:#fff;border:1px solid #777}
+.intro .actions{margin-top:0;display:flex;flex-wrap:wrap;gap:12px;justify-content:inherit}
+.intro .actions .cta+.cta{background:transparent;color:inherit;border:1px solid currentColor}
+</style></head>
+<body>
+<main><section class="hero"><div class="intro"><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button><h1>Climair</h1><p class="lead"><span lang="fr">Climatisation, ventilation & chauffage · Arles</span><span lang="en">Cooling, ventilation & heating · Arles</span></p><div class="actions"><a class="cta" href="tel:+33612453279"><span lang="fr">Appeler</span><span lang="en">Call</span></a><a class="cta" href="#project"><span lang="fr">Demander un rappel</span><span lang="en">Request a call back</span></a></div></div>
+<figure><div class="art"><img src="study.svg" width="640" height="640" alt=""></div><figcaption><span lang="fr">Étude illustrative</span><span lang="en">Illustrative study</span></figcaption>
+</figure></section>
+<section class="panel" id="project"><h2><span lang="fr">Demander un rappel</span><span lang="en">Request a call back</span></h2>
+<form id="request" hidden data-email="climair13@yahoo.fr" data-sms="+33612453279" data-title="Demande de rappel">
+<label><span lang="fr">Type de travaux</span><span lang="en">Kind of work</span><select name="work" data-label="Travaux" required><option value="" data-fr="Choisir…" data-en="Choose…">Choisir…</option><option value="Climatisation" data-fr="Climatisation" data-en="Cooling">Climatisation</option><option value="Ventilation" data-fr="Ventilation" data-en="Ventilation">Ventilation</option><option value="Chauffage" data-fr="Chauffage" data-en="Heating">Chauffage</option><option value="Pompe à chaleur" data-fr="Pompe à chaleur" data-en="Heat pump">Pompe à chaleur</option><option value="Dépannage électricité" data-fr="Dépannage électricité" data-en="Electrical repair">Dépannage électricité</option><option value="Autre" data-fr="Autre" data-en="Other">Autre</option></select></label>
+<label><span lang="fr">Commune</span><span lang="en">Town</span><input type="text" name="town" data-label="Commune" required maxlength="80" autocomplete="address-level2"></label>
+<label><span lang="fr">Pièces, surface approximative, équipement actuel (facultatif)</span><span lang="en">Rooms, approximate area, existing equipment (optional)</span><textarea name="words" data-label="Projet" maxlength="600"></textarea></label>
+<label><span lang="fr">Quand vous rappeler ? (facultatif)</span><span lang="en">When is a good time to call? (optional)</span><select name="when" data-label="Rappeler"><option value="" data-fr="Peu importe" data-en="Any time">Peu importe</option><option value="Le matin" data-fr="Le matin" data-en="Morning">Le matin</option><option value="À midi" data-fr="À midi" data-en="Lunchtime">À midi</option><option value="L’après-midi" data-fr="L’après-midi" data-en="Afternoon">L’après-midi</option><option value="En fin de journée" data-fr="En fin de journée" data-en="Late afternoon">En fin de journée</option></select></label>
+<label><span lang="fr">Votre nom</span><span lang="en">Your name</span><input type="text" name="visitor" data-label="Nom" required maxlength="80" autocomplete="name"></label>
+<label><span lang="fr">Votre téléphone</span><span lang="en">Your phone number</span><input type="tel" name="phone" data-label="Téléphone" required maxlength="30" autocomplete="tel"></label>
+<div class="actions"><button class="send" value="mail"><span lang="fr">Préparer l’e-mail</span><span lang="en">Prepare the email</span></button><button class="send second" value="sms" hidden><span lang="fr">Préparer le SMS</span><span lang="en">Prepare the text message</span></button></div>
+<p class="note"><span lang="fr">Votre application s’ouvre avec le message prêt : c’est vous qui l’envoyez. Ce site n’enregistre rien.</span><span lang="en">Your own app opens with the message ready: you send it yourself. This site stores nothing.</span></p>
+</form>
+<div id="result" hidden><p><span lang="fr">Si rien ne s’est ouvert, copiez ce message et envoyez-le à</span><span lang="en">If nothing opened, copy this message and send it to</span> climair13@yahoo.fr</p><pre id="message"></pre>
+<div class="actions"><button id="copy" class="send second" type="button"><span lang="fr">Copier le message</span><span lang="en">Copy the message</span></button></div></div>
+<p id="form-status" role="status"></p>
+<noscript><p>Appelez ou écrivez avec les liens de cette page.</p></noscript>
+<footer><a href="tel:+33612453279"><span lang="fr">Appeler</span><span lang="en">Call</span> · 06 12 45 32 79</a><a href="mailto:climair13@yahoo.fr">climair13@yahoo.fr</a></footer>
+</section></main>
+<script>
+const page = document.documentElement;
+function language(lang) {
+  const switcher = document.querySelector('#language');
+  switcher.lang = lang === 'fr' ? 'en' : 'fr';
+  switcher.setAttribute('aria-label', lang === 'fr' ? 'Switch to English' : 'Passer en français');
+  page.lang = lang;
+  for (const point of document.querySelectorAll('.point')) point.setAttribute('aria-label', point.dataset[lang]);
+}
+language(new URL(location.href).searchParams.get('lang') === 'en' ? 'en' : 'fr');
+document.querySelector('#language').onclick = () => {
+  language(page.lang === 'en' ? 'fr' : 'en');
+  const next = new URL(location.href);
+  next.searchParams.set('lang', page.lang);
+  history.replaceState(null, '', next);
+};
+</script>
+<script>
+(() => {
+const page = document.documentElement;
+const form = document.querySelector('#request');
+const result = document.querySelector('#result');
+const output = document.querySelector('#message');
+const status = document.querySelector('#form-status');
+const smsButton = form.querySelector('[value=sms]');
+const english = () => page.lang.startsWith('en');
+const translate = (fr, en) => english() ? en : fr;
+
+// One line per answer, in French for the owner; an empty answer prints no line.
+function compose() {
+  const value = field => field.tagName === 'FIELDSET'
+    ? [...field.querySelectorAll('input:checked')].map(box => box.value).join(', ')
+    : field.value.replace(/\s+/g, ' ').trim();
+  const lines = [...form.querySelectorAll('[data-label]')].map(field => value(field) && field.dataset.label + ' : ' + value(field)).filter(Boolean);
+  const named = ['visitor', 'town'].map(name => form.elements[name]?.value.trim());
+  return { subject: [form.dataset.title, ...named].filter(Boolean).join(' · '), lines };
+}
+
+// The one delivery switch: today the message goes to the visitor's own app, and nothing is sent from this page.
+function deliver(channel, message) {
+  location.href = channel === 'sms'
+    ? 'sms:' + form.dataset.sms + '?&body=' + encodeURIComponent([form.dataset.title, ...message.lines].join('\n'))
+    : 'mailto:' + form.dataset.email + '?subject=' + encodeURIComponent(message.subject) + '&body=' + encodeURIComponent(message.lines.join('\r\n'));
+}
+
+form.onsubmit = event => {
+  event.preventDefault();
+  const message = compose();
+  result.hidden = !message.lines.length;
+  status.textContent = message.lines.length ? '' : translate('Indiquez au moins une réponse.', 'Give at least one answer.');
+  if (!message.lines.length) return;
+  output.textContent = message.lines.join('\n');
+  deliver(event.submitter?.value, message);
+};
+document.querySelector('#copy').onclick = async () => {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(output.textContent);
+    copied = true;
+  } catch {
+    getSelection().selectAllChildren(output);
+  }
+  status.textContent = copied ? translate('Message copié.', 'Message copied.') :
+    translate('Message sélectionné. Copiez-le avec votre appareil.', 'Message selected. Use your device to copy it.');
+};
+const relabel = () => {
+  for (const option of form.querySelectorAll('option')) option.textContent = option.dataset[english() ? 'en' : 'fr'];
+  status.textContent = '';
+};
+new MutationObserver(relabel).observe(page, {attributes: true, attributeFilter: ['lang']});
+relabel();
+// A link such as #electricite chooses the matching answer.
+const pick = () => {
+  const option = form.querySelector('option[data-hash="' + location.hash.slice(1) + '"]');
+  if (!option) return;
+  option.parentElement.value = option.value;
+  document.querySelector('#project').scrollIntoView();
+};
+form.hidden = false;
+smsButton.hidden = !(form.dataset.sms && matchMedia('(pointer: coarse)').matches);
+addEventListener('hashchange', pick);
+pick();
+})();
+</script>
+</body></html>

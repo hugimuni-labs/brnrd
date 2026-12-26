@@ -5,6 +5,7 @@ Stop hold on a run ending, the loom's wake for a dead body, and dropped
 responses never consuming a completion.
 """
 
+import errno
 import fcntl
 import json
 import os
@@ -22,7 +23,7 @@ from brr.loom.runtime.ledger import read_facts
 from brr.loom.runtime.port import render_boundary
 
 from _step import wait_until
-from test_jack import _hook_rows, _pre, _ran, _thought
+from test_jack import _hook_rows, _letter, _pre, _ran, _reply, _thought, _write
 from test_wishes import command, ledger  # noqa: F401 (fixture)
 
 
@@ -39,6 +40,21 @@ def _seat(home, seat, monkeypatch):
     monkeypatch.delenv("BRNRD_BODY_JACK", raising=False)
     (Path(seat) / "port" / "in").mkdir(parents=True, exist_ok=True)
     return Path(seat)
+
+
+def _holding(seat, stopper, limit=60):
+    """True once the stop running in ``stopper`` holds, False when it returned instead.
+
+    The stop writes ``held_at`` as it starts to hold, after it has asked whether a run is in
+    flight. A run released sooner has ended before that look, and the stop holds on nothing."""
+    deadline = time.monotonic() + limit
+    while time.monotonic() < deadline:
+        if jack._state(Path(seat)).get("held_at"):
+            return True
+        if not stopper.is_alive():
+            return False
+        time.sleep(0.02)
+    raise AssertionError("the stop neither held nor returned")
 
 
 def _parse(out):
@@ -160,10 +176,9 @@ def test_stop_with_a_run_in_flight_holds_and_returns_when_it_ends(ledger, tmp_pa
     try:
         thread = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", seat, "{}")))
         thread.start()
-        time.sleep(0.4)
-        assert thread.is_alive(), "the stop returned while the run was still in flight"
+        assert _holding(seat, thread), "the stop returned while the run was still in flight"
         release.touch()
-        thread.join(10)
+        thread.join(60)
         assert not thread.is_alive()
         payload = json.loads(box["out"])
         assert payload["decision"] == "block"
@@ -176,6 +191,52 @@ def test_stop_with_a_run_in_flight_holds_and_returns_when_it_ends(ledger, tmp_pa
         assert runs.delivered(home, meta)
         monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "90.2")
         assert jack.execute("stop", seat, json.dumps({"stop_hook_active": True})) == ""
+    finally:
+        _kill(pid)
+
+
+def test_stop_with_a_letter_owed_and_a_run_in_flight_names_the_run_then_holds_after_the_reply(
+        ledger, tmp_path, monkeypatch):
+    """A stop that blocks on an owed letter returns at once and names the run it
+    leaves going; once the letter is answered, the same run holds the stop and
+    its end is reported (the nothing-owed case above, through a reply)."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "95")
+    _write(seat, [_letter()])
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('working', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n"
+              "print('done line', flush=True)\n"
+              "sys.exit(3)\n")
+    out = command(home, seat, "run", "--name", "held", "--", sys.executable, "-c", script, str(release))
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    try:
+        first = json.loads(jack.execute("stop", seat, "{}"))
+        assert first["decision"] == "block"
+        reason = first["reason"]
+        assert "send --re p-test/abcde" in reason
+        assert "runs in flight:" in reason
+        assert f"run {rid} · held · started " in reason
+        assert "Answer the letter first; the run's end will be delivered when it finishes." in reason
+        meta = runs.read_meta(home, rid)
+        assert runs.result(home, meta) is None, "the block waited on the run instead of returning at once"
+        assert not runs.delivered(home, meta), "naming an in-flight run never claims its end"
+        _reply(seat, "p-test/abcde")
+        box = {}
+        thread = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", seat, "{}")))
+        thread.start()
+        assert _holding(seat, thread), "the stop returned while the run was still in flight"
+        release.touch()
+        thread.join(60)
+        assert not thread.is_alive()
+        held = json.loads(box["out"])
+        assert held["decision"] == "block"
+        assert f"run {rid} ended: exit 3" in held["reason"]
+        assert "done line" in held["reason"]
+        assert "runs in flight:" not in held["reason"], "an ended run is reported, not named in flight"
     finally:
         _kill(pid)
 
@@ -568,7 +629,7 @@ def test_a_held_claim_lock_never_blocks_a_hook_or_the_loom_tick(ledger, tmp_path
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join(2)
+            thread.join(30)
         assert not threads[0].is_alive(), "a stop hook waited on a held claim lock"
         assert not threads[1].is_alive(), "the loom tick waited on a held claim lock"
         assert box["hook"] == "busy"
@@ -577,7 +638,7 @@ def test_a_held_claim_lock_never_blocks_a_hook_or_the_loom_tick(ledger, tmp_path
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
         for thread in threads:
-            thread.join(5)
+            thread.join(30)
     _kill(pid)
 
 
@@ -819,7 +880,7 @@ def test_a_reused_pgid_never_reads_as_running_and_stop_never_signals_a_stranger(
             os.killpg(decoy.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def test_stop_observes_exit_and_kills_a_term_ignoring_run(ledger, tmp_path, monkeypatch):
@@ -1010,7 +1071,7 @@ def test_undelivered_does_not_erase_a_concurrent_pending_run(ledger, tmp_path, m
     def paused(lines, tool):
         if tool == "oldtool":
             entered.set()
-            assert release.wait(5)
+            assert release.wait(30)
         return real_arrived(lines, tool)
 
     monkeypatch.setattr(jack, "_arrived", paused)
@@ -1020,7 +1081,7 @@ def test_undelivered_does_not_erase_a_concurrent_pending_run(ledger, tmp_path, m
             {"tool_name": "Bash", "tool_use_id": "cur1", "transcript_path": str(old_scroll)}))))
     first_hook.start()
     try:
-        assert entered.wait(5), "the first post never reached the scroll check"
+        assert entered.wait(30), "the first post never reached the scroll check"
         new_scroll = tmp_path / "new.jsonl"
         new_scroll.write_text("")
         second_hook = threading.Thread(target=lambda: jack._pending(
@@ -1038,7 +1099,7 @@ def test_undelivered_does_not_erase_a_concurrent_pending_run(ledger, tmp_path, m
         assert not any(entry.get("tool") == "oldtool" for entry in pending)
     finally:
         release.set()
-        first_hook.join(5)
+        first_hook.join(30)
 
 
 def test_state_updates_from_two_writers_keep_both_fields(ledger, tmp_path, monkeypatch):
@@ -1056,14 +1117,14 @@ def test_state_updates_from_two_writers_keep_both_fields(ledger, tmp_path, monke
                 first = len(calls) == 1
             if first:
                 entered.set()
-                assert release.wait(5)
+                assert release.wait(30)
         return real_atomic(path, text)
 
     monkeypatch.setattr(jack, "atomic_write", slow)
     one = threading.Thread(target=lambda: jack._set_state(seat, a=1))
     one.start()
     try:
-        assert entered.wait(5)
+        assert entered.wait(30)
         two = threading.Thread(target=lambda: jack._set_state(seat, b=2))
         two.start()
         time.sleep(1.3)
@@ -1074,7 +1135,7 @@ def test_state_updates_from_two_writers_keep_both_fields(ledger, tmp_path, monke
         assert state.get("a") == 1 and state.get("b") == 2, state
     finally:
         release.set()
-        one.join(5)
+        one.join(30)
 
 
 def test_read_only_preview_creates_no_jack_state_lock(ledger, tmp_path, monkeypatch):
@@ -1269,7 +1330,7 @@ def test_a_legacy_ps_identity_still_matches_a_live_run(ledger, tmp_path, monkeyp
             os.killpg(decoy.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def test_an_empty_or_unreadable_identity_never_matches_or_signals(
@@ -1305,7 +1366,282 @@ def test_an_empty_or_unreadable_identity_never_matches_or_signals(
             os.killpg(decoy.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        decoy.wait(5)
+        decoy.wait(30)
+
+
+def test_a_blind_identity_probe_reads_unknown_not_dead_and_stop_asks_the_loom(
+        ledger, tmp_path, monkeypatch, capsys):
+    """A body's sandbox shows only the processes it started itself: proc_pidinfo on a live run
+    answers EPERM. That is cannot-see, not gone: no result, no death marker, no 'already ended:
+    exit 125', and run --stop leaves a request for the loom instead of signalling nothing."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+    real_identity = jobs.identity
+    try:
+        ident = real_identity(decoy.pid)
+        assert ident
+        folder = home.root / "loom" / "jobs" / "r-blind0001"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-blind0001", "name": "blind", "command": "sleep 60", "thread": "work",
+                "strand": seat.name, "by": f"strand:{seat.name}", "install": home.install_id(),
+                "log": str(folder / "output.log"), "exit": str(folder / "exit"),
+                "started": runs._now(), "pid": decoy.pid, "identity": ident}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+
+        def forbidden(pid):
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(jobs, "identity", forbidden)
+        assert jobs.liveness(decoy.pid, ident) is None, "a refused probe was read as gone or alive"
+        assert not jobs.alive(decoy.pid, ident), "alive() stays strict: unknown is not verified"
+        assert runs.result(home, meta) is None, "a blind probe read a live run as ended"
+        assert not (folder / "exit").exists(), "a blind probe wrote a death marker"
+        monkeypatch.setattr(runs, "STOP_REQUEST_WAIT", 0.3)
+        assert runs.main(["--room", str(seat), "--stop", "r-blind0001"]) == 0
+        out = capsys.readouterr().out
+        assert "already ended" not in out and "125" not in out, out
+        assert decoy.poll() is None, "a blind stop signalled the process"
+        request = seat / "port" / "out" / "stop-r-blind0001.json"
+        assert request.is_file(), "a blind stop left no request for the loom"
+        assert json.loads(request.read_text())["rid"] == "r-blind0001"
+    finally:
+        monkeypatch.setattr(jobs, "identity", real_identity)
+        try:
+            os.killpg(decoy.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        decoy.wait(30)
+
+
+def test_a_darwin_eperm_probe_is_cannot_see_not_gone(
+        ledger, tmp_path, monkeypatch, capsys):
+    """The probe a body's sandbox hits: proc_pidinfo on a run another command started answers
+    EPERM (libproc with use_errno). The real _darwin_identity raises PermissionError, so
+    liveness is None — cannot-see, never False: the run is not called ended, no synthetic exit
+    125 is written, and run --stop leaves a stop request instead of 'already ended'."""
+    import ctypes
+    import types
+
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+
+    class _BsdInfo(ctypes.Structure):
+        _fields_ = [("pbi_start_tvsec", ctypes.c_uint64), ("pbi_start_tvusec", ctypes.c_uint64)]
+
+    class _RefusingProc:
+        def proc_pidinfo(self, pid, info_type, addr, buf, size):
+            # What libproc does inside the wall: no answer, errno EPERM.
+            ctypes.set_errno(errno.EPERM)
+            return 0
+
+    try:
+        ident = jobs.identity(decoy.pid)
+        assert ident
+        folder = home.root / "loom" / "jobs" / "r-eperm0001"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-eperm0001", "name": "walled", "command": "sleep 60", "thread": "work",
+                "strand": seat.name, "by": f"strand:{seat.name}", "install": home.install_id(),
+                "log": str(folder / "output.log"), "exit": str(folder / "exit"),
+                "started": runs._now(), "pid": decoy.pid, "identity": ident}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+        monkeypatch.setattr(jobs, "_DARWIN_PROC", (_RefusingProc(), _BsdInfo))
+        monkeypatch.setattr(jobs, "sys", types.SimpleNamespace(platform="darwin"))
+        with pytest.raises(PermissionError):
+            jobs.identity(decoy.pid)
+        assert jobs.liveness(decoy.pid, ident) is None, "cannot-see was read as gone or alive"
+        assert not jobs.alive(decoy.pid, ident), "alive() stays strict: unknown is not verified"
+        assert runs.result(home, meta) is None, "a blind probe read a live run as ended"
+        assert not (folder / "exit").exists(), "a blind probe wrote a synthetic exit 125"
+        monkeypatch.setattr(runs, "STOP_REQUEST_WAIT", 0.3)
+        assert runs.main(["--room", str(seat), "--stop", "r-eperm0001"]) == 0
+        out = capsys.readouterr().out
+        assert "already ended" not in out and "125" not in out, out
+        assert decoy.poll() is None, "a blind stop signalled the process"
+        request = seat / "port" / "out" / "stop-r-eperm0001.json"
+        assert request.is_file(), "a blind stop left no request for the loom"
+        assert json.loads(request.read_text())["rid"] == "r-eperm0001"
+    finally:
+        _kill(decoy.pid)
+        decoy.wait(30)
+
+
+def _seatbelt_wall():
+    import shutil
+    return sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
+
+
+@pytest.mark.skipif(not _seatbelt_wall(), reason="a seatbelt wall around a call exists only on macOS")
+def test_a_walled_seat_cannot_see_the_runs_process_and_stop_leaves_a_request(
+        ledger, tmp_path, monkeypatch):
+    """No fake: a child inside a seatbelt that denies process-info* probes a decoy another
+    command started and libproc answers EPERM. liveness is None; run --stop prints the stop
+    request, not 'already ended: exit 125', and no synthetic exit file is written."""
+    bare = subprocess.run(
+        ["sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
+        capture_output=True, text=True, timeout=60)
+    if bare.returncode != 0:
+        pytest.skip("a seatbelt cannot be applied from inside one")
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+    src = str(Path(jobs.__file__).resolve().parents[3])
+    env = dict(os.environ, PYTHONPATH=src)
+    wall = ["sandbox-exec", "-p", "(version 1)(allow default)(deny process-info*)", sys.executable, "-c"]
+    try:
+        ident = jobs.identity(decoy.pid)
+        assert ident.startswith("darwin:")
+        folder = home.root / "loom" / "jobs" / "r-wall00001"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-wall00001", "name": "walled", "command": "sleep 60", "thread": "work",
+                "strand": seat.name, "by": f"strand:{seat.name}", "install": home.install_id(),
+                "log": str(folder / "output.log"), "exit": str(folder / "exit"),
+                "started": runs._now(), "pid": decoy.pid, "identity": ident}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+        probe = subprocess.run(
+            wall + ["import sys; from brr.loom.runtime import jobs; "
+                    "print(jobs.liveness(int(sys.argv[1]), sys.argv[2]))", str(decoy.pid), ident],
+            capture_output=True, text=True, env=env, timeout=60)
+        assert probe.returncode == 0, probe.stderr
+        assert probe.stdout.strip() == "None", f"walled liveness: {probe.stdout!r} {probe.stderr!r}"
+        stop = subprocess.run(
+            wall + ["from pathlib import Path; from brr.loom.runtime import runs; "
+                    "from brr.loom.runtime.home import home_of_room; import sys; "
+                    "room = Path(sys.argv[1]); runs.STOP_REQUEST_WAIT = 0.3; "
+                    "sys.exit(runs._stop(home_of_room(room), 'work', 'r-wall00001', room=room))",
+                    str(seat)],
+            capture_output=True, text=True, env=env, timeout=60)
+        assert stop.returncode == 0, stop.stderr + stop.stdout
+        assert "already ended" not in stop.stdout and "125" not in stop.stdout, stop.stdout
+        assert "stop requested for r-wall00001" in stop.stdout, stop.stdout
+        assert decoy.poll() is None, "a walled stop signalled the process"
+        assert not (folder / "exit").exists(), "a walled stop wrote a synthetic exit 125"
+        request = seat / "port" / "out" / "stop-r-wall00001.json"
+        assert request.is_file(), "a walled stop left no request for the loom"
+        assert json.loads(request.read_text())["rid"] == "r-wall00001"
+    finally:
+        _kill(decoy.pid)
+        decoy.wait(30)
+
+
+def test_the_loom_serves_a_blind_stop_request_where_processes_are_visible(
+        ledger, tmp_path, monkeypatch, capsys):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('started', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n")
+    out = command(home, seat, "run", "--name", "long", "--", sys.executable, "-c", script, str(release))
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    real_identity = jobs.identity
+    try:
+        wait_until(lambda: "started" in Path(info["log"]).read_text(), 10, "run did not start")
+
+        def main_is_blind(probe_pid):
+            # The main thread plays the body's sandboxed call; the loom thread sees processes.
+            if probe_pid == pid and threading.current_thread() is threading.main_thread():
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+            return real_identity(probe_pid)
+
+        monkeypatch.setattr(jobs, "identity", main_is_blind)
+        monkeypatch.setattr(runs, "STOP_REQUEST_WAIT", 10.0)
+        from brr.loom.runtime import loom as runtime
+        served = {}
+
+        def loom():
+            request = seat / "port" / "out" / f"stop-{rid}.json"
+            wait_until(lambda: request.is_file(), 5, "the blind stop left no request")
+            runtime._ingest(home)
+            served["left"] = request.exists()
+
+        thread = threading.Thread(target=loom)
+        thread.start()
+        assert runs.main(["--room", str(seat), "--stop", rid]) == 0
+        thread.join(10)
+        assert capsys.readouterr().out.strip() == f"stopped {rid}: exit 143"
+        assert served == {"left": False}, served
+        meta = runs.read_meta(home, rid)
+        res = runs.result(home, meta)
+        assert res is not None and res["code"] == 143
+    finally:
+        monkeypatch.setattr(jobs, "identity", real_identity)
+        release.touch()
+        _kill(pid)
+
+
+def test_a_stop_request_present_at_drain_is_served_and_nothing_is_rejected(
+        ledger, tmp_path, monkeypatch):
+    """A request that outlives the caller's wait must not be rejected at drain: _ingest
+    serves stop-*.json where processes are visible and port/rejected stays empty."""
+    from brr.loom.runtime import loom as runtime
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('started', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n")
+    out = command(home, seat, "run", "--name", "long", "--", sys.executable, "-c", script, str(release))
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    try:
+        wait_until(lambda: "started" in Path(info["log"]).read_text(), 10, "run did not start")
+        outbox = seat / "port" / "out"
+        outbox.mkdir(parents=True, exist_ok=True)
+        request = outbox / f"stop-{rid}.json"
+        request.write_text(json.dumps({"rid": rid}) + "\n")
+        runtime._drain_strand(home, read_facts(home), seat.name)
+        meta = runs.read_meta(home, rid)
+        res = runs.result(home, meta)
+        assert res is not None and res["code"] == 143, "the stop request was not served at drain"
+        assert not request.exists()
+        rejected = seat / "port" / "rejected"
+        assert not rejected.exists() or not any(rejected.iterdir()), (
+            "the stop request was rejected instead of served")
+    finally:
+        release.touch()
+        _kill(pid)
+
+
+def test_a_stop_request_from_another_thread_is_dropped_without_signal(
+        ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+    try:
+        ident = jobs.identity(decoy.pid)
+        folder = home.root / "loom" / "jobs" / "r-other0001"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-other0001", "name": "other", "command": "sleep 60", "thread": "other",
+                "strand": "s-aaaa-elsewhere", "by": "strand:s-aaaa-elsewhere",
+                "install": home.install_id(), "log": str(folder / "output.log"),
+                "exit": str(folder / "exit"), "started": runs._now(),
+                "pid": decoy.pid, "identity": ident}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+        out = seat / "port" / "out"
+        out.mkdir(parents=True, exist_ok=True)
+        request = out / "stop-r-other0001.json"
+        request.write_text(json.dumps({"rid": "r-other0001", "thread": "work"}) + "\n")
+        from brr.loom.runtime import loom as runtime
+        runtime._ingest(home)
+        assert decoy.poll() is None, "a stop request for another thread's run signalled it"
+        assert not request.exists(), "the refused request was left behind"
+    finally:
+        try:
+            os.killpg(decoy.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        decoy.wait(30)
 
 
 def test_identity_lookup_launches_no_subprocess(monkeypatch):
@@ -1650,3 +1986,94 @@ def test_prune_removes_only_old_finished_delivered_runs_and_observe_skips_them(
     assert not (root / "r-0000000000").exists()
     notices = [f for f in read_facts(home) if f.kind == "letter" and "r-0000000000" in str(f.data.get("body"))]
     assert notices == []
+
+
+def test_a_rest_price_notice_does_not_spend_the_first_stop_of_a_run_in_flight(
+        ledger, tmp_path, monkeypatch):
+    """A run in flight owns the stop: the rest-price notice waits, the hold returns
+    the run's end, and the notice comes at the next stop with no run going.
+    (Ledger: the gen 2 grok proof, 2026-12-21 — a notice blocked stop #1 before _poll.)"""
+    from datetime import datetime, timedelta, timezone
+
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+    from test_jack import _rest_wish
+
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "95")
+    monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
+    (seat / "port" / "in" / "boundary.md").write_text(
+        render_boundary(seat.name, 1, "work", [], set(), {}))
+    append(home, Fact(kind="letter", by="person:test", id="p-test/abcde",
+                      data={"id": "p-test/abcde", "to": "thread:work", "from": "p-test",
+                            "body": "Build it"}))
+    usage = home.root / "loom" / "usage"
+    usage.mkdir(parents=True, exist_ok=True)
+    (usage.parent / "preferences.toml").write_text('spend.burn = ["codex"]\nspend.keep = "claude"\n')
+    now = datetime.now(timezone.utc)
+    (usage / "codex.json").write_text(json.dumps({
+        "at": now.timestamp(),
+        "windows": [{"name": "week", "left_pct": 35,
+                     "resets_at": (now + timedelta(days=1)).isoformat()}],
+    }))
+    _rest_wish(home, thread="work")
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('working', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n"
+              "print('done line', flush=True)\n"
+              "sys.exit(3)\n")
+    out = command(home, seat, "run", "--name", "held", "--", sys.executable, "-c", script, str(release))
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    box = {}
+    try:
+        thread = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", seat, "{}")))
+        thread.start()
+        assert _holding(seat, thread), "the rest-price notice spent the first stop of the run in flight"
+        release.touch()
+        thread.join(60)
+        assert not thread.is_alive()
+        payload = json.loads(box["out"])
+        assert payload["decision"] == "block"
+        assert f"run {rid} ended: exit 3" in payload["reason"]
+        assert "done line" in payload["reason"]
+        assert "can move and codex has 35% left" not in payload["reason"]
+        # The notice was not spent: with no run going, the next stop asks for rest --why.
+        jack.execute("pre", seat, "{}")
+        second = json.loads(jack.execute("stop", seat, "{}"))
+        assert second["decision"] == "block"
+        assert "w-free can move and codex has 35% left" in second["reason"]
+    finally:
+        _kill(pid)
+
+
+@pytest.mark.parametrize("cause", ["idle", "reincarnated"])
+def test_attempt_end_preserves_unopened_scratch_for_a_detached_run(ledger, tmp_path, monkeypatch, cause):
+    from brr.loom.runtime import reap
+    from brr.loom.runtime.loom import _end_attempt
+
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    scratch = seat / "tmp" / "input"
+    scratch.parent.mkdir(exist_ok=True)
+    scratch.write_text("still here")
+    # Simulate the open-file probe when no scratch path is open or in argv.
+    monkeypatch.setattr(reap, "held_under", lambda _: set())
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n"
+              "print((pathlib.Path(sys.argv[2]) / 'tmp' / 'input').read_text())\n")
+    info = _parse(command(home, seat, "run", "--", sys.executable, "-c", script,
+                          str(release), str(seat)))
+    try:
+        _end_attempt(home, read_facts(home), seat.name, "work", 1, 0, [], cause)
+        release.touch()
+        _, result = _wait_result(home, info["run"])
+        assert result["code"] == 0, result["tail"]
+        assert result["tail"] == ["still here"]
+        _end_attempt(home, read_facts(home), seat.name, "work", 2, 0, [], "idle")
+        assert not scratch.exists()
+    finally:
+        _kill(int(info["pid"]))

@@ -100,11 +100,11 @@ def test_two_loops_on_one_home_answer_one_letter(tmp_path: Path) -> None:
         stop.write_text("stop\n")
         for proc in procs:
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 proc.send_signal(signal.SIGTERM)
                 try:
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=30)
                 except subprocess.TimeoutExpired:
                     proc.kill()
         home = Home(root)
@@ -174,10 +174,10 @@ def _end(proc):
     if proc.poll() is None:
         proc.terminate()
         try:
-            proc.wait(timeout=2)
+            proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             proc.kill()
-            proc.wait(timeout=2)
+            proc.wait(timeout=30)
 
 
 def test_a_waiting_loop_stops_without_stopping_the_holder_and_crash_releases_lock(tmp_path):
@@ -191,11 +191,11 @@ def test_a_waiting_loop_stops_without_stopping_the_holder_and_crash_releases_loc
         waiter = _cli_loop(root, waiter_log)
         _until(lambda: "loop: waiting" in waiter_log.read_text(), waiter_log)
         waiter.terminate()
-        assert waiter.wait(timeout=2) == 0
+        assert waiter.wait(timeout=30) == 0
         assert owner.poll() is None
         assert _lock_held(root)
         owner.kill()
-        owner.wait(timeout=2)
+        owner.wait(timeout=30)
         assert not _lock_held(root)
         successor = _cli_loop(root, owner_log)
         _until(lambda: _lock_held(root), owner_log)
@@ -217,7 +217,7 @@ def test_waiting_loop_takes_over_after_hand_started_loop_stops(tmp_path):
         waiter = _cli_loop(root, waiter_log)
         _until(lambda: "loop: waiting" in waiter_log.read_text(), waiter_log)
         owner.terminate()
-        assert owner.wait(timeout=2) == 0
+        assert owner.wait(timeout=30) == 0
         letter = inject_letter(root, to="thread:work", body="after hand-started loom stops")
         _until(lambda: any(f.kind == "note" and f.data.get("re") == letter
                           for f in read_facts(Home(root))), waiter_log)

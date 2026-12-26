@@ -28,7 +28,15 @@ for name, timeout in (
 atomic_write(room / ".agents" / "hooks.json", json.dumps({"brnrd": events}) + "\n")
 
 exe = binary()
-args = ["-p", occasion, "--output-format", "stream-json"]
+# Headless approvals: agy's tool permission defaults to request-review, and print
+# mode soft-denies the confirmation prompt it raises for some terminal commands
+# (loaded loom f19965f0, 2026-12-20 11:13Z: brnrd runtime send soft-denied at
+# step 11 while brnrd runtime run and run --list were allowed; the PreToolUse
+# hook's allow did not stop it). Every other shell runs its harness with
+# approvals bypassed; the PreToolUse hook (jack deny) stays the gate.
+# agy --help: --dangerously-skip-permissions — Auto-approve all tool permission
+# requests without prompting.
+args = ["-p", occasion, "--output-format", "stream-json", "--dangerously-skip-permissions"]
 if model:
     args.extend(["--model", model])
 os.chdir(room)

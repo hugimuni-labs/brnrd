@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { iosApp } from '$lib/iosApp';
 	import type { Letter } from '../types.ts';
 	import { timelineWishes, withWishAncestors } from '../timeline.ts';
 	import { allCalls, callsForThread } from '../calls.ts';
@@ -37,7 +38,7 @@
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
 	import Column from './Column.svelte';
-	import Ledger from './Ledger.svelte';
+	import BodyMenu from './BodyMenu.svelte';
 	import ConversationSheet from './ConversationSheet.svelte';
 	import Face from './Face.svelte';
 	import Topics from './Topics.svelte';
@@ -55,14 +56,23 @@
 		get,
 		held = null,
 		view = 'board',
+		demo = false,
+		demoArtifacts,
 		onRefused
 	}: {
 		get?: (path: string) => Promise<unknown>;
 		held?: Held | null;
 		view?: 'board' | 'topics';
+		demo?: boolean;
+		demoArtifacts?: Record<string, { title: string; text: string }>;
 		onRefused?: () => void;
 	} = $props();
-	const b = provide(untrack(() => new Board(get, held, onRefused)));
+	const b = provide(untrack(() => new Board(get, held, onRefused, demo)));
+	let demoDialog: HTMLDialogElement | undefined = $state();
+	const demoArtifact = $derived(b.demoResult ? demoArtifacts?.[b.demoResult] : undefined);
+	$effect(() => {
+		if (demoArtifact && demoDialog && !demoDialog.open) demoDialog.showModal();
+	});
 	// Three columns from 1200 px (slice 5). Read once here, kept by a listener below.
 	const WIDE = '(min-width: 1200px)';
 	b.wide = typeof matchMedia === 'function' && matchMedia(WIDE).matches;
@@ -80,17 +90,43 @@
 		const root = document.documentElement;
 		const vv = window.visualViewport;
 		root.classList.add('phone-board');
+		let dismissed = false;
+		let focusFrame = 0;
+		const isEditor = (target: EventTarget | null) =>
+			target instanceof HTMLElement &&
+			(target.isContentEditable ||
+				target.matches(
+					'textarea, input:not([type]), input:is([type=text], [type=search], [type=email], [type=url], [type=tel], [type=password], [type=number])'
+				));
 		const follow = () => {
-			// Do not reflow the board during a pinch zoom.
-			if (vv && vv.scale !== 1) return;
-			root.style.setProperty('--phone-height', (vv?.height ?? innerHeight) + 'px');
-			el.style.setProperty('--visible-height', (vv?.height ?? innerHeight) + 'px');
-			el.style.setProperty('--visible-top', (vv?.offsetTop ?? 0) + 'px');
+			const zoomed = !!vv && vv.scale !== 1;
+			// Leave pinch zoom alone while the keyboard obscures the layout viewport. Once it
+			// is gone, discard the old keyboard height even when the page is still zoomed.
+			if (zoomed && !dismissed && vv.height * vv.scale < innerHeight - 2) return;
+			const height = dismissed || zoomed ? innerHeight : (vv?.height ?? innerHeight);
+			const top = dismissed || zoomed ? 0 : (vv?.offsetTop ?? 0);
+			root.style.setProperty('--phone-height', height + 'px');
+			el.style.setProperty('--visible-height', height + 'px');
+			el.style.setProperty('--visible-top', top + 'px');
 			if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
 			// The keyboard already covers the home indicator's safe area.
-			if (vv && innerHeight - vv.height > 100)
-				el.style.setProperty('--keyboard-safe-bottom', '0px');
+			if (innerHeight - height > 100) el.style.setProperty('--keyboard-safe-bottom', '0px');
 			else el.style.removeProperty('--keyboard-safe-bottom');
+		};
+		const focusIn = (event: FocusEvent) => {
+			if (!isEditor(event.target)) return;
+			dismissed = false;
+			follow();
+		};
+		const focusOut = (event: FocusEvent) => {
+			if (!isEditor(event.target)) return;
+			cancelAnimationFrame(focusFrame);
+			focusFrame = requestAnimationFrame(() => {
+				// Focus can move between editors without closing the keyboard.
+				if (isEditor(document.activeElement)) return;
+				dismissed = true;
+				follow();
+			});
 		};
 		// iOS can hand a boundary swipe to its outer web-view scroll even with overflow locked.
 		// Consume only that hand-off; actual message/editor scrolling and pinch zoom keep working.
@@ -121,6 +157,8 @@
 		root.addEventListener('touchstart', start, { passive: true });
 		root.addEventListener('touchmove', move, { passive: false });
 		window.addEventListener('scroll', follow);
+		root.addEventListener('focusin', focusIn);
+		root.addEventListener('focusout', focusOut);
 		follow();
 		vv?.addEventListener('resize', follow);
 		vv?.addEventListener('scroll', follow);
@@ -129,6 +167,9 @@
 			root.removeEventListener('touchstart', start);
 			root.removeEventListener('touchmove', move);
 			window.removeEventListener('scroll', follow);
+			root.removeEventListener('focusin', focusIn);
+			root.removeEventListener('focusout', focusOut);
+			cancelAnimationFrame(focusFrame);
 			root.classList.remove('phone-board');
 			root.style.removeProperty('--phone-height');
 			vv?.removeEventListener('resize', follow);
@@ -161,21 +202,16 @@
 	const inspectorGoal = $derived(b.model?.goals?.find((goal) => goal.id === b.inspected?.goal));
 	const historyWishes = $derived.by(() => {
 		const wishes = b.model?.wishes ?? [];
-		const target = b.inspected?.wish;
 		const own = wishes.filter((wish) =>
 			inspectorGoal
 				? wish.goal === inspectorGoal.id
-				: target
-					? wish.wish === target
-					: wish.says?.some((say) => conversationIds.has(say.id))
+				: wish.says?.some((say) => conversationIds.has(say.id))
 		);
 		return withWishAncestors(timelineWishes(own, wishes), wishes);
 	});
 	const historyCalls = $derived(
-		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter(
-			(call) =>
-				call.wish === b.inspected?.wish ||
-				historyWishes.some((wish) => wish.wish === call.wish || wish.wish === call.parent)
+		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter((call) =>
+			historyWishes.some((wish) => wish.wish === call.wish || wish.wish === call.parent)
 		)
 	);
 	const settled = $derived(sorted.filter((t) => bst(t) === 'settled'));
@@ -229,7 +265,7 @@
 	const cloud = $derived($site?.deployment === 'cloud');
 	// Inside the iPhone app (apps/ios BoardWeb.swift) the account page opens in a Safari sheet, which cannot reach the
 	// app. There the top row's account opens the app's own settings (quiet hours, the account page, sign-out).
-	const app = (globalThis as unknown as { brnrdApp?: { settings: () => void } }).brnrdApp;
+	const app = iosApp();
 	const loomLine = $derived(
 		`loom ${b.heard.slice(11, 19)}Z · ${b.letters.length} letters · as ${
 			personLabel('person:' + (b.model?.person || ''), b.model?.person_names) || '?'
@@ -237,7 +273,7 @@
 	);
 	// the account page shows the last loom line it can read (LOOM_LINE in cache.ts)
 	$effect(() => {
-		if (b.heard) rememberLoomLine(loomLine);
+		if (!demo && b.heard) rememberLoomLine(loomLine);
 	});
 	// A board that is not live shows the last state it holds, and says how old that is (the ios-app split): the
 	// time of the last sync, or of the index the cache held. The raw error stays in the title.
@@ -344,6 +380,7 @@
 	};
 	$effect(() => {
 		void b.opened;
+		void b.placeTab;
 		void b.sel;
 		void b.open.size;
 		if (b.model) untrack(save);
@@ -351,8 +388,7 @@
 	// A phone shows one column at a time and the overview is the first (board-focus design: Back returns to the last
 	// place with its scroll). A row tap there pushes one shallow entry, so the browser's back and the back button in any column's
 	// heading both return; the overview stays mounted, so its scroll is where he left it.
-	// The brnrd chat is never a column on a phone: it opens as its own screen (the conversation sheet), so the board
-	// does not scroll sideways there at all.
+	// The brnrd chat opens as its own screen. An item in the Main conversation uses the inbox timeline sheet.
 	const slots = $derived(narrow ? (b.sheet ? [b.sheet] : []) : shown ? [shown] : []);
 	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
 	// On a desktop a row opens its thread as the one column beside the overview (everything | thread | item).
@@ -371,6 +407,53 @@
 			const pane = overviewMessages();
 			if (pane) pane.scrollTop = top;
 		});
+	};
+	// Resume only after the index has confirmed the thread. Resolve the saved letter before opening the sheet.
+	const resumePhone = async () => {
+		const saved = b.place.phone;
+		if (
+			!saved?.sheet ||
+			view !== 'board' ||
+			!b.phone ||
+			!b.model ||
+			b.model.partial ||
+			page.url.searchParams.has('thing') ||
+			page.state.conversation ||
+			page.state.goal
+		)
+			return;
+		const { sheet, letter } = saved;
+		const opened = b.sheet;
+		if (opened && opened !== sheet) return;
+		const valid = () => b.phone && b.sheet === opened && b.placeTab === saved.tab;
+		let found = !letter || !!by.get(sheet)?.some((row) => row.id === letter.id);
+		if (isThread(sheet) && letter) {
+			let part = b.store.threads.get(sheet);
+			while (!found && valid() && part?.more && (part.letters[0]?.at ?? letter.at) >= letter.at) {
+				if (!(await b.older(sheet))) break;
+				part = b.store.threads.get(sheet);
+				found = !!by.get(sheet)?.some((row) => row.id === letter.id);
+			}
+		}
+		if (!valid()) return;
+		// After a full reload the preceding history entry may belong to the old document.
+		// Put the restored sheet over an overview entry in this document so Back closes it.
+		replaceState('', { ...page.state, overview: undefined, sheet: undefined });
+		b.sheet = null;
+		b.opened = null;
+		await flushed();
+		if (isThread(sheet) && found) {
+			await b.go(sheet, { item: true });
+			if (!letter || b.sheet !== sheet) return;
+			await flushed();
+			const row = messages(sheet)?.querySelector('[data-letter="' + CSS.escape(letter.id) + '"]');
+			if (row) {
+				row.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+				return;
+			}
+		}
+		if (b.sheet === sheet) b.home();
+		else if (b.opened === sheet) b.opened = null;
 	};
 	const toNewest = (id: string) => {
 		const pane = messages(id);
@@ -400,10 +483,10 @@
 		workView = null;
 		// where a send leaves from: the column on the screen, so back returns to it
 		const phone = matchMedia(PHONE).matches;
-		if (phone && id === INBOX) return openChat();
+		if (phone && id === INBOX && !o?.item) return openChat();
 		// a desktop's chat is a column of its own: under 1200 px it comes back in the thread's place
-		if (!phone && id === INBOX) {
-			if (!b.wide) closeThread();
+		if (!phone && id === INBOX && !o?.item) {
+			if (!b.wide || b.opened === INBOX) closeThread();
 			await flushed();
 			const pane = main?.querySelector<HTMLElement>('.desk-chat .messages');
 			if (pane) pane.scrollTop = pane.scrollHeight;
@@ -428,7 +511,6 @@
 		b.sheet = asSheet ? id : null;
 		if (asSheet) {
 			settleScreen();
-			if (!o?.push) b.retargetDraft(id);
 		}
 		await flushed();
 		const c = column(id);
@@ -517,7 +599,7 @@
 		);
 	};
 	function isThread(id: string | null | undefined): id is string {
-		return !!id && id !== INBOX && id !== SETTLED && byId.has(id);
+		return id === INBOX || (!!id && id !== SETTLED && byId.has(id));
 	}
 	// What is on the screen is where a message goes (Board.onScreen): the middle on a desktop, the centred column on a
 	// phone; nothing on /topics or behind a work view.
@@ -556,11 +638,6 @@
 		if (rest) clearTimeout(rest);
 		rest = setTimeout(() => ((rest = null), phoneColumn()), 150);
 	}
-	// Leaving the conversation closes the wish a jump opened above it: on a desktop, a thread taking the screen.
-	$effect(() => {
-		if (narrow ? showing !== INBOX : !chatShown || (!!shown && !b.selectedThread))
-			untrack(() => (b.conversationWish = null));
-	});
 	let left: string | undefined;
 	let leftSheet: boolean | undefined;
 	$effect(() => {
@@ -634,7 +711,7 @@
 			settleScreen();
 		};
 		resized();
-		b.load();
+		void b.load().then(resumePhone);
 		phone.addEventListener('change', resized);
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
@@ -675,19 +752,42 @@
 	});
 </script>
 
+{#if demoArtifact}
+	<dialog
+		bind:this={demoDialog}
+		aria-labelledby="demo-result-title"
+		onclose={() => (b.demoResult = null)}
+		class="demo-result"
+	>
+		<button type="button" class="demo-result-close" onclick={() => demoDialog?.close()}
+			>Close result</button
+		>
+		<h2 id="demo-result-title">{demoArtifact.title}</h2>
+		<p>{demoArtifact.text}</p>
+	</dialog>
+{/if}
+
 <svelte:window ononline={() => (online = true)} onoffline={() => (online = false)} />
 
+{#snippet seatLabel()}
+	<span
+		class="seat-who"
+		data-seat
+		title={seatHover(b.model?.presence, b.model?.bodies, b.model?.fuel)}
+		>{#if seat.engine}<span class="seat-engine">· {seat.engine}</span>{#if seat.model}<span
+					class="seat-model">&nbsp;{seat.model}</span
+				>{/if}{#if seat.how}<span class="seat-how">&nbsp;· {seat.how}</span>{/if}{/if}<span
+			class="seat-state">&nbsp;· {seat.state}</span
+		></span
+	>
+{/snippet}
+
 {#snippet seatLine()}
-	{#if seat.state}<span
-			class="seat-who"
-			data-seat
-			title={seatHover(b.model?.presence, b.model?.bodies, b.model?.fuel)}
-			>{#if seat.engine}<span class="seat-engine">· {seat.engine}</span>{#if seat.model}<span
-						class="seat-model">&nbsp;{seat.model}</span
-					>{/if}{#if seat.how}<span class="seat-how">&nbsp;· {seat.how}</span>{/if}{/if}<span
-				class="seat-state">&nbsp;· {seat.state}</span
-			></span
-		>{/if}
+	<BodyMenu
+		thread={INBOX}
+		title={seatHover(b.model?.presence, b.model?.bodies, b.model?.fuel)}
+		children={seat.state ? seatLabel : undefined}
+	/>
 {/snippet}
 
 {#snippet composer(thread?: string, onPull?: () => void, chatOutbox = false)}
@@ -711,104 +811,111 @@
 
 <div
 	class="brd"
+	class:demo
 	bind:this={boardElement}
 	class:sheet-open={conversationOpen || (!!b.sheet && !workView)}
 	data-partial={b.model?.partial ? '1' : undefined}
 >
 	<header>
-		{#if view === 'board'}
-			<a class="topics-link" href={resolve('/topics')}>topics</a>
+		{#if demo}
+			<b>Demo</b>
+			<span>Bicycle repair shop</span>
+			<a class="topics-link ml-auto" href={resolve('/login')} data-sveltekit-reload>Exit demo</a>
 		{:else}
-			<a class="topics-link" href={resolve('/')}>‹ board</a>
-		{/if}
-		<b>fuel</b>
-		<span id="fuel" title={headerFuel(b.model?.fuel)}>
-			{#each b.model?.fuel ?? [] as shell (shell.shell)}
-				{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
-				{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
-				<span
-					class="shell"
-					data-shell={shell.shell}
-					data-bar={bar?.window ?? ''}
-					title={narrow
-						? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
-						: fuelEntryTitle(shell, fuelNow)}
-				>
-					<span class="name">{shell.shell}</span>
-					{#if shell.state === 'credits'}
-						<span class="dim">on credits</span>
-					{/if}
-					{#if shell.tank === 'key'}
-						<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
-					{:else if shell.gauges?.length}
-						<FuelMarks
-							gauges={shell.gauges}
-							now={fuelNow}
-							share={shell.initiative_share}
-							compact={!narrow}
-							gauge={bar}
-						/>
-						{#if shell.state === 'stale'}
-							<span class="dim">stale</span>
-						{/if}
-					{:else if narrow && shell.state === 'unmetered' && !shell.error}
-						<span class="dim">no usage readout</span>
-					{:else if shell.error}
-						<span class="fail">{shell.error}</span>
-					{/if}
-					{#if age}
-						<span class="dim">{age}</span>
-					{/if}
-				</span>
-			{/each}
-		</span>
-		{#if b.model?.update_offer}
-			<span class="dim" title={b.model.update_offer.new}
-				>{offerAge(b.model.update_offer, fuelNow)}</span
-			>
-		{/if}
-		{#if leadName(b.model?.machines)}
-			<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
-				>leads <b>{leadName(b.model?.machines)}</b></span
-			>
-		{/if}
-		<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
-		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
-		<span id="me">
-			<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
-			{#if app}
-				<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
-					>account</button
-				>
-			{:else if cloud}
-				<a id="account" class="topics-link" href={resolve('/account')}>account</a>
-			{/if}
-			{#if cloud}
-				<HomeAccess compact />
+			{#if view === 'board'}
+				<a class="topics-link" href={resolve('/topics')}>topics</a>
 			{:else}
-				<span class="dim" id="at">{loomLine}</span>
-				{#if roomLine(b.model?.rooms)}
-					<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
-				{/if}
+				<a class="topics-link" href={resolve('/')}>‹ board</a>
 			{/if}
-		</span>
-		<!-- only a board that is not live says so -->
-		<span
-			id="live"
-			class="dim"
-			class:off={b.live === 'offline' || !!b.error}
-			title={b.error || undefined}
-			hidden={!b.error && b.live === 'live'}>{liveWords}</span
-		>
-		{#if b.newer}<button
-				id="update"
-				class:loud={!!b.error}
-				title="load the newer page (your message stays)"
-				onclick={update}>update</button
-			>{/if}
-		{#if !cloud}<label id="internal" class="dim"
-				><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
-			>{/if}
+			<b>fuel</b>
+			<span id="fuel" title={headerFuel(b.model?.fuel)}>
+				{#each b.model?.fuel ?? [] as shell (shell.shell)}
+					{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
+					{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
+					<span
+						class="shell"
+						data-shell={shell.shell}
+						data-bar={bar?.window ?? ''}
+						title={narrow
+							? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
+							: fuelEntryTitle(shell, fuelNow)}
+					>
+						<span class="name">{shell.shell}</span>
+						{#if shell.state === 'credits'}
+							<span class="dim">on credits</span>
+						{/if}
+						{#if shell.tank === 'key'}
+							<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
+						{:else if shell.gauges?.length}
+							<FuelMarks
+								gauges={shell.gauges}
+								now={fuelNow}
+								share={shell.initiative_share}
+								compact={!narrow}
+								gauge={bar}
+							/>
+							{#if shell.state === 'stale'}
+								<span class="dim">stale</span>
+							{/if}
+						{:else if narrow && shell.state === 'unmetered' && !shell.error}
+							<span class="dim">no usage readout</span>
+						{:else if shell.error}
+							<span class="fail">{shell.error}</span>
+						{/if}
+						{#if age}
+							<span class="dim">{age}</span>
+						{/if}
+					</span>
+				{/each}
+			</span>
+			{#if b.model?.update_offer}
+				<span class="dim" title={b.model.update_offer.new}
+					>{offerAge(b.model.update_offer, fuelNow)}</span
+				>
+			{/if}
+			{#if leadName(b.model?.machines)}
+				<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
+					>leads <b>{leadName(b.model?.machines)}</b></span
+				>
+			{/if}
+			<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
+		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
+			<span id="me">
+				<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
+				{#if app}
+					<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
+						>account</button
+					>
+				{:else if cloud}
+					<a id="account" class="topics-link" href={resolve('/account')}>account</a>
+				{/if}
+				{#if cloud}
+					<HomeAccess compact />
+				{:else}
+					<span class="dim" id="at">{loomLine}</span>
+					{#if roomLine(b.model?.rooms)}
+						<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
+					{/if}
+				{/if}
+			</span>
+			<!-- only a board that is not live says so -->
+			<span
+				id="live"
+				class="dim"
+				class:off={b.live === 'offline' || !!b.error}
+				title={b.error || undefined}
+				hidden={!b.error && b.live === 'live'}>{liveWords}</span
+			>
+			{#if b.newer}<button
+					id="update"
+					class:loud={!!b.error}
+					title="load the newer page (your message stays)"
+					onclick={update}>update</button
+				>{/if}
+			{#if !cloud}<label id="internal" class="dim"
+					><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
+				>{/if}
+		{/if}
 	</header>
 	{#if view === 'board' && narrow}
 		<!-- the phone's seat line; a desktop has the chat's own column instead (desk-flow §4) -->
@@ -825,7 +932,7 @@
 					>{b.model?.presence?.now || closed.who || 'brnrd'}</span
 				>
 			</button>
-			{#if resident.length}<button
+			{#if !demo && resident.length}<button
 					type="button"
 					class="closed"
 					aria-expanded={residentOpen}
@@ -844,6 +951,9 @@
 		</div>
 	{/if}
 	{#if view === 'board'}
+		{#if b.alertNotice}
+			<div role="status">{b.alertNotice}</div>
+		{/if}
 		<WorkViews bind:this={workViews} bind:view={workView} {openConversation} />
 		<div hidden={!!workView} class="board-columns">
 			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
@@ -877,9 +987,7 @@
 							{#if inspectorGoal}<p>{inspectorGoal.stands || inspectorGoal.now}</p>{/if}
 							<ThreadTimeline
 								t={inbox}
-								letters={b.inspected?.wish || inspectorGoal
-									? []
-									: (conversationLetters ?? by.get(INBOX) ?? [])}
+								letters={inspectorGoal ? [] : (conversationLetters ?? by.get(INBOX) ?? [])}
 								provenance
 								wishes={historyWishes}
 								calls={historyCalls}
@@ -895,7 +1003,7 @@
 					>
 						{#if b.sheet === id}{@render grip()}{/if}
 						{#if id === INBOX}<RenderScope name="Column"
-								><Column t={inbox} inbox letters={b.letters} /></RenderScope
+								><Column t={inbox} inbox letters={by.get(INBOX) ?? []} /></RenderScope
 							>
 						{:else if id === SETTLED}<RenderScope name="Stack"><Stack {settled} {by} /></RenderScope
 							>
@@ -911,16 +1019,8 @@
 						<div class="chat-head">
 							<Face onclick={face} />
 							<h2>brnrd</h2>
-							{@render seatLine()}
+							{#if !demo}{@render seatLine()}{/if}
 						</div>
-						{#if b.conversationWish}<div class="conversation-wish">
-								<button
-									type="button"
-									class="close"
-									aria-label="close the wish"
-									onclick={() => (b.conversationWish = null)}>×</button
-								><Ledger t={inbox} letters={[]} only={b.conversationWish} />
-							</div>{/if}
 						<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
 						{#if desk && !conversationOpen}{@render composer(undefined, undefined, true)}{/if}
 					</section>
@@ -936,7 +1036,7 @@
 			<div class="chat-head">
 				<button type="button" class="home" aria-label="Back" onclick={() => b.home()}>‹</button>
 				<h2>brnrd</h2>
-				{@render seatLine()}
+				{#if !demo}{@render seatLine()}{/if}
 				<Face onclick={() => void openChat()} />
 			</div>
 			<ConversationSheet />
@@ -946,25 +1046,55 @@
 		{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}
 	{/if}
 	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
-	<footer>
-		{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
-		<span data-page-version>{version.slice(0, 8)}</span>
-		{#if $site?.tree && $site.tree !== version}
-			/
-			<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->
-			<a
-				href={page.url.href}
-				onclick={(e) => {
-					e.preventDefault();
-					window.location.reload();
-				}}>newer page on the server, reload</a
-			>
-			<!-- eslint-enable svelte/no-navigation-without-resolve -->
-		{/if}
-	</footer>
+	{#if !demo}<footer>
+			{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
+			<span data-page-version>{version.slice(0, 8)}</span>
+			{#if $site?.tree && $site.tree !== version}
+				/
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->
+				<a
+					href={page.url.href}
+					onclick={(e) => {
+						e.preventDefault();
+						window.location.reload();
+					}}>newer page on the server, reload</a
+				>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			{/if}
+		</footer>{/if}
 </div>
 
 <style>
+	.demo-result {
+		position: fixed;
+		inset: 0;
+		margin: auto;
+		height: fit-content;
+		width: min(38rem, calc(100% - 32px));
+		max-height: 80dvh;
+		padding: 24px;
+		border: 1px solid #222;
+		background: white;
+		color: #171717;
+		font:
+			16px/1.5 system-ui,
+			sans-serif;
+	}
+	.demo-result::backdrop {
+		background: rgb(0 0 0 / 40%);
+	}
+	.demo-result h2 {
+		margin: 18px 0 12px;
+		font-size: 22px;
+	}
+	.demo-result p {
+		white-space: pre-wrap;
+	}
+	.demo-result-close {
+		border: 1px solid #222;
+		padding: 6px 12px;
+	}
+
 	.board-columns:not([hidden]) {
 		display: contents;
 	}

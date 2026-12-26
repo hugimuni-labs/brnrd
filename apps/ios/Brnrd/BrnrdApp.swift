@@ -20,7 +20,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        Notifications.registerCategories()
         #if DEBUG
         MainActor.assumeIsolated { ServiceWorkerProbe.startIfAsked() }
         #endif
@@ -42,7 +41,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        let quiet = await MainActor.run { Quiet.covers(Date()) }
+        let quiet = await MainActor.run { !Alerts.on || Quiet.covers(Date()) }
         return quiet ? [] : [.banner, .sound]
     }
 

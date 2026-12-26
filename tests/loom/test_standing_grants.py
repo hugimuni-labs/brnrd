@@ -6,6 +6,9 @@ person's letter that holds the quoted words, and a final mark cites it by id.
 """
 
 import json
+import subprocess
+
+import pytest
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import grants, jack
@@ -139,6 +142,30 @@ def test_a_refused_hand_names_itself_and_its_grants(tmp_path, monkeypatch):
         "permissionDecisionReason"]
 
 
+def test_marked_gh_pending_checks_are_not_a_site_refusal(tmp_path, monkeypatch):
+    room, _ = _room(tmp_path, [])
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\nprintf 'build\tpending\n'\nexit 8\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("BRNRD_WALL", "1")
+    command = 'BRNRD_SAY="look" gh pr checks 3404'
+    assert _pre(room, command)["permissionDecision"] == "allow"
+    result = subprocess.run(command, shell=True, capture_output=True, text=True)
+    assert result.returncode == 8
+    assert result.stdout == "build\tpending\n"
+
+    def post(error):
+        payload = {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
+                   "tool_input": {"command": command}, "error": error,
+                   "tool_response": {"stdout": result.stdout, "stderr": result.stderr}}
+        return execute("post", room, json.dumps(payload))
+
+    assert "refused: gh by site" not in post(f"Exit code {result.returncode}\n{result.stdout}")
+    assert "refused: gh by site" in post("Exit code 1\nHTTP 403: Forbidden")
+    assert "refused: gh by site" not in post("Exit code 1\nHTTP 403: Forbidden")
+
+
 def test_a_message_that_says_a_wall_refused_is_held_once_with_the_grants(tmp_path, monkeypatch, capsys):
     """PR 5 (cant.py): "Reddit refuses me" handed nothing over, so the old hold let it through.
     Now any cannot / refuses / blocked / no access to a person is held once, with the grants."""
@@ -165,3 +192,17 @@ def test_with_no_grant_the_hold_says_so(tmp_path, monkeypatch):
     said = _pre(room, "brnrd runtime send --to channel:cloud/telegram:1 'I have no access to the Reddit inbox.'")
     assert said["permissionDecision"] == "deny"
     assert "No standing grant" in said["permissionDecisionReason"]
+
+@pytest.mark.parametrize(("hand", "command", "diagnostic"), [
+    ("gh", "gh pr checks 3404", "GraphQL: Resource not accessible by integration (repository)"),
+    ("curl", "curl https://example.com", "curl: (22) The requested URL returned error: 403"),
+    ("git", "git ls-remote https://example.com/example/repo", "remote: Permission to example/repo.git denied to bot."),
+    ("gh", "gh pr checks 3404", "gh: Bad credentials"),
+])
+def test_marked_access_denials_report_the_site(tmp_path, hand, command, diagnostic):
+    room, _ = _room(tmp_path)
+    payload = {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
+               "tool_input": {"command": 'BRNRD_SAY="look" ' + command},
+               "error": "Exit code 1",
+               "tool_response": {"stdout": "", "stderr": diagnostic}}
+    assert f"refused: {hand} by site" in execute("post", room, json.dumps(payload))

@@ -7,7 +7,7 @@ default 1; 0 is off and leaves every command as it was).
 
 Where it sits, so no body has to remember it: the pre hook (jack.py) rewrites
 a shell call whose command runs one of the ``heavy`` patterns, and
-``brnrd runtime job`` takes a slot inside its detached child, around the
+``brnrd runtime run`` takes a slot inside its detached child, around the
 command and not around the launcher, which returns at once.
 
 A slot is a kernel ``flock`` on ``slot-<n>`` in :func:`folder`, a cache folder
@@ -121,9 +121,9 @@ def heavy(command: str, patterns) -> str | None:
         return None
     for words in commands:
         for head in _heads(words):
-            # brnrd runtime run and job gate their own child: the launcher returns at once.
-            if head[:2] in (["brr.loom.runtime", "run"], ["brr.loom.runtime", "job"]) or (
-                    head and Path(head[0]).name == "brnrd" and head[1:3] in (["runtime", "run"], ["runtime", "job"])):
+            # brnrd runtime run gates its own child: the launcher returns at once.
+            if head[:2] == ["brr.loom.runtime", "run"] or (
+                    head and Path(head[0]).name == "brnrd" and head[1:3] == ["runtime", "run"]):
                 break
             for pattern in patterns:
                 if _fits(head, str(pattern).split()):
@@ -200,6 +200,29 @@ def _who(path: Path) -> dict:
 def _slots(root: Path, want: int) -> list[int]:
     found = {int(m.group(1)) for p in root.glob("slot-*") if (m := re.fullmatch(r"slot-(\d+)", p.name))}
     return sorted(found | set(range(want)))
+
+
+def long_holds(now: float | None = None) -> list[str]:
+    """Report slots held for at least 30 minutes, ignoring stale slot records."""
+    root = folder()
+    now = time.time() if now is None else now
+    lines = []
+    try:
+        with (root / "admit").open("rb") as admit:
+            fcntl.flock(admit, fcntl.LOCK_SH)
+            for index in _slots(root, 0):
+                with (root / f"slot-{index}").open("rb") as slot:
+                    try:
+                        fcntl.flock(slot, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        holder = _who(root / f"slot-{index}.json")
+                        since = holder.get("since")
+                        label = holder.get("label")
+                        if isinstance(since, (int, float)) and label and now - since >= 30 * 60:
+                            lines.append(f"heavy gate: {label} · holding for at least 30m")
+    except OSError:
+        pass  # The gate may not exist yet.
+    return lines
 
 
 def take(root: Path, want: int, me: dict) -> tuple[int | None, list[dict]]:

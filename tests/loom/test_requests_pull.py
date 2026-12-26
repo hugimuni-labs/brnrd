@@ -46,7 +46,7 @@ def test_a_letter_of_theirs_moves_an_ask_and_a_closed_parent_or_thread_stales_it
     home, seat = ledger
     channel(home)
     root = person_wish(home, seat, "Ship the parser")
-    command(home, seat, "send", "--to", TO, "Merge it?")
+    command(home, seat, "send", "--to", TO, "Merge the parser?")
     inject_letter(home.root, to="thread:work", body="back now")
     facts, found, ask = state(home, seat)
     assert flavour(facts, ask, found, seat) == ("moved", "a letter of theirs")

@@ -11,9 +11,10 @@ import fcntl
 import json
 import os
 import subprocess
+import time
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime import ledger, loom, port
+from brr.loom.runtime import idle, ledger, loom, port
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.loom import tick_once
 from brr.loom.runtime.router import Router
@@ -43,7 +44,13 @@ LABEL = "\n\nLoom-Label: taint=0; audience=self\n"
 CHILD = "---\nid: c-1\nstatus: open\ntense: plan\nopened-by: thread:w-1\n---\n# child\n"
 
 
-def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path, monkeypatch):
+@pytest.mark.parametrize("compact", [False, True], ids=["ledger-view", "checkpointed"])
+def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path, monkeypatch, compact):
+    """``compact``: with a checkpoint on disk the tick runs on ``SharedFacts``, not a
+    ``LedgerView``. Keyed on the type, the cache was skipped there and every live
+    boundary re-rendered on every tick (2026-12-21, about 11 s of each minute)."""
+    # Fake rooms lack self clones. Their cite errors append to the loom log.
+    monkeypatch.setattr(loom, "_log", lambda *args: None)
     # The header clock is sampled on render and is independent of cache inputs.
     stamp = port.clock()
     now = [100.0]
@@ -66,15 +73,26 @@ def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path
             "strand": strand, "gen": 1, "shell": "fake", "core": "haiku",
             "pid": 0, "readme": "", "lstart": ""}))
         (home.room(strand) / "port/in").mkdir(parents=True)
+        # Start with a settled unease receipt so the jack-state changes below
+        # are the only inputs moving. Worker publication has its own test.
+        idle.publish_unease(home.room(strand), "", "")
+    if compact:
+        from brr.loom.runtime.threadviews import Checkpointer
+        Checkpointer(home).step(force=True)
 
     renders, real = [], loom._rendered
+    parent_cpu = 0.0
 
     def checked(facts, key, render):
+        nonlocal parent_cpu
         before = loom._RENDERS.get(key[0])
+        started_cpu = time.thread_time()
         text = real(facts, key, render)
+        if key[0] == parent:
+            parent_cpu += time.thread_time() - started_cpu
         if loom._RENDERS.get(key[0]) is not before:
             renders.append(key[0])
-        assert text == render(), "a kept boundary differs from a fresh render"
+        assert text.with_budget() == render().with_budget(), "a kept boundary differs from a fresh render"
         return text
 
     monkeypatch.setattr(loom, "_rendered", checked)
@@ -103,6 +121,9 @@ def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert tick()
         assert "opened: c-1 holding" in boundary()
+        if compact:
+            from brr.loom.runtime.routerviews import SharedFacts
+            assert isinstance(router.shared, SharedFacts), "the tick did not run on the checkpoint"
         assert not any(tick() for _ in range(3)), "an idle tick re-rendered"
 
         # A renewal is the one append no boundary reads.
@@ -110,13 +131,54 @@ def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path
                                  data={"gen": 0}, hlc=(10**15, 0, install)))
         assert not tick()
 
-        # The child's jack state was opened by the render: a write to it re-renders.
-        (home.room(child) / "port/jack-state.json").write_text(json.dumps({"stop_blocks": 1}))
-        now[0] += .2
-        assert not tick()
-        now[0] += .8
+        jack_path = home.room(child) / "port/jack-state.json"
+
+        def rewrite(**state):
+            fresh = jack_path.with_suffix(".new")
+            fresh.write_text(json.dumps(state))
+            fresh.replace(jack_path)
+
+        rewrite(stop_blocks=1)
+        now[0] += 1
         assert tick()
-        assert not tick()
+
+        misses = 0
+        parent_cpu = 0.0
+        for i in range(12):
+            rewrite(stop_blocks=1, said=[i], told=[i])
+            now[0] += 1
+            misses += tick()
+        print(f"jack rewrites=12 parent misses={misses} render CPU ms={parent_cpu * 1000:.2f}")
+        assert misses == 0
+
+        rewrite(stop_blocks=2)
+        now[0] += 1
+        assert tick()
+        rewrite(stop_blocks=2, held_at=1, rest_reason={"gen": 1, "why": "waiting"})
+        now[0] += 1
+        assert tick()
+        rewrite(stop_blocks=2, held_at=1, rest_reason={"gen": 1, "why": "different"})
+        now[0] += 1
+        assert tick()
+        rewrite(stop_blocks=2, held_at=2, rest_reason={"gen": 1, "why": "waiting"})
+        now[0] += 1
+        assert tick()
+
+        # With an owed letter and no block, only wall time advances past 180 s.
+        ledger.append(home, Fact(kind="letter", by="person:test", id="letter-to-child",
+                                 data={"id": "letter-to-child", "from": "person:test",
+                                       "to": "thread:c-1", "body": "a word for the child"}))
+        rewrite()
+        with monkeypatch.context() as clock:
+            wall = jack_path.stat().st_mtime
+            clock.setattr(time, "time", lambda: wall + 179)
+            now[0] += 1
+            assert tick()
+            assert "opened: c-1 working" in boundary()
+            wall += 2
+            now[0] += 1
+            assert tick()
+            assert "opened: c-1 idle" in boundary()
 
         # The child's body ends: the parent sees it (the loom records the end in
         # the same tick, so the ledger revision alone re-renders it here).
@@ -129,7 +191,7 @@ def test_kept_boundary_equals_a_fresh_render_and_every_input_re_renders(tmp_path
         write_thread(root, "c-2", CHILD.replace("c-1", "c-2"), "quit-now", wait="0")
         now[0] += 1
         assert tick()
-        assert "idle: 2 more opened here" in boundary()
+        assert "idle: 1 more opened here" in boundary()
 
         # A letter to the parent's thread is a ledger change: it shows at the very next tick, however long a
         # render is kept (busy-cpu), and the boundary is newer than every ledger file, as the jack's stop reads it.
@@ -401,3 +463,50 @@ def test_quiet_ticks_render_once_and_do_not_glob_the_session_again(tmp_path, mon
     now[0] += getattr(spend, "HOLD", 60.0) + 1.0
     boundary()
     assert globs, "the hold backstop never restated the session"
+
+
+def test_boundary_keeps_an_atomic_usage_rewrite_with_the_same_fuel(tmp_path):
+    from types import SimpleNamespace
+
+    root = tmp_path / "home"
+    write_thread(root, "usage", "# usage\n", "quit-now", wait="0")
+    home = Home(root)
+    strand = f"s-{home.install_id()}-usage"
+    (home.room(strand) / "port/in").mkdir(parents=True)
+    usage = root / "loom/usage"
+    usage.mkdir()
+    sample = usage / "claude.json"
+    context = SimpleNamespace(thread="usage", fuel="", why="", shell="")
+    facts = ledger.LedgerView([])
+
+    def render():
+        loom._boundary(home, facts, strand, 1, context)
+        return loom._RENDERS[strand]
+
+    def update(percent, metadata, session=80):
+        fresh = usage / "claude.new"
+        fresh.write_text(json.dumps({"at": 100, "metadata": metadata, "windows": [
+            {"name": "week", "left_pct": percent, "resets_at": "2099-01-01T00:00:00Z"},
+            {"name": "session", "left_pct": session, "resets_at": "1970-01-01T00:05:00Z"},
+        ]}))
+        fresh.replace(sample)
+        return render()
+
+    first = update(52, "before")
+    assert "claude week 52%" in first[4].with_budget()
+    assert "5h claude: 80% left" in first[4].with_budget()
+    assert update(52, "new collector metadata") is first
+
+    changed_week = update(51, "new collector metadata")
+    assert changed_week is not first
+    assert "claude week 51%" in changed_week[4].with_budget()
+
+    # The expired session is omitted from lapsing fuel, but burn still shows it.
+    changed_session = update(51, "new collector metadata", session=79)
+    assert changed_session is not changed_week
+    assert "5h claude: 79% left" in changed_session[4].with_budget()
+
+    sample.unlink()
+    removed = render()
+    assert removed is not changed_session
+    assert "5h claude:" not in removed[4].with_budget()

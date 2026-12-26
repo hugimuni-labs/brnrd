@@ -152,7 +152,7 @@
 				onclick={(e) => {
 					e.stopPropagation();
 					reply();
-				}}>↩</button
+				}}>↩︎</button
 			>{/if}
 		{#if st.length}<div class="stamps">
 				{#each st as s, i (i)}<span class="stamp {s.cls}" title={s.title}>{s.text}</span>{/each}

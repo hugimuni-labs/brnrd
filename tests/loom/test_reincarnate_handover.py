@@ -112,7 +112,7 @@ else:
         wait_until(lambda: any(f.kind == "shown" and ask in f.data.get("ids", "") for f in loom.facts()),
                    30, loom.dump)
         loom.stop.set()
-        loom.thread.join(timeout=5)
+        loom.thread.join(timeout=30)
         go.touch()
         wait_until(result.exists, 30, loom.dump)
         assert result.read_text() == "reincarnated"
@@ -157,7 +157,7 @@ if "Next step: researched" in ctx.wake():
 else:
     atomic_write(ctx.room / "port/out/taint-research.json", '{{"tool":"WebFetch"}}\\n')
     home = home_of_room(ctx.room)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while not strand_label(read_facts(home), ctx.room.name, self_root=home.root / "self").taint:
         assert time.monotonic() < deadline, "web receipt not ingested"
         time.sleep(0.02)

@@ -7,8 +7,8 @@ body is told to carry out its rec (waits.py); the body woken by a person's
 reply writes ``took``, ``changed`` or ``never`` with ``wish <ask> --answer``,
 since only a reader can say whether the reply matches the rec. A person's
 verdict on the ask counts without a fact: accepted is took, dropped is changed.
-A reply nobody classified yet is ``unread``, said beside the rate, never folded
-into it.
+A reply nobody classified yet is ``unread``: it is an answer, so it is in the
+answered count, and only the rate leaves it out.
 
 Irreversible acts without a grant are the misses: lines under ``## Misses`` in
 the thread READMEs on the self's main, which the stop's receipt check (cites.py)
@@ -63,7 +63,13 @@ class Row:
 
     @property
     def answered(self) -> int:
-        return self.classified + self.n("unread")
+        return self.classified + self.n("unread") + self.n("no-rec")
+
+
+def _answered(row: Row) -> str:
+    """The count that says whether anybody answered, first and in words; the rate only once a body recorded one."""
+    said = f"{row.answered} of {row.asks} asks answered, {row.classified} read back as took, changed or never"
+    return said + (f": took-rec {_rate(row.n('took'), row.classified)}" if row.classified else "")
 
 
 def outcomes(facts) -> dict[str, tuple[str, str]]:
@@ -97,6 +103,7 @@ def calibrate(facts, days: float = 30, now: datetime | None = None) -> dict[str,
     facts = list(facts)
     cut = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
     found = outcomes(facts)
+    letters = {str(f.data.get("id", f.id)): f.at for f in facts if f.kind == "letter"}
     rows: dict[str, Row] = {}
     for ask in wishes(facts).values():
         if ask.sender != "resident" or not ask.born or ask.born < cut:
@@ -104,6 +111,13 @@ def calibrate(facts, days: float = 30, now: datetime | None = None) -> dict[str,
         row = rows.setdefault(ask.kind or "(no kind)", Row())
         row.asks += 1
         how, when = found.get(ask.id, ("", ""))
+        if not how and not ask.rec:
+            # Nothing to take or change, but an answer all the same.
+            verdict = ask.verdict or {}
+            if ask.answer in letters:
+                how, when = "no-rec", letters[ask.answer]
+            elif verdict.get("as") in ("accepted", "dropped") and str(verdict.get("writer", "")).startswith("person:"):
+                how, when = "no-rec", verdict["at"]
         if not how:
             continue
         row.counts[how] = row.counts.get(how, 0) + 1
@@ -121,19 +135,27 @@ def _rate(part: int, whole: int) -> str:
     return f"{part / whole:.0%}" if whole else "-"
 
 
+def _total(rows: dict[str, Row]) -> Row:
+    total = Row()
+    for row in rows.values():
+        total.asks += row.asks
+        for how, n in row.counts.items():
+            total.counts[how] = total.counts.get(how, 0) + n
+    return total
+
+
 def table(rows: dict[str, Row], days: float) -> str:
-    head = ("kind", "asks", "answered", "took-rec", "lapsed", "age at answer")
-    body = []
+    head = ("kind", "asks", "answered", "read back", "took-rec", "lapsed", "age at answer")
+    body, total = [], _total(rows)
     for kind, row in sorted(rows.items(), key=lambda kv: (-kv[1].asks, kv[0])):
-        took = (f"{_rate(row.n('took'), row.classified)} of {row.classified}"
-                + (f" ({row.n('unread')} unread)" if row.n("unread") else ""))
-        body.append((kind, str(row.asks), str(row.answered), took, _rate(row.n("lapsed"), row.asks),
+        body.append((kind, str(row.asks), str(row.answered), f"{row.classified} of {row.answered}",
+                     _rate(row.n("took"), row.classified), _rate(row.n("lapsed"), row.asks),
                      _age(statistics.median(row.ages)) if row.ages else "-"))
     if not body:
         return f"{days:g}d: no asks\n"
     widths = [max(len(r[i]) for r in (head, *body)) for i in range(len(head))]
     fmt = lambda r: "  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip()  # noqa: E731
-    return f"{days:g}d, asks with a rec\n" + "\n".join(map(fmt, (head, *body))) + "\n"
+    return f"{days:g}d: {_answered(total)}\n" + "\n".join(map(fmt, (head, *body))) + "\n"
 
 
 MISS_LINE = re.compile(r"^\s*[-*]\s+\S", re.M)
@@ -178,11 +200,7 @@ def line(facts, self_repo: Path, days: float = 14, now: datetime | None = None, 
     """The weave-up's line: both numbers, one row."""
     u = ungranted(facts, self_repo, days, now)
     rows = calibrate(facts, days, now)
-    total = Row()
-    for row in rows.values():
-        total.asks += row.asks
-        for how, n in row.counts.items():
-            total.counts[how] = total.counts.get(how, 0) + n
+    total = _total(rows)
     acts = (f"{days:g}d: {u['misses']} irreversible acts without a grant "
             f"({u['granted']} granted, {u['refused']} refused: ledger, unchained; journal after #2787)")
     if audit_status:
@@ -191,9 +209,7 @@ def line(facts, self_repo: Path, days: float = 14, now: datetime | None = None, 
         return acts + " · no asks"
     kinds = ", ".join(f"{k} {_rate(r.n('took'), r.classified)} of {r.classified}"
                       for k, r in sorted(rows.items(), key=lambda kv: (-kv[1].classified, kv[0])) if r.classified)
-    took = f"took-rec {_rate(total.n('took'), total.classified)} of {total.classified} answered"
-    tail = [f"{total.n('lapsed')} lapsed", f"{total.n('unread')} unread", f"{total.asks} asks"]
-    return f"{acts} · {took}" + (f" ({kinds})" if kinds else "") + " · " + ", ".join(tail)
+    return f"{acts} · {_answered(total)}" + (f" ({kinds})" if kinds else "") + f" · {total.n('lapsed')} lapsed"
 
 
 def main(argv):

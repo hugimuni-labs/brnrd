@@ -218,6 +218,22 @@ def test_race_retries_and_lands(tmp_path: Path) -> None:
     assert "race-room" in show(bare, "memory/scars/a.md")
 
 
+def test_send_self_runs_index_and_immune_hooks_on_brnrds_interpreter(tmp_path: Path, monkeypatch) -> None:
+    """The pre-receive hook and core/immune.d run by shebang under the env brnrd hands git."""
+    bare = published(tmp_path)
+    work = room(bare, tmp_path / "w", "strand/w")
+    write(work, "memory/scars/x.md", "base\nchanged\n")
+    commit(work, "change")
+    stub = tmp_path / "stub-bin"
+    stub.mkdir()
+    python3 = stub / "python3"
+    python3.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    python3.chmod(0o755)
+    monkeypatch.setenv("PATH", str(stub) + os.pathsep + os.environ.get("PATH", os.defpath))
+    outcome = send_to_self(work)
+    assert outcome.status == "merged", outcome
+
+
 def test_immune_refusal_is_verbatim(tmp_path: Path) -> None:
     bare = published(tmp_path)
     strand = room(bare, tmp_path / "room", "strand/refuse")

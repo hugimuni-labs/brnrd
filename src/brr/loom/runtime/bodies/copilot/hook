@@ -91,9 +91,13 @@ def mcp_tool_name(tool_name):
     return f"mcp__{server}__{tool}"
 
 
+class InvalidToolInput(ValueError):
+    pass
+
+
 def normalize_input(tool_input):
     """Copilot's inner tool keys to Claude's (path, file_text, old_str, new_str)."""
-    args = dict(tool_input or {})
+    args = dict(tool_input)
     if "path" in args:
         args["file_path"] = args.pop("path")
     if "file_text" in args:
@@ -117,7 +121,14 @@ def jack_payload(name, native):
         tool_name = native.get("tool_name")
         tool_name = TOOL_NAMES.get(tool_name, tool_name)
         payload["tool_name"] = mcp_tool_name(tool_name)
-        payload["tool_input"] = normalize_input(native.get("tool_input"))
+        args = native.get("tool_input")
+        if tool_name == "apply_patch" and isinstance(args, str):
+            args = {"patchText": args}
+        if not isinstance(args, dict):
+            if name == "PreToolUse":
+                raise InvalidToolInput(f"{tool_name}: expected an object tool_input")
+            args = {}
+        payload["tool_input"] = normalize_input(args)
         if name in {"PostToolUse", "PostToolUseFailure"}:
             result = native.get("tool_result")
             text = result.get("text_result_for_llm") if isinstance(result, dict) else None
@@ -198,9 +209,10 @@ def main():
         fallback = {}
         if name == "PreToolUse":
             fallback = {"permissionDecision": "deny",
-                        "permissionDecisionReason": "brnrd could not check this tool call"}
+                        "permissionDecisionReason": (str(exc) if isinstance(exc, InvalidToolInput)
+                                                     else "brnrd could not check this tool call")}
         output = json.dumps(fallback)
-        print(f"brnrd copilot {name} hook: {type(exc).__name__}", file=sys.stderr)
+        print(f"brnrd copilot {name} hook: {type(exc).__name__}: {exc}", file=sys.stderr)
     print(output)
 
 

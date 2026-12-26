@@ -34,6 +34,14 @@ def _stop(room, monkeypatch, gauge):
     return json.loads(jack.execute("stop", room, "{}"))
 
 
+@pytest.fixture(autouse=True)
+def immediate_unease(monkeypatch):
+    def measure(home, facts, thread, room):
+        idle.publish_unease(room, *idle.unease(home, facts, thread, room))
+
+    monkeypatch.setattr(idle, "queue_unease", measure)
+
+
 def test_ahead_of_pace_the_keepalive_carries_the_acts_and_never_says_stop(worker, monkeypatch):
     room, _ = worker
     result = _stop(room, monkeypatch, AHEAD)
@@ -202,7 +210,7 @@ def test_the_top_waiting_on_a_person_is_not_offered(ledger, monkeypatch):
     assert [a.split()[0] for a in idle.candidates(home, read_facts(home), "work")] == [wish]
     # The newer of the park and the left decides: a park on the person after a movable left.
     # A park on the person stands on an ask (unasked.py), so the board shows her the question.
-    command(home, seat, "ask", "Blue?", "--for", wish, "--rec", "blue")
+    command(home, seat, "ask", "Blue or red?", "--for", wish, "--rec", "blue")
     command(home, seat, "wish", wish, "--read", "waiting: her word on blue")
     assert idle.candidates(home, read_facts(home), "work") == [
         next(a for a in idle.candidates(home, read_facts(home), "work"))]
@@ -317,8 +325,8 @@ def test_fuel_line_drops_an_engine_below_its_share_and_a_per_shell_override_wins
     set_value(home.root, "body", "claude")
     set_value(home.root, "initiative_share_claude", 50)
     monkeypatch.setattr(usage, "reading", lambda *args, **kwargs: _window(92, 5.5 / 7, time.time()))
-    text = _pass_lines(home, read_facts(home))
-    assert "initiative share 50%" in text.splitlines()[0]
+    pace, _ = _pass_lines(home, read_facts(home))
+    assert "initiative share 50%" in pace
 
 
 def test_the_keepalive_rests_past_the_share_and_names_it_when_still_inside(worker, monkeypatch):

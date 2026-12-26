@@ -2,11 +2,11 @@
 
 A body's stop is held while processes it started still run. Each is listed
 with its pid, age and trimmed command, then one paste-ready command ends them
-all and one ends the first and starts the same command as a declared job
-(``brnrd runtime job --wish <w-id> -- <command>``; a job runs in its own
-session and parks the wish on its exit marker). Jobs, senses and declared
-runs (``brnrd runtime run -- <command>``) run in their own sessions, so they
-are left out by the pids and sessions the ledger records for them.
+all and one ends the first and starts the same command as a declared run
+(``brnrd runtime run -- <command>``; a run lives in its own session and the
+stop hook holds and reports its end). Runs and old senses run in their own
+sessions, so they are left out by the pids and sessions the ledger records
+for them.
 
 A process is the body's when any of these holds:
 - its parent chain reaches the live body pid recorded at ``body.started`` for
@@ -20,8 +20,10 @@ A process is the body's when any of these holds:
   the call returns, a ``nohup sleep &`` it started is orphaned with a dead
   session leader, so only its environment or its cwd still names the body.
 
-The hook's own process chain is skipped, and a failed read shows nothing: a
-broken check never holds every stop. A body folder's ``helpers`` file names
+The hook's own process chain is skipped, and so is every other hook of this
+body still running, such as a delegate's ``subagent-stop`` carrying its report:
+the room's jack script records its pid as it starts (``hooks``). A failed read
+shows nothing: a broken check never holds every stop. A body folder's ``helpers`` file names
 its harness's own long-lived helpers (basenames or globs, e.g. codex's
 ``codex-code-mode-host``); those and their descendants are left out. So are
 Claude Code's own per-call keep-awake timers: a ``caffeinate`` started by the
@@ -42,6 +44,9 @@ from pathlib import Path
 from brr import pause
 
 from .ended import COMMAND
+
+# Under a room's ``port``: one empty file per hook, named by its pid (``loom._write_jack``).
+HOOKS = "hooks"
 
 
 def _age(started_at: float | None, now: float) -> str:
@@ -317,21 +322,53 @@ def _descends(proc, body: int, by_pid, skip: set[int]) -> bool:
     return False
 
 
+def hooks(room, procs) -> set[int]:
+    """Pids of the hooks the loom's jack script started for this room and that still run.
+
+    A mark whose process is gone is removed. A process begun after its mark was written took
+    a reused pid, so it is no hook."""
+    by_pid = {p.pid: p for p in procs}
+    found: set[int] = set()
+    try:
+        marks = list((Path(room) / "port" / HOOKS).iterdir())
+    except OSError:
+        return found
+    for mark in marks:
+        if not mark.name.isdigit():
+            continue
+        proc = by_pid.get(int(mark.name))
+        try:
+            if proc is None:
+                # Not in the snapshot: gone, or started since it was taken.
+                if pause.process_gone(int(mark.name)):
+                    mark.unlink(missing_ok=True)
+            # The kernel's start time is read to a clock tick, the mark's to a nanosecond.
+            elif proc.started_at is None or proc.started_at <= mark.stat().st_mtime + 0.05:
+                found.add(proc.pid)
+            else:
+                mark.unlink(missing_ok=True)
+        except OSError:
+            continue
+    return found
+
+
 def members(body: int, procs, *, room=None, excluded=(), body_start: float | None = None,
-            helper_patterns=()) -> list:
-    """``procs`` still running for the body, its own hook chain and jobs/senses left out."""
+            helper_patterns=(), hooks=()) -> list:
+    """``procs`` still running for the body, its hook chains and jobs/senses left out."""
     by_pid = {p.pid: p for p in procs}
     try:
         own = os.getsid(body)
     except OSError:
         return []
-    # The hook's own chain: its ancestors up to the body, and its descendants below us.
+    # Each hook's chain, ours first: its ancestors up to the body (an engine's translator
+    # may start the jack), and its descendants.
     chain: set[int] = set()
-    cur = os.getpid()
-    while cur and cur != body and cur not in chain:
-        chain.add(cur)
-        parent = by_pid.get(cur)
-        cur = parent.ppid if parent else 0
+    for hook in (os.getpid(), *hooks):
+        cur = hook
+        while cur and cur != body and cur not in chain:
+            chain.add(cur)
+            parent = by_pid.get(cur)
+            cur = parent.ppid if parent else 0
     skip = {body} | _descendants(procs, chain)
     outsiders = {int(pid) for pid in excluded if str(pid).isdigit() and int(pid) > 1}
     outsiders |= _helper_tree(procs, helper_patterns or ())
@@ -384,31 +421,14 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
     return out
 
 
-def _open_wish(room, facts, hint: str = "") -> str:
-    """An open wish of this room's thread to park a job on, or empty."""
-    from .lifecycle import own_thread
-    from .wishes import wishes
-
-    try:
-        thread = own_thread(room)
-    except Exception:
-        thread = hint
-    if not thread:
-        return ""
-    for wish in wishes(facts).values():
-        if wish.open and wish.thread == thread:
-            return wish.id
-    return ""
-
-
-def _job_command(proc, wish_id: str) -> str:
+def _run_command(proc) -> str:
     try:
         argv = shlex.split(proc.command)
     except ValueError:
         argv = proc.command.split()
     if not argv:
         argv = [proc.command]
-    return shlex.join(["brnrd", "runtime", "job", "--wish", wish_id, "--", *argv])
+    return shlex.join(["brnrd", "runtime", "run", "--", *argv])
 
 
 def section(room, strand: str, gen: int | None, *, now: float | None = None) -> str:
@@ -430,22 +450,16 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
     patterns = helpers(home, shell) if shell else ()
     procs = pause.list_all_processes()
     found = [p for p in members(pid, procs, room=room, excluded=excluded, body_start=body_start,
-                                helper_patterns=patterns)
+                                helper_patterns=patterns, hooks=hooks(room, procs))
              if not pause.process_gone(p.pid) and not _zombie(p.pid)]
     if not found:
         return ""
     stamp = time.time() if now is None else now
-    lines = ["still running in this body's session (jobs, senses and runs run in their own sessions, not listed):"]
+    lines = ["still running in this body's session (runs run in their own sessions, not listed):"]
     for proc in found:
         lines.append(f"- pid {proc.pid} · {_age(proc.started_at, stamp)} · {_command_text(proc.command)}")
     lines.append("end them all: `kill " + " ".join(str(p.pid) for p in found) + "`")
     first = found[0]
-    from .wishes import WISH_KINDS
-    wish = _open_wish(room, read_kinds(home, WISH_KINDS), os.environ.get("BRNRD_THREAD") or "")
-    if wish:
-        lines.append(f"keep one as a job (ends pid {first.pid} and starts its command in its own session):"
-                     f" `kill {first.pid} && {_job_command(first, wish)}`")
-    else:
-        lines.append("keep one as a job: no open wish on this thread to park it on; the verb is"
-                     f" `brnrd runtime job --wish <w-id> -- {_command_text(first.command)}`")
+    lines.append(f"keep one as a run (ends pid {first.pid} and starts its command in its own session):"
+                 f" `kill {first.pid} && {_run_command(first)}`")
     return "\n".join(lines)

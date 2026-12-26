@@ -98,7 +98,7 @@ def _env_csv_lower(name: str) -> tuple[str, ...]:
 # would stop answering. Dots are already refused by the shape check.
 CAMPAIGN_RESERVED_SEGMENTS = frozenset({
     "account", "ascii", "auth", "bd-bench", "beta-hosted-execution", "booth", "brand-bench",
-    "config-approve", "connect", "dashboard", "docs", "faq", "garage", "healthz",
+    "config-approve", "connect", "dashboard", "demo", "docs", "faq", "garage", "healthz",
     "install", "landing", "landing-playground", "learn", "legal-notice", "llms.txt", "log", "login", "logo-bench", "logout",
     "metrics", "new", "pricing", "privacy", "r", "redoc", "static",
     "sub-processors", "support", "terms", "topics", "v1", "websummit",
@@ -154,6 +154,11 @@ def _member_github_logins() -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Settings:
+    apple_team_id: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_TEAM_ID", ""), repr=False)
+    apple_key_id: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_KEY_ID", ""), repr=False)
+    apple_client_id: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_CLIENT_ID", ""), repr=False)
+    apple_private_key_b64: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_PRIVATE_KEY_B64", ""), repr=False)
+    apple_token_encryption_key: str = field(default_factory=lambda: os.environ.get("BRNRD_APPLE_TOKEN_ENCRYPTION_KEY", ""), repr=False)
     apns_team_id: str = os.environ.get("BRNRD_APNS_TEAM_ID", "")
     apns_key_id: str = os.environ.get("BRNRD_APNS_KEY_ID", "")
     apns_private_key_b64: str = os.environ.get("BRNRD_APNS_PRIVATE_KEY_B64", "")

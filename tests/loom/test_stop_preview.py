@@ -10,7 +10,7 @@ from brr.loom.runtime.__main__ import main
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append
 from test_jack import STRAND, _letter, _reply, _room, _write
-from test_goal_confirm import _attempt, _setup, command, WHY
+from test_goal_confirm import _attempt, _molt, _setup, command, WHY
 from test_never_quit import worker  # noqa: F401
 
 assert Path(stop_preview.__file__).resolve().is_relative_to(Path(__file__).resolve().parents[2])
@@ -139,19 +139,19 @@ def test_parked_goal(worker, monkeypatch, capsys):  # noqa: F811
     dependency = f"file:{home.root / 'proposal'}"
     command(home, room, "wish", "w-aaaa", "--read", "waiting: proposal", "--wait", dependency)
     command(home, room, "goal", "growth", "--confirm", "--why", WHY)
+    _molt(home, 1)
     (room / "port/in/boundary.md").write_text(port.render_boundary(
-        room.name, 1, "inbox", [], set(), {}, waits=waits.thread_lines(home, read_facts(home), "inbox")))
+        room.name, 2, "inbox", [], set(), {}, waits=waits.thread_lines(home, read_facts(home), "inbox")))
     control = home.root.with_name("control")
     shutil.copytree(home.root, control)
     with monkeypatch.context() as patch:
         patch.setattr(jack, "_first_preview", lambda *args: "")
         expected = _stop(control / "rooms" / room.name)
     output = _twice(room, capsys)
-    assert f"w-aaaa on {dependency}" in output and "- growth" not in output and "- earning" in output
+    assert f"w-aaaa on {dependency}" in output and "no pick this gen" in output
     actual = _stop(room)
     assert (actual[0], _without_preview(actual[1]), actual[2]) == expected
-    reason = actual[1]
-    assert "- growth" not in reason and "- earning" in reason
+    assert "pick for" in actual[1]
 
 
 def test_unfold_letters_and_expand_waits(tmp_path, capsys):

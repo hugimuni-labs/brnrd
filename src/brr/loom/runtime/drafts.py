@@ -5,7 +5,7 @@ import re
 
 from brr.daemon2.facts import Fact
 
-from .ledger import append
+from .ledger import append, kind_facts
 
 
 ID = r"[A-Za-z0-9_-]{1,64}"
@@ -78,11 +78,12 @@ def open_drafts(facts):
 
 
 def board_drafts(facts, person, letters):
-    active, closed, comments = _project(facts, f"person:{person}")
+    rows = kind_facts(facts, "draft", "draft.sent", "draft.dropped", "note")
+    active, closed, comments = _project(rows, f"person:{person}")
     by_letter = {letter: comments[ident] for ident, letter in closed.items() if letter and ident in comments}
-    for row in letters:
+    for i, row in enumerate(letters):
         if attached := by_letter.get(row["id"]):
-            row["draft_comments"] = attached
+            letters[i] = dict(row, draft_comments=attached)
     return {
         "drafts": [dict(fact.data, at=fact.at, comments=comments.get(fact.data["id"], [])) for fact in active],
         "closed_drafts": list(closed),

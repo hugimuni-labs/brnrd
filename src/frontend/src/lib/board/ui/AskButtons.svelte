@@ -19,34 +19,38 @@
 	}
 </script>
 
-<div class="ask-buttons">
-	{#each buttons as x (x.kind + ':' + x.label)}
-		{#if x.kind === 'answer'}
+{#if b.demo && b.askReceipt(call.wish)}
+	<p role="status">{b.askReceipt(call.wish)}</p>
+{:else}
+	<div class="ask-buttons">
+		{#each buttons as x (x.kind + ':' + x.label)}
+			{#if x.kind === 'answer'}
+				<button
+					type="button"
+					data-act="answer"
+					title="Answer (r)"
+					onclick={() => b.startPhoneAnswer(call.wish)}>{x.label}</button
+				>
+			{:else}
+				<button
+					type="button"
+					class:p={x.kind === 'press' || x.first}
+					data-act={x.kind}
+					disabled={busy}
+					onclick={() => send(x.label, x.kind)}>{x.label}</button
+				>
+			{/if}
+		{/each}
+		{#if onLater || call.actionable}
 			<button
 				type="button"
-				data-act="answer"
-				title="Answer (r)"
-				onclick={() => b.startPhoneAnswer(call.wish)}>{x.label}</button
-			>
-		{:else}
-			<button
-				type="button"
-				class:p={x.kind === 'press' || x.first}
-				data-act={x.kind}
+				data-act="later"
 				disabled={busy}
-				onclick={() => send(x.label, x.kind)}>{x.label}</button
+				onclick={() => (onLater ? onLater() : b.actOnAsk(call.wish, thread, 'later'))}>later</button
 			>
 		{/if}
-	{/each}
-	{#if onLater || call.actionable}
-		<button
-			type="button"
-			data-act="later"
-			disabled={busy}
-			onclick={() => (onLater ? onLater() : b.actOnAsk(call.wish, thread, 'later'))}>later</button
-		>
-	{/if}
-</div>
+	</div>
+{/if}
 
 <style>
 	.ask-buttons {

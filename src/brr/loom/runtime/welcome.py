@@ -106,6 +106,9 @@ def fresh_local(home, facts, known: set[str] | None = None):
 
 def first_wake_pending(home, facts) -> bool:
     """True while a fresh local home still owes its first wake; the morning pass waits behind it."""
+    from .ledger import kind_facts
+    if kind_facts(facts, "lease") or kind_facts(facts, "body.started"):
+        return False
     known = _ids(facts)
     if first_wake_id() in known:
         return False
@@ -168,6 +171,9 @@ def _first_wake_text(channel: str, person_wrote: bool, person_from: str | None =
 def observe_welcome(home, facts, armed: bool):
     """Write the page welcome and the first-wake notice once on a fresh local home."""
     if not armed:
+        return facts
+    from .ledger import kind_facts
+    if kind_facts(facts, "lease") or kind_facts(facts, "body.started"):
         return facts
     known = _ids(facts)
     if first_wake_id() in known:

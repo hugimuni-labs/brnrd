@@ -90,6 +90,7 @@ def room(home):
 
 
 def test_jack_pre_refusal_completion_and_off(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(audit, "DEADLINE", 1.0)  # the writer's work is under test, not the 5 ms budget (as below)
     home = Home(tmp_path)
     place = room(home)
     payload = json.dumps({'tool_name': 'Bash', 'tool_use_id': 'call-1',
@@ -125,6 +126,7 @@ def test_jack_pre_refusal_completion_and_off(tmp_path, monkeypatch, capsys):
 
 
 def test_append_failure_never_acknowledged_or_repaired(tmp_path, monkeypatch):
+    monkeypatch.setattr(audit, "DEADLINE", 1.0)  # the writer's work is under test, not the 5 ms budget (as below)
     home = Home(tmp_path)
     place = room(home)
     (home.root / 'loom').mkdir(exist_ok=True)
@@ -313,6 +315,7 @@ def test_start_off_removes_a_dead_endpoint_and_starts_nothing(tmp_path):
 
 def test_a_failed_start_and_a_stopped_writer_are_a_loom_degraded_step(tmp_path, monkeypatch):
     """Through the guard the loop uses: degraded while capture is absent, recovered at a good start."""
+    monkeypatch.setattr(audit, "DEADLINE", 1.0)  # the writer's work is under test, not the 5 ms budget (as above)
     from brr.loom.runtime.health import Health
     from brr.loom.runtime.ledger import read_facts
     home = Home(tmp_path)

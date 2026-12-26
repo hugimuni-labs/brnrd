@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,15 @@ from brr.daemon2.facts import Fact
 from brr.loom.runtime import config as config_mod, providers, snapshot, tanks
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append
+
+
+@pytest.fixture(autouse=True)
+def _noon(monkeypatch):
+    """The clock runs from noon UTC. Spend counts from midnight, so a row written minutes ago is yesterday's just
+    after midnight, and these tests failed on every CI run between 00:00 and 00:09."""
+    real = time.time
+    shift = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0).timestamp() - real()
+    monkeypatch.setattr(time, "time", lambda: real() + shift)
 
 
 def _iso(stamp: float) -> str:
@@ -30,6 +40,7 @@ def _request(path: Path, stamp: float, ident: str, tokens: int = 100_000) -> Non
             "message": {"id": ident, "model": "claude-opus-5-5",
                         "usage": {"output_tokens": tokens}},
         }) + "\n")
+    os.utime(path, (stamp, stamp))  # the reader skips a file last written before the window it counts
 
 
 def _key_home(tmp_path, monkeypatch, cap: float = 10.0) -> Home:
@@ -77,6 +88,15 @@ def test_key_spend_counts_only_from_the_key_lease_start(tmp_path, monkeypatch):
     assert strip_row["tank"] == "key" and strip_row["state"] == "ok"
     assert strip_row["spent_usd"] == pytest.approx(2.0)
     assert strip_row["cap_usd"] == 10.0
+
+
+def test_spend_before_midnight_is_not_todays(tmp_path, monkeypatch):
+    midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    home = _key_home(tmp_path, monkeypatch)
+    folder, _start = _key_run(home, midnight + 300)
+    assert tanks.spent_today(home, "claude", "key", None, midnight + 300) == 0
+    _request(folder / "a.jsonl", midnight + 60, "todays-row")
+    assert tanks.spent_today(home, "claude", "key", None, midnight + 300) == pytest.approx(2.0)
 
 
 def test_the_key_row_is_dry_at_its_daily_cap(tmp_path, monkeypatch):
