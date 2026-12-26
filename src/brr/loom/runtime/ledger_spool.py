@@ -80,9 +80,7 @@ def draining(home):
         os.close(fd)
 
 
-def commit(home, fact):
-    """Use a live writer, or hold its ownership lock throughout offline append."""
-    from .ledger import _append_direct
+def _uses_spool(home, kind):
     from .config import ConfigError, load_config
     try:
         mode = load_config(home.root).ledger_spool
@@ -90,8 +88,27 @@ def commit(home, fact):
         # Transport must still carry the loop's bad-config notice. Authority
         # and verb validation keep their existing last-good-config policy.
         mode = "all"
-    if mode == "off" or (mode == "senses" and fact.kind not in
-                            {"sense", "sense.said", "sense.exited"}):
+    return mode == "all" or (mode == "senses" and kind in
+                             {"sense", "sense.said", "sense.exited"})
+
+
+def preflight(home, verb, kind):
+    """Check the write open without taking the lock or appending a fact."""
+    try:
+        if _uses_spool(home, kind):
+            os.close(_owner(home))
+        else:
+            with (home.facts_dir() / ".lock").open("a+"):
+                pass
+    except PermissionError:
+        raise ValueError(f"{verb} needs ledger write access. "
+                         "Run this loom verb as its own call or prefix it with BRNRD_SAY.") from None
+
+
+def commit(home, fact):
+    """Use a live writer, or hold its ownership lock throughout offline append."""
+    from .ledger import _append_direct
+    if not _uses_spool(home, fact.kind):
         return _append_direct(home, fact)
     fd = _owner(home)
     try:
@@ -156,13 +173,7 @@ def try_commit(home, fact):
     of counting the row as stored.
     """
     from .ledger import QUEUED, LockContended, _append_direct
-    from .config import ConfigError, load_config
-    try:
-        mode = load_config(home.root).ledger_spool
-    except ConfigError:
-        mode = "all"
-    if mode == "off" or (mode == "senses" and fact.kind not in
-                            {"sense", "sense.said", "sense.exited"}):
+    if not _uses_spool(home, fact.kind):
         return _append_direct(home, fact, blocking=False)
     fd = _owner(home)
     try:

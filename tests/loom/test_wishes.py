@@ -590,3 +590,64 @@ sys.exit(main())
     assert f"opened-for: [{wish_id}]" in readme
     assert f"opening-letter: {state['letter']}" in readme
     assert git(clone, "status", "--porcelain").stdout == ""
+
+
+@pytest.fixture
+def blocked_writer(tmp_path):
+    """Model the sandbox denying the writer lock in a fresh CLI process."""
+    import os
+    from test_wake import SRC
+
+    site = tmp_path / "blocked-writer"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(
+        "import os\n"
+        "real_open = os.open\n"
+        "def blocked_open(path, *args, **kwargs):\n"
+        "    if os.fsdecode(path).endswith('/writer.lock'):\n"
+        "        raise PermissionError(1, 'Operation not permitted', path)\n"
+        "    return real_open(path, *args, **kwargs)\n"
+        "os.open = blocked_open\n"
+    )
+    return {"PYTHONPATH": os.pathsep.join(map(str, (site, SRC)))}
+
+
+def test_blocked_stamped_send_leaves_no_letter_and_retries_once(ledger, blocked_writer):
+    import os
+    import shlex
+    import subprocess
+    import sys
+
+    from brr.loom.runtime.loom import _ingest
+
+    home, seat = ledger
+    letter = inject_letter(home.root, to="thread:work", body="Please report back")
+    wish = heard(home, seat, "Report back")
+    args = ["send", "--room", str(seat), "--re", letter, "--to", "thread:other",
+            "--wish", wish, "--no-need"]
+    invocation = shlex.join([sys.executable, "-m", "brr.loom.runtime", *args])
+    refused = subprocess.run(
+        invocation + ' "$(printf %s \'The report\')"',
+        shell=True, env={**os.environ, **blocked_writer}, capture_output=True, text=True,
+    )
+    assert refused.returncode == 1
+    assert "Run this loom verb as its own call" in refused.stderr
+    assert "Operation not permitted" not in refused.stderr
+    assert list((seat / "port/out").glob("*.md")) == []
+
+    sent = cli([*args, "The report"])
+    assert sent.returncode == 0, sent.stderr
+    _ingest(home)
+    reports = [fact.id for fact in read_facts(home) if fact.data.get("body") == "The report"]
+    assert reports == [sent.stdout.strip()]
+
+
+def test_blocked_letter_does_not_expose_its_body(ledger, blocked_writer):
+    home, seat = ledger
+    letter = inject_letter(home.root, to="thread:work", body="the unprinted words")
+    refused = cli(["letter", "--room", str(seat), letter], env=blocked_writer)
+    assert refused.returncode == 1
+    assert refused.stdout == ""
+    assert "Run this loom verb as its own call" in refused.stderr
+    assert "Operation not permitted" not in refused.stderr
+    assert not any(fact.kind == "letter.read" for fact in read_facts(home))

@@ -1417,6 +1417,11 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         else:
             fields["label"] = sender_label.trailer()
     text = _front(fields, "" if note is not None else body)
+    if wish_stamps or need_rows or results or opening is not None:
+        # All of these facts use the non-sense ledger route. Check before
+        # reopening a thread or letting the router see an outbox file.
+        from .ledger_spool import preflight
+        preflight(home, "send", "wish")
     reopened = []
     if wish_stamps:
         from .dispositions import is_person

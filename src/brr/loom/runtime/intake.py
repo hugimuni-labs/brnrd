@@ -43,6 +43,8 @@ def main(argv: list[str]) -> int:
 def open_letter(room: Path, sender: str, ident: str) -> str:
     """Print the body by recording that this strand opened it. ``to`` stays."""
     home = home_of_room(Path(room))
+    from .ledger_spool import preflight
+    preflight(home, "letter", "letter.read")
     facts = read_facts(home)
     letter = _find(facts, ident)
     if letter is None:
