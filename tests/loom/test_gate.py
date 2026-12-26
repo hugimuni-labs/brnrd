@@ -324,3 +324,19 @@ def test_the_limit_and_the_list_are_config(tmp_path):
         with pytest.raises(config.ConfigError):
             config.set_value(root, "heavy_limit", bad)
     assert gate.heavy("make check -j8", loaded.heavy) == "make check"
+
+
+def test_boundary_names_only_a_live_overdue_gate_holder(tmp_path, monkeypatch):
+    from brr.loom.runtime import loom, runs
+
+    monkeypatch.setenv("BRNRD_GATE_DIR", str(tmp_path))
+    monkeypatch.setattr(runs, "in_flight_lines", lambda *args: [])
+    monkeypatch.setattr(gate.time, "time", lambda: 2000)
+    fd, _ = gate.take(tmp_path, 1, {"label": "pytest from s-demo (r-demo)", "since": 200})
+    try:
+        assert loom._runs_in_flight(None, [], "other") == [
+            "heavy gate: pytest from s-demo (r-demo) · holding for at least 30m",
+        ]
+    finally:
+        os.close(fd)
+    assert loom._runs_in_flight(None, [], "other") == []

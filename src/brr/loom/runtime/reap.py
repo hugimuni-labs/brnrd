@@ -351,6 +351,9 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
         return f"gen {gen}'s port is not drained"
     if not force and _thread(facts, strand) not in settled and now - _seconds(released.at) < FINISHED_AGE:
         return "released less than 1 day ago"
+    from .runs import room_has_in_flight_run
+    if room_has_in_flight_run(home, strand):
+        return "a detached run holds it"
     if body_alive(room):
         return "a body holds it"
     out = room / "port" / "out"
