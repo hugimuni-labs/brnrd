@@ -20,8 +20,10 @@ A process is the body's when any of these holds:
   the call returns, a ``nohup sleep &`` it started is orphaned with a dead
   session leader, so only its environment or its cwd still names the body.
 
-The hook's own process chain is skipped, and a failed read shows nothing: a
-broken check never holds every stop. A body folder's ``helpers`` file names
+The hook's own process chain is skipped, and so is every other hook of this
+body still running, such as a delegate's ``subagent-stop`` carrying its report:
+the room's jack script records its pid as it starts (``hooks``). A failed read
+shows nothing: a broken check never holds every stop. A body folder's ``helpers`` file names
 its harness's own long-lived helpers (basenames or globs, e.g. codex's
 ``codex-code-mode-host``); those and their descendants are left out. So are
 Claude Code's own per-call keep-awake timers: a ``caffeinate`` started by the
@@ -42,6 +44,9 @@ from pathlib import Path
 from brr import pause
 
 from .ended import COMMAND
+
+# Under a room's ``port``: one empty file per hook, named by its pid (``loom._write_jack``).
+HOOKS = "hooks"
 
 
 def _age(started_at: float | None, now: float) -> str:
@@ -317,21 +322,53 @@ def _descends(proc, body: int, by_pid, skip: set[int]) -> bool:
     return False
 
 
+def hooks(room, procs) -> set[int]:
+    """Pids of the hooks the loom's jack script started for this room and that still run.
+
+    A mark whose process is gone is removed. A process begun after its mark was written took
+    a reused pid, so it is no hook."""
+    by_pid = {p.pid: p for p in procs}
+    found: set[int] = set()
+    try:
+        marks = list((Path(room) / "port" / HOOKS).iterdir())
+    except OSError:
+        return found
+    for mark in marks:
+        if not mark.name.isdigit():
+            continue
+        proc = by_pid.get(int(mark.name))
+        try:
+            if proc is None:
+                # Not in the snapshot: gone, or started since it was taken.
+                if pause.process_gone(int(mark.name)):
+                    mark.unlink(missing_ok=True)
+            # The kernel's start time is read to a clock tick, the mark's to a nanosecond.
+            elif proc.started_at is None or proc.started_at <= mark.stat().st_mtime + 0.05:
+                found.add(proc.pid)
+            else:
+                mark.unlink(missing_ok=True)
+        except OSError:
+            continue
+    return found
+
+
 def members(body: int, procs, *, room=None, excluded=(), body_start: float | None = None,
-            helper_patterns=()) -> list:
-    """``procs`` still running for the body, its own hook chain and jobs/senses left out."""
+            helper_patterns=(), hooks=()) -> list:
+    """``procs`` still running for the body, its hook chains and jobs/senses left out."""
     by_pid = {p.pid: p for p in procs}
     try:
         own = os.getsid(body)
     except OSError:
         return []
-    # The hook's own chain: its ancestors up to the body, and its descendants below us.
+    # Each hook's chain, ours first: its ancestors up to the body (an engine's translator
+    # may start the jack), and its descendants.
     chain: set[int] = set()
-    cur = os.getpid()
-    while cur and cur != body and cur not in chain:
-        chain.add(cur)
-        parent = by_pid.get(cur)
-        cur = parent.ppid if parent else 0
+    for hook in (os.getpid(), *hooks):
+        cur = hook
+        while cur and cur != body and cur not in chain:
+            chain.add(cur)
+            parent = by_pid.get(cur)
+            cur = parent.ppid if parent else 0
     skip = {body} | _descendants(procs, chain)
     outsiders = {int(pid) for pid in excluded if str(pid).isdigit() and int(pid) > 1}
     outsiders |= _helper_tree(procs, helper_patterns or ())
@@ -413,7 +450,7 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
     patterns = helpers(home, shell) if shell else ()
     procs = pause.list_all_processes()
     found = [p for p in members(pid, procs, room=room, excluded=excluded, body_start=body_start,
-                                helper_patterns=patterns)
+                                helper_patterns=patterns, hooks=hooks(room, procs))
              if not pause.process_gone(p.pid) and not _zombie(p.pid)]
     if not found:
         return ""
