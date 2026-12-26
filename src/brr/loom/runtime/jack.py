@@ -1712,7 +1712,11 @@ def _site_refused(room: Path, stdin_text: str) -> str:
         diagnostic = f"{payload.get('error', '')}\n{stderr}"
         if not re.search(
             r"\bHTTP(?:/[\d.]+)?[ :]+(?:401|403)\b"
-            r"|\b(?:401\s+Unauthorized|403\s+Forbidden)\b",
+            r"|\b(?:401\s+Unauthorized|403\s+Forbidden)\b"
+            r"|\bGraphQL:\s*Resource not accessible by integration\b"
+            r"|\bthe requested URL returned error:\s*(?:401|403)\b"
+            r"|\bPermission to [^\s]+ denied\b"
+            r"|(?:^|\n)(?:gh:\s*)?Bad credentials\b",
             diagnostic, re.IGNORECASE,
         ):
             return ""

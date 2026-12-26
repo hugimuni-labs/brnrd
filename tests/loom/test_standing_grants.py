@@ -7,7 +7,8 @@ person's letter that holds the quoted words, and a final mark cites it by id.
 
 import json
 import subprocess
-import subprocess
+
+import pytest
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import grants, jack
@@ -191,3 +192,17 @@ def test_with_no_grant_the_hold_says_so(tmp_path, monkeypatch):
     said = _pre(room, "brnrd runtime send --to channel:cloud/telegram:1 'I have no access to the Reddit inbox.'")
     assert said["permissionDecision"] == "deny"
     assert "No standing grant" in said["permissionDecisionReason"]
+
+@pytest.mark.parametrize(("hand", "command", "diagnostic"), [
+    ("gh", "gh pr checks 3404", "GraphQL: Resource not accessible by integration (repository)"),
+    ("curl", "curl https://example.com", "curl: (22) The requested URL returned error: 403"),
+    ("git", "git ls-remote https://example.com/example/repo", "remote: Permission to example/repo.git denied to bot."),
+    ("gh", "gh pr checks 3404", "gh: Bad credentials"),
+])
+def test_marked_access_denials_report_the_site(tmp_path, hand, command, diagnostic):
+    room, _ = _room(tmp_path)
+    payload = {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
+               "tool_input": {"command": 'BRNRD_SAY="look" ' + command},
+               "error": "Exit code 1",
+               "tool_response": {"stdout": "", "stderr": diagnostic}}
+    assert f"refused: {hand} by site" in execute("post", room, json.dumps(payload))
