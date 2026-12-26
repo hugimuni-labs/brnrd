@@ -164,7 +164,15 @@ def test_a_next_boot_notice_does_not_spend_the_first_stop_of_a_run_in_flight(bod
     from brr.loom.runtime.ledger import append
 
     root, room, thread, rows = body
-    monkeypatch.setattr(jack, "_poll", _REAL_POLL)
+    # The stop has asked whether a run is in flight, and passed over the notice, once it
+    # holds. A release before that is a stop with no run going, which rightly shows it.
+    holding = threading.Event()
+
+    def poll(*args, **kwargs):
+        holding.set()
+        return _REAL_POLL(*args, **kwargs)
+
+    monkeypatch.setattr(jack, "_poll", poll)
     monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "95")
     append(home_of_room(room), Fact(kind="lease", by="loom:aaaa", data={
         "thread": thread, "strand": STRAND, "gen": 1, "install": "aaaa",
@@ -184,10 +192,12 @@ def test_a_next_boot_notice_does_not_spend_the_first_stop_of_a_run_in_flight(bod
     try:
         stopper = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", room, "{}")))
         stopper.start()
-        time.sleep(0.4)
-        assert stopper.is_alive(), "the next-boot notice spent the first stop of the run in flight"
+        deadline = time.monotonic() + 60
+        while stopper.is_alive() and not holding.wait(0.02) and time.monotonic() < deadline:
+            pass
+        assert holding.is_set(), "the next-boot notice spent the first stop of the run in flight"
         release.touch()
-        stopper.join(10)
+        stopper.join(60)
         assert not stopper.is_alive()
         payload = json.loads(box["out"])
         assert payload["decision"] == "block"
