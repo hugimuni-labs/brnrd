@@ -14,7 +14,7 @@ import pytest
 from brr.loom.runtime.adapters import resolve
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.jack import attend_letters, execute, run
-from brr.loom.runtime.port import parse_boundary, render_boundary
+from brr.loom.runtime.port import opened_lines, parse_boundary, render_boundary
 
 STRAND = "s-ab12-aaaaaa"
 
@@ -140,6 +140,34 @@ def test_opened_delivery_ignores_age_and_fuel_but_tracks_state_owed_and_removal(
     assert execute('post', room, '{}')
     assert execute('post', room, '{}') == ''
     assert list((room / 'port/out').glob('*.md')) == []
+
+
+def test_start_folds_old_children_with_prs_but_shows_recently_moved_children(tmp_path):
+    room = _room(tmp_path)
+    common = {"opened-by": "thread:ta", "status": "open", "owed": 0}
+    opened = [
+        dict(common, thread="old", now="idle 5d", activity_at=10, prs=["#7 draft green 5d"]),
+        dict(common, thread="recent", now="idle 1m", activity_at=30),
+        dict(common, thread="active", now="working", activity_at=10),
+        dict(common, thread="parked", now="holding", activity_at=10),
+        dict(common, thread="owed", now="idle 5d", activity_at=10, owed=1),
+    ]
+    startup = opened_lines("ta", opened, opened_since=20)
+    (room / "port/in/start-opened.md").write_text("".join(line + "\n" for line in startup))
+    # The loom can refresh the ordinary boundary before SessionStart reads it.
+    _write(room, [_letter()])
+    shown = execute("start", room, "{}")
+    assert "ping-1" in shown
+    assert "opened: old" not in shown
+    assert "idle: 1 more opened here" in shown
+    for thread in ("recent", "active", "parked", "owed"):
+        assert f"opened: {thread}" in shown
+
+    boundary = _write(room, [])
+    (room / "port/in/boundary.md").write_text(boundary + "opened: current working · owed 0\n")
+    shown = execute("start", room, "{}")
+    assert "opened: current" in shown
+    assert "opened: recent" not in shown
 
 
 def test_stop_blocks_while_letters_are_owed(tmp_path):

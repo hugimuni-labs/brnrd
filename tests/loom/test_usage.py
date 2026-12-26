@@ -576,7 +576,8 @@ def test_resident_body_outcomes(tmp_path, monkeypatch):
     before = status()
     assert "agy week 96%; last answer 2026-12-19T01:00:11" in before
     assert "last answer 2026-12-19T01:00:10" in before
-    assert "answered since" in before
+    assert "last attempt failed" not in before
+    assert "answered since" not in before
     assert usage.fuels(home, "", facts) == before
     add("attempt.ended", 12, gen=2, cause="failed",
         evidence={"auth_block": {"retry_at": 1}, "tail": "private text"})

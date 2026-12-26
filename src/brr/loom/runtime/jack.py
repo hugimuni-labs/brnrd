@@ -1701,11 +1701,24 @@ def _refused_hand(room: Path, payload: dict | str, by: str) -> str:
 
 
 def _site_refused(room: Path, stdin_text: str) -> str:
-    """A marked call that left the room and failed: its hand and grants, once per hand per body."""
+    """Report an explicit remote access refusal once per hand per body."""
     from . import notes
     try:
         payload = json.loads(stdin_text)
         if not isinstance(payload, dict) or payload.get("hook_event_name") != "PostToolUseFailure":
+            return ""
+        response = payload.get("tool_response")
+        stderr = response.get("stderr", "") if isinstance(response, dict) else ""
+        diagnostic = f"{payload.get('error', '')}\n{stderr}"
+        if not re.search(
+            r"\bHTTP(?:/[\d.]+)?[ :]+(?:401|403)\b"
+            r"|\b(?:401\s+Unauthorized|403\s+Forbidden)\b"
+            r"|\bGraphQL:\s*Resource not accessible by integration\b"
+            r"|\bthe requested URL returned error:\s*(?:401|403)\b"
+            r"|\bPermission to [^\s]+ denied\b"
+            r"|(?:^|\n)(?:gh:\s*)?Bad credentials\b",
+            diagnostic, re.IGNORECASE,
+        ):
             return ""
         key = notes._hand_key(payload)
         shown = list(_state(room).get("refused_hands") or ())
@@ -2146,7 +2159,21 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                    heads=_soft(room, heads, room, default={}),
                    readme_seen=_soft(room, readme_hash, room, os.environ.get("BRNRD_THREAD") or ""),
                    readme_base=_soft(room, base, room, default=""))
-    text = _boundary_text(room)
+    text = ordinary = _boundary_text(room)
+    startup = None
+    if event == "start":
+        from .port import opened_line
+        try:
+            startup_path = room / "port" / "in" / "start-opened.md"
+            snapshot = startup_path.read_text()
+            startup_path.unlink()
+            startup = snapshot
+        except OSError:
+            pass
+        else:
+            lines = [line for line in text.splitlines(keepends=True) if not opened_line(line)]
+            lines[2:2] = [startup] if startup else []
+            text = "".join(lines)
     parsed = parse_boundary(text)
     opened = [[line.split()[1], line.split()[2], _ageless(line.rpartition(" · owed ")[2])]
               for line in text.splitlines() if line.startswith("opened: ")]
@@ -2165,13 +2192,17 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         boundary = _boundary_reading(room, "wake")
         text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
         if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left
-                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")):
+                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")
+                or _boundary_line(text, "idle: ")):
             return ""
         if parsed.ids:
             _shown(room, parsed, boundary, parsed.ids)
         _over(room, next((line for line in text.splitlines() if line.startswith("budget: ")), ""))
+        # The next post compares against the ordinary boundary so folded rows
+        # only surface when they actually change.
+        baseline = ordinary if startup is not None else text
         _set_state(room, plan=plan,
-                   **dict(zip(("said", "told", "asks_said"), _news(text, {}, True)[1:])))
+                   **dict(zip(("said", "told", "asks_said"), _news(baseline, {}, True)[1:])))
         text = "".join(line for line in text.splitlines(keepends=True)
                        if not line.startswith("<!-- rest price: "))
         return _clocked(text if text.endswith("\n") else text + "\n")
