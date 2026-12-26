@@ -69,10 +69,12 @@ def test_a_note_opens_at_the_call_that_names_its_trigger_once_per_body(tmp_path,
         assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr checksum", session="s2")))
         # The next body hears it again.
         assert "a-merge-gated" in _context(execute("pre", room, _call("gh pr merge 12", session="s3")))
-        # A person's page is a note like a scar: her name opens it.
-        assert "people/ada" in _context(execute("pre", room, _call("echo hi ada", session="s4")))
+        # A person's page is a note like a scar: a send to their address opens it, their name in a text does not.
+        assert "people/ada" not in _context(execute("pre", room, _call("echo hi ada", session="s4")))
+        assert "people/ada" in _context(execute("pre", room, _call(
+            "brnrd runtime send --to ada@example.com hi", session="s4")))
         # A product note opens the same way.
-        assert "brnrd:limbs/npm.md" in _context(execute("pre", room, _call("npm view brnrd versions")))
+        assert "brnrd:limbs/npm.md" in _context(execute("pre", room, _call("npm install")))
     finally:
         _kill(read_facts(home))
 
@@ -141,7 +143,7 @@ def test_the_loom_writes_what_worked_and_what_blocked_and_the_stop_asks_one_line
         execute("post", room, _call("BRNRD_SAY=look gh pr checks 13", event="PostToolUseFailure",
                                     error="Exit code 4\nHTTP 401: Bad credentials"))
         record = notes.hands(room)["gh"]
-        assert record["worked"] and record["blocked"] and record["why"] == "HTTP 401: Bad credentials"
+        assert record["worked"] and record["blocked"] and record["error"] == "HTTP 401: Bad credentials"
         said = _context(execute("pre", room, _call("gh pr checks 14", session="s9")))
         assert "last worked " in said and "last blocked " in said and "(HTTP 401: Bad credentials)" in said
         # The line rides a stop that already holds (here: the owed letter), once per body.
@@ -179,22 +181,23 @@ def test_the_product_notes_ship_with_their_triggers():
 
 def test_a_phrase_ending_in_a_colon_or_slash_is_a_prefix():
     note = notes.Note("memory/scars/x.md", "x", ("telegram:", "rooms/"))
-    assert notes.touched([note], "send --to telegram:155783668 hi")
-    assert notes.touched([note], "ls rooms/s-ab")
+    assert notes.touched([note], "brnrd runtime send --to telegram:155783668 hi")
+    assert notes.touched([notes.Note("m.md", "m", ("rm rooms/",))], "rm -r rooms/s-ab")
+    assert not notes.touched([note], "rm -r rooms/s-ab")  # an argument alone names nothing
     assert not notes.touched([notes.Note("m.md", "m", ("telegram",))], "telegramx")
 
 
-def test_an_identifier_names_the_act_anywhere_and_a_leading_flag_hides_no_verb():
-    """The inbox's review of brnrd#2916 (letter b868y): an identifier is never a program, so
-    verb-only matching left it dead; ``git -C dir commit`` read as the verb ``git`` alone."""
+def test_a_mark_an_env_word_and_an_argument_name_nothing_and_a_leading_flag_hides_no_verb():
+    """``git -C dir commit`` once read as the verb ``git`` alone (letter b868y); a mark, an env
+    prefix and an argument once named a note wherever they stood (letter bouq4)."""
     def hit(phrase, command):
         return bool(notes.touched([notes.Note("memory/scars/x.md", "x", (phrase,))], command))
 
     mark = "BRNRD" + "_SAY"
-    assert hit(mark, f'{mark}="change · self · land · revert" brnrd runtime send-self --room .')
-    assert hit(mark, f"{mark}=look gh pr checks 12")
-    assert hit("node_modules", "rm -rf src/frontend/node_modules")
-    assert hit("GH_TOKEN", "GH_TOKEN=x gh api user")
+    assert not hit(mark, f'{mark}="change · self · land · revert" brnrd runtime send-self --room .')
+    assert hit("send-self", f'{mark}="change · self · land · revert" brnrd runtime send-self --room .')
+    assert not hit("GH_TOKEN", "GH_TOKEN=x gh api user")
+    assert not hit("node_modules", "rm -rf src/frontend/node_modules")
     assert not hit("PATH", "ls --path x")
     assert hit("commit", "git -C ../brnrd commit -qam msg")
     assert hit("git commit", "git -C ../brnrd commit -qam msg")
@@ -206,7 +209,7 @@ def test_an_identifier_names_the_act_anywhere_and_a_leading_flag_hides_no_verb()
     assert not hit("order", 'brnrd runtime send-self --room . -m "order the rows"')
     assert not hit("tests", "git -C ../brnrd diff --stat tests")
     # A redirect to a descriptor is a word, not an operator that opens a command.
-    assert notes.shell_act("make 2>&1 | tail -3").verbs == frozenset({"make"})
+    assert [c.chain for c in notes.shell_act("make 2>&1 | tail -3").commands] == [("make",), ("tail",)]
 
 
 def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monkeypatch, capsys):
@@ -258,15 +261,15 @@ def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monke
 
 def test_hook_caps_plain_scar_matches_and_shows_all_unseen_specific_matches(tmp_path, monkeypatch):
     home, room = _body(tmp_path, monkeypatch, {
-        "memory/scars/git/a-loose.md": "# Loose trigger\ntrigger: grep\ndate: 2026-11-01\n",
-        "memory/scars/git/b-loose.md": "# Another trigger\ntrigger: grep\ndate: 2026-11-01\n",
+        "memory/scars/git/a-loose.md": "# Loose trigger\ntrigger: rsync\ndate: 2026-11-01\n",
+        "memory/scars/git/b-loose.md": "# Another trigger\ntrigger: rsync\ndate: 2026-11-01\n",
         "memory/scars/git/a-fetch.md": "# Fetch first\ntrigger: git fetch\ndate: 2026-11-01\n",
     })
     try:
         for index in range(2):
-            context = _context(execute("pre", room, _call("grep needle file", ident=str(index))))
+            context = _context(execute("pre", room, _call("rsync a b", ident=str(index))))
             assert context.count("self/memory/scars/") == 1
-        context = _context(execute("pre", room, _call("grep needle file", ident="third")))
+        context = _context(execute("pre", room, _call("rsync a b", ident="third")))
         assert "self/memory/scars/" not in context
 
         command = "gh pr checks 12 && git fetch"

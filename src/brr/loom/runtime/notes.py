@@ -6,25 +6,23 @@ markdown file on the self's main under ``memory/``, ``people/`` or
 ``library/``, or a product note in brnrd's ``limbs/``, with a ``trigger:``
 line in its first ten lines: comma-separated phrases (a command, a host, a
 path, a name). When a phrase names the call's act, the pre-tool hook shows the
-note: its path, its first line, and what the loom saw happen. The act is the
-verb and its object (:func:`act`): a plain word must be a command's program or
-subcommand (``merge`` at ``gh pr merge``); a longer phrase, or one with a path,
-flag or address in it, may stand anywhere in the call once its prose is out
-(quoted text with a space, heredoc bodies, comments, a search's pattern, the
-filter after a ``|``). A word in a message body names nothing (letter 12062:
-``order`` in a send-self opened the Amazon page). Once per body per note, and
-a scar a molted body already saw whole this wake shows as its line only: a
-body remembering to open its scars is the reflex that fails, a scar shown at
-every call is noise.
+note: its path, its first line, and what the loom saw happen. In a shell call the
+act is read from the command positions (shellact.py): a phrase starts at a program
+or its subcommand (``merge`` at ``gh pr merge``) and may go on into that command's
+flags and operands (``send --to channel:``). A word in an argument, a pattern, a
+mark, an env prefix or a message names nothing, and a plain read (``grep``,
+``gh pr view``) is named only by a phrase that spells it out. Once per body per
+note: a body remembering to open its scars is the reflex that fails, a scar
+shown at every call is noise.
 
 Two kinds of line, kept apart. The body writes what it thinks, in the note.
 The loom writes what happened, in ``hands.json`` beside the journal: for each
 program or host a marked call reached (mark.py), when it last worked and
-when it last blocked, and why. A note with no success behind it for 30 days
-is shown as unverified. When something blocked, a stop that already holds for
-another reason adds one line asking for its note; the line never holds a stop
-alone (a hook shows a fact or refuses, never demands). No upkeep pass:
-everything here runs at a call or a stop.
+when it last blocked, with the line in which it said so itself (:func:`refusal`).
+A note with no success behind it for 30 days is shown as unverified. When
+something blocked, a stop that already holds for another reason adds one line
+asking for its note; the line never holds a stop alone (a hook shows a fact or
+refuses, never demands). No upkeep pass: everything here runs at a call or a stop.
 
 Every note shows its line only: path, head and what the loom saw. The body
 is one Read away; a scar's text is never pasted into the hook.
@@ -45,6 +43,9 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import shellact
+from .shellact import Command
 
 ROOTS = ("memory/", "people/", "library/")
 PRODUCT = Path(__file__).resolve().parent / "hand_notes"
@@ -152,163 +153,22 @@ def load(room: Path) -> list[Note]:
 
 @dataclass(frozen=True)
 class Act:
-    """What a call does, as the matcher reads it: ``verbs`` (each command's program and its
-    subcommands, ``gh pr view``) and ``text`` (the call with its prose taken out: quoted
-    strings with a space in them, heredoc bodies, comments, a search's pattern)."""
-    verbs: frozenset[str]
-    text: str
+    """What a call does, as the matcher reads it. A shell call is its ``commands``
+    (shellact.py); any other is its ``text`` (a file's path, a page's url, a letter's prose)
+    and the ``verbs`` in it."""
+    verbs: frozenset[str] = frozenset()
+    text: str = ""
     paths: tuple[str, ...] = ()
+    commands: tuple[Command, ...] = ()
 
 
-_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
 _PLAIN = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
-# An ordinary word collides with prose, so it names the act only as its verb. A phrase with an
-# underscore, a digit or a capital is an identifier (``GH_TOKEN``, ``node_modules``, ``CI``):
-# it is never a program, and it names the act wherever it stands in the call's text.
+# An ordinary word collides with prose, so outside a letter it names an act only as its verb.
 _WORD = re.compile(r"[a-z][a-z-]*")
-# Flags a program takes before its subcommand, each with its argument: ``git -C dir commit``.
-_LEADING = {"git": {"-C", "-c", "--git-dir", "--work-tree"}, "gh": {"-R", "--repo"}}
-_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-# A word that runs the next one: the act is the command after it.
-_WRAPPERS = {"sudo", "env", "nohup", "time", "command", "exec", "nice", "caffeinate", "xargs"}
-_OPS = ("&&", "||", "|", ";", "&", "\n", "$(", "(", ")", "`")
-
-
-def _unheredoc(command: str) -> str:
-    """The command without its heredoc bodies: what a heredoc feeds a program is its input, not the act."""
-    out, lines, i = [], command.split("\n"), 0
-    while i < len(lines):
-        line = lines[i]
-        out.append(line)
-        ends = [m.group(2) for m in _HEREDOC.finditer(line)]
-        i += 1
-        for end in ends:
-            while i < len(lines) and lines[i].strip() != end:
-                i += 1
-            i += 1
-    return "\n".join(out)
-
-
-def _words(command: str) -> list[tuple[str, bool]]:
-    """Shell words and operators: ``(word, is_operator)``. A quoted part with a space in it is
-    prose (a message, a commit body, a pattern) and is dropped from its word; a quoted part
-    without one (``"$f"``, ``'gh'``) is kept as written. Comments are dropped."""
-    out: list[tuple[str, bool]] = []
-    word, has, i, n = [], False, 0, len(command)
-
-    def flush():
-        nonlocal word, has
-        if has:
-            out.append(("".join(word), False))
-        word, has = [], False
-
-    while i < n:
-        c = command[i]
-        if c in "'\"":
-            j, buf = i + 1, []
-            while j < n and command[j] != c:
-                if c == '"' and command[j] == "\\" and j + 1 < n:
-                    j += 1
-                buf.append(command[j])
-                j += 1
-            quoted = "".join(buf)
-            if not any(ch.isspace() for ch in quoted):
-                word.append(quoted)
-            has = True
-            i = j + 1
-            continue
-        if c == "\\" and i + 1 < n:
-            word.append(command[i + 1] if command[i + 1] != "\n" else "")
-            has = True
-            i += 2
-            continue
-        if c in "<>" and command.startswith("&", i + 1):
-            # ``2>&1``, ``<&3``: a redirect to a descriptor is one word, not an operator.
-            word.append(command[i:i + 2])
-            has = True
-            i += 2
-            continue
-        if c == "#" and not has:
-            while i < n and command[i] != "\n":
-                i += 1
-            continue
-        op = next((o for o in _OPS if command.startswith(o, i)), None)
-        if op:
-            flush()
-            out.append((op, True))
-            i += len(op)
-            continue
-        if c.isspace():
-            flush()
-            i += 1
-            continue
-        word.append(c)
-        has = True
-        i += 1
-    flush()
-    return out
-
-
-def _commands(command: str) -> tuple[list[list[str]], str]:
-    """The simple commands that lead a pipeline, each as its words, and the call's text with
-    the prose out and the operators kept (``| tail`` stays a phrase). A command after a ``|``
-    filters another's output: its words stay in the text, but it is not a verb of the call."""
-    commands, current, text, piped = [], [], [], False
-    for word, is_op in _words(_unheredoc(command)):
-        text.append(word)
-        if is_op:
-            if current and not piped:
-                commands.append(current)
-            current, piped = [], word == "|"
-        elif word:
-            current.append(word)
-    if current and not piped:
-        commands.append(current)
-    return commands, " ".join(text)
-
-
-# Shell grammar, not programs: a keyword opens or closes a block around the command that acts.
-_OPENS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}
-_CLOSES = {"done", "fi", "esac", "}", "for", "case", "select", "in", "function"}
-
-
-def _verbs(words: list[str]) -> list[str]:
-    """A command's program and its subcommands: ``gh pr view 12`` gives ``gh``, ``pr``, ``view``.
-
-    Subcommands are the plain words straight after the program, before any flag, path or
-    number: an argument after a flag (``grep -rn trigger``) is the act's object, not its verb.
-    ``python -m mod`` runs ``mod``; ``cd`` has no subcommand, its word is a place."""
-    i = 0
-    while i < len(words) and (_ASSIGNMENT.match(words[i]) or words[i] in _WRAPPERS | _OPENS):
-        i += 1
-    if i >= len(words) or words[i] in _CLOSES:
-        return []
-    program = Path(words[i]).name
-    rest = words[i + 1:]
-    if program == "cd":
-        return [program]
-    if re.fullmatch(r"python[\d.]*", program) and rest[:1] == ["-m"] and len(rest) > 1:
-        program, rest = rest[1], rest[2:]
-    lead = _LEADING.get(program, set())
-    while rest and (rest[0] in lead or rest[0].split("=")[0] in lead and "=" in rest[0]):
-        rest = rest[1:] if "=" in rest[0] else rest[2:]
-    verbs = [program]
-    for word in rest[:3]:
-        if not _PLAIN.fullmatch(word):
-            break
-        verbs.append(word)
-    return verbs
 
 
 def shell_act(command: str) -> Act:
-    """A shell command's act: each command's verbs, alone and as a run from the program
-    (``gh``, ``pr``, ``gh pr``, ``gh pr view``), and its words with the prose out."""
-    commands, text = _commands(command)
-    verbs: set[str] = set()
-    for chain in map(_verbs, commands):
-        low = [v.lower() for v in chain]
-        verbs |= set(low) | {" ".join(low[:k]) for k in range(2, len(low) + 1)}
-    return Act(frozenset(verbs), text)
+    return Act(commands=shellact.read(command))
 
 
 def prose_act(text: str) -> Act:
@@ -338,22 +198,21 @@ def act(payload: dict) -> Act:
     return Act(frozenset(verbs), "\n".join(x for x in (*paths, url, to) if x), paths)
 
 
-def call_text(payload: dict) -> str:
-    """What a call names, prose out (see :func:`act`)."""
-    return act(payload).text
-
-
 def _phrase(phrase: str, case: bool = False) -> re.Pattern:
     # A phrase ending in ":" or "/" is a prefix: "telegram:" names "telegram:155783668".
     tail = "" if phrase[-1:] in (":", "/") else r"(?![\w-])"
     return re.compile(rf"(?<![\w-]){re.escape(phrase)}{tail}", 0 if case else re.I)
 
 
-def _hit(phrase: str, done: Act) -> bool:
-    """An ordinary word names the act only as its verb (``merge`` at ``gh pr merge``, never at
-    ``grep merge``); a phrase of several words, an identifier, or one with a path, flag or
-    address in it (``gh pr checks``, ``GH_TOKEN``, ``board.py``, ``telegram:``) names it
-    anywhere in what the call does."""
+def _hit(phrase: str, done: Act, any_read: bool = False) -> bool:
+    """In a shell call a phrase names the act from its command position (:func:`shellact.names`);
+    an address (``telegram:``) names a send to a person that goes there. Elsewhere an ordinary
+    word must be a verb, and any other phrase may stand anywhere in the text."""
+    if done.commands:
+        address = phrase.removeprefix("--to ")
+        return any(shellact.names(phrase, c, any_read) for c in done.commands) or (
+            bool(re.search(r"[:@]", address)) and " " not in address
+            and any(_phrase(address).search(to) for to in map(shellact.person, done.commands) if to))
     if _WORD.fullmatch(phrase):
         return phrase in done.verbs
     if " " in phrase and phrase.lower() in done.verbs:
@@ -369,7 +228,7 @@ def touched(notes: list[Note], done: "Act | str") -> list[tuple[Note, str]]:
     (longest phrase) first. A note is not shown at a call that opens the note itself."""
     if isinstance(done, str):
         done = shell_act(done)
-    if not done.text and not done.verbs:
+    if not done.text and not done.verbs and not done.commands:
         return []
     out = []
     for note in notes:
@@ -429,42 +288,125 @@ def _hand_key(payload: dict) -> str | None:
 NOTES = "/notes"
 
 
-def _own(found: list[tuple[Note, str]], done: Act) -> list[Note]:
+def _reached(notes: list[Note], done: Act) -> dict[str, set[str]]:
+    """The phrases of each note that name what a call reached: its act, a read as well as a
+    change, and the host of an address it was given. ``{path: phrases}``, no empty ones."""
+    from .mark import host
+    hosts = [h for c in done.commands for w in c.words if "://" in w and (h := host(w))]
+
+    def reached(phrase: str) -> bool:
+        return _hit(phrase, done, any_read=True) or any(
+            phrase in h.split(".") if _WORD.fullmatch(phrase) else _phrase(phrase).search(h) for h in hosts)
+
+    found = {n.path: {p.lower() for p in n.phrases if reached(p)} for n in notes}
+    return {path: hits for path, hits in found.items() if hits}
+
+
+def _own(notes: list[Note], done: Act) -> list[str]:
     """The notes a call is about: a note alone of its kind (limb or not), else each with a
     phrase no other touched note of its kind shares. An ``osascript`` call that names
     ``brnrd.dev`` is the Safari limb's, not the Amazon limb's that also lists ``osascript``;
     a call that names only what both share is neither's. A scar that shares a limb's phrase
     takes nothing from the limb."""
-    hits = {n.path: {p.lower() for p in n.phrases if _hit(p, done)} for n, _ in found}
+    hits = _reached(notes, done)
 
     def limb(path: str) -> bool:
         return path.startswith(LIMBS)
 
     out = []
-    for note, _ in found:
-        others = set().union(*(h for path, h in hits.items()
-                               if path != note.path and limb(path) == limb(note.path)))
-        if hits[note.path] - others:
-            out.append(note)
+    for path in hits:
+        others = set().union(*(h for other, h in hits.items() if other != path and limb(other) == limb(path)))
+        if hits[path] - others:
+            out.append(path)
     return out
 
 
-def saw(room: Path, payload: dict, failed: bool, why: str = "") -> str | None:
+# --- why a hand blocked: its own error line, or nothing ---------------------
+
+_ERROR = re.compile(
+    r"\b(?:error|fatal|denied|refus(?:ed|es|al)|not permitted|unable|cannot|can.t|could ?n.t|could not|failed|failure"
+    r"|timed? ?out|unauthori[sz]ed|forbidden|bad credentials|HTTP(?:/[\d.]+)? [45]\d\d|not found|no such|not accessible"
+    r"|invalid|rejected|expired|unavailable|(?-i:E[A-Z]{5,}))\b", re.I)
+# Lines no program writes to say it failed: an example, a usage text, the engine's own words, a table
+# row, a commit, a printed list.
+_NOT_AN_ERROR = re.compile(
+    r"e\.g\.|usage:|<|exit code \d+$|command failed with no output|override:|[0-9a-f]{7,40}\s|[\[{(](?!eval\)|Errno )", re.I)
+_SHELL_SAYS = re.compile(r"(?:\(eval\)|zsh|bash|sh|dash)(?::|\s)")
+_NAMED = re.compile(r"([\w.+-]+): ")
+_EXCEPTION = re.compile(r"[\w.]*(?:Error|Exception)\b")
+# Programs that name themselves at the start of an error line, beside the reads.
+_TOOLS = shellact.READS | {"cp", "mv", "rm", "mkdir", "touch", "chmod", "ln", "tar", "curl", "rsync", "ssh", "kill"}
+_RUNS_PYTHON = re.compile(r"python[\d.]*|pytest|uv|node|brnrd|.*\.(?:py|mjs|js)")
+# How a program opens an error line without naming itself.
+_SIGNED = {"git": re.compile(r"(?:fatal|error|remote): |! \["),
+           "gh": re.compile(r"GraphQL: |HTTP \d|error connecting|failed to |[X✗] Pull request \S+ is not mergeable: "), "brnrd": re.compile(r".*\. Fix: ")}
+
+
+def refusal(key: str, done: Act, text: str) -> str:
+    """The line in a failed call's output where the hand ``key`` says why it failed; ``""`` when
+    it says nothing, or when the line may be another program's.
+
+    A shell call fails with the status of its last command and prints what all of them said, so
+    beside another command only a line the hand signs (:data:`_SIGNED`, or its name) is its own."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    lines = [ln for ln in lines if not _NOT_AN_ERROR.match(ln) and "\t" not in ln]
+    if not done.commands:  # a page: one hand, one answer
+        return lines[-1][:200] if lines else ""
+    others = {name for c in done.commands if c.origin != key for name in (c.origin, c.chain[0])}
+    alone = all(c.origin == key or c.piped or c.chain == ("cd",) for c in done.commands)
+    signed = _SIGNED.get(key)
+    for line in reversed(lines):
+        if _SHELL_SAYS.match(line):
+            if line.endswith(f"command not found: {key}") or f" {key}: command not found" in line:
+                return line[:200]
+            continue
+        if line.startswith(f"{key}: ") or signed and signed.match(line):
+            return line[:200]
+        named = _NAMED.match(line)
+        if not alone or named and (named[1] in _TOOLS or named[1] in others):
+            continue
+        raised = _EXCEPTION.match(line)
+        if raised and not _RUNS_PYTHON.fullmatch(key):
+            continue
+        if raised or _ERROR.search(line):
+            return line[:200]
+    return ""
+
+
+def _of_hand(key: str, done: Act, failed: bool) -> Act:
+    """The part of a call its hand's stamp speaks for: never a command it only started, and for a
+    failure only the hand's own command, when it ran one and not several that may each have failed."""
+    if not done.commands:
+        return done
+    ran = tuple(c for c in done.commands if not c.launched)
+    if failed:
+        ran = tuple(c for c in ran if c.origin == key)
+        if len({c.chain for c in ran if c.chain[0] == ran[0].chain[0]}) > 1:
+            ran = ()
+    return Act(commands=ran)
+
+
+def saw(room: Path, payload: dict, failed: bool, error: str = "") -> str | None:
     """Record a marked hand's stamp, per program or host and per note the call was about,
-    and the outcome of any scars shown for this call."""
+    and the outcome of any scars shown for this call. ``error`` is what the failed call printed;
+    a failure in which the hand itself says nothing (:func:`refusal`) is no block of that hand."""
     from .scar_log import record_outcome
 
     try:
-        record_outcome(room, payload, failed, why)
+        record_outcome(room, payload, failed, error.strip().splitlines()[-1] if error.strip() else "")
     except OSError:
         pass  # A missed scar outcome still leaves the hand stamp.
 
     key = _hand_key(payload)
     if not key:
         return None
+    done = act(payload)
+    why = refusal(key, done, error) if failed else ""
+    if failed and not why:
+        return None
     try:
-        done = act(payload)
-        own = [n.path for n in _own(touched(load(room), done), done)]
+        about = _of_hand(key, done, failed)
+        own = _own(load(room), about) if about.commands or about.text else []
     except Exception:  # noqa: BLE001 - a note that cannot be read still leaves the key's stamp
         own = []
     try:
@@ -474,12 +416,19 @@ def saw(room: Path, payload: dict, failed: bool, why: str = "") -> str | None:
             per_note = record.setdefault(NOTES, {})
             for entry in [record.setdefault(key, {}), *(per_note.setdefault(p, {}) for p in own)]:
                 if failed:
-                    entry.update(blocked=now, why=why[:200], by=room.name)
+                    entry.pop("why", None)  # An earlier writer's sample: any last line, whoever wrote it.
+                    entry.update(blocked=now, error=why, by=room.name)
                 else:
                     entry["worked"] = now
     except OSError:
         return None
     return key
+
+
+def _blocked(entry: dict) -> float:
+    """When a hand last blocked, by its own error line. A stamp without one is an earlier
+    writer's: it was made at any failed call, whichever program failed in it."""
+    return entry.get("blocked", 0) if entry.get("error") else 0
 
 
 def _when(seconds: float) -> str:
@@ -517,10 +466,9 @@ def stamp(note: Note, record: dict, now: float | None = None, shared: frozenset[
     parts = []
     if worked:
         parts.append(f"last worked {_when(worked)}")
-    blocked = max(seen, key=lambda pe: pe[1].get("blocked", 0), default=None)
-    if blocked and blocked[1].get("blocked"):
-        why = blocked[1].get("why") or ""
-        parts.append(f"last blocked {_when(blocked[1]['blocked'])}" + (f" ({why})" if why else ""))
+    last = max((e for _, e in seen), key=_blocked, default={})
+    if _blocked(last):
+        parts.append(f"last blocked {_when(_blocked(last))} ({last['error']})")
     if seen and now - worked > STALE:
         parts.insert(0, "unverified: no act behind it worked in 30 days")
     return "; ".join(parts)
@@ -533,15 +481,17 @@ def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[st
     all_notes = load(room)
     matches = [(note, phrase) for note, phrase in touched(all_notes, act(payload))
                if note.path not in already]
-    specific, plain, others = [], [], []
+    pages, specific, plain, others = [], [], [], []
     for note, phrase in matches:
-        if not note.path.startswith(SCAR_PREFIX):
+        if note.path.startswith("people/"):
+            pages.append((note, phrase))  # who the call goes to is read before how to send
+        elif not note.path.startswith(SCAR_PREFIX):
             others.append((note, phrase))
         elif _WORD.fullmatch(phrase):
             plain.append((note, phrase))
         else:
             specific.append((note, phrase))
-    found = (specific + plain[:1] + others)[:AT_ONCE]
+    found = (pages + specific + plain[:1] + others)[:AT_ONCE]
     if not found:
         return "", []
     record = hands(room)
@@ -577,14 +527,15 @@ def scar_text(room: Path, path: str) -> list[str]:
 def blocked_since(room: Path, since: float) -> list[tuple[str, str]]:
     """Programs or hosts this room's marked calls blocked at since ``since``: ``(key, why)``."""
     name = Path(room).name
-    return sorted((k, e.get("why", "")) for k, e in hands(room).items()
-                  if isinstance(e, dict) and e.get("by") == name and e.get("blocked", 0) >= since)
+    return sorted((k, e["error"]) for k, e in hands(room).items()
+                  if isinstance(e, dict) and e.get("by") == name and _blocked(e) and _blocked(e) >= since)
 
 
 # --- hands: the limbs, by what the loom saw them do -------------------------
 
 LIMBS = ("memory/limbs/", "brnrd:limbs/")
-HANDS_TITLE = "## Hands (last worked)\n"
+HANDS_TITLE = "## Hands (blocked in the last day)\n"
+DAY = 86400
 
 
 def _short(seconds: float) -> str:
@@ -603,11 +554,11 @@ def limbs_seen(room: Path, now: float | None = None, within: float = STALE) -> l
             continue
         seen = [e for _, e in _seen(note, record, shared)]
         worked = max((e.get("worked", 0) for e in seen), default=0)
-        last = max(seen, key=lambda e: e.get("blocked", 0), default={})
-        blocked = last.get("blocked", 0)
+        last = max(seen, key=_blocked, default={})
+        blocked = _blocked(last)
         worked, blocked = (worked if now - worked <= within else 0), (blocked if now - blocked <= within else 0)
         if worked or blocked:
-            out.append((note, worked, blocked, str(last.get("why") or "") if blocked else ""))
+            out.append((note, worked, blocked, str(last["error"]) if blocked else ""))
     return sorted(out, key=lambda r: -max(r[1], r[2]))
 
 
@@ -622,17 +573,17 @@ def hand_line(note: Note, worked: float, blocked: float, why: str) -> str:
     parts = [_short(worked)] if worked else []
     if blocked:
         short = " ".join(why.split())
-        short = short if len(short) <= 40 else short[:39] + "…"
+        short = short if len(short) <= 100 else short[:99] + "…"
         parts.append(f"blocked {_short(blocked)}" + (f" ({short})" if short else ""))
     return f"- {_label(note)}: " + " · ".join(parts)
 
 
 def hands_section(room: Path, budget: int, now: float | None = None) -> str:
-    """``## Hands (last worked)``: what each limb did in the last 30 days, fitted to ``budget``
-    bytes; ``""`` when nothing worked or blocked, or nothing fits. A never-read record costs
-    the wake nothing."""
+    """The limbs that blocked in the last day and have not worked since, each with its own error
+    line, fitted to ``budget`` bytes; ``""`` when there is none. A hand that works needs no line:
+    nothing follows from it, and its note opens at the call."""
     try:
-        rows = [hand_line(*r) for r in limbs_seen(room, now)]
+        rows = [hand_line(*r) for r in limbs_seen(room, now, within=DAY) if r[2] > r[1]]
     except Exception:  # noqa: BLE001 - the list is a bonus; the wake never pays for it
         return ""
     if not rows:

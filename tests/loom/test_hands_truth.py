@@ -102,7 +102,7 @@ def test_a_marked_call_stamps_the_limb_it_was_about_not_every_limb_that_lists_it
         execute("post", room, _call("BRNRD_SAY=look gh pr checks 12", event="PostToolUseFailure",
                                     error="Exit code 4\nHTTP 401: Bad credentials"))
         github = notes.hands(room)[notes.NOTES]["memory/limbs/github.md"]
-        assert github["blocked"] and github["why"] == "HTTP 401: Bad credentials"
+        assert github["blocked"] and github["error"] == "HTTP 401: Bad credentials"
     finally:
         _kill(read_facts(home))
 
@@ -114,31 +114,32 @@ def _stamp(room, path: str, **entry):
         record.setdefault(notes.NOTES, {})[path] = entry
 
 
-def test_the_hands_list_shows_each_limb_with_its_dates_and_fits_its_budget(tmp_path, monkeypatch):
+def test_the_hands_list_keeps_only_what_blocked_in_the_last_day_and_fits_its_budget(tmp_path, monkeypatch):
     now = time.time()
     many = {f"memory/limbs/limb-{i:02}.md": f"# Limb: hand number {i:02} " + "x" * 30 + f"\ntrigger: tool{i:02}\n"
             for i in range(40)}
     home, room = _body(tmp_path, monkeypatch, {**LIMBS, **many})
     try:
         _stamp(room, "memory/limbs/safari-live-check.md", worked=now - 2 * 86400,
-               blocked=now - 3 * 86400, why="osascript: live6.applescript: No such file or directory")
-        _stamp(room, "memory/limbs/github.md", worked=now - 3600)
-        _stamp(room, "memory/limbs/amazon.md", worked=now - 40 * 86400)  # past 30 days: not a live hand
-        section = notes.hands_section(room, 750, now)
-        lines = section.splitlines()
-        assert lines[0] == "## Hands (last worked)"
-        assert lines[1] == f"- GitHub through the gh shim: {time.strftime('%m-%d', time.gmtime(now - 3600))}"
-        assert lines[2].startswith("- a live check of brnrd.dev in his Safari: ")
-        assert " · blocked " in lines[2] and "(osascript: live6.applescript: No such f…)" in lines[2]
-        assert "Amazon" not in section
-        # Forty live limbs do not get forty lines: the list fits its share of the wake, and says what it cut.
+               blocked=now - 3600, error="execution error: Not authorized to send Apple events to Safari. (-1743)")
+        # Worked since it blocked, blocked before the last day, never blocked, or blocked by a stamp
+        # with no error line of its own: nothing a body could act on.
+        _stamp(room, "memory/limbs/github.md", worked=now - 60, blocked=now - 3600, error="HTTP 401: Bad credentials")
+        _stamp(room, "memory/limbs/amazon.md", blocked=now - 2 * 86400, error="execution error: x")
+        _stamp(room, "memory/limbs/limb-00.md", worked=now - 60)
+        _stamp(room, "memory/limbs/limb-01.md", worked=now - 7200, blocked=now - 60, why="e.g. brnrd runtime wish")
+        lines = notes.hands_section(room, 750, now).splitlines()
+        assert lines == ["## Hands (blocked in the last day)",
+                         "- a live check of brnrd.dev in his Safari: blocked "
+                         + time.strftime("%m-%d", time.gmtime(now - 3600))
+                         + " (execution error: Not authorized to send Apple events to Safari. (-1743))"]
+        # Forty blocked limbs do not get forty lines: the list fits its share of the wake, and says what it cut.
         for i in range(40):
-            _stamp(room, f"memory/limbs/limb-{i:02}.md", worked=now - i * 60)
+            _stamp(room, f"memory/limbs/limb-{i:02}.md", blocked=now - i * 60, error="fatal: no")
         crowded = notes.hands_section(room, 750, now)
         assert len(crowded.encode("utf-8")) <= 750
         assert crowded.rstrip().endswith("more in memory/limbs/]")
         assert selfrepo.wake_budget() // selfrepo.HANDS_SHARE == 750
-        # Nothing worked or blocked: no section at all.
         assert notes.hands_section(room, 0, now) == ""
     finally:
         _kill(read_facts(home))
@@ -148,32 +149,25 @@ def test_the_wake_carries_the_hands_list_after_held_and_before_the_readme(tmp_pa
     monkeypatch.setenv("LOOM_BUDGET_BYTES", "24000")
     home, room = _body(tmp_path, monkeypatch, LIMBS)
     try:
-        _stamp(room, "memory/limbs/safari-live-check.md", worked=time.time() - 3600)
+        _stamp(room, "memory/limbs/safari-live-check.md", blocked=time.time() - 3600, error="execution error: -1743")
         out, sizes = StringIO(), tmp_path / "wake.sizes"
         assert selfrepo.run_wake(room / "self", "work", stdout=out, sizes=sizes) == 0
         wake = out.getvalue()
-        assert "## Hands (last worked)\n- a live check of brnrd.dev in his Safari: " in wake
-        assert wake.index("## Held\n") < wake.index("## Hands (last worked)") < wake.index("## threads/work/README.md")
+        title = "## Hands (blocked in the last day)"
+        assert title + "\n- a live check of brnrd.dev in his Safari: " in wake
+        assert wake.index("## Held\n") < wake.index(title) < wake.index("## threads/work/README.md")
         assert json.loads(sizes.read_text())["total"] <= 24000
     finally:
         _kill(read_facts(home))
 
 
-def test_a_walled_body_hears_the_hands_list_once_at_its_first_call(tmp_path, monkeypatch):
+def test_the_first_call_repeats_no_hands_list(tmp_path, monkeypatch):
     home, room = _body(tmp_path, monkeypatch, LIMBS)
     try:
-        _stamp(room, "memory/limbs/github.md", worked=time.time() - 60)
+        _stamp(room, "memory/limbs/github.md", blocked=time.time() - 60, error="HTTP 401: Bad credentials")
         execute("start", room, "{}")
-        # No wall (a codex body): no wall text to answer, so the call says nothing of hands.
-        monkeypatch.delenv(mark.WALL, raising=False)
-        assert "## Hands" not in _context(execute("pre", room, _call("ls", session="codex")))
-        # Behind the wall (claude): the first call hears it, after the engine's manual; the second does not.
         monkeypatch.setenv(mark.WALL, "1")
-        assert "## Hands (last worked)\n- GitHub through the gh shim: " in _context(
-            execute("pre", room, _call("ls", session="claude")))
         assert "## Hands" not in _context(execute("pre", room, _call("ls", session="claude")))
-        # The next body hears it again.
-        assert "## Hands" in _context(execute("pre", room, _call("ls", session="claude-2")))
     finally:
         _kill(read_facts(home))
 
