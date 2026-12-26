@@ -3307,7 +3307,7 @@ def _parked_decision(found, heads, facts, thread, blocker):
         choice = next((line.strip() for line in carry.splitlines()
                        if line.strip() and not line.lstrip().startswith("#")), "")
         choice = _short(choice, 160) if choice else "No active pick"
-    return f"{choice} · {top} parked on {wait}"
+    return f"{choice} · parked: {top} waits on {wait}"
 
 
 def _available_moves(found, heads, facts, thread):
