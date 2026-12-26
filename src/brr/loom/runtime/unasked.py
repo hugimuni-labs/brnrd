@@ -83,7 +83,7 @@ def names_person(text: str, names=()) -> str | None:
     """The first word of ``text`` for the person, unless a body of this home is named before it.
 
     Wider than ``person_act``: a park on any letter says whose letter only in its words, and
-    "the sheet goes to him" or "Arseni's press" is his as much as "his pick" is.
+    "the sheet goes to Arseni" or "Arseni's press" is theirs as much as "Arseni's pick" is.
     """
     words = "|".join([WAITS_ON, *(re.escape(n) for n in names if n)])
     found = re.search(rf"\b(?:{words})\b", text or "", re.IGNORECASE)

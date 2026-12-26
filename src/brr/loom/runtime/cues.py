@@ -131,7 +131,7 @@ def _acted(facts, body: str, goal: str, found: dict) -> bool:
 
 
 def _person_named(why: str, names) -> set[str]:
-    """Who a confirm waits on: the names in it, or every name when it says only "him" or "the person"."""
+    """Who a confirm waits on: the names in it, or every name when it says only a pronoun or "the person"."""
     from .idle import WAITS_ON
 
     said = {name for name in names if re.search(rf"\b{re.escape(name)}\b", why, re.IGNORECASE)}
