@@ -102,3 +102,44 @@ def test_only_an_ask_is_skipped_an_own_wish_on_his_word_is_checked():
     for wish in (_wish("w-o", "self"), _wish("w-o", "resident")):  # own-origin; onboarding (no parent)
         with pytest.raises(ValueError, match="his word"):
             check({"w-o": wish}, "w-o", None, reading)
+
+
+# The two parks that held a promised list 15 hours, verbatim: 2026-12-25 19:32Z and 2026-12-26 09:00Z.
+SHEET = ("waiting: the one-screen meeting sheet goes to him 2026-12-27 09:00Z; one open act left, the email to HR")
+LIST = "waiting: whether Arseni posts the reply to Steve_Canada; he is asleep, asked again in the morning list"
+
+
+@pytest.mark.parametrize("reading, on", [
+    (SHEET, "any(letter:any, at:2030-01-01T09:00:00Z)"), (LIST, "any(letter:any, at:2030-01-01T09:00:00Z)"),
+    (LIST, "letter:any"), (LIST, "any(letter:any, pr:owner/repo#12)")])
+def test_a_park_on_any_letter_that_names_the_person_is_refused(ledger, reading, on):
+    home, seat = ledger
+    ident = heard(home, seat, "The morning list")
+    refused = command(home, seat, "wish", ident, "--read", reading, "--wait", on, ok=False)
+    assert "no open ask" in refused and "send it now" in refused and f"--for {ident}" in refused
+    assert ("--default-at 2030-01-01T09:00:00Z" in refused) == ("at:" in on)
+    assert not wishes(read_facts(home))[ident].reads
+
+
+def test_the_exits_the_refusal_names_all_pass(ledger):
+    home, seat = ledger
+    on = "any(letter:any, at:2030-01-01T09:00:00Z)"
+    # The body's own act on a clock: the timer alone.
+    ident = heard(home, seat, "The meeting sheet")
+    command(home, seat, "wish", ident, "--read", SHEET, "--wait", "at:2030-01-01T09:00:00Z")
+    # The ask, on this wish; and from another wish that names it.
+    ask = command(home, seat, "ask", "Will you post the reply?", "--for", ident, "--rec", "post it")
+    command(home, seat, "wish", ident, "--read", LIST, "--wait", on)
+    other = heard(home, seat, "The Reddit asker")
+    command(home, seat, "wish", other, "--read", LIST, "--wait", on, ok=False)
+    command(home, seat, "wish", other, "--read", f"{LIST} (ask {ask})", "--wait", on)
+
+
+def test_a_park_on_a_threads_letter_passes(ledger):
+    home, seat = ledger
+    ident = heard(home, seat, "Ship it")
+    # Recorded parks, verbatim; the last names him after the worker.
+    for reading in ("waiting: the bedrock-tank worker's draft PR report",
+                    "waiting: board-cost's green letter for the publisher PR",
+                    "waiting: the note-reaches worker's PR, as a letter; Arseni is mid-form on n8n"):
+        command(home, seat, "wish", ident, "--read", reading, "--wait", "any(letter:any, at:2030-01-01T09:00:00Z)")

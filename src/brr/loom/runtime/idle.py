@@ -400,9 +400,12 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None,
             note = f"{day} · unchanged, whole in goals/"
         stake = re.split(r"[.!?;](?:\s|$)", " ".join(goal["stake"].split()), maxsplit=1)[0]
         next_step = " ".join(goal["next"].split())
+        from .cues import tried_line
+        tried = tried_line(facts, name, now) if facts is not None else ""
         lines.append("\n".join([
             f"goal {name}: next: {next_step} · stake: {stake}{unmoved}",
             *goal_tree(dict(goal, now=note), compact=True, expand=expand, now=now, resolved=resolved),
+            *([tried] if tried else []),
         ]))
     return lines
 
