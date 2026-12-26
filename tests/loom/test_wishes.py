@@ -590,3 +590,26 @@ sys.exit(main())
     assert f"opened-for: [{wish_id}]" in readme
     assert f"opening-letter: {state['letter']}" in readme
     assert git(clone, "status", "--porcelain").stdout == ""
+
+
+def test_send_cannot_escape_the_outbox_when_its_wish_write_fails(ledger, monkeypatch, capsys):
+    from brr.loom.runtime import ledger as store
+    from brr.loom.runtime.verbs_loom import _send
+
+    home, seat = ledger
+    letter = inject_letter(home.root, to="thread:work", body="Please report back")
+    wish = heard(home, seat, "Report back")
+    args = ["--room", str(seat), "--re", letter, "--to", "thread:other",
+            "--wish", wish, "--no-need", "The report"]
+
+    with monkeypatch.context() as blocked:
+        def refuse_append(home, fact):
+            raise PermissionError("writer.lock")
+
+        blocked.setattr(store, "append", refuse_append)
+        assert _send(args) == 1
+        assert "writer.lock" in capsys.readouterr().err
+        assert list((seat / "port/out").glob("*.md")) == []
+
+    assert _send(args) == 0
+    assert len(list((seat / "port/out").glob("*.md"))) == 1

@@ -1457,8 +1457,6 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             "id": letter_id, "text": text,
             "facts": [f.row() for f in (*reopened, *wish_stamps, *need_rows)],
         })
-    else:
-        write_port(room, stem, text)
     if wish_stamps and not ack:
         from .ledger import append
         for fact in reopened:
@@ -1471,6 +1469,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .ledger import append
         for result in results:
             append(home, result)
+    if not ack:
+        # The router can take the outbox file as soon as it exists. Publish
+        # only after the writes that can still make this send fail.
+        write_port(room, stem, text)
     if is_channel(to) and note is None:
         # The send door: a letter to a person's channel, recorded with its mark (refused above without one).
         from .audit import passage
@@ -1850,6 +1852,9 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
     if kind in {"letter", "note", "reincarnate", "face", "left-asked"} and gen is None:
         shown_kind = "molt" if kind == "reincarnate" else kind
         raise PortError(f"strand {strand} has no lease; refusing {shown_kind} {fact_id}")
+    if kind == "letter.read":
+        return Fact(kind=kind, by=f"strand:{strand}", id=fact_id,
+                    data={"letter": fm["letter"], "strand": strand})
     if kind == "letter":
         data: dict = {
             "id": fact_id, "to": fm["to"], "body": fm.get("body", ""),
