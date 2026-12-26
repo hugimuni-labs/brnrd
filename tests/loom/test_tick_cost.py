@@ -367,7 +367,7 @@ def _held_bodies(tmp_path, locks):
     import fcntl
 
     from brr.daemon2.facts import Fact
-    from brr.loom.runtime import ledger, loom
+    from brr.loom.runtime import idle, ledger, loom
 
     home = Home(_home(tmp_path))
     router = Router(home)
@@ -390,6 +390,9 @@ def _held_bodies(tmp_path, locks):
             "strand": strand, "gen": 1, "shell": "fake", "core": "haiku",
             "pid": 0, "readme": "", "lstart": ""}))
         loom.ensure_room(home.root, strand)
+        # Start with a completed measurement. The real worker can publish an
+        # empty receipt between ticks, invalidating this room's cached render.
+        idle.publish_unease(room, "", "")
 
     tick_once(home, bodies, "fake", "haiku", router)
     assert all((home.room(strand) / "port/in/boundary.md").is_file() for strand in held)
@@ -441,6 +444,23 @@ def test_live_bodies_share_boundary_stats_and_skip_start_locks(tmp_path, monkeyp
         tick_once(home, bodies, "fake", "haiku", router)
         config_checks = stats[str(home.root / "loom/config.toml")]
         assert (config_checks, len(mkdirs), renders) == (1, 0, [])
+
+
+def test_held_body_cost_fixture_has_no_unease_work_in_flight(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+
+    from brr.loom.runtime import idle
+
+    queued = []
+
+    def queue_measurement(home, facts, thread, room):
+        queued.append(thread)
+        return True
+
+    monkeypatch.setattr(idle, "queue_unease", queue_measurement)
+    with ExitStack() as locks:
+        _held_bodies(tmp_path, locks)
+        assert queued == []
 
 
 def test_steady_live_bodies_only_do_full_work_after_the_observation_window(tmp_path, monkeypatch):
