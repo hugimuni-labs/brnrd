@@ -27,7 +27,7 @@ def _home(tmp_path: Path, text: str | None = None) -> Path:
 
 def test_declaration_is_the_dataclass():
     assert [f.name for f in dataclasses.fields(load_config(Path("/nonexistent")))] == [k.name for k in KEYS]
-    assert len(KEYS) == 42
+    assert len(KEYS) == 43
     assert load_config(Path("/nonexistent")).update_take == "on"
 
 
@@ -52,6 +52,7 @@ def test_unknown_key_is_refused_with_the_nearest(tmp_path):
 @pytest.mark.parametrize("line", [
     'stop_grace = "soon"', "stop_grace = -1", "router_ttl = 0", "author = 5", "gh = true",
     'pass_hour = "morning"', "pass_hour = 24", "pass_hour = -1", "pass_hour = true",
+    'pass_quiet_hours = "morning"', "pass_quiet_hours = 0", "pass_quiet_hours = true",
 ])
 def test_wrong_type_is_refused(tmp_path, line):
     with pytest.raises(ConfigError, match=line.split(" ")[0]):

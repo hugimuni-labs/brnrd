@@ -325,8 +325,8 @@ def test_fuel_line_drops_an_engine_below_its_share_and_a_per_shell_override_wins
     set_value(home.root, "body", "claude")
     set_value(home.root, "initiative_share_claude", 50)
     monkeypatch.setattr(usage, "reading", lambda *args, **kwargs: _window(92, 5.5 / 7, time.time()))
-    text = _pass_lines(home, read_facts(home))
-    assert "initiative share 50%" in text.splitlines()[0]
+    pace, _ = _pass_lines(home, read_facts(home))
+    assert "initiative share 50%" in pace
 
 
 def test_the_keepalive_rests_past_the_share_and_names_it_when_still_inside(worker, monkeypatch):

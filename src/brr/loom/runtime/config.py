@@ -51,7 +51,7 @@ class Key:
     (a number >= 0), ``dollars`` (a number >= 0; unset and ``off`` when the default is None),
     ``positive`` (a number > 0), ``percent`` (0 or more, and
     at most ``ceiling`` when the key sets one), ``hour`` (an integer 0 to 23,
-    or ``off``), ``count`` (a whole number >= 0), ``words`` (an array of
+    or ``off``), ``quiet_hours`` (positive hours or ``off``), ``count`` (a whole number >= 0), ``words`` (an array of
     commands) or ``choice``."""
 
     name: str
@@ -163,9 +163,13 @@ KEYS: tuple[Key, ...] = (
         "Seconds between a park's turns. A park that needs someone’s word (letter:, wish:, pr:, prose) "
         "wakes its thread once a turn while the week's fuel is ahead of pace and the thread has acts "
         "it could move; the park stays. 0: parks carry no turn."),
-    Key("pass_hour", "hour", 8,
-        "Local hour, 0 to 23, when the morning pass wakes the home thread; off sends none. "
-        "The machine's local clock. A missed hour fires later that day; a missed day is not made up."),
+    Key("pass_hour", "hour", "off",
+        "Fixed local pass hour, 0 to 23. A missed hour fires later that day. "
+        "Off uses pass_quiet_hours instead."),
+    Key("pass_quiet_hours", "quiet_hours", 4,
+        "Hours since the home thread's last body start for a pass when fuel is ahead of pace. "
+        "With fuel behind pace or before the first home start, use one daily pass at 08:00 local. "
+        "Off disables this mode. An explicit pass_hour takes precedence."),
     Key("initiative_share", "percent", 100.0,
         "Percent of each engine's week the resident may spend on its own initiative. "
         "Default 100. initiative_share_<shell> (for example initiative_share_codex) overrides one engine. "
@@ -322,6 +326,14 @@ def _coerce(key: Key, value: object, path: Path) -> object:
     if key.kind == "choice":
         if value not in key.choices:
             raise refuse(" or ".join(f'"{c}"' for c in key.choices))
+        return value
+    if key.kind == "quiet_hours":
+        from math import isfinite
+
+        if value == "off":
+            return "off"
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value or not isfinite(value):
+            raise refuse('a positive number of hours, or "off"')
         return value
     if key.kind == "hour":
         if value == "off":

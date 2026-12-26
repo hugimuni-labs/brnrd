@@ -6,6 +6,7 @@ import pytest
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import conditions, waits
+from brr.loom.runtime.config import set_value
 from brr.loom.runtime.ledger import append, inject_letter, read_facts
 from brr.loom.runtime.loom import notice, notice_id
 from test_wishes import command, heard, ledger, view  # noqa: F401  (ledger is a fixture)
@@ -150,10 +151,114 @@ def _arm_pass(monkeypatch):
     monkeypatch.delenv("BRNRD_LOOM_PASS", raising=False)
 
 
+def _home_body(home, gen, at, *, running=False):
+    strand = "s-aaaa-inbox"
+    append(home, Fact(kind="lease", at=at.isoformat(), by="loom:aaaa", data={
+        "thread": "inbox", "strand": strand, "gen": gen,
+        "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": [],
+    }))
+    append(home, Fact(kind="body.started", at=at.isoformat(), by="loom:aaaa", data={
+        "strand": strand, "gen": gen, "pid": 123, "shell": "fake",
+        "core": "fake", "readme": "", "lstart": "",
+    }))
+    if not running:
+        _home_exit(home, gen, at)
+
+
+def _home_exit(home, gen, at):
+    append(home, Fact(kind="body.exited", at=at.isoformat(), by="loom:aaaa",
+                      data={"strand": "s-aaaa-inbox", "gen": gen, "code": 0}))
+
+
+def _fuel(monkeypatch, now, left):
+    reset = (now + timedelta(days=3)).isoformat()
+    reading = {"windows": [{"name": "week", "left_pct": left, "resets_at": reset}]}
+    monkeypatch.setattr("brr.loom.runtime.usage.reading", lambda *args, **kwargs: reading)
+
+
+def test_quiet_pass_fires_once_per_home_body_start(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    start = _utc(10)
+    _fuel(monkeypatch, start, 90)
+    append(home, Fact(kind="letter", id="p-test/quiet", by="person:p-test",
+                      at=(start - timedelta(hours=1)).isoformat(),
+                      data={"id": "p-test/quiet", "from": "p-test", "to": "thread:inbox", "body": "Hello"}))
+    _home_body(home, 1, start)
+    due = start + timedelta(hours=4)
+    assert conditions.next_pass(home, read_facts(home), start) == due
+    assert told(home, due - timedelta(seconds=1)) == []
+    [first] = told(home, due)
+    assert first.data["to"] == "thread:inbox"
+    assert first.data["body"].startswith(
+        "It has been quiet for 4h. Last person letter: 5h ago. Last home body ended: 4h ago."
+    )
+    assert told(home, due + timedelta(minutes=1)) == []
+    assert conditions.next_pass(home, read_facts(home), due) is None
+    restart = due + timedelta(minutes=2)
+    _home_body(home, 2, restart)
+    [second] = told(home, restart + timedelta(hours=4))
+    assert second.id != first.id
+
+
+def test_quiet_pass_waits_until_four_hours_after_home_exit(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    start = _utc(10)
+    ended = start + timedelta(hours=5)
+    due = ended + timedelta(hours=4)
+    _fuel(monkeypatch, start, 90)
+    _home_body(home, 1, start, running=True)
+
+    assert told(home, ended) == []
+    assert conditions.next_pass(home, read_facts(home), ended) == due
+    _home_exit(home, 1, ended)
+    assert told(home, due - timedelta(seconds=1)) == []
+    [notice] = told(home, due)
+    assert notice.data["to"] == "thread:inbox"
+    assert told(home, due + timedelta(minutes=1)) == []
+
+
+def test_quiet_pass_holds_for_a_missing_week_reading(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    start = _utc(10)
+    _home_body(home, 1, start)
+    for value in (None, {"windows": []}):
+        monkeypatch.setattr("brr.loom.runtime.usage.reading", lambda *args, **kwargs: value)
+        assert told(home, start + timedelta(minutes=1)) == []
+
+    def behind(home, shell, *, cached_only=False):
+        if not cached_only:
+            return None
+        return {"windows": [{"name": "week", "left_pct": 10,
+                             "resets_at": (start + timedelta(days=3)).isoformat()}]}
+
+    monkeypatch.setattr("brr.loom.runtime.usage.reading", behind)
+    [notice] = told(home, start + timedelta(minutes=2))
+    assert notice.data["to"] == "thread:inbox"
+    assert told(home, start + timedelta(minutes=3)) == []
+
+
+def test_quiet_pass_behind_pace_fires_at_most_once_per_local_day(ledger, monkeypatch):
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    start = _utc(10)
+    _fuel(monkeypatch, start, 10)
+    _home_body(home, 1, start)
+    assert told(home, _utc(7, 59)) == []
+    [first] = told(home, _utc(10))
+    _home_body(home, 2, _utc(11))
+    assert told(home, _utc(16)) == []
+    [second] = told(home, _utc(10, days=1))
+    assert second.id != first.id
+
+
 def test_the_morning_pass_fires_once_at_or_after_the_hour_to_the_home_thread(ledger, monkeypatch):
     """At the hour, to inbox, with pace and at most three candidates; not before, not twice, again tomorrow."""
     _arm_pass(monkeypatch)
     home, seat = ledger
+    set_value(home.root, "pass_hour", 8)
     monkeypatch.setattr("brr.loom.runtime.loom._turn_pace",
                         lambda *args: (lambda thread: "week 90% left, 40% of it to go"))
     monkeypatch.setattr("brr.loom.runtime.idle.candidates",
@@ -164,31 +269,32 @@ def test_the_morning_pass_fires_once_at_or_after_the_hour_to_the_home_thread(led
     [letter] = told(home, _utc(8, 0))
     assert letter.data["to"] == "thread:inbox", "the home thread, not the parker's"
     body = letter.data["body"]
-    assert body.startswith(
-        f"pass: {day}. Read the last pass's line and check it; read the board; "
-        "pick one move (two if both cheap) across every thread; act; "
-        "write one line saying what you picked and why.")
-    assert "week 90% left, 40% of it to go" in body
+    assert letter.id == notice_id("cond", f"pass-due|{day}")
+    assert body.startswith("A quiet moment. Last person letter:")
+    assert "week 90% left, 40% of it to go.\nA moment to look up." in body
+    assert "Is there a move from here I would sign?" in body
+    assert "If there is not, one line saying what the route waits on is a whole answer." in body
+    assert "Things in reach, not a list to work through:" in body
     assert "move one" in body and "move two" in body and "move three" in body
     assert "move four" not in body
     assert told(home, _utc(23, 30)) == [], "one notice for the local date"
     tomorrow = _local(8, days=1).date().isoformat()
     [again] = told(home, _utc(8, days=1))
-    assert again.id != letter.id and again.data["body"].startswith(f"pass: {tomorrow}.")
+    assert again.id == notice_id("cond", f"pass-due|{tomorrow}")
 
 
 def test_a_late_first_tick_fires_for_today_and_a_missed_day_is_not_made_up(ledger, monkeypatch):
     _arm_pass(monkeypatch)
     home, _seat = ledger
+    set_value(home.root, "pass_hour", 8)
     today = _local(15).date().isoformat()
     [letter] = told(home, _utc(15))
     assert letter.data["to"] == "thread:inbox"
-    assert letter.data["body"].startswith(f"pass: {today}.")
+    assert letter.id == notice_id("cond", f"pass-due|{today}")
     missed = _local(9, days=1).date().isoformat()
     later = _local(9, days=2).date().isoformat()
     [again] = told(home, _utc(9, days=2))
-    assert again.data["body"].startswith(f"pass: {later}.")
-    assert missed not in again.data["body"]
+    assert again.id == notice_id("cond", f"pass-due|{later}")
     assert notice_id("cond", f"pass-due|{missed}") not in {f.id for f in read_facts(home)}
     assert told(home, _utc(12, days=2)) == []
 
@@ -197,59 +303,73 @@ def test_a_zero_share_sends_no_pass_and_any_share_above_still_fires(ledger, monk
     """Share 0 on the home shell is no morning pass. Share 50 still fires, with no pace line when behind."""
     _arm_pass(monkeypatch)
     home, _seat = ledger
-    from brr.loom.runtime.config import set_value
+    set_value(home.root, "pass_hour", 8)
     now = datetime.now(timezone.utc).timestamp()
     reset = datetime.fromtimestamp(now + 0.24 * 7 * 86400, timezone.utc).isoformat()
     behind = {"at": now, "windows": [{"name": "week", "left_pct": 33, "resets_at": reset}]}
     monkeypatch.setattr("brr.loom.runtime.usage.reading", lambda *args, **kwargs: behind)
     set_value(home.root, "body", "claude")
     set_value(home.root, "initiative_share_claude", 0)
-    assert conditions.pass_due(home, read_facts(home), _utc(8), set()) == []
+    assert told(home, _utc(8)) == []
     set_value(home.root, "initiative_share_claude", 50)
-    [firing] = conditions.pass_due(home, read_facts(home), _utc(8), set())
-    assert firing.name == "pass-due" and firing.thread == "inbox"
-    assert not any(line.startswith("week ") for line in firing.can.splitlines())
+    [letter] = told(home, _utc(8))
+    assert letter.data["to"] == "thread:inbox"
+    assert not any(line.startswith("week ") for line in letter.data["body"].splitlines())
 
 
-def test_pass_hour_off_sends_nothing(ledger, monkeypatch):
+def test_both_pass_modes_off_send_nothing(ledger, monkeypatch):
     _arm_pass(monkeypatch)
     home, _seat = ledger
+    set_value(home.root, "pass_hour", 8)
     [letter] = told(home, _utc(10))
     assert letter.data["to"] == "thread:inbox", "the same clock reaches the writer while the hour is on"
-    from brr.loom.runtime.config import set_value
     set_value(home.root, "pass_hour", "off")
+    set_value(home.root, "pass_quiet_hours", "off")
+    assert conditions.next_pass(home, read_facts(home), _utc(10, days=1)) is None
     assert told(home, _utc(10, days=1)) == []
     assert told(home, _utc(23, days=1)) == []
 
 
-def test_the_pass_notice_wakes_the_home_thread(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fixed_hour", [True, False], ids=["fixed", "quiet"])
+def test_the_pass_notice_wakes_the_home_thread(tmp_path, monkeypatch, fixed_hour):
     """The letter is the wake: route starts the home thread, the same path as any owed notice."""
-    _arm_pass(monkeypatch)
-    from brr.loom.runtime.config import set_value
     from _step import Loom, kill_bodies, wait_until, write_thread
     from test_lifecycle import bodies
     root = tmp_path / "home"
     write_thread(root, "inbox", "Home", "home", wait="0")
-    set_value(root, "pass_hour", 0)
+    if fixed_hour:
+        set_value(root, "pass_hour", 0)
+        _arm_pass(monkeypatch)
+    else:
+        set_value(root, "pass_quiet_hours", 1 / 3600)
+        _fuel(monkeypatch, datetime.now(timezone.utc), 90)
+        monkeypatch.setattr(conditions, "EVERY", 0)
+        inject_letter(root, to="thread:inbox", body="Start the first body.")
     woken = root / "woken"
     bodies(root, f'''import sys
 from pathlib import Path
 from brr.loom.runtime.fakebody import Ctx
 ctx = Ctx(Path(sys.argv[1]))
 for letter in ctx.owed():
-    if letter.body.startswith("pass:"):
-        part = Path({str(woken)!r} + ".part")
-        part.write_text(letter.body)
-        part.rename({str(woken)!r})
+    if letter.id.startswith("loom/cond-"):
+        ctx.handoff({str(woken)!r}, ctx.wake())
     ctx.send("thread:inbox", note="the pass", re=letter.id)
 ''')
     loom = Loom(root)
     loom.start()
     try:
+        if not fixed_hour:
+            from brr.loom.runtime.ledger import kind_facts
+            wait_until(lambda: kind_facts(loom.facts(), "body.exited"), 20, loom.dump)
+            [start] = kind_facts(loom.facts(), "body.started")
+            quiet_id = notice_id("cond", f"pass-due|quiet|{start.id}")
+            _arm_pass(monkeypatch)
         wait_until(woken.exists, 20, loom.dump)
         text = woken.read_text()
-        assert text.startswith("pass:")
-        assert "pick one move (two if both cheap)" in text
+        assert ("\nA quiet moment." if fixed_hour else "\nIt has been quiet for ") in text
+        assert "Is there a move from here I would sign?" in text
+        if not fixed_hour:
+            assert any(row.id == quiet_id for row in loom.facts())
     finally:
         loom.halt()
         kill_bodies(loom)
@@ -309,13 +429,14 @@ for letter in ctx.owed():
     assert not loom.errors, loom.errors
 
 
-def test_a_quiet_stop_names_the_morning_pass_that_will_wake_the_resident(ledger, monkeypatch):
+def test_a_quiet_stop_names_the_fixed_pass_that_will_wake_the_resident(ledger, monkeypatch):
     from brr.loom.runtime import jack
     from brr.loom.runtime.loom import _prepare
     from brr.loom.runtime.project import sender_threads
 
     _arm_pass(monkeypatch)
     home, _ = ledger
+    set_value(home.root, "pass_hour", 8)
     facts = read_facts(home)
     now = datetime.now(timezone.utc)
     # Choose a wall-clock hour still ahead, or mark today's pass sent.
@@ -330,10 +451,10 @@ def test_a_quiet_stop_names_the_morning_pass_that_will_wake_the_resident(ledger,
     from brr.loom.runtime.clock import beside_z
 
     # The line carries the person's local time beside Z wherever the host is off UTC.
-    assert f"wakes at: {wake:%H:%MZ}{beside_z(wake)} (morning pass in inbox, {wake:%Y-%m-%d}), or the next letter" in (
+    assert f"wakes at: {wake:%H:%MZ}{beside_z(wake)} (pass in inbox, {wake:%Y-%m-%d}), or the next letter" in (
         (room / "port/in/boundary.md").read_text())
     assert jack.execute("stop", room, "{}") == ""
     assert told(home, wake - timedelta(seconds=1)) == []
     [letter] = told(home, wake)
     assert letter.data["to"] == "thread:inbox"
-    assert letter.data["body"].startswith(f"pass: {wake.astimezone().date().isoformat()}.")
+    assert letter.id == notice_id("cond", f"pass-due|{wake.astimezone().date().isoformat()}")

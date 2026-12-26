@@ -71,7 +71,7 @@ for letter in owed:
         first_wake = json.loads(marker.read_text())
         assert [row["body"].splitlines()[0].split(":")[0] for row in first_wake if "welcome:" in row["body"]] == [
             "welcome"], first_wake
-        assert not any(row["body"].startswith("pass:") for row in first_wake), first_wake
+        assert not any("A moment to look up." in row["body"] for row in first_wake), first_wake
     finally:
         loom.halt()
         kill_bodies(loom)
@@ -250,7 +250,7 @@ for letter in owed:
     try:
         wait_until(marker.exists, 20, loom.dump)
         first_wake = json.loads(marker.read_text())
-        assert not any(row["body"].startswith("pass:") for row in first_wake), first_wake
+        assert not any("A moment to look up." in row["body"] for row in first_wake), first_wake
         assert any(row["body"].startswith("welcome:") for row in first_wake), first_wake
     finally:
         loom.halt()

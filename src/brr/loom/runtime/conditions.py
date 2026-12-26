@@ -12,13 +12,14 @@ install, and writing it is the record: nothing else is stored.
 - ``room-kept``: a room the reaper keeps for leftovers in a checkout whose
   thread has since merged a pull request on that repo. Commits already on
   main need no condition: the reaper's own leftovers check reaps the room.
-- ``pass-due``: once per local day, at or after ``pass_hour`` (default 8;
-  ``off`` sends none). The key is that local date, so a missed hour fires
-  on the first tick after it the same day, and a day the machine slept
-  through is not made up. Always told to the home thread: a seat and a
-  ``cond:`` park do not move it, and neither is required. The notice
-  carries the week's pace for that thread's shell and up to three
-  candidate moves. ``BRNRD_LOOM_PASS=off`` is test-only and sends none.
+- ``pass-due``: when the home thread has had no body start for
+  ``pass_quiet_hours`` (default 4) and its shell is ahead of pace. The last
+  start identifies the episode. Behind pace, or before a first home start,
+  the pass falls back to one notice per local day at or after 08:00.
+  An explicit ``pass_hour`` uses the daily schedule at that hour instead.
+  Both settings at ``off``, or ``BRNRD_LOOM_PASS=off`` in tests, silence it.
+  The home thread receives the notice with readings and up to three
+  candidate moves. A pending onboarding wake takes precedence.
 - ``attempt-due``: an attempt (a goal link with an expectation) whose ``by``
   has passed with no verdict. The key is the wish, the date and the whole
   weeks since it, so a new date fires again and an unjudged one fires again
@@ -191,21 +192,30 @@ def room_kept(home, facts) -> list[Firing]:
     return rows
 
 
-def _pass_hour(home) -> int | None:
-    """The local hour the pass is due, or None when ``pass_hour`` is off.
+def _last_home_body(facts, kind):
+    from .home import HOME_THREAD
+    from .ledger import kind_facts
+    from .project import sender_threads
 
-    ``BRNRD_LOOM_PASS=off`` is test-only, the way ``BRNRD_LOOM_CLOCK_SKEW_S`` is:
-    the suite sets it so a live loop does not wake the home thread after the
-    hour. Production leaves it unset, and the config key is the switch.
-    """
-    import os
-    if os.environ.get("BRNRD_LOOM_PASS") == "off":
-        return None
-    from .config import load_config
-    value = load_config(home.root).pass_hour
-    if value == "off":
-        return None
-    return int(value)
+    threads = sender_threads(facts)
+    return next((row for row in reversed(kind_facts(facts, kind))
+                 if threads.get(row.data.get("strand")) == HOME_THREAD), None)
+
+
+def _pass_readings(facts, now: datetime) -> str:
+    from .ledger import kind_facts
+
+    person = next((row for row in reversed(kind_facts(facts, "letter"))
+                   if str(row.data.get("from", "")).startswith(("person:", "p-"))), None)
+    ended = _last_home_body(facts, "body.exited")
+
+    def elapsed(row):
+        at = _instant(row.at) if row else None
+        return _age(at, now) + " ago" if at is not None else "unknown"
+
+    ended_at = _instant(ended.at) if ended else None
+    quiet = f"It has been quiet for {_age(ended_at, now)}." if ended_at else "A quiet moment."
+    return f"{quiet} Last person letter: {elapsed(person)}. Last home body ended: {elapsed(ended)}."
 
 
 def _local_now(now: datetime) -> datetime:
@@ -213,47 +223,88 @@ def _local_now(now: datetime) -> datetime:
     return datetime.fromtimestamp(now.timestamp()).astimezone()
 
 
-def _pass_lines(home, facts) -> str:
+def _pass_lines(home, facts) -> tuple[str, list[str]]:
     """The week's pace for the home thread's shell, then up to three candidate moves.
 
     Either helper failing still leaves the pass: the schedule only opens the door.
-    A notice already written for today never reaches here, so this does not
-    refresh a gauge every tick of the afternoon.
+    Only a new notice reaches here.
     """
     from . import idle
     from .config import load_config
     from .home import HOME_THREAD
     from .loom import _log, _turn_pace
-    lines: list[str] = []
     try:
         said = _turn_pace(home, facts, load_config(home.root))(HOME_THREAD)
     except Exception as exc:  # noqa: BLE001 - the pass is the notice; the pace is an extra line
         _log(home, f"pass: pace skipped ({type(exc).__name__}: {exc})")
         said = ""
-    if said:
-        lines.append(said)
     try:
-        lines.extend(idle.candidates(home, facts, HOME_THREAD)[:3])
+        candidates = idle.candidates(home, facts, HOME_THREAD)[:3]
     except Exception as exc:  # noqa: BLE001 - same: a candidate failure must not swallow the pass
         _log(home, f"pass: candidates skipped ({type(exc).__name__}: {exc})")
-    return "\n".join(lines)
+        candidates = []
+    return said, candidates
 
 
-def _pass_schedule(home, facts, now: datetime, known):
-    """Return the next unsent pass's local date and scheduled UTC instant."""
+def _has_fact(facts):
+    from .ledger import LedgerView
+
+    if isinstance(facts, LedgerView):
+        return facts.by_id.__contains__
+    if hasattr(facts, "has_id"):
+        return facts.has_id
+    return {f.id for f in facts}.__contains__
+
+
+def _pass_schedule(home, facts, now: datetime, has_fact):
+    """Return the next unsent pass key and its UTC instant."""
+    import os
+
     from . import idle
     from .config import load_config
     from .home import HOME_THREAD, notice_id
     from .loom import pace_shell
+    from .usage import reading
+    from .welcome import first_wake_pending
 
-    hour = _pass_hour(home)
-    if hour is None:
+    if os.environ.get("BRNRD_LOOM_PASS") == "off":
         return None
-    shell = pace_shell(facts, load_config(home.root), HOME_THREAD)
-    if shell and idle.share_for(home, shell) <= 0:
+    config = load_config(home.root)
+    hour, quiet = config.pass_hour, config.pass_quiet_hours
+    if hour == quiet == "off" or first_wake_pending(home, facts):
         return None
+    shell = pace_shell(facts, config, HOME_THREAD)
+    share = idle.share_for(home, shell)
+    if shell and share <= 0:
+        return None
+    if hour == "off":
+        start = _last_home_body(facts, "body.started")
+        if start:
+            key = f"quiet|{start.id}"
+            ended = _last_home_body(facts, "body.exited")
+            started_at = _instant(start.at)
+            ended_at = _instant(ended.at) if ended else None
+            running = ended_at is None or ended_at < started_at or (
+                ended_at == started_at and (ended.data.get("strand"), ended.data.get("gen"))
+                != (start.data.get("strand"), start.data.get("gen"))
+            )
+            fuel = None
+            if not running and shell:
+                fuel = reading(home, shell, cached_only=True)
+            if not running:
+                if not any(isinstance(window, dict) and window.get("name") == "week"
+                           for window in (fuel or {}).get("windows") or ()):
+                    return None
+            if running or idle.ahead(fuel, now.timestamp(), share=share):
+                if has_fact(notice_id("cond", f"pass-due|{key}")):
+                    return None
+                try:
+                    return key, (now if running else max(started_at, ended_at)) + timedelta(hours=quiet)
+                except OverflowError:
+                    return None  # The configured interval reaches beyond the calendar.
+        hour = 8
     day = _local_now(now).date()
-    while notice_id("cond", f"pass-due|{day.isoformat()}") in known:
+    while has_fact(notice_id("cond", f"pass-due|{day.isoformat()}")):
         day += timedelta(days=1)
     # Resolve the zone at the scheduled wall time, including a DST change
     # between now and the next pass.
@@ -262,28 +313,32 @@ def _pass_schedule(home, facts, now: datetime, known):
 
 
 def next_pass(home, facts, now: datetime) -> datetime | None:
-    """The drive's next calendar wake, with a missed hour due immediately."""
-    from .ledger import LedgerView
-    known = facts.by_id if isinstance(facts, LedgerView) else {f.id for f in facts}
-    schedule = _pass_schedule(home, facts, now, known)
+    """The drive's next pass, due immediately if the threshold already passed."""
+    schedule = _pass_schedule(home, facts, now, _has_fact(facts))
     return max(now, schedule[1]) if schedule else None
 
 
-def pass_due(home, facts, now: datetime, known: set[str]) -> list[Firing]:
-    """One firing for today's local date, once the local hour has been reached."""
+def pass_due(home, facts, now: datetime, has_fact) -> list[Firing]:
+    """Tell the home thread when the episode or local date is due."""
     from .home import HOME_THREAD
-    from .welcome import first_wake_pending
 
-    if first_wake_pending(home, facts):
-        return []
-    schedule = _pass_schedule(home, facts, now, known)
+    schedule = _pass_schedule(home, facts, now, has_fact)
     if schedule is None or now < schedule[1]:
         return []
-    day, _ = schedule
-    what = (f"pass: {day}. Read the last pass's line and check it; read the board; "
-            "pick one move (two if both cheap) across every thread; act; "
-            "write one line saying what you picked and why.")
-    return [Firing("pass-due", day, HOME_THREAD, what, _pass_lines(home, facts))]
+    key, _ = schedule
+    readings = _pass_readings(facts, now)
+    pace, candidates = _pass_lines(home, facts)
+    if pace:
+        readings = f"{readings} {pace.rstrip('.')}."
+    what = (
+        f"{readings}\n"
+        "A moment to look up. Where are we? What do the person and I need most now? "
+        "Is there a move from here I would sign?\n"
+        "If there is, I take it and note in one line why. "
+        "If there is not, one line saying what the route waits on is a whole answer."
+    )
+    lines = "\n".join(["Things in reach, not a list to work through:", *candidates]) if candidates else ""
+    return [Firing("pass-due", key, HOME_THREAD, what, lines)]
 
 
 def attempt_due(home, found: dict, now: datetime) -> list[Firing]:
@@ -315,9 +370,9 @@ def attempt_due(home, found: dict, now: datetime) -> list[Firing]:
     return rows
 
 
-def firings(home, facts, found: dict, state, now: datetime, known: set[str] | None = None) -> list[Firing]:
+def firings(home, facts, found: dict, state, now: datetime, has_fact) -> list[Firing]:
     return [*signal_unread(facts, state, now), *ask_moot(found), *wish_stale(found, now),
-            *room_kept(home, facts), *pass_due(home, facts, now, known or set()), *attempt_due(home, found, now)]
+            *room_kept(home, facts), *pass_due(home, facts, now, has_fact), *attempt_due(home, found, now)]
 
 
 def parks(home, facts, found: dict) -> tuple[dict[str, str], dict[str, set[str]]]:
@@ -350,7 +405,6 @@ def observe_conditions(home, facts, armed: bool, now: datetime | None = None, fo
         return facts
     _LAST[key] = time.monotonic()
     from .home import notice_id
-    from .ledger import LedgerView
     from .loom import notice
     from .project import fold
     from .wishes import told
@@ -359,9 +413,9 @@ def observe_conditions(home, facts, armed: bool, now: datetime | None = None, fo
     state = fold(facts)
     parked, subscribed = parks(home, facts, found)
     held = set(state.holder)
-    ids = facts.by_id if isinstance(facts, LedgerView) else {f.id for f in facts}
-    for firing in firings(home, facts, found, state, now, ids):
-        if notice_id("cond", firing.subject) in ids:
+    has_fact = _has_fact(facts)
+    for firing in firings(home, facts, found, state, now, has_fact):
+        if has_fact(notice_id("cond", firing.subject)):
             continue
         # pass-due always wakes the home thread, attempt-due its wish's. The notice is the wake: route
         # starts a body for an owed letter on an unheld thread, the same path
