@@ -425,7 +425,7 @@ def names(phrase: str, command: Command, any_read: bool = False) -> bool:
 SUBCOMMANDS = {
     "git": frozenset({
         "add", "am", "apply", "bisect", "branch", "checkout", "cherry-pick", "clean", "clone", "commit", "config",
-        "fetch", "gc", "init", "merge", "mv", "pull", "push", "rebase", "remote", "reset", "restore", "revert", "rm",
+        "fetch", "filter-branch", "filter-repo", "gc", "init", "merge", "mv", "pull", "push", "rebase", "remote", "reset", "restore", "revert", "rm",
         "stash", "submodule", "switch", "tag", "update-ref", "worktree", *READ_VERBS}),
     "gh pr": frozenset({"checkout", "close", "comment", "create", "edit", "merge", "ready", "reopen", "review",
                         "update-branch", *READ_VERBS}),
@@ -434,6 +434,13 @@ SUBCOMMANDS = {
     "docker": frozenset({"build", "compose", "exec", "prune", "run"}),
     "brnrd runtime update": frozenset({"hold", "show", "take"}),
 }
+
+
+#: Programs a call here runs that may not be on the PATH of the process that checks a note.
+PROGRAMS = frozenset({
+    "pytest", "ffmpeg", "curl", "wget", "ssh", "scp", "rsync", "rm", "cp", "mv", "mkdir", "touch", "chmod", "ln", "tar",
+    "kill", "pkill", "open", "osascript", "screen", "screencapture", "swiftc", "sqlite3", "psql", "make", "crontab",
+})
 
 
 def callable_phrase(phrase: str, runtime_verbs: Iterable[str] = ()) -> bool:
@@ -446,7 +453,7 @@ def callable_phrase(phrase: str, runtime_verbs: Iterable[str] = ()) -> bool:
     heads = [prefix for prefix, verbs in SUBCOMMANDS.items() if tokens[0] in verbs]
     if tokens[0] in runtime_verbs:
         heads.append("brnrd runtime")
-    if any(tokens[0] in known for known in (DEPTH, READS, WRAPPERS, SHELLS, SCRIPTS)) or shutil.which(tokens[0]):
+    if any(tokens[0] in known for known in (PROGRAMS, DEPTH, READS, WRAPPERS, SHELLS, SCRIPTS)) or shutil.which(tokens[0]):
         heads.append("")
     spelled = " ".join(tokens)
     return any(names(phrase, command) and _arguments(command)

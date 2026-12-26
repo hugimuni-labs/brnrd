@@ -15,7 +15,7 @@ from test_landed_cut import land, seat  # noqa: F401 - the fixture
 def programs(monkeypatch):
     """The same programs on every machine: these, beside the ones the matcher knows."""
     monkeypatch.setattr("brr.loom.runtime.shellact.shutil.which",
-                        lambda name: f"/bin/{name}" if name in {"ffmpeg", "drop", "loom", "osascript"} else None)
+                        lambda name: f"/bin/{name}" if name in {"drop", "loom"} else None)
 
 
 def unreached(*phrases):
