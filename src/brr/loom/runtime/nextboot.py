@@ -292,6 +292,17 @@ def received(room: Path) -> Path:
     return Path(room) / "port" / RECEIVED
 
 
+def loom_bytes(parts, held: int = 0) -> int | None:
+    """The loom's own bytes in one wake's named ``parts``, Held as at least ``held``; None when they are not named."""
+    try:
+        if "briefing" in parts:
+            return (int(parts["briefing"]) + int(parts.get("generated", 0))
+                    + max(held, int(parts.get("held", 0))))
+    except (ValueError, AttributeError, TypeError):
+        pass
+    return None
+
+
 def reserved(room: Path | None) -> int | None:
     """The bytes of loom parts ``run_wake`` took off the recipe's budget at this room's last wake.
 
@@ -302,12 +313,9 @@ def reserved(room: Path | None) -> int | None:
     if room is None:
         return None
     try:
-        parts = json.loads((Path(room) / "port" / "sizes.json").read_text(encoding="utf-8"))["parts"]
-        if "briefing" in parts:
-            return sum(int(parts.get(name, 0)) for name in ("briefing", "generated", "held"))
+        return loom_bytes(json.loads((Path(room) / "port" / "sizes.json").read_text(encoding="utf-8"))["parts"])
     except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return None
+        return None
 
 
 def added(room: Path, before: Shape | None) -> int:

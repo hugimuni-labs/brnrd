@@ -708,6 +708,42 @@ def _cut_unease(found, thread: str) -> tuple[str, str] | None:
             f"unease: cut {cut} of {size} README bytes at wake. Whole on disk.{more}")
 
 
+def landed_cut(clone: Path, thread: str) -> str:
+    """The line ``send-self`` prints when the README it landed is cut at wake, else "".
+
+    The README has no budget of its own: it gets what the wake's other parts leave.
+    So this is :func:`readme_cut` on the landed file, against what the thread's last wake
+    really held around it (``wake.sizes``), with Held at its share when it took less.
+    Letters are left out, as at the stop: they have no ceiling, and reserving for one
+    would flag every README. "" outside a home's room, or when the recipe refuses the
+    wake whatever the README.
+    """
+    from .home import home_of_room
+    from .ledger import kind_facts, read_facts
+    from .nextboot import loom_bytes, recipe_limit
+    from .selfrepo import HELD_SHARE, wake_budget
+    room = clone.parent
+    if clone.name != "self" or room.parent.name != "rooms":
+        return ""
+    home = home_of_room(room)
+    facts = read_facts(home)
+    woken = [fact.data for fact in kind_facts(facts, "wake.sizes") if fact.data.get("thread") == thread]
+    last = woken[-1] if woken else {}
+    held = wake_budget() // HELD_SHARE
+    around = loom_bytes(last.get("parts"), held)
+    if around is None:  # a thread that never woke, or woke minimal
+        stamp = _readme_stamp(clone / "threads" / thread / "README.md") or ()
+        around = _around(home, clone, thread, facts, (str(clone), thread, *stamp)) + held
+    found = readme_cut(home, facts, thread, clone, room / "port",
+                       room if last.get("strand") == room.name else None, around=around)
+    if not found or found[0] <= 0:
+        return ""
+    cut, size, _text = found
+    return (f"threads/{thread}/README.md is {size} bytes and a wake would cut {cut} of them "
+            f"({recipe_limit(clone, around)}-byte budget, shared with the wake's other parts). "
+            "Move older Now entries to an archive file in the thread's folder and link it from the README.")
+
+
 def _who(home, head: str) -> str:
     """Who an ask waits on, as a person would say it. Never a hardcoded name."""
     from .person_names import label, names
