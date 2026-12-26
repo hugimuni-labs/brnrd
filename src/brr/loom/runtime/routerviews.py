@@ -1021,11 +1021,11 @@ _WISH_ROW_KINDS = frozenset((
 ))
 
 
-# Within a stable lease these rows only contribute activity maxima and
-# ordered indexes. They do not change another fact's interpretation.
+# While their strand's lease stands, these rows only contribute activity maxima
+# and ordered indexes. They do not change another fact's interpretation.
 _LATE_RAW_KINDS = frozenset((
     "guard.refused", "letter.read", "seat.model", "run", "run.ended",
-    "molt.cost", "branch.published",
+    "molt.cost", "branch.published", "cue.shown", "guard.granted",
 ))
 
 
@@ -1136,6 +1136,19 @@ def forget_shared(home) -> None:
     _SHARED_STATES.pop(str(home.root), None)
 
 
+def held_shared(home, own=None) -> "SharedFacts | None":
+    """The state a tick may advance: the retained one, else its ``own``; never a dead one.
+
+    A reader between ticks (the gauge, ``_idle``) that met a late fact has already
+    loaded a fresh state. The tick takes that one; advancing its own old object
+    would meet the same fact and load a second time (2026-12-26).
+    """
+    for state in (_SHARED_STATES.get(str(home.root)), own):
+        if isinstance(state, SharedFacts) and not state.fell_back:
+            return state
+    return None
+
+
 def retained_shared(home, *, strict=False) -> "SharedFacts | None":
     """The retained compact state advanced to the ledger tail, else a fresh load.
 
@@ -1151,8 +1164,8 @@ def retained_shared(home, *, strict=False) -> "SharedFacts | None":
     from .checkpoint import Fallback as CkFallback
     from .ledger import LockContended
     key = str(home.root)
-    shared = _SHARED_STATES.get(key)
-    if isinstance(shared, SharedFacts) and not shared.fell_back:
+    shared = held_shared(home)
+    if shared is not None:
         try:
             if shared.advance(home, blocking=False):
                 return shared
@@ -1163,14 +1176,17 @@ def retained_shared(home, *, strict=False) -> "SharedFacts | None":
     try:
         fresh = load_shared(home, blocking=False)
     except CkFallback:
+        if shared is not None:
+            shared.fell_back = True
         _SHARED_STATES.pop(key, None)
         return None
     except LockContended:
-        if strict:
+        if strict or shared is None:
             raise
-        if isinstance(shared, SharedFacts) and not shared.fell_back:
-            return shared
-        raise
+        return shared
+    if shared is not None:
+        # Its other holders (the tick, the publisher) must not go on with it.
+        shared.fell_back = True
     _SHARED_STATES[key] = fresh
     return fresh
 
@@ -1400,7 +1416,8 @@ class SharedFacts:
         # older than a local append on the same key falls back as late.
         self._local_latest: dict[tuple, tuple] = {}
         self._late_raw_kinds: set[str] = set()
-        self._local_lease_order = None
+        # Latest order of a local lease or release per strand whose standing it moved.
+        self._local_leases: dict[str, tuple] = {}
         # LedgerView's revision without the router's own heartbeat: a renewal arrives
         # in the tail but the board's inputs do not move, so it does not reassemble.
         self.semantic_revision = 0
@@ -1552,6 +1569,9 @@ class SharedFacts:
                 or fact.id in self.router.extra_by_id):
             return
         from .checkpoint import _order_tuple
+        # A lease moves two strands: its own, and the holder it takes the thread from.
+        displaced = (self.router.holder.get(str(fact.data.get("thread")))
+                     if fact.kind == "lease" else None)
         self.router.ingest([fact])
         self._ingest_views([fact])
         if self.ownership is not None and fact.kind != "router.renewed":
@@ -1568,8 +1588,9 @@ class SharedFacts:
         # is in raw_by_id/_local and is filtered out by id when its row later
         # arrives in the tail.
         order = _order_tuple(fact)
-        if fact.kind in ("router", "lease", "released"):
-            self._local_lease_order = max(self._local_lease_order or order, order)
+        if fact.kind in ("lease", "released"):
+            for strand in {str(fact.data.get("strand")), *(displaced or ())[:1]}:
+                self._local_leases[strand] = max(self._local_leases.get(strand, order), order)
         for key in _fact_keys(fact):
             prior = self._local_latest.get(key)
             if prior is None or order > prior:
@@ -1794,11 +1815,11 @@ class SharedFacts:
             if behind_tail:
                 return fell_back(f"late fact {fact.id} (kind {fact.kind})", "late-fact")
             if conflict is not None:
-                # The router admits generation-bearing rows against the active
-                # lease. Their activity maxima commute only within that lease.
+                # The router admits a generation-bearing row while its strand holds
+                # that generation, and its activity maxima commute only within that
+                # lease. Another strand's lease or release decides nothing for it.
                 lease_crossed = (fact.data.get("gen") is not None
-                                 and self._local_lease_order is not None
-                                 and self._local_lease_order > order)
+                                 and self._local_leases.get(str(strand_of(fact)), order) > order)
                 if not fact.after and not lease_crossed and fact.kind in _LATE_RAW_KINDS:
                     late_raw.add(fact.kind)
                 elif (not fact.after and not lease_crossed and fact.kind == "wish.left"
@@ -1845,6 +1866,9 @@ class SharedFacts:
                 if hasattr(self.wishes, "validate"):
                     self.wishes.validate()
             except (WishFallback, CkFallback) as exc:
+                # The ids above are remembered and the wishes half folded: another
+                # advance would skip these rows as known and report success.
+                self.fell_back = True
                 return fell_back(f"wishes: {type(exc).__name__}: {exc}", "wishes")
         for fact in fresh:
             self.kind_changes[fact.kind] = self.kind_changes.get(fact.kind, 0) + 1
@@ -1968,10 +1992,11 @@ class CompactReader:
     it back, so a holder or lease committed after route selection but before
     the ``_start`` lock is seen exactly as a full reader would see it. A
     frontier that cannot be extended exactly (rewritten prefix, late fact,
-    unresolved predecessor) switches the tick to the full ledger: the shared
-    state is marked dead, never reused, and later ``refresh`` calls read the
-    full view through one incremental reader. ``facts.fallback_scans`` counts
-    those fallbacks. A folder lock held by a writer is not a fallback: the
+    unresolved predecessor) marks the shared state dead, never reused. If the
+    checkpoint cannot be loaded either, the tick switches to the full ledger and
+    later ``refresh`` calls read it through one incremental reader. ``facts.fallback_scans`` counts
+    those fallbacks. When the checkpoint still loads, that one load is the whole
+    cost: the fresh state replaces the dead one here and for the next tick. A folder lock held by a writer is not a fallback: the
     advance is deferred (non-blocking), the view this reader already has is
     returned unchanged, and the next attempt is the next tick.
     """
@@ -2002,8 +2027,20 @@ class CompactReader:
             return self._full(home)
         if self.facts.advance(home, blocking=False):
             return self.facts
+        from .checkpoint import Fallback as CkFallback
+        try:
+            fresh = load_shared(home, blocking=False)
+        except CkFallback:
+            fresh = None
         self.facts.fallback_scans += 1
         self.facts.fell_back = True
+        if fresh is not None:
+            self.facts = fresh
+            remember_shared(home, fresh)
+            if self.router is not None:
+                self.router.shared = self.router._tick_facts = fresh
+                self.router.projection_revision = -1  # the count restarts with a new state
+            return fresh
         forget_shared(home)
         if self.router is not None:
             self.router.shared = None

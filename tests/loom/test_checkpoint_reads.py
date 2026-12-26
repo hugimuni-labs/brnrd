@@ -1792,6 +1792,70 @@ def test_late_body_rows_keep_the_checkpoint_equal_to_replay(tmp_path, monkeypatc
 
 
 
+@pytest.mark.parametrize("kind", ["cue.shown", "guard.granted", "seat.model"])
+@pytest.mark.parametrize("elsewhere", ["none", "lease", "released"])
+def test_a_late_body_row_equals_replay_whatever_another_thread_did(tmp_path, kind, elsewhere):
+    """2026-12-26: a late cue.shown or guard.granted forced a load, and so did a late seat.model
+    whenever another thread's lease or release was the newer local append."""
+    from brr.loom.runtime.owners import letter_owners
+    from brr.loom.runtime.project import fold
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows() + [
+        row(9, "lease", data={"thread": "else", "strand": "s-else", "gen": 1})])
+    Checkpointer(home).step(force=True)
+    view = load_shared(home)
+    body = {"thread": "work", "strand": "s-work", "gen": 2}
+    data = {"cue.shown": {"strand": "s-work", "gen": 2, "event": "Stop", "asks": ["left"]},
+            "guard.granted": {**body, "class": "outward"},
+            "seat.model": {**body, "model": "opus"}}[kind]
+    late = [row(11, kind, by="strand:s-work", ident=f"{kind}:late-1", data=data),
+            row(12, kind, by="strand:s-work", ident=f"{kind}:late-2", data=data)]
+    local = [row(20, kind, by="strand:s-work", ident=f"{kind}:local", data=data),
+             row(21, "letter", by="strand:s-work", ident="s-work/9", data={
+                 "id": "s-work/9", "from": "s-work", "to": "thread:else", "gen": 2, "body": "hi"})]
+    if elsewhere == "lease":
+        local.append(row(22, "lease", data={"thread": "else", "strand": "s-next", "gen": 2}))
+    elif elsewhere == "released":
+        local.append(row(22, "released", data={"thread": "else", "strand": "s-else", "gen": 1}))
+    write_rows(home, local, "local.jsonl")
+    view.extend(local)
+    view.read_letter_owners({})
+    write_rows(home, late, "body.jsonl")
+
+    assert view.advance(home), "a late row that changes no fold forced a load"
+    full = LedgerReader().refresh(home)
+    assert view.rows_of_kind(kind) == [f for f in full if f.kind == kind]
+    assert view.rows_of_kind(kind, "lease") == [f for f in full if f.kind in (kind, "lease")]
+    assert fold(view) == fold(full)
+    assert view.read_letter_owners({}) == letter_owners(full, {})
+
+
+@pytest.mark.parametrize("kind", ["cue.shown", "guard.granted", "seat.model"])
+@pytest.mark.parametrize("local", ["lease", "released"])
+def test_a_late_body_row_behind_the_end_of_its_own_lease_falls_back(tmp_path, kind, local):
+    """The row counted when it was written; the state after the local append would refuse it."""
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    view = load_shared(home)
+    # Another strand takes the thread, or the holder lets it go.
+    data = ({"thread": "work", "strand": "s-taker", "gen": 3} if local == "lease"
+            else {"thread": "work", "strand": "s-work", "gen": 2})
+    newer = row(22, local, data=data)
+    seen = row(23, "letter.read", data={"letter": "s-p/one", "strand": "s-work"})
+    write_rows(home, [newer, seen], "local.jsonl")
+    view.extend([newer, seen])
+    late = row(21, kind, by="strand:s-work", ident=f"{kind}:late", data={
+        "thread": "work", "strand": "s-work", "gen": 2})
+    write_rows(home, [late], "body.jsonl")
+    assert not view.advance(home)
+    assert not view.has_id(late.id)
+
+
 def test_late_generation_row_crossing_local_lease_falls_back(tmp_path):
     from brr.loom.runtime.routerviews import load_shared
 

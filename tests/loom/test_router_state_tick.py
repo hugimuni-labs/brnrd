@@ -1457,3 +1457,96 @@ def test_a_tick_asks_the_lease_once_for_all_its_observers(tmp_path, monkeypatch)
                 os.close(fd)
             except OSError:
                 pass
+
+
+def _late_behind_local(home, router, kind="shown", **data):
+    """A body's row lands in the ledger behind a newer local append on the same strand."""
+    hlc = _next_hlc(home)
+    late = Fact(kind=kind, by="strand:s-aaaa-live", id=f"{kind}:late", hlc=hlc,
+                at="2026-01-01T00:00:01+00:00",
+                data={"strand": "s-aaaa-live", "gen": 1, **data})
+    local = _add(home, "seat.model", {"thread": "work", "strand": "s-aaaa-live", "gen": 1,
+                                       "shell": "fake", "model": "echo"},
+                 ident="seat.model:s-aaaa-live:1", hlc=(hlc[0] + 1, 0, "aaaa"))
+    router.shared.append(local)
+    append(home, late)
+    return late
+
+
+def _count_loads(monkeypatch):
+    from brr.loom.runtime import routerviews
+    loads, real = [], routerviews.load_shared
+    monkeypatch.setattr(routerviews, "load_shared", lambda *a, **k: loads.append(1) or real(*a, **k))
+    return loads
+
+
+def _warm_tick(tmp_path, monkeypatch):
+    home = _holder_home(tmp_path)
+    monkeypatch.setattr(loom, "body_alive", lambda room: True)
+    monkeypatch.setattr(loom, "_advance_bodies", lambda home, bodies, facts, *a, **k: facts)
+    router = Router(home)
+    monkeypatch.setattr(router, "route", lambda facts, *a, **k: facts)
+    loom.tick_once(home, {}, "fake", "echo", router)
+    assert router.shared is not None
+    return home, router
+
+
+def test_a_late_fact_met_by_the_gauge_is_loaded_once_for_the_tick_too(tmp_path, monkeypatch):
+    """2026-12-26: guard.granted:ukifp43si6k5 fell back at 19:32:13Z in the gauge and again at
+    19:32:33Z in the tick, about 10 s of CPU each. The tick takes the state the gauge loaded."""
+    home, router = _warm_tick(tmp_path, monkeypatch)
+    old = router.shared
+    loads = _count_loads(monkeypatch)
+    late = _late_behind_local(home, router, ids=["p-ann/1"])
+    assert loom._live_bodies(home) == 1
+    assert len(loads) == 1, "the late row did not force a load: this test needs a kind that does"
+    loom.tick_once(home, {}, "fake", "echo", router)
+    assert len(loads) == 1, "one late fact was loaded twice"
+    assert router.shared is not old and router.shared.has_id(late.id)
+    assert loom._live_bodies(home) == 1
+    assert len(loads) == 1
+    assert router.shared.fold_state().shown == fold_of(home).shown
+
+
+def test_a_late_fact_met_by_a_recheck_costs_one_load_and_no_full_read(tmp_path, monkeypatch):
+    from brr.loom.runtime.routerviews import CompactReader
+    home, router = _warm_tick(tmp_path, monkeypatch)
+    old = router.shared
+    loads = _count_loads(monkeypatch)
+    late = _late_behind_local(home, router, ids=["p-ann/1"])
+    real_scan = LedgerReader._scan
+    monkeypatch.setattr(LedgerReader, "_scan", lambda *a, **k: (_ for _ in ()).throw(
+        FullRead("a late fact the checkpoint can load read the whole ledger")))
+    reader = CompactReader(old, router=router)
+    fresh = reader.recheck(home)
+    assert fresh is router.shared is router._tick_facts and fresh is not old and old.fell_back
+    assert fresh.has_id(late.id) and reader.recheck(home) is fresh
+    loom.tick_once(home, {}, "fake", "echo", router)
+    assert router.shared is fresh and len(loads) == 1
+    monkeypatch.setattr(LedgerReader, "_scan", real_scan)
+
+
+def test_a_state_whose_wishes_failed_midway_is_never_advanced_again(tmp_path, monkeypatch):
+    """advance remembers the tail's ids before it folds the wishes, so a second advance on the
+    same object skipped the failed rows as known and returned True: the fact was lost."""
+    home, router = _warm_tick(tmp_path, monkeypatch)
+    old = router.shared
+    _add(home, "wish", {"wish": "w-x", "says": [{"letter": "p-gone/9"}], "from": "person",
+                        "line": "cites a letter the checkpoint lacks", "thread": "work"},
+         by="person:p-ann", ident="w-x", hlc=_next_hlc(home))
+
+    def refuse(rows):
+        from brr.loom.runtime.wishviews import Fallback
+        raise Fallback("wish cites a letter outside the checkpoint")
+
+    monkeypatch.setattr(old.wishes, "ingest", refuse)
+    loom._live_bodies(home)
+    loom.tick_once(home, {}, "fake", "echo", router)
+    assert router.shared is not old
+    held = router.shared if router.shared is not None else LedgerReader().now(home)
+    assert any(f.id == "w-x" for f in held)
+
+
+def fold_of(home):
+    from brr.loom.runtime.project import fold
+    return fold(LedgerReader().now(home))

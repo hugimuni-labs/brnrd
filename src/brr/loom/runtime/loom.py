@@ -4634,9 +4634,8 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     mod = sys.modules.get("brr.loom.runtime.routerviews")
     if checkpoint_exists(home):
         from . import routerviews as mod
-        prior = getattr(router, "shared", None)
-        usable = isinstance(prior, mod.SharedFacts) and not prior.fell_back
-        if usable:
+        prior = mod.held_shared(home, getattr(router, "shared", None))
+        if prior is not None:
             try:
                 if prior.advance(home, blocking=False):
                     shared = prior
@@ -4661,6 +4660,8 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         router.keep()
         return
     if shared is not None:
+        if router.shared is not shared:
+            router.projection_revision = -1  # another state counts its revisions from its own load
         router.shared = shared
         mod.remember_shared(home, shared)
         facts = shared
