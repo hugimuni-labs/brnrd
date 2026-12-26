@@ -744,7 +744,7 @@ def _poll(room: Path, stdin_text: str = '', *, ceiling: float | None = None) -> 
 
 def _rested(room: Path, running: int) -> None:
     """This stop ends the turn: one ``cue.shown`` fact with no cue in it, and the fuel there was."""
-    _set_state(room, picked=parse_boundary(_boundary_text(room)).gen)  # A body woken warm is not a fresh one.
+    _set_state(room, rested_gen=parse_boundary(_boundary_text(room)).gen)  # A body woken warm is not a fresh one.
     _record_cues(room, "rest", [], running)
 
 
@@ -2463,9 +2463,9 @@ def _over(room: Path, line: str) -> str:
 
 
 def _pick_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> str:
-    """The home thread's body, handed a carry, has not said what it chose to do (review.py). Read off the ledger until
-    it has, or until this gen has rested once; a worker's stop never pays for that read."""
-    if not parsed.strand or not parsed.gen or _state(room).get("picked") == parsed.gen:
+    """The home thread's body, handed a carry, has not said what it chose to do (review.py). Read off the ledger
+    until this gen has rested once; a worker's stop never pays for that read. Writes nothing: the preview asks too."""
+    if not parsed.strand or not parsed.gen or _state(room).get("rested_gen") == parsed.gen:
         return ""
     try:
         home = home_of_room(room)
@@ -2474,10 +2474,7 @@ def _pick_miss(room: Path, parsed: Boundary, *, thread: str | None = None) -> st
     if (os.environ.get("BRNRD_THREAD") if thread is None else thread) != home.main_thread():
         return ""
     from .review import miss
-    said = miss(home, parsed.strand, parsed.gen)
-    if not said:
-        _set_state(room, picked=parsed.gen)
-    return said
+    return miss(home, parsed.strand, parsed.gen)
 
 
 def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
