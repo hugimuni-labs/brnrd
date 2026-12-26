@@ -619,7 +619,7 @@ for letter in ctx.owed():
         inject_letter(root, to="thread:inbox", body="Review the current route")
         wait_until((root / "woken").exists, 60, loom.dump)
         woken = json.loads((root / "woken").read_text())
-        assert "goal growth: An interested contact awaits rehearsal." in woken["wake"]
+        assert "goal growth: next: Find qualified maintainers through public project research." in woken["wake"]
         assert waiting in woken["wake"]
         assert woken["body"] == "Review the current route"
     finally:

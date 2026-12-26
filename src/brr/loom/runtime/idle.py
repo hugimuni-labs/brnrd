@@ -435,9 +435,9 @@ def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=()) ->
         out.append(f"  yours · {ask['wish']}: {_short(ask['line'], 70)} · since {ask['at'][:10]}")
     if len(asks) > 3:
         out.append(f"  yours · +{len(asks) - 3} more open asks: brnrd runtime asks")
-    if (move := goal.get("move")) and not compact:
+    if (move := goal.get("move")) and (not compact or expand):
         out.append(f"  mine · ready {move['wish']}: {move['step']}")
-    else:
+    if compact or not move:
         out.append(f"  mine · now: {goal['now']}")
     for t in goal.get("trying") or ():
         moved = f" · moved {t['moved']}× before judging" if t["moved"] else ""
@@ -449,8 +449,9 @@ def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=()) ->
             except ValueError:
                 due = now
             if not expand or (due > now + 3 * 86400 and t["wish"] not in resolved):
-                wait = wait or (" · awaiting verdict" if t.get("sent") else " · no recorded wait")
-                out.append(f"  trying · {t['wish']}: by {t['by'][:10]}{wait}")
+                if not wait and not t.get("sent"):
+                    wait = " · no recorded wait"
+                out.append(f"  trying · {t['wish']}: by {t['by'][:10]}{moved}{wait}")
                 continue
             status = "overdue" if t["overdue"] else "trying"
             line, expect, cost = (" ".join(t[field].split()) for field in ("line", "expect", "cost"))
