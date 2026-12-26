@@ -1,18 +1,13 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/hugimuni-labs/brnrd/main/media/brnrd-boot.gif" width="420" alt="brnrd boot sequence: underscore, b_d, br_rd, brnrd">
+  <img src="media/brand/bd/bd-readme-icon.png" width="112" height="112" alt="the brnrd icon: the letters b and d overlapped">
 </p>
 
 <h1 align="center">brnrd</h1>
-<p align="center"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/brand/bd/bd-mark-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="media/brand/bd/bd-mark.svg">
-  <img src="media/brand/bd/bd-mark.svg" width="120" alt="the brnrd mark: the letters b and d overlapped and XOR-ed">
-</picture></p>
 <p align="center"><strong>Local agents go brr. From anywhere.</strong></p>
 
 <p align="center">
-  <strong>Message it the work. Come back to a result you can check.</strong><br>
-  brnrd keeps Claude Code or Codex working on the machine you leave on, reachable from your phone. Tell it the outcome once. The loom starts sessions on the CLI plans you already have, keeps a thread per piece of work, and comes back with a pull request, a file, or a written answer.
+  <strong>Hand it everything. Lose track of nothing.</strong><br>
+  brnrd keeps the coding agents you already pay for at work on your own machine: several unrelated jobs at once, a thread for each. Every job comes back as a pull request, a file or a written answer, and what was decided along the way is kept in a git repository you own.
 </p>
 
 <p align="center">
@@ -34,12 +29,15 @@ a place to come back to. A session ends and takes everything with it.
 
 **brnrd gives it a seat: a memory in git, a queue of work, and a line to you.**
 
-Write from your phone. The resident reads it, opens a thread, does the work,
-and answers in the same chat with a branch, a PR or a sourced answer. Leave
-the machine running and take the phone.
+Tell it the outcome once, from any chat. The resident opens a thread, does the
+work, and answers there with a branch, a PR or a sourced answer. The next
+session starts from what the last one wrote down. So does the next agent: when
+one plan runs out, the loom can pass the thread to another CLI you have signed
+in, [once you allow it](docs/quota-continuation.md).
 
-brnrd is **not another coding agent.** It runs the one you chose, on your
-machine, under your accounts.
+brnrd is **not another coding agent.** It runs the ones you chose, on your Mac
+or Linux machine, under your accounts. The code is open, and an install you run yourself
+needs no brnrd.dev account.
 
 <!-- support:reach-line -->
 **Reach it from Telegram, WhatsApp, GitHub or brnrd.dev.** On this machine, use the local board or pair your own Telegram bot.
