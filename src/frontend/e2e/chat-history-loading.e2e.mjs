@@ -186,14 +186,15 @@ for (const width of [390, 1440]) {
 			};
 			requestAnimationFrame(sample);
 		});
+		await B.page.waitForFunction(() => window.chatFrames.length > 0);
 		for (const count of [3, 15, 50]) {
 			parts['conversation/1'] = Array.from({ length: count }, (_, i) => message(50 - count + i));
 			B.loom.set(reindex(parts));
 			await B.page.locator('[data-letter="cold-' + (50 - count) + '"]').waitFor();
+			// A visible row can resolve before WebKit samples the next frame.
+			const sampled = await B.page.evaluate(() => window.chatFrames.length);
+			await B.page.waitForFunction((previous) => window.chatFrames.length > previous, sampled);
 		}
-		await B.page.evaluate(
-			() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-		);
 		const frames = await B.page.evaluate(() => {
 			window.chatSampling = false;
 			return window.chatFrames;
