@@ -7,7 +7,6 @@ was. A refusal writes nothing, so the previous owner still has it.
 
 from __future__ import annotations
 
-import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -44,23 +43,17 @@ def main(argv: list[str]) -> int:
 def open_letter(room: Path, sender: str, ident: str) -> str:
     """Print the body by recording that this strand opened it. ``to`` stays."""
     home = home_of_room(Path(room))
+    from .ledger_spool import preflight
+    preflight(home, "letter", "letter.read")
     facts = read_facts(home)
     letter = _find(facts, ident)
     if letter is None:
         raise PortError(f"letter: no letter {ident}")
     key = _key(letter)
-    from .mark import WALL
-    if os.environ.get(WALL) == "1":
-        from .port import _front, write_port
-        stem = mint(12)
-        write_port(room, stem, _front({
-            "kind": "letter.read", "id": f"{sender}/{stem}", "letter": key,
-        }))
-    else:
-        append(home, Fact(
-            kind="letter.read", by=f"strand:{sender}", id="letter.read:" + mint(12),
-            data={"letter": key, "strand": sender},
-        ))
+    append(home, Fact(
+        kind="letter.read", by=f"strand:{sender}", id="letter.read:" + mint(12),
+        data={"letter": key, "strand": sender},
+    ))
     return str(letter.data.get("body") or "")
 
 

@@ -262,18 +262,3 @@ def test_opening_a_clean_persons_letter_leaves_the_reader_clean(ledger):
     label = strand_label(read_facts(home), "s-bbbb-inbox",
                          self_root=home.root / "self", jack_log="")
     assert label == CLEAN
-
-
-def test_walled_letter_records_the_read_via_the_room_outbox(ledger):
-    from brr.loom.runtime.loom import _ingest
-    from test_wake import cli
-
-    home, seat = ledger
-    ident = inject_letter(home.root, to="thread:work", body="the words")
-    result = cli(["letter", "--room", str(seat), ident], env={"BRNRD_WALL": "1"})
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == "the words\n"
-    assert not any(fact.kind == "letter.read" for fact in read_facts(home))
-    _ingest(home)
-    reads = [fact.data for fact in read_facts(home) if fact.kind == "letter.read"]
-    assert reads == [{"letter": ident, "strand": seat.name}]

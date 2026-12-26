@@ -1417,6 +1417,11 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         else:
             fields["label"] = sender_label.trailer()
     text = _front(fields, "" if note is not None else body)
+    if wish_stamps or need_rows or results or opening is not None:
+        # All of these facts use the non-sense ledger route. Check before
+        # reopening a thread or letting the router see an outbox file.
+        from .ledger_spool import preflight
+        preflight(home, "send", "wish")
     reopened = []
     if wish_stamps:
         from .dispositions import is_person
@@ -1459,25 +1464,18 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         })
     else:
         write_port(room, stem, text)
-    from .ledger import LedgerConflict, append
-    try:
-        if wish_stamps and not ack:
-            for fact in (*reopened, *wish_stamps, *need_rows):
-                append(home, fact)
+    if wish_stamps and not ack:
+        from .ledger import append
+        for fact in reopened:
+            append(home, fact)
+        for stamp in wish_stamps:
+            append(home, stamp)
+        for row in need_rows:
+            append(home, row)
+    if results:
+        from .ledger import append
         for result in results:
             append(home, result)
-    except (LedgerConflict, ValueError, OSError) as exc:
-        # The router may already have taken the file. Preserve the receipt
-        # and distinguish incomplete wish records from a refused letter.
-        # Do not echo the sandbox's error text: the post-tool hook reads
-        # that text as a refusal and asks the body to repeat the call.
-        detail = f"{type(exc).__name__} (errno {exc.errno})" if isinstance(exc, OSError) else str(exc)
-        warning = (f"Letter {letter_id} queued. Its wish records could not all be saved: "
-                   f"{detail}. Record the missing wish changes separately.")
-        if echo is None:
-            print(warning, file=sys.stderr)
-        else:
-            echo.append(warning)
     if is_channel(to) and note is None:
         # The send door: a letter to a person's channel, recorded with its mark (refused above without one).
         from .audit import passage
@@ -1857,9 +1855,6 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
     if kind in {"letter", "note", "reincarnate", "face", "left-asked"} and gen is None:
         shown_kind = "molt" if kind == "reincarnate" else kind
         raise PortError(f"strand {strand} has no lease; refusing {shown_kind} {fact_id}")
-    if kind == "letter.read":
-        return Fact(kind=kind, by=f"strand:{strand}", id=fact_id,
-                    data={"letter": fm["letter"], "strand": strand})
     if kind == "letter":
         data: dict = {
             "id": fact_id, "to": fm["to"], "body": fm.get("body", ""),
