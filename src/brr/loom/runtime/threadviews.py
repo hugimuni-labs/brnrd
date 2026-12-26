@@ -344,6 +344,10 @@ class Checkpointer:
         self.projections = rep.projections
         self.startup = rep.startup
         self.router = rep.router
+        if self.router is not None:
+            # A citation outside the wishes' bounded letter index is looked up, never
+            # a reason to replay from row zero (WishState.letters).
+            self.wishes.letters = self.router.letter
         self.frontier = rep.frontier
         self.max_order = rep.max_order
         self.missing = rep.missing

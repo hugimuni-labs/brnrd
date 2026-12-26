@@ -326,6 +326,9 @@ class RouterState:
         # Latest fact time per install among every ingested fact (install_silent).
         self.latest_install: dict[str, float] = {}
         self._merged: dict[tuple, list[Fact]] = {}
+        # Letter rows by the letter's own id, extended to the rows' end when asked.
+        self._letters: dict[str, Fact] = {}
+        self._letters_read = 0
         self._bodies = _LetterBodies(self.lock)
 
     @property
@@ -754,6 +757,18 @@ class RouterState:
     def has_id(self, ident: str) -> bool:
         with self.lock:
             return ident in self.raw_by_id
+
+    def letter(self, cid: str) -> Fact | None:
+        """The ledger's letter row with this letter id; None when no such letter is folded.
+
+        Every letter row is kept, so None is an answer: the letter is not written yet.
+        """
+        with self.lock:
+            rows = self.raw_by_kind.get("letter", ())
+            for fact in rows[self._letters_read:]:
+                self._letters[str(fact.data.get("id", fact.id))] = fact
+            self._letters_read = len(rows)
+            return self._letters.get(str(cid))
 
     def letter_body_ok(self, fact: Fact) -> bool:
         """False when this stored letter's body was omitted at serialization
@@ -2098,10 +2113,6 @@ def load_shared(home, *, blocking=True) -> SharedFacts:
     found_w, found_t, found_p, found_s, found_r = founds
     # thread-reads
     threads = _build_threads(home, found_t, tail_sorted)
-    # wishes: lazy chunks plus the tail's wish-relevant rows
-    from .checkpoint import CompactWishes
-    wish_tail = [f for f in tail_sorted if f.kind in WISH_KINDS]
-    wishes = CompactWishes(home, found_w, union(wish_tail) if wish_tail else [])
     # projections
     pdata = found_p["data"].get("projections_zlib")
     if not isinstance(pdata, (str, bytes, bytearray, memoryview)):
@@ -2156,6 +2167,11 @@ def load_shared(home, *, blocking=True) -> SharedFacts:
         raise CkFallback(str(exc)) from exc
     except Exception as exc:
         raise CkFallback(f"malformed router checkpoint: {type(exc).__name__}: {exc}") from exc
+    # wishes: lazy chunks plus the tail's wish-relevant rows, with the router's
+    # letters to settle a citation the bounded letter index does not hold.
+    from .checkpoint import CompactWishes
+    wish_tail = [f for f in tail_sorted if f.kind in WISH_KINDS]
+    wishes = CompactWishes(home, found_w, union(wish_tail) if wish_tail else [], letters=router.letter)
     shared = SharedFacts(router, threads=threads, wishes=wishes,
                          projections=projections, home=home)
     clock = base.get("max_order")

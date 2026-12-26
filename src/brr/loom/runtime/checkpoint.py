@@ -1271,8 +1271,6 @@ def resume_replay(home, *, known_ids=None, stop=None):
                 record = json.loads(line)
                 row = _reverse_undo(record["w"], record.get("u"))
                 wstate.found[row["id"]] = wish_from_row(row)
-        if ordered_tail:
-            wstate.ingest(ordered_tail)
     except (Fallback, ReplayStopped):
         raise
     except WishFallback as exc:
@@ -1335,6 +1333,16 @@ def resume_replay(home, *, known_ids=None, stop=None):
         raise Fallback(str(exc)) from exc
     except Exception as exc:
         raise Fallback(f"malformed router checkpoint: {type(exc).__name__}: {exc}") from exc
+    # The wishes' tail folds last: the router's letters settle a citation that
+    # the bounded letter index does not hold.
+    wstate.letters = rstate.letter
+    if ordered_tail:
+        try:
+            wstate.ingest(ordered_tail)
+        except WishFallback as exc:
+            raise Fallback(str(exc)) from exc
+        except Exception as exc:
+            raise Fallback(f"malformed wishes checkpoint: {type(exc).__name__}: {exc}") from exc
     # Clocks, missing predecessors and the id oracle for later advances.
     clock = base.get("max_order")
     best = None if clock is None else (int(clock[0]), int(clock[1]), str(clock[2]), str(clock[3]))
@@ -1804,10 +1812,11 @@ class CompactWishes(Mapping):
     final and is served as is.
     """
 
-    def __init__(self, home, found, tail_facts):
+    def __init__(self, home, found, tail_facts, *, letters=None):
         self.home = home
         self.id = found["id"]
         self.data = found["data"]
+        self._letters = letters  # see WishState.letters
         self.tail = list(tail_facts)
         self._index = None
         self._payload = None
@@ -1975,6 +1984,7 @@ class CompactWishes(Mapping):
         from .wishviews import WishState, _letter_meta, wish_from_row
         globals_ = _unpack(self.data["wishes_state"])
         state = WishState.restore_globals(globals_)
+        state.letters = self._letters
         letter_wishes = globals_.get("letter_wishes") or {}
         cross_met = globals_.get("cross_met") or {}
         writer_sensitive = globals_.get("writer_sensitive") or []

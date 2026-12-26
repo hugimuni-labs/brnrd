@@ -1607,6 +1607,86 @@ def test_trimmed_wish_history_folds_a_forward_reference_within_the_tail(tmp_path
     assert load_shared(home).wishes is not None
 
 
+def _trimmed_home(tmp_path, monkeypatch):
+    """A home whose checkpoint's letter index holds two of its three letters; no replay is allowed after it."""
+    from brr.loom.runtime import wishviews
+
+    monkeypatch.setattr(wishviews, "SEEN_LIMIT", 2)
+    home = Home(tmp_path, install="aaaa")
+    _write(home, [row(1, "lease", data={"thread": "work", "strand": "s-work", "gen": 1})] + [
+        row(2 + i, "letter", by="person:p-person", ident=f"s-p/{i}", data={
+            "id": f"s-p/{i}", "to": "thread:work", "from": "p-person", "body": str(i)})
+        for i in range(3)] + [
+        row(8, "wish", by="strand:s-work", ident="w-ask", data={
+            "wish": "w-ask", "says": [], "from": "resident", "line": "may I?", "thread": "work",
+            "answered_by": "reply"})])
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    assert publisher.wishes._seen_trimmed and "s-p/0" not in publisher.wishes._seen
+
+    def replay(*_a, **_k):
+        raise AssertionError("the checkpoint writer replayed the ledger from row zero")
+
+    monkeypatch.setattr(publisher, "_replay", replay)
+    return home, publisher
+
+
+def _citing(kind, ref):
+    if kind == "wish":
+        return row(50, "wish", by="strand:s-work", ident="w-cites", data={
+            "wish": "w-cites", "says": [{"letter": ref}], "from": "person",
+            "line": "cites a letter", "thread": "work"})
+    return row(50, "wish.verdict", by="strand:s-work", ident="wish.verdict:1", data={
+        "wish": "w-ask", "as": "answered", "ref": ref})
+
+
+@pytest.mark.parametrize("kind", ["wish", "wish.verdict"])
+def test_a_citation_read_before_its_letter_lands_forces_no_load_and_no_replay(tmp_path, monkeypatch, kind):
+    """Opening a thread appends the wish, then the letter it cites. 2026-12-26: 17 of 17 refusals
+    "wish cites a letter outside the checkpoint" were a read between the two appends."""
+    from brr.loom.runtime.routerviews import load_shared
+
+    home, publisher = _trimmed_home(tmp_path, monkeypatch)
+    live = load_shared(home)
+    _write(home, [_citing(kind, "s-p/next")])
+    assert live.advance(home), "a read between a wish and its letter was refused"
+    same_wishes(live.told_wishes(), full_views(home))
+    same_wishes(load_shared(home).told_wishes(), full_views(home))
+    publisher.step(force=True)  # publishes while the letter is still to come
+    between = load_shared(home)
+    same_wishes(between.told_wishes(), full_views(home))
+
+    _write(home, [row(51, "letter", by="person:p-person", ident="s-p/next", data={
+        "id": "s-p/next", "to": "thread:work", "from": "p-person", "body": "here"})])
+    full = full_views(home)
+    assert (full["w-cites"].said_at if kind == "wish" else full["w-ask"].answer), \
+        "the letter moves nothing in the oracle: this test proves nothing"
+    for view in (live, between):
+        assert view.advance(home)
+        same_wishes(view.told_wishes(), full)
+    same_wishes(load_shared(home).told_wishes(), full)
+    publisher.step(force=True)
+    same_wishes(load_shared(home).told_wishes(), full)
+    resumed = Checkpointer(home)
+    assert resumed.resume()
+
+
+@pytest.mark.parametrize("kind", ["wish", "wish.verdict"])
+def test_a_citation_of_a_letter_older_than_the_index_reads_it_from_the_router(tmp_path, monkeypatch, kind):
+    from brr.loom.runtime.routerviews import load_shared
+
+    home, publisher = _trimmed_home(tmp_path, monkeypatch)
+    live = load_shared(home)
+    _write(home, [_citing(kind, "s-p/0")])
+    full = full_views(home)
+    assert live.advance(home)
+    same_wishes(live.told_wishes(), full)
+    same_wishes(load_shared(home).told_wishes(), full)
+    assert Checkpointer(home).resume(), "a restarted writer replayed the ledger from row zero"
+    publisher.step(force=True)
+    same_wishes(load_shared(home).told_wishes(), full)
+
+
 def test_bulk_scan_reads_only_appended_shard(tmp_path, monkeypatch):
     from brr.loom.runtime import checkpoint, ledger
     from brr.loom.runtime.routerviews import load_shared
