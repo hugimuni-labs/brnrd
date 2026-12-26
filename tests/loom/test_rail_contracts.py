@@ -29,7 +29,7 @@ from brr.loom.runtime import adapters, jack
 from brr.loom.runtime.briefing import section
 from brr.loom.runtime.selfrepo import run_wake
 
-from test_runs import _kill, _parse, _seat
+from test_runs import _holding, _kill, _parse, _seat
 from test_wishes import command, ledger  # noqa: F401 (fixture)
 
 BODIES = Path(adapters.__file__).parent / "bodies"
@@ -70,13 +70,12 @@ def _start_long_run(home, seat, tmp_path):
     return info["run"].strip(), int(info["pid"]), release
 
 
-def _held_while_in_flight(start, release, wait=20):
+def _held_while_in_flight(start, release, seat, wait=60):
     """Run the body's stop hook in a thread: still held while the run goes, back when it ends."""
     box = {}
     thread = threading.Thread(target=lambda: box.setdefault("out", start()))
     thread.start()
-    time.sleep(0.5)
-    assert thread.is_alive(), "the stop hook returned while the run was still in flight"
+    assert _holding(seat, thread), "the stop hook returned while the run was still in flight"
     release.touch()
     thread.join(wait)
     assert not thread.is_alive(), "the stop hook did not return when the run ended"
@@ -96,7 +95,7 @@ def test_deepseek_and_openrouter_stop_hooks_hold_a_run_in_flight_and_report_its_
         out = _held_while_in_flight(
             lambda: jack.execute("stop", seat, json.dumps({
                 "hook_event_name": "Stop", "stop_hook_active": False,
-            })), release)
+            })), release, seat)
         payload = json.loads(out)
         assert payload["decision"] == "block"
         assert f"run {rid} ended: exit 3" in payload["reason"]
@@ -124,7 +123,7 @@ def test_a_copilot_stop_hook_holds_a_run_in_flight_and_reports_its_end(
         return json.loads(done.stdout)
 
     try:
-        payload = _held_while_in_flight(copilot_stop, release)
+        payload = _held_while_in_flight(copilot_stop, release, seat)
         assert payload["decision"] == "block"
         assert f"run {rid} ended: exit 3" in payload["reason"]
         assert "done line" in payload["reason"]
@@ -161,7 +160,7 @@ def test_an_opencode_stop_hook_holds_a_run_in_flight_and_reports_its_end(
         return json.loads(out_path.read_text())
 
     try:
-        payload = _held_while_in_flight(opencode_stop, release)
+        payload = _held_while_in_flight(opencode_stop, release, seat)
         assert payload["prompts"], "the bridge did not prompt the session with the stop block"
         text = payload["prompts"][0]["text"]
         assert f"run {rid} ended: exit 3" in text

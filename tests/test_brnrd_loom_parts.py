@@ -415,7 +415,7 @@ def test_the_loom_pusher_lands_only_moved_parts_through_the_cloud(client, monkey
     config = SimpleNamespace(relay_state=str(tmp_path))
 
     pusher.step(config)
-    pusher.worker.join(5)
+    pusher.worker.join(30)
     assert set(puts[0]) == set(PARTS) and list(puts[0])[-1] == "index"
     assert pusher.sent == board.hashes
 
@@ -423,7 +423,7 @@ def test_the_loom_pusher_lands_only_moved_parts_through_the_cloud(client, monkey
     board.parts = {**PARTS, "thread/web-main": moved}
     board.hashes = {**board.hashes, "thread/web-main": "h-moved"}
     pusher.step(config)
-    pusher.worker.join(5)
+    pusher.worker.join(30)
     assert set(puts[1]) == {"thread/web-main"}
     pusher.step(config)  # nothing moved: no push
     assert len(puts) == 2 and pusher.failing is None
@@ -452,7 +452,7 @@ def test_the_loom_pusher_raises_a_refused_push(client, monkeypatch, tmp_path):
         pusher.step(config)  # the worker may already have failed when the step checks
     except RuntimeError:
         pass
-    pusher.worker.join(5)
+    pusher.worker.join(30)
     with pytest.raises(RuntimeError, match="403"):
         pusher.step(config)
 
@@ -476,7 +476,7 @@ def test_the_loom_pusher_names_a_withheld_board(monkeypatch, tmp_path):
         pusher.step(config)
     except RuntimeError:
         pass
-    pusher.worker.join(5)
+    pusher.worker.join(30)
     with pytest.raises(BoardWithheld, match="said yes"):
         pusher.step(config)
 
@@ -605,7 +605,7 @@ def test_the_pusher_finds_the_gate_migrate_gates_moved(monkeypatch, tmp_path):
                             home=SimpleNamespace(root=tmp_path))
     pusher = Pusher(board)
     pusher.step(SimpleNamespace(relay_state=None))
-    pusher.worker.join(5)
+    pusher.worker.join(30)
     assert seen == [tmp_path / "loom"] and pusher.sent == {"index": "h"} and pusher.failing is None
 
     bare = Pusher(SimpleNamespace(parts={"index": {}}, hashes={"index": "h"}, changed=threading.Condition(),

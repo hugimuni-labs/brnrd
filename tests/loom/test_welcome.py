@@ -57,7 +57,7 @@ ctx = Ctx(Path(sys.argv[1]))
 owed = ctx.owed()
 marker = Path({str(marker)!r})
 if not marker.exists():
-    marker.write_text(json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
+    ctx.handoff(marker, json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
 for letter in owed:
     if letter.body.startswith("welcome:"):
         ctx.send("thread:inbox", note="read", re=letter.id)
@@ -127,7 +127,7 @@ ctx = Ctx(Path(sys.argv[1]))
 owed = ctx.owed()
 marker = Path({str(marker)!r})
 if not marker.exists():
-    marker.write_text(json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
+    ctx.handoff(marker, json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
 for letter in owed:
     if letter.body.startswith("welcome:"):
         ctx.send("thread:inbox", note="read", re=letter.id)
@@ -241,7 +241,7 @@ ctx = Ctx(Path(sys.argv[1]))
 owed = ctx.owed()
 marker = Path({str(marker)!r})
 if not marker.exists():
-    marker.write_text(json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
+    ctx.handoff(marker, json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
 for letter in owed:
     ctx.send("thread:inbox", note="read", re=letter.id)
 ''')

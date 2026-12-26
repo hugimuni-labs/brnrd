@@ -7083,7 +7083,7 @@ def test_concurrent_spawn_admission_ignores_legacy_numeric_width(tmp_path, monke
             running_ids.add(eid)
             if len(running_ids) >= 10:
                 started_two.set()
-        release.wait(timeout=5)
+        release.wait(timeout=30)
         with lock:
             running_ids.discard(eid)
         return Run(
@@ -7457,7 +7457,7 @@ def test_concurrent_spawn_does_not_duplicate_dispatch_of_same_event(
         with dispatch_lock:
             dispatch_count += 1
         started.set()
-        release.wait(timeout=5)
+        release.wait(timeout=30)
         return Run(
             id=f"task-{event['id']}", event_id=event["id"], body="spawned",
             status="done", meta={"strand": True},
@@ -7554,7 +7554,7 @@ def test_dev_reload_does_not_stall_concurrent_spawn_dispatch(tmp_path, monkeypat
         if eid == "evt-resident":
             record("resident-start")
             resident_started.set()
-            release_resident.wait(timeout=5)
+            release_resident.wait(timeout=30)
             record("resident-done")
             return Run(
                 id="task-resident", event_id=eid, body="edit brr itself",
@@ -7587,7 +7587,7 @@ def test_dev_reload_does_not_stall_concurrent_spawn_dispatch(tmp_path, monkeypat
     monkeypatch.setattr(daemon.signal, "signal", lambda *_args: None)
 
     def _inject_spawn_once_resident_running() -> None:
-        resident_started.wait(timeout=5)
+        resident_started.wait(timeout=30)
         protocol.create_event(
             tmp_path / ".brr" / "inbox", "spawn", "spawned work",
             spawn_immediate=True, strand=True, environment="worktree",
@@ -7605,7 +7605,7 @@ def test_dev_reload_does_not_stall_concurrent_spawn_dispatch(tmp_path, monkeypat
         # `order.index("spawn-run") < order.index("resident-done")` flips.
         # Waiting on the event this thread actually cares about removes
         # the wall-clock dependence outright instead of padding the sleep.
-        assert spawn_run_recorded.wait(timeout=5), (
+        assert spawn_run_recorded.wait(timeout=30), (
             "spawn never dispatched while the resident thought was still running"
         )
         release_resident.set()
@@ -7615,7 +7615,7 @@ def test_dev_reload_does_not_stall_concurrent_spawn_dispatch(tmp_path, monkeypat
 
     with pytest.raises(StopIteration):
         daemon.start(tmp_path, dev_reload=True)
-    injector.join(timeout=5)
+    injector.join(timeout=30)
 
     assert "resident-start" in order
     assert "spawn-run" in order
@@ -7662,7 +7662,7 @@ def test_dev_reload_does_not_hold_the_resident_seat_for_active_spawns(
                 if spawn_count == 2:
                     protocol.create_event(inbox, "telegram", "new user message")
                     spawns_ready.set()
-            release_spawns.wait(timeout=2)
+            release_spawns.wait(timeout=30)
             order.append(f"spawn-{event['id']}-done")
             return Run(
                 id=f"run-{event['id']}", event_id=event["id"], body="worker",

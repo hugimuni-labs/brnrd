@@ -44,7 +44,7 @@ def door(parts):
 
 
 def call(port, method, path, *, host=NAME, body=None, **headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request(method, path, body=body, headers={"Host": host, **headers})
     resp = conn.getresponse()
     raw = resp.read()

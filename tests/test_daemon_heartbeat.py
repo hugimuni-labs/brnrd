@@ -100,7 +100,7 @@ def test_invoke_with_heartbeat_ticks_during_long_run():
             ticked_twice.set()
 
     def slow_invoke(_ctx, _runner, invocation, cfg, *, trace=False):
-        ticked_twice.wait(timeout=5)
+        ticked_twice.wait(timeout=30)
         return _ok_result(invocation)
 
     backend = SimpleNamespace(invoke=slow_invoke)

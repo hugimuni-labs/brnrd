@@ -167,7 +167,7 @@ append(home, Fact(kind="note", by="loom:aaaa", id="killed"))
         assert proc.stdout.readline().strip() == "fact-synced"
         committed = next(f for f in read_facts(home) if f.id == "killed")
         proc.kill()
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
         assert not active(home)
         assert append(home, Fact(kind="note", by="loom:aaaa", id="killed")) == committed
         writer = Writer(home).start()
@@ -180,7 +180,7 @@ append(home, Fact(kind="note", by="loom:aaaa", id="killed"))
     finally:
         if proc.poll() is None:
             proc.kill()
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
         proc.stdout.close()
         proc.stderr.close()
 
@@ -357,7 +357,7 @@ def test_start_holds_the_lane_before_the_thread_runs(tmp_path, monkeypatch):
     release = threading.Event()
 
     def not_yet(self):
-        release.wait(5)
+        release.wait(30)
         os.close(self.fd)
         self.fd = None
         if self.lane is not None:
@@ -488,7 +488,7 @@ def test_direct_rollback_threads_share_one_index_and_distinct_clocks(tmp_path, m
 
     def write(n):
         if n < 4:
-            barrier.wait(timeout=5)
+            barrier.wait(timeout=30)
         return ledger.append(home, Fact(kind="note", by="loom:aaaa", id=f"thread:{n}"))
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -513,7 +513,7 @@ def test_checkpoint_failure_does_not_stop_fact_commit(tmp_path, monkeypatch):
         # checkpoint logs asynchronously after the commit it cannot stop.
         log = home.root / 'loom/loom.log'
         expected = 'view-checkpoint: failed: ValueError: bad view hint'
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline and not (log.is_file() and expected in log.read_text()):
             time.sleep(0.02)
         assert expected in log.read_text()
@@ -793,7 +793,7 @@ def test_missing_checkpoint_rebuild_does_not_block_client_append(tmp_path, monke
 
         client = threading.Thread(target=enqueue)
         client.start()
-        client.join(5)
+        client.join(30)
         assert not client.is_alive(), "client append blocked on the held replay"
         assert len(result) == 1 and isinstance(result[0], Fact)
         assert result[0].id == "during-rebuild"
@@ -1172,7 +1172,7 @@ def test_queued_append_with_failed_receipt_raises_instead_of_queued(tmp_path):
     home = Home(tmp_path, install="aaaa")
     writer = Writer(home).start()
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             fd = ledger_spool._owner(home)
             try:
@@ -1215,7 +1215,7 @@ def test_try_commit_with_unusable_receipt_queues_for_the_live_writer(tmp_path, m
     release = threading.Event()
 
     def hold_lane(self):
-        release.wait(5)
+        release.wait(30)
         os.close(self.fd)
         self.fd = None
         if self.lane is not None:

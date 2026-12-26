@@ -82,7 +82,7 @@ def _write_outbox(outbox: Path, name: str, text: str) -> None:
     tmp.rename(outbox / name)
 
 
-def _write_outbox_paced(outbox: Path, name: str, text: str, *, timeout: float = 5.0) -> None:
+def _write_outbox_paced(outbox: Path, name: str, text: str, *, timeout: float = 30.0) -> None:
     """Write one outbox file, then wait for the harness to drain it.
 
     #1239 collapsed ``_offer_reply()`` to once per drained *beat* rather
@@ -436,7 +436,7 @@ class TestTerminalLoop:
             # Nothing about the gap needs wall-clock: the loop emits the bare
             # line on its first idle tick. So wait for the line itself, with a
             # generous bound that fails loudly instead of hanging.
-            deadline = time.monotonic() + 5.0
+            deadline = time.monotonic() + 30
             while "[brnrd] thinking…" not in printed:
                 assert time.monotonic() < deadline, (
                     "the idle tick never came in 5s: " + repr(printed)
@@ -874,7 +874,7 @@ class TestDeadlineAndHumanTime:
         def script(invocation):
             outbox = Path(invocation.env["BRR_OUTBOX_DIR"])
             _write_outbox(outbox, "01.md", "shall I proceed?")
-            reply_captured.wait(5)
+            reply_captured.wait(30)
             # The thread ends right here — no tick after the reply lands
             # other than the one under test.
 

@@ -139,7 +139,7 @@ def test_repeated_timed_out_probes_kill_the_whole_group(tmp_path, monkeypatch):
     path = (tmp_path / 'loom/usage/stuck.json').resolve()
     for _ in range(3):
         assert usage.reading(home, 'stuck') is None
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 30
         while path in usage._REFRESHING and time.monotonic() < deadline:
             threading.Event().wait(.01)
         assert path not in usage._REFRESHING

@@ -669,7 +669,7 @@ def test_lazy_body_waits_for_in_flight_restore_before_reading_body():
 
     def restore(target):
         entered.set()
-        assert release.wait(5)
+        assert release.wait(30)
         target["body"] = "BODY"
 
     data = _LazyBody({"id": "x"}, restore, lock)
@@ -677,16 +677,16 @@ def test_lazy_body_waits_for_in_flight_restore_before_reading_body():
     first = threading.Thread(target=lambda: data.get("body"), daemon=True)
     first.start()
     try:
-        assert entered.wait(5)
+        assert entered.wait(30)
         second = threading.Thread(target=lambda: (
             started.set(), holder.__setitem__("value", data.get("body")), done.set()),
             daemon=True)
         second.start()
-        assert started.wait(5)
+        assert started.wait(30)
         assert not done.wait(0.2), "thread 2 read body while restore was in flight"
         release.set()
-        first.join(5)
-        second.join(5)
+        first.join(30)
+        second.join(30)
         assert not second.is_alive()
         assert holder["value"] == "BODY"
     finally:

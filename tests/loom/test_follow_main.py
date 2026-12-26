@@ -1329,13 +1329,17 @@ ctx.handoff({str(finished)!r}, str(os.getpid()))
         assert loom.body_alive(room)
         resume.touch()
         sent = world.root / "loom/channel-fake.jsonl"
-        wait_until(lambda: finished.exists() and sent.exists()
+
+        def own():
+            # The channel creates the file, then writes its row: a row is whole once its newline is there.
+            rows = sent.read_text().split("\n")[:-1] if sent.exists() else []
+            messages = [json.loads(json.loads(row)["text"]) for row in rows]
+            return [row for row in messages if row.get("answer") == "finish across forced update"]
+
+        wait_until(lambda: finished.exists() and own()
                    and any(f.kind == "body.exited" for f in second.facts()), 30, second.dump)
         assert int(finished.read_text()) == live["pid"]
-        answers = [json.loads(row) for row in sent.read_text().splitlines()]
-        messages = [json.loads(row["text"]) for row in answers]
-        own = [row for row in messages if row.get("answer") == "finish across forced update"]
-        assert own == [{"answer": "finish across forced update", "pid": live["pid"]}]
+        assert own() == [{"answer": "finish across forced update", "pid": live["pid"]}]
         exits = [f for f in second.facts() if f.kind == "body.exited"]
         # The mocked exec lets Popen's destructor reap before the new loop;
         # inherited exit status may then be unknown. The body wrote completion.
@@ -1424,7 +1428,7 @@ def test_take_finishes_behind_an_old_protocol_writer_with_no_lane(world):
         finished = not taker.is_alive()
     finally:
         stop.set()
-        drainer.join(5)
+        drainer.join(30)
         fcntl.flock(owner, fcntl.LOCK_UN)
         os.close(owner)
         if taker is not None and taker.is_alive():

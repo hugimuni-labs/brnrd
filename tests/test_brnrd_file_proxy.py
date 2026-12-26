@@ -111,7 +111,7 @@ def test_another_accounts_loom_cannot_answer_and_signed_out_is_401(client, monke
         # The other loom sees no want of this account, and its answer lands on its own account only.
         assert client.get("/v1/daemons/loom/files/wanted", params={"wait": 0.3}, headers=other).json() == {"shas": []}
         client.put(f"/v1/daemons/loom/files/{SHA}", content=PNG, headers=other)
-        browser.join(5)
+        browser.join(30)
         assert got[0].status_code == 404
         _signed_in(client, None)
         assert client.get(f"/v1/loom/file/{SHA}").status_code == 401

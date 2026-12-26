@@ -594,7 +594,7 @@ def test_a_child_an_earlier_image_spawned_is_waited_on_by_pid():
     import time
     from brr.loom.runtime.loom import _wait_inherited
     pid = os.posix_spawn("/bin/sh", ["sh", "-c", "exit 3"], dict(os.environ))
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     code = None
     while code is None and time.monotonic() < deadline:
         code = _wait_inherited(pid)

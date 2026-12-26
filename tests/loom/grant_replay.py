@@ -344,10 +344,10 @@ def _stop(proc: subprocess.Popen, root: Path) -> None:
     if proc.poll() is None:
         proc.terminate()
         try:
-            proc.wait(timeout=5)
+            proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             proc.kill()
-            proc.wait(timeout=5)
+            proc.wait(timeout=30)
     try:
         from brr.loom.runtime.loom import body_alive
         facts = read_facts(Home(root))

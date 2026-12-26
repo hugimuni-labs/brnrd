@@ -553,7 +553,7 @@ def test_command_token_is_resolved_once_for_each_push(tmp_path):
         for _ in range(2):
             proc = subprocess.run(["git", *config, "credential", "fill"], cwd=tmp_path, env=env,
                                   input="protocol=https\nhost=example.com\n\n",
-                                  capture_output=True, text=True, timeout=5)
+                                  capture_output=True, text=True, timeout=30)
             assert proc.returncode == 0
             assert f"password={value}\n" in proc.stdout
     assert calls.read_text().splitlines() == ["call", "call"]

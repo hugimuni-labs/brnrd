@@ -108,7 +108,7 @@ def test_a_restart_closes_a_streak_its_predecessor_left_open(tmp_path):
 def test_a_streak_that_lasts_is_told_to_the_home_thread_once(tmp_path, monkeypatch):
     root = tmp_path / "home"
     write_thread(root, "inbox", "Brnrd", "inbox")
-    monkeypatch.setattr(health, "NOTICE_AFTER", 0)
+    monkeypatch.setattr(health, "NOTICE_AFTER", -1)  # below 0: see test_loom_mirror
     monkeypatch.setattr(health, "MAX_BACKOFF", 1)
 
     def broken(*_args):

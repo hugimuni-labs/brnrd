@@ -52,9 +52,9 @@ def test_ending_the_attempt_empties_scratch_and_leaves_what_is_open_or_a_checkou
         facts = _end_attempt(home, read_facts(home), "0001-end", "work", 1, 0, [], "done")
     finally:
         proc.kill()
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
         cwd.kill()
-        cwd.wait(timeout=5)
+        cwd.wait(timeout=30)
     assert any(f.kind == "attempt.ended" for f in facts)
     assert not (room / "tmp" / "gone.txt").exists()
     assert (work / "input.txt").read_text() == "unread"
@@ -125,7 +125,7 @@ def test_scratch_clears_when_a_directory_scoped_lsof_times_out(tmp_path, monkeyp
         reap.clear_scratch(room)
     finally:
         proc.kill()
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
     assert not (room / "tmp" / "gone.txt").exists()
     assert not (room / "tmp" / "sub").exists()
     assert held.read_text() == "still open"

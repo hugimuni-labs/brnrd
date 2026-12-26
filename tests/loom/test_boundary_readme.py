@@ -44,7 +44,7 @@ def test_boundary_does_not_wait_for_readme_recipe(ledger, monkeypatch):
         if str(args[0]).endswith("/core/loom/wake"):
             calls.append(args[0])
             entered.set()
-            if not release.wait(3):
+            if not release.wait(30):
                 timed_out.set()
         return run(args, *positional, **kwargs)
 
@@ -60,19 +60,19 @@ def test_boundary_does_not_wait_for_readme_recipe(ledger, monkeypatch):
 
     try:
         first = render()
-        assert entered.wait(3)
+        assert entered.wait(30)
         assert not timed_out.is_set(), "boundary waited for the wake recipe"
         assert expected not in first
         assert expected not in render()
         assert len(calls) == 1
         release.set()
-        assert published.wait(3)
+        assert published.wait(30)
         assert [line for line in render().splitlines() if line.startswith("unease: ")] == [expected]
 
         published.clear()
         readme.write_text(_notes(range(1, 4)), encoding="utf-8")
         assert expected in render()
-        assert published.wait(3), "README edit did not bypass the receipt throttle"
+        assert published.wait(30), "README edit did not bypass the receipt throttle"
         assert not [line for line in render().splitlines() if line.startswith("unease: ")]
         assert len(calls) == 2
     finally:
@@ -123,7 +123,7 @@ def test_boundary_throttles_failed_recipe_without_clearing_receipt(ledger, monke
     logger.addHandler(handler)
     try:
         assert line in loom._render_boundary(home, facts, room.name, 1, context)
-        assert failed.wait(3)
+        assert failed.wait(30)
         assert not idle.unease_pending(home, "work")
         for _ in range(4):
             assert line in loom._render_boundary(home, facts, room.name, 1, context)

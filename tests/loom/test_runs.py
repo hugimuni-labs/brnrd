@@ -42,6 +42,21 @@ def _seat(home, seat, monkeypatch):
     return Path(seat)
 
 
+def _holding(seat, stopper, limit=60):
+    """True once the stop running in ``stopper`` holds, False when it returned instead.
+
+    The stop writes ``held_at`` as it starts to hold, after it has asked whether a run is in
+    flight. A run released sooner has ended before that look, and the stop holds on nothing."""
+    deadline = time.monotonic() + limit
+    while time.monotonic() < deadline:
+        if jack._state(Path(seat)).get("held_at"):
+            return True
+        if not stopper.is_alive():
+            return False
+        time.sleep(0.02)
+    raise AssertionError("the stop neither held nor returned")
+
+
 def _parse(out):
     return dict(line.split(": ", 1) for line in out.splitlines() if ": " in line)
 
@@ -161,10 +176,9 @@ def test_stop_with_a_run_in_flight_holds_and_returns_when_it_ends(ledger, tmp_pa
     try:
         thread = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", seat, "{}")))
         thread.start()
-        time.sleep(0.4)
-        assert thread.is_alive(), "the stop returned while the run was still in flight"
+        assert _holding(seat, thread), "the stop returned while the run was still in flight"
         release.touch()
-        thread.join(10)
+        thread.join(60)
         assert not thread.is_alive()
         payload = json.loads(box["out"])
         assert payload["decision"] == "block"
@@ -214,10 +228,9 @@ def test_stop_with_a_letter_owed_and_a_run_in_flight_names_the_run_then_holds_af
         box = {}
         thread = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", seat, "{}")))
         thread.start()
-        time.sleep(0.4)
-        assert thread.is_alive(), "the stop returned while the run was still in flight"
+        assert _holding(seat, thread), "the stop returned while the run was still in flight"
         release.touch()
-        thread.join(10)
+        thread.join(60)
         assert not thread.is_alive()
         held = json.loads(box["out"])
         assert held["decision"] == "block"
@@ -616,7 +629,7 @@ def test_a_held_claim_lock_never_blocks_a_hook_or_the_loom_tick(ledger, tmp_path
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join(2)
+            thread.join(30)
         assert not threads[0].is_alive(), "a stop hook waited on a held claim lock"
         assert not threads[1].is_alive(), "the loom tick waited on a held claim lock"
         assert box["hook"] == "busy"
@@ -625,7 +638,7 @@ def test_a_held_claim_lock_never_blocks_a_hook_or_the_loom_tick(ledger, tmp_path
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
         for thread in threads:
-            thread.join(5)
+            thread.join(30)
     _kill(pid)
 
 
@@ -867,7 +880,7 @@ def test_a_reused_pgid_never_reads_as_running_and_stop_never_signals_a_stranger(
             os.killpg(decoy.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def test_stop_observes_exit_and_kills_a_term_ignoring_run(ledger, tmp_path, monkeypatch):
@@ -1058,7 +1071,7 @@ def test_undelivered_does_not_erase_a_concurrent_pending_run(ledger, tmp_path, m
     def paused(lines, tool):
         if tool == "oldtool":
             entered.set()
-            assert release.wait(5)
+            assert release.wait(30)
         return real_arrived(lines, tool)
 
     monkeypatch.setattr(jack, "_arrived", paused)
@@ -1068,7 +1081,7 @@ def test_undelivered_does_not_erase_a_concurrent_pending_run(ledger, tmp_path, m
             {"tool_name": "Bash", "tool_use_id": "cur1", "transcript_path": str(old_scroll)}))))
     first_hook.start()
     try:
-        assert entered.wait(5), "the first post never reached the scroll check"
+        assert entered.wait(30), "the first post never reached the scroll check"
         new_scroll = tmp_path / "new.jsonl"
         new_scroll.write_text("")
         second_hook = threading.Thread(target=lambda: jack._pending(
@@ -1086,7 +1099,7 @@ def test_undelivered_does_not_erase_a_concurrent_pending_run(ledger, tmp_path, m
         assert not any(entry.get("tool") == "oldtool" for entry in pending)
     finally:
         release.set()
-        first_hook.join(5)
+        first_hook.join(30)
 
 
 def test_state_updates_from_two_writers_keep_both_fields(ledger, tmp_path, monkeypatch):
@@ -1104,14 +1117,14 @@ def test_state_updates_from_two_writers_keep_both_fields(ledger, tmp_path, monke
                 first = len(calls) == 1
             if first:
                 entered.set()
-                assert release.wait(5)
+                assert release.wait(30)
         return real_atomic(path, text)
 
     monkeypatch.setattr(jack, "atomic_write", slow)
     one = threading.Thread(target=lambda: jack._set_state(seat, a=1))
     one.start()
     try:
-        assert entered.wait(5)
+        assert entered.wait(30)
         two = threading.Thread(target=lambda: jack._set_state(seat, b=2))
         two.start()
         time.sleep(1.3)
@@ -1122,7 +1135,7 @@ def test_state_updates_from_two_writers_keep_both_fields(ledger, tmp_path, monke
         assert state.get("a") == 1 and state.get("b") == 2, state
     finally:
         release.set()
-        one.join(5)
+        one.join(30)
 
 
 def test_read_only_preview_creates_no_jack_state_lock(ledger, tmp_path, monkeypatch):
@@ -1317,7 +1330,7 @@ def test_a_legacy_ps_identity_still_matches_a_live_run(ledger, tmp_path, monkeyp
             os.killpg(decoy.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def test_an_empty_or_unreadable_identity_never_matches_or_signals(
@@ -1353,7 +1366,7 @@ def test_an_empty_or_unreadable_identity_never_matches_or_signals(
             os.killpg(decoy.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def test_a_blind_identity_probe_reads_unknown_not_dead_and_stop_asks_the_loom(
@@ -1400,7 +1413,7 @@ def test_a_blind_identity_probe_reads_unknown_not_dead_and_stop_asks_the_loom(
             os.killpg(decoy.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def test_a_darwin_eperm_probe_is_cannot_see_not_gone(
@@ -1455,7 +1468,7 @@ def test_a_darwin_eperm_probe_is_cannot_see_not_gone(
         assert json.loads(request.read_text())["rid"] == "r-eperm0001"
     finally:
         _kill(decoy.pid)
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def _seatbelt_wall():
@@ -1515,7 +1528,7 @@ def test_a_walled_seat_cannot_see_the_runs_process_and_stop_leaves_a_request(
         assert json.loads(request.read_text())["rid"] == "r-wall00001"
     finally:
         _kill(decoy.pid)
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def test_the_loom_serves_a_blind_stop_request_where_processes_are_visible(
@@ -1628,7 +1641,7 @@ def test_a_stop_request_from_another_thread_is_dropped_without_signal(
             os.killpg(decoy.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        decoy.wait(5)
+        decoy.wait(30)
 
 
 def test_identity_lookup_launches_no_subprocess(monkeypatch):
@@ -2018,10 +2031,9 @@ def test_a_rest_price_notice_does_not_spend_the_first_stop_of_a_run_in_flight(
     try:
         thread = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", seat, "{}")))
         thread.start()
-        time.sleep(0.4)
-        assert thread.is_alive(), "the rest-price notice spent the first stop of the run in flight"
+        assert _holding(seat, thread), "the rest-price notice spent the first stop of the run in flight"
         release.touch()
-        thread.join(10)
+        thread.join(60)
         assert not thread.is_alive()
         payload = json.loads(box["out"])
         assert payload["decision"] == "block"

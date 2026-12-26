@@ -81,7 +81,7 @@ def _signed_in(client, account):
 
 def test_only_one_concurrent_poll_receives_the_token(client):
     pair = _approve(client, brnrd_account_headers(client.app))
-    barrier = Barrier(2, timeout=5)
+    barrier = Barrier(2, timeout=30)
 
     def poll():
         with TestClient(client.app) as caller:

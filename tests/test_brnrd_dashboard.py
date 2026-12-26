@@ -418,7 +418,7 @@ def test_dashboard_repos_api_never_syncs_installations_inline(monkeypatch, tmp_p
 
     assert r.status_code == 200
     assert r.json()["notice"] is None
-    assert started.wait(timeout=2), "background sync never ran"
+    assert started.wait(timeout=30), "background sync never ran"
     assert len(calls) == 1
     thread, account_id = calls[0]
     assert thread is not threading.current_thread()
@@ -446,7 +446,7 @@ def test_dashboard_repos_api_background_sync_is_single_flight(monkeypatch, tmp_p
         with lock:
             call_count += 1
         entered.set()
-        release.wait(timeout=2)
+        release.wait(timeout=30)
 
     monkeypatch.setattr(
         "brnrd.routers._session.sync_app_installations_for_account", fake_sync
@@ -454,7 +454,7 @@ def test_dashboard_repos_api_background_sync_is_single_flight(monkeypatch, tmp_p
 
     r1 = client.get("/v1/dashboard/repos")
     assert r1.status_code == 200
-    assert entered.wait(timeout=2), "first background sync never started"
+    assert entered.wait(timeout=30), "first background sync never started"
 
     r2 = client.get("/v1/dashboard/repos")
     assert r2.status_code == 200

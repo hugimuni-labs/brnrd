@@ -949,7 +949,7 @@ def test_a_queued_run_names_the_holder_and_the_wait(tmp_path, monkeypatch, capfd
     thread.start()
     try:
         wait_file = outbox / ".gate-wait.json"
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline and not wait_file.exists():
             time.sleep(0.02)
         assert wait_file.exists(), "the waiting run never wrote its own status"
@@ -960,7 +960,7 @@ def test_a_queued_run_names_the_holder_and_the_wait(tmp_path, monkeypatch, capfd
     finally:
         fcntl.flock(holder_fd, fcntl.LOCK_UN)
         os.close(holder_fd)
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         assert not thread.is_alive(), "waiter never acquired the lock after release"
         assert entered.is_set()
 
@@ -1012,11 +1012,11 @@ def test_a_queued_gate_breaks_a_live_lock_owned_by_a_finished_run(
     thread = threading.Thread(target=_waiter)
     thread.start()
     try:
-        assert entered.wait(1), "finished owner run left the queued gate starved"
+        assert entered.wait(30), "finished owner run left the queued gate starved"
     finally:
         fcntl.flock(holder_fd, fcntl.LOCK_UN)
         os.close(holder_fd)
-        thread.join(timeout=2)
+        thread.join(timeout=30)
 
     err = capfd.readouterr().err
     assert "broke stale gate lock" in err

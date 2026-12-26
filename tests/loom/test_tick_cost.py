@@ -190,6 +190,10 @@ def test_held_body_ticks_reuse_ledger_rows(tmp_path, monkeypatch):
     router = Router(home)
     tick_once(home, {}, 'fake', 'haiku', router)
     router.clock = lambda: router.lease.until - router.config.router_ttl
+    # One renewal bucket for the whole test: past a third of the ttl the tick writes a
+    # router.renewed row, and that append reads the ledger's tail.
+    bucket = router._bucket()
+    monkeypatch.setattr(router, '_bucket', lambda: bucket)
     strand = f's-{home.install_id()}-held'
     ledger.append(home, Fact(kind='lease', by=f'loom:{home.install_id()}',
         data={'strand': strand, 'thread': 'w-1', 'gen': 1,
