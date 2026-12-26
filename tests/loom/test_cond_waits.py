@@ -429,6 +429,29 @@ for letter in ctx.owed():
     assert not loom.errors, loom.errors
 
 
+def test_a_running_home_body_reads_its_pass_as_an_interval_that_does_not_move(ledger, monkeypatch):
+    """The quiet pass counts from the body's rest: a clock time would change at every boundary."""
+    from brr.loom.runtime.loom import _next_wake
+    from brr.loom.runtime.project import fold
+
+    _arm_pass(monkeypatch)
+    home, _ = ledger
+    start = datetime.now(timezone.utc) - timedelta(minutes=30)
+    _fuel(monkeypatch, start, 90)
+    _home_body(home, 1, start, running=True)
+    facts = read_facts(home)
+    assert conditions.pass_after_rest(home, facts, start) == timedelta(hours=4)
+    line = _next_wake(home, facts, fold(facts), "inbox")
+    assert line == "the pass in inbox, 4h after its body rests, or the next letter"
+    assert _next_wake(home, facts, fold(facts), "inbox") == line
+    # At rest the pass has an instant again.
+    ended = datetime.now(timezone.utc)
+    _home_exit(home, 1, ended)
+    facts = read_facts(home)
+    assert conditions.pass_after_rest(home, facts, ended) is None
+    assert "(pass in inbox, " in _next_wake(home, facts, fold(facts), "inbox")
+
+
 def test_a_quiet_stop_names_the_fixed_pass_that_will_wake_the_resident(ledger, monkeypatch):
     from brr.loom.runtime import jack
     from brr.loom.runtime.loom import _prepare

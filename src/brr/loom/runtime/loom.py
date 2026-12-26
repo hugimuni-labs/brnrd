@@ -1601,9 +1601,12 @@ def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dic
         reads = reads_line(self_dir, person) if person and self_dir is not None else ""
         asks = unsettled(found, indexed, ident, ()) if person and letter.data.get("re") else []
         obligations = ["unsettled asks carried by the letter this person replied to:", *ask_lines(asks)] if asks else []
+        # An ask the replied-to letter carries is listed there, never again as a recent raise.
+        carried = {ask.id for ask in asks}
+        raised = [row for row in recent.get("person:" + person, ()) if row.split()[0] not in carried]
         joined = "\n".join(part for part in (
             reads, context.get(ident, ""), provenance(letter, owner),
-            *obligations, *recent.get("person:" + person, ()),
+            *obligations, *(raised if len(raised) > 1 else ()),
         ) if part)
         if joined:
             context[ident] = joined
@@ -3329,7 +3332,7 @@ def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=Fal
 
 
 def _next_wake(home, facts, state, thread: str) -> str:
-    from .conditions import next_pass
+    from .conditions import next_pass, pass_after_rest
     from .home import HOME_THREAD
     from .timers import parse_instant
     from .waits import parker, unresolved
@@ -3347,7 +3350,11 @@ def _next_wake(home, facts, state, thread: str) -> str:
     wake = rest_parks(parks)
     if next_time:
         wake.append(f"the timed letter at {next_time:%Y-%m-%d %H:%MZ}{beside_z(next_time, '%Y-%m-%d %H:%M')}")
-    drive = next_pass(home, facts, now)
+    after = pass_after_rest(home, facts, now)
+    drive = None if after else next_pass(home, facts, now)
+    if after:
+        # A running home body's pass counts from its rest: the interval, not a clock time that moves.
+        wake.append(f"the pass in {HOME_THREAD}, {after.total_seconds() / 3600:g}h after its body rests")
     if drive:
         wake.append(f"{drive:%H:%MZ}{beside_z(drive)} (pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
     return ", or ".join([*wake, "the next letter"])
