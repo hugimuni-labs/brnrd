@@ -795,6 +795,23 @@ def _words_owed_at_thread(letter: Fact | None, own: str, writers: dict[str, str]
     return None
 
 
+def _own_reply(room: Path, home, facts, re: str | None, to: str) -> str | None:
+    """The person letter an unmarked send answers on that letter's own reply address, or None.
+
+    Only behind the marks switch, and only with no mark given: a typed mark is judged as typed."""
+    import os
+    from .dispositions import is_person, letter_index
+    from .mark import MARKS, SAY
+    from .project import reply_channels
+    if os.environ.get(MARKS) != "1" or os.environ.get(SAY, "").strip() or not re:
+        return None
+    re = _full_re(room, re)
+    letter = (facts.named_letters if isinstance(facts, LedgerView) else letter_index(facts)).get(re)
+    if letter is None or not is_person(letter) or reply_channels(facts, home).get(re) != to:
+        return None
+    return re
+
+
 def _newest_router(facts) -> tuple[int, str] | None:
     """The newest router gen this ledger shows, and the install that holds it."""
     from .ledger import kind_facts
@@ -866,11 +883,25 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .loom import _fenced
         from .ledger import read_facts, shared_reader
         from .mark import door_refusal
-        refusal = door_refusal(room) if note is None and reincarnate is None and not receipt else None
+        seen = shared_reader(home).now(home) if ack else read_facts(home)
+        refusal = said = None
+        answered = None if note is not None or reincarnate is not None or receipt else _own_reply(
+            Path(room), home, seen, re, to)
+        if answered:
+            # No mark typed, and none to judge: the letter answered is the letter cited (qfbik). The
+            # door still asks the one rule, so a held letter or one not the owner's grants nothing.
+            from .grants import final
+            from .mark import FINAL_EXAMPLE, _fix
+            if final(Path(room), f"reply on {answered}", answered)[0]:
+                said = f"final · reply on {answered} · {answered}"
+            else:
+                refusal = _fix(f"refused at the door: no mark, and {answered} is no unheld letter of the "
+                               "owner's to stand for one", "prefix the command with a mark", FINAL_EXAMPLE)
+        elif note is None and reincarnate is None and not receipt:
+            refusal = door_refusal(room)
         if refusal:
             missing.append((refusal, 'BRNRD_SAY="final · <what> · <letter it serves>" before the command', None))
         from .loom import _handed_away
-        seen = shared_reader(home).now(home) if ack else read_facts(home)
         from .project import fold
         from .router import pinned_to
         state = fold(seen)
@@ -1330,6 +1361,15 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 echo += ["Pending review on " + re + ":", *ask_lines(open_asks)]
             open_asks = []
         if open_asks:
+            # No verdict given: only a plausible answer is asked for (a direct raise, or a recent ask
+            # sharing its words). The rest stay open, recorded and printed as 'all' would.
+            plausible = [a for a, _ in plausible_answers(open_asks, letters[re], letters)]
+            rest = [a for a in open_asks if a not in plausible]
+            not_answer = [*not_answer, *(a.id for a in rest)]
+            if rest and echo is not None:
+                echo += [f"not answering {len(rest)} ask(s), each stays open:", *ask_lines(rest)]
+            open_asks = plausible
+        if open_asks:
             missing.append((
                 f"{re} replies to a letter that carried {len(open_asks)} open ask(s); say for each whether it answers"
                 " (newest first, oldest last):\n" + "\n".join(ask_lines(open_asks))
@@ -1474,7 +1514,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     if is_channel(to) and note is None:
         # The send door: a letter to a person's channel, recorded with its mark (refused above without one).
         from .audit import passage
-        passage(Path(room), "send", "letter", to)
+        passage(Path(room), "send", "letter", to, inferred=said)
         if queued:
             print(f"Queued for delivery: this install's inbox lease (router gen {captured}) has lapsed. "
                   "The letter goes out when this install holds the lease again; if another machine "

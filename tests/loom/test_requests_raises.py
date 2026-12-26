@@ -146,7 +146,6 @@ def test_a_reply_to_a_letter_from_a_thread_with_an_open_ask_says_whether_it_answ
     note = command(home, seat, "send", "--to", TO, "Renames are cheap.")
     append(home, fact_from_port(sent(seat, note), "s-aaaa-test", 1))
     aside = inject_letter(home.root, to="thread:work", body="how was lunch", re=note)
-    assert second.id in command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "fine", ok=False)
     passed = command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "--not-answer", second.id, "fine")
     append(home, fact_from_port(sent(seat, passed), "s-aaaa-test", 1))
     command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "and dessert")
@@ -161,7 +160,7 @@ def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledge
     home, seat = ledger
     channel(home)
     person_wish(home, seat, "Ship the parser")
-    for question in ("Cut a?", "Rename b?", "Drop c?"):
+    for question in ("Cut alpha?", "Rename bravo?", "Drop charlie?"):
         command(home, seat, "send", "--to", TO, question)
     first, *rest = sorted(asks(home), key=lambda w: w.born)
     assert len(rest) == 2
@@ -170,10 +169,11 @@ def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledge
     assert sorted(fm["about"].split()) == sorted(a.id for a in asks(home))
     append(home, fact_from_port(fm, "s-aaaa-test", 1))
 
-    reply = inject_letter(home.root, to="thread:work", body="yes cut a", re=status)
+    reply = inject_letter(home.root, to="thread:work", body="yes cut alpha", re=status)
     refused = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "ok", ok=False)
+    # With no flag only the plausible answer is asked for (the two tests below).
     listed = [line for line in refused.splitlines() if line.startswith("  w-")]
-    assert len(listed) == 3 and "--not-answer all" in refused
+    assert len(listed) == 1 and first.id in listed[0] and "--not-answer all" in refused
 
     result = cli(["send", "--room", str(seat), "--re", reply, "--to", TO,
                   "--wish", first.id, "--not-answer", "all", "cutting a"])
@@ -187,6 +187,32 @@ def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledge
     assert all(found[a.id].open for a in rest)
     command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "and done")
     assert all(wishes(read_facts(home))[a.id].open for a in rest)
+
+
+def test_a_reply_with_no_verdict_leaves_asks_it_plainly_does_not_answer_open(ledger):
+    """2026-12-26: every letter to the person carries every open ask as ``about``, so each reply
+    owed a verdict on all of them. With no flag, an ask the reply is no plausible answer to
+    (raises.plausible_answers) is recorded as not answered and printed, as --not-answer all would."""
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    for question in ("Cut alpha?", "Rename bravo?"):
+        command(home, seat, "send", "--to", TO, question)
+    status = command(home, seat, "send", "--to", TO, "Where it stands.")
+    fm = sent(seat, status)
+    assert sorted(fm["about"].split()) == sorted(a.id for a in asks(home)) and "links" not in fm
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+
+    aside = inject_letter(home.root, to="thread:work", body="how was lunch", re=status)
+    result = cli(["send", "--room", str(seat), "--re", aside, "--to", TO, "--chatter", "fine"])
+    assert result.returncode == 0, result.stderr
+    assert "not answering 2 ask(s), each stays open:" in result.stderr
+    assert all(a.id in result.stderr for a in asks(home))
+    fm = sent(seat, result.stdout.strip())
+    assert sorted(fm["not_answer"].split()) == sorted(a.id for a in asks(home))
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+    command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "and dessert")
+    assert all(a.open and not a.answer for a in asks(home))
 
 
 def test_the_open_asks_list_puts_the_oldest_last_with_its_age():

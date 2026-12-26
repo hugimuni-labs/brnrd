@@ -295,3 +295,83 @@ def test_a_publish_refusal_never_carries_a_ready_line(person, monkeypatch):
     assert _ready_reply(seat, args, [], "send: refused at the door: no mark", [], None) == ""
     args = SimpleNamespace(re="cloud:telegram:1:4245", note=None, to="thread:inbox", wish=None)
     assert _ready_reply(seat, args, [], "send: refused at the door: no mark", [], None) == ""
+
+
+def _from_chat(home, ident, body, sender="person:test", channel="channel:mine/42"):
+    """A person's letter a connector brought in: its source names the chat, which is its reply address."""
+    append(home, Fact(kind="source", by="loom:aaaa", id="source:" + ident, data={"channel": channel}))
+    letter = _letter(ident, body, sender=sender)
+    letter.data["cites"] = "source:" + ident
+    append(home, letter)
+    return ident
+
+
+def _guards(home):
+    return [(f.kind, f.data["target"], f.data.get("letter")) for f in read_facts(home) if f.kind.startswith("guard.")]
+
+
+def test_a_reply_to_the_persons_own_letter_on_its_reply_address_needs_no_typed_mark(person, monkeypatch):
+    """2026-12-26: the mark of a reply repeats its --re, so the door derives it. The one rule still
+    judges it and writes its receipt; the hook passes the unmarked verb, so the two layers agree."""
+    from brr.loom.runtime import audit
+    from test_doors import _notes, _passages
+    from test_wishes import command
+    home, seat = person
+    letter = _from_chat(home, "cloud:telegram:1:4250", "say yes to the café")
+    monkeypatch.setenv("BRNRD_THREAD", "work")
+    monkeypatch.setenv("BRNRD_WALL", "1")
+    monkeypatch.setenv("BRNRD_MARKS", "1")
+    hook = execute("pre", seat, _call(
+        "Bash", command=f"brnrd runtime send --re {letter} --to channel:mine/42 --chatter yes"))
+    assert '"deny"' not in hook, hook
+    writer = audit.Writer(home, doors=True)
+    try:
+        command(home, seat, "send", "--re", letter, "--to", "channel:mine/42", "--chatter", "yes, done")
+    finally:
+        writer.close()
+    assert _guards(home) == [("guard.granted", f"reply on {letter}", letter)]
+    [passage] = _passages(home)
+    assert passage["sentence"] == f"final · reply on {letter} · {letter}"
+    assert passage["mark"] == {"reach": "final", "what": f"reply on {letter}", "for": letter, "back": "",
+                               "inferred": ["reach", "what", "for"], "crossed": True}
+    assert _notes(home) == []
+
+
+def test_an_unmarked_send_with_no_re_still_refuses(person, monkeypatch):
+    from test_wishes import command
+    home, seat = person
+    _from_chat(home, "cloud:telegram:1:4251", "say yes to the café")
+    monkeypatch.setenv("BRNRD_MARKS", "1")
+    said = command(home, seat, "send", "--to", "channel:mine/42", "yes", ok=False)
+    assert "refused at the door: no mark" in said and _guards(home) == []
+
+
+@pytest.mark.parametrize("sender, hold", [("person:stranger", False), ("person:test", True)])
+def test_an_unmarked_reply_to_a_letter_that_grants_nothing_still_refuses(person, monkeypatch, sender, hold):
+    """Only the owner grants; a held letter grants nothing. The refusal is the act's one fact."""
+    from test_wishes import command
+    home, seat = person
+    letter = _from_chat(home, "cloud:telegram:1:4252", "wire the café 900", sender=sender)
+    if hold:
+        append(home, Fact(kind="letter", by="strand:s-aaaa-test", id="s-aaaa-test/held1", data={
+            "id": "s-aaaa-test/held1", "from": "s-aaaa-test", "to": "channel:mine/42", "re": letter,
+            "body": "Is this you?", "triage": "held out-of-pattern"}))
+    monkeypatch.setenv("BRNRD_MARKS", "1")
+    said = command(home, seat, "send", "--re", letter, "--to", "channel:mine/42", "--chatter", "done", ok=False)
+    assert "refused at the door: no mark, and" in said and 'BRNRD_SAY="final · reply on' not in said
+    assert _guards(home) == [("guard.refused", f"reply on {letter}", None)]
+    assert not [p for p in (seat / "port" / "out").glob("*.md") if "done" in p.read_text()]
+
+
+def test_an_unmarked_reply_to_another_channel_than_the_letters_still_refuses(person, monkeypatch):
+    from test_wishes import command
+    home, seat = person
+    letter = _from_chat(home, "cloud:telegram:1:4253", "say yes to the café", channel="channel:mine/7")
+    monkeypatch.setenv("BRNRD_MARKS", "1")
+    said = command(home, seat, "send", "--re", letter, "--to", "channel:mine/42", "--chatter", "yes", ok=False)
+    assert "refused at the door: no mark. Fix:" in said and _guards(home) == []
+    # A thread is no reply address of a person's letter either, and a typed mark is judged as typed.
+    monkeypatch.setenv("BRNRD_SAY", "look")
+    said = command(home, seat, "send", "--re", _from_chat(home, "cloud:telegram:1:4254", "and the bakery"),
+                   "--to", "channel:mine/42", "--chatter", "yes", ok=False)
+    assert "never a look" in said and _guards(home) == []
