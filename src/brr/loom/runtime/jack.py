@@ -633,7 +633,7 @@ def _poll(room: Path, stdin_text: str = '', *, ceiling: float | None = None) -> 
         ceiling = begun + max(_stop_timeout() - MARGIN, 0.0)
     wait = _wait(room, stdin_text)
     deadline = ceiling if wait is None else min(begun + wait, ceiling)
-    parked = released = False
+    parked = released = rested = False
     # Held since the first stop with nothing to do; a keepalive turn keeps the
     # mark, real work clears it. The loom displaces the longest held first.
     if not _state(room).get("held_at"):
@@ -698,6 +698,8 @@ def _poll(room: Path, stdin_text: str = '', *, ceiling: float | None = None) -> 
         if ended_runs:
             return _block(room, "", parsed, cap=False)
         if recorded and not running_runs:
+            if not rested:
+                _soft(room, _rested, room, 0)
             # Explicit rest, and nothing owed on this boundary. Leave. An idle
             # card is not a reason to start a turn on the way out.
             return ""
@@ -734,7 +736,45 @@ def _poll(room: Path, stdin_text: str = '', *, ceiling: float | None = None) -> 
                 rest + news + (extra + "\n" if extra else ""))
             _boundary_reading(room, "stop")
             return _json({"decision": "block", "reason": reason})
+        if not rested:
+            rested = True
+            _soft(room, _rested, room, running_runs)
         time.sleep(min(0.2, remaining))
+
+
+def _rested(room: Path, running: int) -> None:
+    """This stop ends the turn: one ``cue.shown`` fact with no cue in it, and the fuel there was."""
+    _record_cues(room, "rest", [], running)
+
+
+def _record_cues(room: Path, event: str, found: list[str], running: int = 0) -> None:
+    """What this output asked of the body, counted for the gauge (cuelog.py). The body never sees it."""
+    header = _HEADER_LINE.search(_boundary_text(room))
+    if header is None:
+        return
+    from .cuelog import record
+    record(room, event, found, strand=header.group(1), gen=int(header.group(2)),
+           shell=os.environ.get("BRNRD_BODY_SHELL") or "", runs=running)
+
+
+def _count_cues(room: Path, event: str, out: str) -> None:
+    """The cues in one finished hook output."""
+    if not out and event != "start":
+        return
+    from .cuelog import HELD, asks, wake_asks
+    if event == "start":
+        wake = room / "port" / "received.md"
+        if wake.is_file() and (found := wake_asks(wake.read_text(encoding="utf-8"))):
+            _record_cues(room, "wake", found)
+    if not out:
+        return
+    text = out
+    if out.startswith("{"):
+        payload = json.loads(out)
+        hook = payload.get("hookSpecificOutput") or {}
+        text = payload.get("reason") or hook.get("additionalContext") or hook.get("permissionDecisionReason") or ""
+    if found := asks(text, pre=event == "pre"):
+        _record_cues(room, "woke" if event == "stop" and not HELD.search(text) else event, found)
 
 
 def _unease(room: Path) -> str:
@@ -2731,7 +2771,10 @@ def log_error(room: Path) -> None:
 def run(event: str, room: Path, stdin_text: str) -> tuple[int, str]:
     """Fail open: exit 0 and no stdout, with the traceback in jack-errors.log."""
     try:
-        return 0, execute(event, room, stdin_text)
+        out = execute(event, room, stdin_text)
     except Exception:
         log_error(room)
         return 0, ""
+    if event in {"start", "pre", "post", "stop"}:
+        _soft(Path(room), _count_cues, Path(room), event, out)
+    return 0, out

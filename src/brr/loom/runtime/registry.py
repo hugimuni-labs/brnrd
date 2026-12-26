@@ -115,6 +115,8 @@ REGISTRY = (
     _kind("block.lifted",      "block",   "block",                                          "person",      "global"),
     _kind("hold",              "letter",  "strand gen why context",                           "strand",      "global"),
     _kind("rest.why",          "rest",    "strand gen why wishes",                            "strand",      "global"),
+    # What one hook output asked of the body, or one rest (cuelog.py): counted, never shown.
+    _kind("cue.shown",         "cue",     "strand gen event asks shell? ahead? runs?",         "strand",      "global"),
     _kind("guard.granted",     "letter",  "strand gen thread class target letter wish",       "strand",      "global"),
     _kind("guard.refused",     "letter",  "strand gen thread class target",                   "strand",      "global"),
     # A person's standing sentence, kept with their words (grants.check); a final mark cites grant:<id>.

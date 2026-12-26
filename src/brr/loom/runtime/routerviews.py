@@ -59,7 +59,7 @@ DERIVED_ONLY = frozenset(("shown", "loom.started", "loom.degraded", "loom.recove
 DROPPED = frozenset((
     "letter.presence", "room.reaped", "room.seeded", "wake.sizes", "draft",
     "guard.granted", "branch.published", "place.touched",
-    "molt", "rest.why", "note",
+    "molt", "rest.why", "note", "cue.shown",
 ))
 
 #: Kinds the state keeps as raw rows (everything else is derived or dropped).
