@@ -315,7 +315,7 @@ def cmd_wish(args):
             left = _left_fact(args, facts, by) if args.left else None
             append(home, rank)
             if left is not None:
-                append(home, left)
+                _record_left(home, facts, left)
                 _declare(args, "left")
             print(args.id)
             return 0
@@ -332,7 +332,7 @@ def cmd_wish(args):
         if left is not None and not actions:
             if args.say or any(x is not None for x in (args.line, args.sender, args.thread, args.parent)):
                 raise ValueError("--left restates what is left; it takes no touch flags")
-            append(home, left)
+            _record_left(home, facts, left)
             _declare(args, "left")
             print(args.id)
             return 0
@@ -468,7 +468,7 @@ def cmd_wish(args):
         if closing:
             _tell_closed(home, args, current, thread)
         if left is not None:
-            append(home, left)
+            _record_left(home, facts, left)
         # A park is a reading that says what it waits on, the one the board shows.
         if actions and kind == "wish.result" and data.get("unverified"):
             # Held: the body hears the fact at this boundary, and its left says it.
@@ -1210,15 +1210,6 @@ def _left_fact(args, facts, by):
         raise ValueError("--left: a step is empty")
     if steps == ["none"]:
         raise ValueError("--left none: nothing left is a delivery: --result <kind>:<ref> --line … --deliver")
-    from .needs import row_line, uncited
-    dropped = uncited(current, (current.left or {}).get("steps", []) if steps == ["same"] else steps)
-    if dropped:
-        # A left is rewritten from memory each wake; the person's rows are not (12796, 12807 on 2026-12-07).
-        raise ValueError(
-            f"--left drops {len(dropped)} waiting row(s) of the person's on {args.id}: "
-            + " | ".join(row_line(r, 80) for r in dropped)
-            + ". Cite each in a step (row #n or its letter number), or settle it first: "
-            f"wish {args.id} --need <n> --met <kind:ref>, or --dropped --say <their letter>")
     data = {"wish": args.id, "steps": [] if steps == ["same"] else steps,
             "gen": _gen(facts, by.removeprefix("strand:"))}
     if steps == ["same"]:
@@ -1226,6 +1217,19 @@ def _left_fact(args, facts, by):
             raise ValueError(f"--left same: {args.id} has no left yet; write its steps")
         data["same"] = True
     return Fact(kind="wish.left", by=by, id="wish.left:" + mint(12), data=data)
+
+
+def _record_left(home, facts, left):
+    """Record the plan and list waiting rows that remain on the wish independently."""
+    from .needs import row_line, uncited
+
+    current = wishes(facts)[left.data["wish"]]
+    steps = current.left["steps"] if left.data.get("same") else left.data["steps"]
+    kept = uncited(current, steps)
+    append(home, left)
+    if kept:
+        print(f"--left kept {len(kept)} waiting row(s) on {current.id}: "
+              + " | ".join(row_line(row, 80) for row in kept))
 
 
 def _person_dm(home, facts, person: str | None) -> str | None:
