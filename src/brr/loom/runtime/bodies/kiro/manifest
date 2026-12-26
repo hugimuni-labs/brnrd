@@ -1,0 +1,12 @@
+run headless
+start unsupported
+pre.deny
+pre.rewrite updated-input
+pre.context
+post.context
+stop.block
+usage windows
+wall unsupported
+spend unsupported
+cache unsupported
+contract shell-guard

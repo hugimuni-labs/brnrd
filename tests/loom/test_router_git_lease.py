@@ -310,9 +310,28 @@ def test_a_pinned_thread_is_granted_only_by_its_install_whoever_holds_inbox(tmp_
     subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
     a_home, b_home = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
     a, b = _router(a_home, 100), _router(b_home, 9_000)
+    a.gate.protocol = 2
+    b.gate.protocol = 1
     a.begin_tick(read_facts(a_home))
     b.begin_tick(read_facts(b_home))
     assert a.armed() and not b.armed()
+    assert b.gate.refusals["inbox"] == 2
+    for _ in range(2):
+        b.begin_tick(read_facts(b_home))
+    notices = [f for f in read_facts(b_home)
+               if f.kind == "loom.degraded" and f.data.get("step") == "lease-protocol"]
+    assert len(notices) == 1
+    assert "update" in notices[0].data["error"]
+    from brr.loom.runtime.health import Health, open_streaks
+    health = Health(b_home, read_facts(b_home), lambda *args: None)
+    assert "lease-protocol" in health.streaks
+    from brr.loom.runtime.home import notice_id
+    notice_key = notice_id("degraded", "lease-protocol:bbbb:2")
+    _carry(a, b)
+    letters = [f for f in read_facts(a_home) if f.id == notice_key]
+    assert len(letters) == 1
+    assert letters[0].data["to"] == "thread:" + b_home.main_thread()
+
     _carry(a, b)
     started = _routing(monkeypatch, ["deck", "work"])
     (a_home.root / "ledger" / "facts" / "bbbb").mkdir(parents=True, exist_ok=True)
@@ -339,6 +358,15 @@ def test_a_pinned_thread_is_granted_only_by_its_install_whoever_holds_inbox(tmp_
     started.clear()
     b.route(read_facts(b_home), {}, ("fake", "echo"))
     assert started == []
+
+    b.gate.protocol = 2
+    b._gate_at = None  # the updated process polls the shared lease again
+    b.begin_tick(read_facts(b_home))
+    b.begin_tick(read_facts(b_home))
+    assert not [f for f in open_streaks(read_facts(b_home), "bbbb")
+                if f.data["step"] == "lease-protocol"]
+    assert len([f for f in read_facts(b_home) if f.kind == "loom.recovered"
+                and f.data.get("step") == "lease-protocol"]) == 1
 
 
 def test_a_body_seated_away_from_its_pinned_install_leaves_and_a_park_there_ends(tmp_path, monkeypatch):
@@ -579,3 +607,180 @@ def test_a_loom_that_stops_getting_past_anything_is_replaced_as_before(tmp_path)
     assert row["until"] == 0
     facts = a.begin_tick(read_facts(a_home))
     assert [f for f in facts if f.kind == "lease.fenced"] and a.lease is None
+
+
+def test_protocol_refusal_queues_one_payload_while_writer_is_stalled(tmp_path, monkeypatch):
+    import json
+    import os
+    import threading
+    from brr.loom.runtime import ledger_spool
+
+    remote = tmp_path / "self.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    home = _home(tmp_path, "bbbb", remote)
+    router = _router(home, 100)
+    router.gate.refusals["inbox"] = 2
+    monkeypatch.setattr(router, "_gate_tick", lambda facts: facts)
+    monkeypatch.setattr(router.shuttle, "sync", lambda **kwargs: None)
+    release = threading.Event()
+
+    def hold_lane(self):
+        release.wait(10)
+        os.close(self.fd)
+        self.fd = None
+        if self.lane is not None:
+            os.close(self.lane)
+            self.lane = None
+
+    monkeypatch.setattr(ledger_spool.Writer, "run", hold_lane)
+    writer = ledger_spool.Writer(home).start()
+    try:
+        assert ledger_spool.draining(home)
+        for _ in range(10):
+            router.begin_tick([])
+        rows = [json.loads(p.read_text()) for p in
+                (ledger_spool._root(home) / "pending").glob("*.json")]
+        refusals = [r for r in rows if r["kind"] == "loom.degraded"
+                    and r["data"].get("step") == "lease-protocol"]
+        assert len(refusals) == 1, refusals
+    finally:
+        release.set()
+        writer.close()
+
+
+def test_reexec_promises_followers_time_without_extending_local_authority(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from brr.loom.runtime import loom
+
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    ah, bh = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(ah, 100), _router(bh, 9000)
+    a.begin_tick(read_facts(ah))
+    b.begin_tick(read_facts(bh))
+    deadline = a.gate.held['inbox'][2]
+    monkeypatch.setattr(loom.os, 'execv', lambda *args: None)
+    monkeypatch.setattr(loom, '_shutdown', lambda bodies: None)
+    assert loom._reexec({}, SimpleNamespace(close=lambda: None), router=a)
+    assert a.gate.held['inbox'][2] == deadline
+    from brr.loom.runtime import config
+    monkeypatch.setattr(config, 'loom_clock', lambda: a.gate.clock.now)
+    assert not loom._fenced(ah, read_facts(ah))
+    b.gate.poll()
+    b.gate.clock.now += 191
+    b.begin_tick(read_facts(bh))
+    assert not b.armed()
+    b.gate.clock.now += 420
+    b.begin_tick(read_facts(bh))
+    assert b.armed()
+
+
+def test_source_change_caller_preserves_shared_lease_across_reexec(tmp_path, monkeypatch):
+    import threading
+    from brr.loom.runtime import loom, router as routers, usage
+    from _step import write_thread
+
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    ah, bh = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    write_thread(ah.root, 'restart', 'Restart', 'quit-now')
+    a, b = _router(ah, 100), _router(bh, 9000)
+    a.begin_tick(read_facts(ah))
+    b.begin_tick(read_facts(bh))
+    monkeypatch.setattr(routers, 'Router', lambda *args: a)
+    monkeypatch.setattr(usage, 'shells', lambda home: ())
+    monkeypatch.setattr(loom, 'SOURCE_EVERY', 0)
+    fingerprints = iter(['before', 'after'])
+    monkeypatch.setattr(loom, '_source_fingerprint', lambda: next(fingerprints))
+    monkeypatch.setattr(loom, 'tick_once', lambda *args: None)
+    executions = []
+    monkeypatch.setattr(loom.os, 'execv', lambda *args: executions.append(args))
+    loom.run(ah.root, install='aaaa', stop=threading.Event())
+    assert len(executions) == 1
+    b.gate.poll()  # observe the final sha at restart, on its own clock
+    b.gate.clock.now += 191
+    b.begin_tick(read_facts(bh))
+    assert not b.armed()
+    b.gate.clock.now += 420
+    b.begin_tick(read_facts(bh))
+    assert b.armed()
+
+
+def test_failed_restart_promise_does_not_prevent_exec(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from brr.loom.runtime import loom
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    ah = _home(tmp_path, 'aaaa', remote)
+    a = _router(ah, 100)
+    a.begin_tick(read_facts(ah))
+    def fail(*args):
+        raise OSError('offline')
+    monkeypatch.setattr(a.gate, 'promise_restart', fail)
+    execs = []
+    monkeypatch.setattr(loom.os, 'execv', lambda *args: execs.append(args))
+    assert loom._reexec({}, SimpleNamespace(close=lambda: None), router=a)
+    assert len(execs) == 1
+    assert a.armed()
+
+
+def test_following_identifies_only_the_current_other_lease_holder(tmp_path):
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    a_home, b_home = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(a_home, 100), _router(b_home, 9000)
+    assert a.following() is None and b.following() is None
+    a.begin_tick(read_facts(a_home))
+    b.begin_tick(read_facts(b_home))
+    assert a.armed() and not b.armed()
+    assert a.following() is None
+    assert b.following() == ('aaaa', a.gate_lease.gen)
+    # Run facts from another follower cannot make the leader follow it.
+    append(a_home, Fact(kind='loom.started', by='loom:bbbb',
+                        data={'install': 'bbbb', 'commit': 'f' * 40, 'pid': 1, 'loaded': []}))
+    assert a.following() is None
+    b.gate.clock.now += GATE_MIN_TTL + GATE_MARGIN + 1
+    assert b.following() is None
+    a.gate.release(a.gate_lease)
+    b.gate.poll()
+    assert b.following() is None
+    assert Router(Home(tmp_path / 'local', install='cccc')).following() is None
+
+
+def test_following_keeps_complete_lease_during_fetch_but_not_past_its_expiry(tmp_path, monkeypatch):
+    import threading
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    a_home, b_home = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(a_home, 100), _router(b_home, 9000)
+    a.begin_tick(read_facts(a_home))
+    b.begin_tick(read_facts(b_home))
+    expected = b.following()
+    assert expected == ('aaaa', a.gate_lease.gen)
+    a.gate.clock.now += 60
+    assert a.gate.renew(a.gate_lease, a.gate_ttl)
+    entered, finish = threading.Event(), threading.Event()
+    original = b.gate.git
+    errors = []
+    def git(args):
+        if args[0] == 'fetch':
+            entered.set()
+            assert finish.wait(10)
+        return original(args)
+    monkeypatch.setattr(b.gate, 'git', git)
+    def poll():
+        try:
+            b.gate.poll()
+        except BaseException as exc:
+            errors.append(exc)
+    worker = threading.Thread(target=poll)
+    worker.start()
+    try:
+        assert entered.wait(10)
+        assert b.following() == expected
+        b.gate.clock.now += GATE_MIN_TTL + GATE_MARGIN + 1
+        assert b.following() is None
+    finally:
+        finish.set()
+        worker.join(10)
+    assert not worker.is_alive() and not errors

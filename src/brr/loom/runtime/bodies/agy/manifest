@@ -1,4 +1,6 @@
 # bodies/agy/manifest — Antigravity: native JSON hooks through its translator; pre overwrites input instead of updating it.
+# Runs unsandboxed: its headless approval flag (--dangerously-skip-permissions) auto-approves
+# agy's own terminal sandbox with every permission prompt; gated by the PreToolUse hook deny and the marks doors.
 run headless
 start context
 pre.deny

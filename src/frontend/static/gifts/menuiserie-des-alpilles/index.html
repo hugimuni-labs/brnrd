@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>Menuiserie Ébénisterie des Alpilles</title><style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth}
+html[lang=fr] span[lang=en],html[lang=en] span[lang=fr]{display:none}
+body{margin:0}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer}
+button,a,input,textarea,select{outline-offset:5px}
+a{color:inherit}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px clamp(20px,5vw,80px);border-bottom:1px solid currentColor;font:14px Arial,sans-serif}
+header button,.outline{color:inherit;background:transparent;border:1px solid currentColor;min-height:44px;padding:8px 14px}
+.hero{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+h1{margin:0 0 16px}
+.lead{font-size:clamp(16px,2vw,24px);margin:0 0 18px}
+.cta{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;text-decoration:none;font:600 14px Arial,sans-serif}
+.hero figure{margin:0}
+.art{position:relative}
+.art img{display:block;width:100%;height:auto}
+figcaption{font:13px Arial,sans-serif;margin:8px 0}
+.panel{max-width:820px;margin:55px auto;padding:30px 24px;border-top:1px solid currentColor}
+h2{font:400 clamp(32px,6vw,64px)/1 Georgia,serif;margin:0 0 26px}
+fieldset{border:0;padding:0;margin:0 0 20px}
+fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;border-bottom:1px solid #8886}
+input[type=checkbox],input[type=radio]{accent-color:#41618e;width:18px;height:18px}
+textarea,input[type=text]{display:block;width:100%;padding:12px;margin:8px 0 16px;color:#171723;background:#fff;border:1px solid #706e72}
+textarea{min-height:145px}
+footer{margin-top:24px;display:grid;gap:8px;overflow-wrap:anywhere}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
+.status{min-height:1.3em}
+#print-text{display:none}
+@media(max-width:740px){.hero{grid-template-columns:1fr!important}
+.hero figure{min-width:0}
+header{font-size:12px}
+.hero figcaption{padding-inline:6px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}
+}
+@media print{body{color:#111!important;background:white!important}
+body>header,.hero,footer,.actions,form,.status{display:none!important}
+.panel{margin:0;border:0}
+#result label{display:none}
+#print-text{display:block;white-space:pre-wrap;font:18px/1.6 Georgia,serif}
+}
+body{background:#eee5d6;color:#3a261c;font-family:Georgia,serif}
+.hero{max-width:1450px;margin:auto;padding:clamp(20px,4vw,70px);gap:clamp(20px,5vw,110px)}
+h1{font-size:clamp(40px,6.6vw,112px);font-weight:400;letter-spacing:-.075em;line-height:.89}
+.lead{font-style:italic}
+.art img{box-shadow:0 12px 30px #4e322630}
+.drawing{position:absolute;inset:0;width:100%;height:auto;opacity:0;transition:opacity .55s;background:#ead9be15}
+.art[data-sketch=true] .drawing{opacity:1;background:#efdfc6}
+.cta{background:#593824;color:#fff4e3}
+body{border-top:5px solid #593824}
+h1{font-size:clamp(39px,6.1vw,93px);line-height:1.04;letter-spacing:-.043em}
+h1 em{font-weight:400}
+.hero{align-items:center}
+.intro #language{display:block;color:inherit;background:none;border:0;border-bottom:1px solid currentColor;padding:0;min-height:44px;margin:0 0 18px;font:13px Arial}
+figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#sketch{border:0;border-bottom:1px solid currentColor;padding:4px 0}
+.art img{box-shadow:0 12px 30px #4e322640}
+@media(max-width:740px){h1{font-size:clamp(38px,10.6vw,67px)}
+.hero{gap:15px}
+.intro{position:relative}
+.intro #language{position:absolute;right:0;top:0;font-size:12px;min-height:30px}
+}
+
+#lang, .intro #language, header #language {
+  min-height:44px;
+  min-width:44px;
+  white-space:nowrap;
+}
+#lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+html[lang=fr] button[lang=en] bdi[lang=fr],
+html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+@media(max-width:360px){.intro #language{position:static;margin-bottom:12px}}
+</style></head>
+<body>
+<main><section class="hero"><div class="intro"><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button><h1>Menuiserie<br>Ébénisterie<br><em>des Alpilles</em></h1><p class="lead"><span lang="fr">Menuiserie sur mesure</span><span lang="en">Custom joinery</span></p><a class="cta" href="#project"><span lang="fr">Préparer mon projet</span><span lang="en">Plan my project</span></a></div>
+<figure><div class="art"><img src="hero.webp" width="640" height="640" alt=""><svg class="drawing" aria-hidden="true" viewBox="0 0 640 640" xmlns="http://www.w3.org/2000/svg"><path d="M90 73L539 105L552 545L88 565ZM113 94L511 122L522 524L113 541ZM111 427L516 434M247 107V536M386 117V531M115 183L515 198M115 264L515 276M115 345L515 354M73 73V565M62 73H91M62 565H91M89 584H552M89 568V593M552 540V593" fill="none" stroke="#452d24" stroke-width="1"/></svg></div><figcaption><span lang="fr">Étude illustrative</span><span lang="en">Illustrative study</span> <button class="outline" id="sketch" aria-pressed="false" type="button"><span lang="fr">Voir le dessin</span><span lang="en">View drawing</span></button></figcaption></figure></section>
+<section class="panel" id="project"><h2><span lang="fr">Du croquis à la bibliothèque</span><span lang="en">From drawing to library</span></h2>
+<form><fieldset><legend><span lang="fr">Vos priorités</span><span lang="en">Your priorities</span></legend><label><input type="radio" name="detail" value="étagères" data-fr="Étagères sur mesure" data-en="Custom shelving"><span lang="fr">Étagères sur mesure</span><span lang="en">Custom shelving</span></label><label><input type="radio" name="detail" value="rangement" data-fr="Rangement fermé" data-en="Closed storage"><span lang="fr">Rangement fermé</span><span lang="en">Closed storage</span></label><label><input type="radio" name="detail" value="agencement" data-fr="Agencement professionnel" data-en="Commercial interiors"><span lang="fr">Agencement professionnel</span><span lang="en">Commercial interiors</span></label></fieldset>
+<label><span lang="fr">Commune et dimensions de la niche</span><span lang="en">Town and opening dimensions</span><input type="text" id="room" maxlength="240"></label>
+<button class="outline" type="submit"><span lang="fr">Préparer le texte</span><span lang="en">Prepare text</span></button></form>
+<div id="result" hidden><label><span lang="fr">Votre texte, modifiable</span><span lang="en">Your editable text</span><textarea id="draft"></textarea></label><div class="actions">
+<a id="mail" class="cta"><span lang="fr">Ouvrir mon application mail</span><span lang="en">Open my email app</span></a>
+<button id="copy" class="outline"><span lang="fr">Copier le texte</span><span lang="en">Copy text</span></button></div>
+<p class="status" role="status"></p></div>
+<footer><a href="tel:+33490472886"><span lang="fr">Appeler</span><span lang="en">Call</span> · 04 90 47 28 86</a><a href="mailto:gilles-ricaud@wanadoo.fr">gilles-ricaud@wanadoo.fr</a></footer>
+</section></main>
+<script>
+const recipient = "gilles-ricaud@wanadoo.fr";
+const subject = ["Du croquis \u00e0 la biblioth\u00e8que", "From drawing to library"];
+const page = document.documentElement;
+const result = document.querySelector('#result');
+const draft = document.querySelector('#draft');
+const room = document.querySelector('#room');
+const form = document.querySelector('form');
+const status = document.querySelector('[role=status]');
+const mail = document.querySelector('#mail');
+const options = [...document.querySelectorAll('[name=detail]')];
+const points = [...document.querySelectorAll('.point')];
+const translate = (fr, en) => page.lang === 'en' ? en : fr;
+let generated = '';
+function updateMail() {
+  mail.href = 'mailto:' + recipient + '?subject=' + encodeURIComponent(translate(...subject)) + '&body=' + encodeURIComponent(draft.value);
+}
+function prepare() {
+  const choices = options.filter(option => option.checked).map(option => option.dataset[page.lang]);
+  generated = [translate('Bonjour,', 'Hello,'), translate('Je souhaite discuter de mon projet.', 'I would like to discuss my project.'), choices.join(', '), room.value.trim(), translate('Merci,', 'Thank you,')].filter(Boolean).join('\n\n');
+  draft.value = generated;
+  updateMail();
+}
+function language(lang) {
+  const switcher = document.querySelector('#language');
+  switcher.lang = lang === 'fr' ? 'en' : 'fr';
+  switcher.setAttribute('aria-label', lang === 'fr' ? 'Switch to English' : 'Passer en français');
+  page.lang = lang;
+  points.forEach(point => point.setAttribute('aria-label', point.dataset[lang]));
+  if (!result.hidden && draft.value === generated) prepare();
+  updateMail();
+  status.textContent = '';
+}
+function specialty(scroll) {
+  const key = location.hash.slice(1);
+  const option = options.find(input => input.value === key);
+  points.forEach(point => point.setAttribute('aria-current', String(point.hash === location.hash)));
+  if (!option || !points.length) return;
+  option.checked = true;
+  if (scroll) {
+    document.querySelector('#project').scrollIntoView();
+    option.focus({preventScroll:true});
+  }
+}
+const url = new URL(location.href);
+language(url.searchParams.get('lang') === 'en' ? 'en' : 'fr');
+document.querySelector('#language').onclick = () => {
+  language(translate('en','fr'));
+  const next = new URL(location.href);
+  next.searchParams.set('lang', page.lang);
+  history.replaceState(null, '', next);
+};
+if (points.length) {
+  specialty(true);
+  addEventListener('hashchange', () => specialty(true));
+  for (const point of points) point.addEventListener('click', () => {
+    if (point.hash === location.hash) specialty(true);
+  });
+  form.addEventListener('change', event => {
+    if (!options.includes(event.target)) return;
+    history.replaceState(null, '', '#' + event.target.value);
+    specialty(false);
+  });
+}
+const sketch = document.querySelector('#sketch');
+if (sketch) sketch.onclick = () => {
+  const showing = sketch.getAttribute('aria-pressed') === 'true';
+  sketch.setAttribute('aria-pressed', String(!showing));
+  document.querySelector('.art').dataset.sketch = String(!showing);
+};
+form.onsubmit = event => {
+  event.preventDefault();
+  prepare();
+  result.hidden = false;
+  status.textContent = '';
+  draft.focus();
+};
+draft.addEventListener('input', updateMail);
+document.querySelector('#copy').onclick = async () => {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(draft.value);
+    copied = true;
+  } catch {
+    draft.focus();
+    draft.select();
+    try { copied = document.execCommand('copy'); } catch { copied = false; }
+  }
+  status.textContent = copied ? translate('Texte copié.', 'Text copied.') :
+    translate('Texte sélectionné. Copiez-le avec votre appareil.', 'Text selected. Use your device to copy it.');
+};
+const print = document.querySelector('#print');
+if (print) print.onclick = () => window.print();
+</script></body></html>

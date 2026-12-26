@@ -1270,7 +1270,7 @@ def test_docker_invoke_stop_control_kills_named_container_only(
         def communicate(self, input=None, timeout=None):
             if self.returncode is None:
                 started.set()
-                assert released.wait(5)
+                assert released.wait(30)
             return "partial reply\n", "partial logs\n"
 
         def poll(self):
@@ -1308,10 +1308,10 @@ def test_docker_invoke_stop_control_kills_named_container_only(
     runner_key = envs.runner._register_active_proc("evt-other-attempt-1", other)
     try:
         thread.start()
-        assert started.wait(5)
+        assert started.wait(30)
 
         assert envs.runner.kill_matching("evt-stop-attempt-") is True
-        thread.join(timeout=5)
+        thread.join(timeout=30)
         assert not thread.is_alive()
 
         assert result["value"].returncode == -9

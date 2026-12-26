@@ -171,10 +171,9 @@ def describe(records: list[dict]) -> str:
     head = (f"paused: {pause.describe_paused(records)} · a letter arrived, so your call returned early "
             f"with its work stopped, not lost{where}. ")
     if any(POLL.search(str(r.get("argv", ""))) for r in records):
-        from .waits import GRAMMAR
         return head + ("It is a sleep or poll loop, and no letter lands inside one: `brnrd runtime drop` "
-                       "it, answer the letter, then hand the wait to the loom: `expect <" + GRAMMAR + ">`, "
-                       "or for a command you were polling `sense <name> -- <cmd>` and `expect sense:<name>`; "
+                       "it, answer the letter, then hand the wait to the loom: `brnrd runtime run -- <cmd>` "
+                       "and `brnrd runtime wish <w-id> --read \"waiting: <what>\" --wait <condition>`; "
                        "then stop, and the loom's letter wakes you when it comes true. "
                        f"Unanswered, it resumes in {CAP / 60:.0f} min.")
     return head + ("`brnrd runtime resume` lets it finish in the background (its exit status is gone); "

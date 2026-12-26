@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PublicPage from '$lib/PublicPage.svelte';
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { site, loadSite, cloudOnly } from '$lib/site';
@@ -36,7 +37,7 @@
 	let flicker = $state(false);
 
 	onMount(() => {
-		void loadSite();
+		if (currentPath !== '/demo') void loadSite();
 		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		// No curtain under reduced motion, so nothing is waiting on one. None either on a page that holds a board in its
 		// cache (lib/board/cache.ts): that is a restart, and the 1.2 s would stand between him and where he was.
@@ -99,5 +100,9 @@
 		>
 	</main>
 {:else if !browser || $site !== undefined || !cloudOnly(currentPath)}
-	{@render children()}
+	{#if ['/terms', '/privacy', '/legal-notice'].includes(currentPath)}
+		<PublicPage>{@render children()}</PublicPage>
+	{:else}
+		{@render children()}
+	{/if}
 {/if}

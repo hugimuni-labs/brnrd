@@ -94,9 +94,13 @@ def settings(home, name: str) -> dict[str, str]:
     """``<name>.*`` from ``loom/providers.toml``; an unknown field is refused."""
     from .config import ConfigError, read_values
 
+    from .tick_inputs import once
+
     path = home.root / "loom" / "providers.toml"
     found = {}
-    for key, value in read_values(path).items():
+    # Every body's boundary asks each shell's settings (fuel lines, lapsing
+    # fuel): read the file once per tick, not once per question.
+    for key, value in once("providers.toml", str(path), lambda: read_values(path)).items():
         owner, _, field = key.rpartition(".")
         if owner not in PROVIDERS or field not in FIELDS:
             raise ConfigError(

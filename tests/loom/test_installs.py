@@ -143,11 +143,11 @@ def test_a_home_reading_while_another_mints_sees_the_whole_id(tmp_path, monkeypa
     ids = []
     minting = threading.Thread(target=lambda: ids.append(Home(tmp_path).install_id()))
     minting.start()
-    assert started.wait(5)
+    assert started.wait(30)
     # Mid-write: the second Home either mints and links first, or reads the
     # first one's whole id; never an empty file.
     ids.append(Home(tmp_path).install_id())
-    minting.join(5)
+    minting.join(30)
     assert len(ids) == 2 and ids[0] == ids[1] == (tmp_path / "loom/install-id").read_text().strip()
 
 

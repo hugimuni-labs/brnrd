@@ -14,7 +14,7 @@ import pytest
 from brr.loom.runtime.adapters import resolve
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.jack import attend_letters, execute, run
-from brr.loom.runtime.port import parse_boundary, render_boundary
+from brr.loom.runtime.port import opened_lines, parse_boundary, render_boundary
 
 STRAND = "s-ab12-aaaaaa"
 
@@ -142,6 +142,34 @@ def test_opened_delivery_ignores_age_and_fuel_but_tracks_state_owed_and_removal(
     assert list((room / 'port/out').glob('*.md')) == []
 
 
+def test_start_folds_old_children_with_prs_but_shows_recently_moved_children(tmp_path):
+    room = _room(tmp_path)
+    common = {"opened-by": "thread:ta", "status": "open", "owed": 0}
+    opened = [
+        dict(common, thread="old", now="idle 5d", activity_at=10, prs=["#7 draft green 5d"]),
+        dict(common, thread="recent", now="idle 1m", activity_at=30),
+        dict(common, thread="active", now="working", activity_at=10),
+        dict(common, thread="parked", now="holding", activity_at=10),
+        dict(common, thread="owed", now="idle 5d", activity_at=10, owed=1),
+    ]
+    startup = opened_lines("ta", opened, opened_since=20)
+    (room / "port/in/start-opened.md").write_text("".join(line + "\n" for line in startup))
+    # The loom can refresh the ordinary boundary before SessionStart reads it.
+    _write(room, [_letter()])
+    shown = execute("start", room, "{}")
+    assert "ping-1" in shown
+    assert "opened: old" not in shown
+    assert "idle: 1 more opened here" in shown
+    for thread in ("recent", "active", "parked", "owed"):
+        assert f"opened: {thread}" in shown
+
+    boundary = _write(room, [])
+    (room / "port/in/boundary.md").write_text(boundary + "opened: current working · owed 0\n")
+    shown = execute("start", room, "{}")
+    assert "opened: current" in shown
+    assert "opened: recent" not in shown
+
+
 def test_stop_blocks_while_letters_are_owed(tmp_path):
     room = _room(tmp_path)
     text = _write(room, [_letter()])
@@ -191,7 +219,7 @@ def test_stop_keeps_a_poll_loops_own_paused_text(tmp_path, monkeypatch):
     assert "paused: sleep 30" in reason
     assert "`brnrd runtime drop`" in reason
     assert "`brnrd runtime resume`" not in reason
-    assert "`expect <" in reason and "`sense <name> -- <cmd>`" in reason
+    assert "`brnrd runtime run -- <cmd>`" in reason and "`brnrd runtime wish <w-id> --read " in reason
 
 
 def test_a_stop_repeats_only_what_was_not_said(tmp_path):
@@ -547,19 +575,115 @@ def test_a_status_line_shows_only_when_its_text_changed(tmp_path):
         assert line in wake
     call = json.dumps({"tool_name": "Bash"})
     assert execute("post", room, call) == ""
-    # One status line changed: it is shown alone, not the three unchanged ones with it.
+    # A minute passing is not news.
     write(body="body: cpu 39% of a core for 11 min")
+    assert execute("post", room, call) == ""
+    # One status line changed: it is shown alone, not the three unchanged ones with it.
+    write(body="body: cpu 41% of a core for 11 min")
     said = json.loads(execute("post", room, call))["hookSpecificOutput"]["additionalContext"]
-    assert "body: cpu 39% of a core for 11 min" in said
+    assert "body: cpu 41% of a core for 11 min" in said
     assert "5h claude" not in said and "wakes at" not in said and "held next" not in said
     assert execute("post", room, call) == ""
     # A foot line that changes is shown once, and the unchanged ones stay quiet.
-    write(body="body: cpu 39% of a core for 11 min", pace="5h claude: 97% left · reset in 103m",
+    write(body="body: cpu 41% of a core for 11 min", pace="5h claude: 97% left · reset in 103m",
           wakes="08:30Z")
     said = json.loads(execute("post", room, call))["hookSpecificOutput"]["additionalContext"]
     assert "5h claude: 97% left · reset in 103m" in said and "wakes at: 08:30Z" in said
     assert "held next" not in said and "body:" not in said
     assert execute("post", room, call) == ""
+
+
+def test_a_body_line_is_news_when_its_state_changes_not_when_a_counter_ticks(tmp_path):
+    """Minutes, the dip count and the swap figures move every tick; only the kind of trouble is news."""
+    room = _room(tmp_path)
+
+    def post(body):
+        (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, 1, "ta", [], set(), {}, body=body))
+        out = execute("post", room, json.dumps({"tool_name": "Bash"}))
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    post("")
+    execute("start", room, "{}")
+    first = "body: cpu 35% of a core for 12 min (dip 9 since 16:07Z); memory pressure warn; swap 7634 of 9216 MB used for 3 min"
+    assert first in post(first)
+    assert post("body: cpu 35% of a core for 2h 1 min (long) (dip 11 since 16:07Z); "
+                "memory pressure warn; swap 7701 of 10240 MB used for 1h") == ""
+    assert post("body: github credential refused since 16:07Z (for 12 min)") \
+        .count("body:") == 1
+    assert post("body: github credential refused since 16:07Z (for 2h 5 min, long)") == ""
+    # A different kind of trouble is said, in place; leaving it is said as gone.
+    changed = "body: cpu 35% of a core for 14 min; memory pressure critical; swap 7701 of 10240 MB used for <1 min"
+    said = post(changed)
+    assert changed in said and "gone:" not in said
+    assert "gone: body: cpu 35% of a core; memory pressure critical; swap used" in post("")
+
+
+def test_the_memory_holders_are_news_by_name_never_by_size():
+    from brr.loom.runtime.jack import _steady
+
+    def line(held, tail="for 3 min"):
+        return (f"body: memory pressure warn; swap 7634 of 9216 MB used; held by {held} {tail}"
+                "; cpu 53% of a core for 12 min")
+
+    first = _steady(line("WebKit pages 6289 MB (41), Python 2161 MB"))
+    assert first == ("body: memory pressure warn; swap used; held by Python, WebKit pages"
+                     "; cpu 53% of a core")
+    assert _steady(line("WebKit pages 5904 MB (38), Python 2300 MB (2)",
+                             "for 2h 1 min (long) (dip 3 since 16:07Z)")) == first
+    assert _steady(line("Python 6400 MB (9), WebKit pages 6289 MB (41)")) == first
+    assert _steady(line("WebKit pages 6289 MB (41), CoreSimulator 2100 MB (190), Python 2161 MB")) != first
+    assert _steady(line("WebKit pages 6289 MB (41), Safari 2161 MB")) != first
+
+
+def test_the_asks_under_a_letter_are_listed_once_until_they_change(tmp_path):
+    """A second letter under the same open asks names where they were shown; a changed set is listed."""
+    room = _room(tmp_path)
+    carried = "unsettled asks carried by the letter this person replied to:\n  w-one · {age} · \"Merge it?\""
+    recent = ("recent open asks raised to this person (last 7 days):\n"
+              "  w-two · thread:work · raised {age} ago · \"Ship it?\"")
+    letters = []
+
+    def post(ident, *blocks, age="4d"):
+        # From a strand, so no speech line quotes the letter beside its block.
+        letters.append(Fact(kind="letter", by="strand:s-ab12-bbbbbb", id=ident,
+                            data={"id": ident, "to": "thread:ta", "body": "word", "from": "s-ab12-bbbbbb"}))
+        context = {ident: "\n".join(blocks).format(age=age)}
+        (room / "port" / "in" / "boundary.md").write_text(
+            render_boundary(STRAND, 1, "ta", letters, set(), {}, reply_context=context))
+        return json.loads(execute("post", room, json.dumps({"tool_name": "Bash"})))["hookSpecificOutput"]["additionalContext"]
+
+    first = post("p-ada/one", carried, recent)
+    assert "    w-one · 4d · " in first and "    w-two · thread:work · raised 4d ago" in first
+    assert "unchanged" not in first
+    # Only the ages moved: both blocks are the one line, said once.
+    second = post("p-ada/two", carried, recent, age="5d")
+    assert second.count("  open asks: unchanged since p-ada/one") == 1
+    assert "w-one" not in second and "w-two" not in second and "asks carried" not in second
+    assert [letter.id for letter in parse_boundary(second).letters] == ["p-ada/two"]
+    # A changed set is listed whole; the block that did not change stays one line.
+    third = post("p-ada/three", carried, recent + "\n  w-three · thread:work · raised 1m ago · \"New?\"")
+    assert "    w-three · thread:work" in third and "    w-two · thread:work" in third
+    assert "  open asks: unchanged since p-ada/one" in third and "w-one" not in third
+    assert post("p-ada/four", carried, recent + "\n  w-three · thread:work · raised 9m ago · \"New?\"") \
+        .count("unchanged since") == 2
+
+
+def test_the_asks_a_wake_showed_are_not_listed_again_by_the_next_letter(tmp_path):
+    room = _room(tmp_path)
+    block = "unsettled asks carried by the letter this person replied to:\n  w-one · 4d · \"Merge it?\""
+
+    def letter(ident):
+        return Fact(kind="letter", by="strand:s-ab12-bbbbbb", id=ident,
+                    data={"id": ident, "to": "thread:ta", "body": "word", "from": "s-ab12-bbbbbb"})
+
+    one, two = letter("p-ada/one"), letter("p-ada/two")
+    (room / "port" / "in" / "boundary.md").write_text(
+        render_boundary(STRAND, 1, "ta", [one], set(), {}, reply_context={one.id: block}))
+    assert "    w-one · 4d · " in execute("start", room, "{}")
+    (room / "port" / "in" / "boundary.md").write_text(
+        render_boundary(STRAND, 1, "ta", [one, two], set(), {}, reply_context={one.id: block, two.id: block}))
+    said = json.loads(execute("post", room, json.dumps({"tool_name": "Bash"})))["hookSpecificOutput"]["additionalContext"]
+    assert "  open asks: unchanged since p-ada/one" in said and "w-one" not in said
 
 
 def _reply(room: Path, re: str) -> None:
@@ -651,7 +775,7 @@ def test_boundary_without_clock_still_parses():
     parsed = parse_boundary(text)
     assert (parsed.strand, parsed.gen, parsed.ids) == ("s-old", 7, ["p-test/abcde"])
     from brr.loom.runtime.jack import _news
-    news, _, _ = _news(text, {}, True)
+    news, _, _, _ = _news(text, {}, True)
     assert parse_boundary(news).ids == parsed.ids
 
 
@@ -1007,3 +1131,54 @@ def test_a_codex_post_row_landing_between_two_stops_is_not_a_false_not_delivered
     assert "not delivered" not in (json.loads(again)["reason"] if again else "")
     state = json.loads((room / "port" / "jack-state.json").read_text())
     assert not any(entry.get("tool") == "t1" for entry in (state.get("pending") or []))
+
+
+@pytest.mark.parametrize("event", ["post", "stop"])
+def test_outage_waits_at_hook_until_recovery(tmp_path, monkeypatch, event):
+    from brr.loom.runtime import jack, outage_hold
+
+    room = _room(tmp_path)
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "claude")
+    _write(room, [])
+    outage_hold.record(room, 1, "hold")
+
+    def denied_probe(pid, sig):
+        raise PermissionError("sandbox denied process probe")
+
+    monkeypatch.setattr(outage_hold.os, "kill", denied_probe)
+    blocked = []
+
+    def recover(seconds):
+        assert outage_hold.read(room)["state"] == "hold"
+        blocked.append(seconds)
+        outage_hold.clear(room)
+
+    monkeypatch.setattr(jack.time, "sleep", recover)
+    monkeypatch.setattr(jack, "_poll", lambda *args, **kwargs: "")
+    assert execute(event, room, "{}") == ""
+    assert len(blocked) == 1
+
+
+def test_outage_end_refuses_pre_tool_use(tmp_path, monkeypatch):
+    from brr.loom.runtime import outage_hold
+
+    room = _room(tmp_path)
+    _write(room, [])
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "codex")
+    outage_hold.record(room, 1, "end")
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "true"}})
+    decision = json.loads(execute("pre", room, payload))["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "End this attempt" in decision["permissionDecisionReason"]
+
+
+def test_outage_post_ceiling_returns_control_without_retiring_attempt(tmp_path, monkeypatch):
+    from brr.loom.runtime import jack, outage_hold
+
+    room = _room(tmp_path)
+    _write(room, [])
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "codex")
+    monkeypatch.setattr(jack, "_stop_timeout", lambda: jack.MARGIN)
+    outage_hold.record(room, 1, "hold")
+    assert execute("post", room, "{}") == ""
+    assert outage_hold.read(room)["state"] == "hold"

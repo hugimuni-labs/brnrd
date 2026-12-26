@@ -315,6 +315,83 @@ def test_a_route_with_no_prerender_still_gets_the_shell(prerendered_client):
     assert "<title>brnrd</title>" in r.text
 
 
+@pytest.fixture
+def directory_pages_client(tmp_path):
+    """A build tree carrying static pages written as ``<dir>/index.html``.
+
+    This is the shape of the gift pages shipped under ``static/gifts/``: each
+    business page is an ``index.html`` beside its own relative images
+    (``hero.webp``, ``marais.svg``), and the index itself is
+    ``gifts/index.html``.
+    """
+    build = tmp_path / "build"
+    page = build / "gifts" / "cafe-de-l-avenir"
+    page.mkdir(parents=True)
+    (build / "index.html").write_text(
+        "<!doctype html><title>brnrd</title>", encoding="utf-8")
+    (build / "gifts" / "index.html").write_text(
+        "<!doctype html><title>Les sites cadeaux</title>", encoding="utf-8")
+    (page / "index.html").write_text(
+        "<!doctype html><title>Café de l’Avenir</title>"
+        '<img src="hero.webp" alt="">', encoding="utf-8")
+    (page / "hero.webp").write_bytes(b"RIFF webp bytes")
+    settings = Settings(
+        database_url="sqlite://",
+        telegram_auto_webhook=False,
+        frontend_dir=str(build),
+    )
+    with TestClient(create_app(settings)) as client:
+        yield client
+
+
+def test_a_directory_page_without_its_slash_redirects_to_the_slash_form(directory_pages_client):
+    """Without the trailing slash the browser resolves ``hero.webp`` against
+    ``/gifts/`` instead of ``/gifts/cafe-de-l-avenir/``, and the page loads
+    with broken images. The slash-less URL is a permanent redirect instead."""
+    r = directory_pages_client.get("/gifts/cafe-de-l-avenir", follow_redirects=False)
+    assert r.status_code in (301, 308)
+    assert r.headers["location"] == "/gifts/cafe-de-l-avenir/"
+    page = directory_pages_client.get("/gifts/cafe-de-l-avenir/")
+    assert page.status_code == 200
+    assert "<title>Café de l’Avenir</title>" in page.text
+    assert directory_pages_client.get("/gifts/cafe-de-l-avenir/hero.webp").content == b"RIFF webp bytes"
+
+
+def test_the_directory_redirect_keeps_the_query_string(directory_pages_client):
+    """The gift pages switch language with ``?lang=en``; the redirect drops
+    neither the query nor the path."""
+    r = directory_pages_client.get("/gifts/cafe-de-l-avenir?lang=en", follow_redirects=False)
+    assert r.status_code in (301, 308)
+    assert r.headers["location"] == "/gifts/cafe-de-l-avenir/?lang=en"
+
+    index = directory_pages_client.get("/gifts?lang=en", follow_redirects=False)
+    assert index.status_code in (301, 308)
+    assert index.headers["location"] == "/gifts/?lang=en"
+    assert directory_pages_client.get("/gifts/").status_code == 200
+
+
+def test_a_leading_encoded_slash_cannot_make_the_redirect_protocol_relative(directory_pages_client):
+    """A request for ``/%2Fgifts/...`` reaches the fallback with a leading slash
+    in ``spa_path``. A Location built from it verbatim is ``//gifts/...`` — a
+    protocol-relative URL to host ``gifts``, an open redirect. Every leading
+    slash comes off before the slash form is built."""
+    r = directory_pages_client.get(
+        "/%2Fgifts/cafe-de-l-avenir?lang=en", follow_redirects=False)
+    assert r.status_code in (301, 308)
+    assert r.headers["location"] == "/gifts/cafe-de-l-avenir/?lang=en"
+    assert not r.headers["location"].startswith("//")
+
+
+def test_plain_routes_and_indexless_directories_are_not_redirected(prerendered_client):
+    """Only a directory holding ``index.html`` gets the slash redirect; a
+    prerendered ``<route>.html`` file and a directory without an index keep
+    answering as before."""
+    assert prerendered_client.get("/pricing", follow_redirects=False).status_code == 200
+    learn = prerendered_client.get("/learn", follow_redirects=False)
+    assert learn.status_code == 200
+    assert "<title>brnrd</title>" in learn.text
+
+
 def test_every_served_html_document_must_revalidate(prerendered_client):
     """Not just the shell (#1732 one route over).
 

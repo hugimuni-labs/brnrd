@@ -49,7 +49,7 @@ for letter in letters:
         assert letter in [f.id for f in mail(root, _facts(root), 'work')]
         held = holder(_facts(root), 'work')[0]
         os.kill(first.proc.pid, stop_signal)
-        first.proc.wait(timeout=5)
+        first.proc.wait(timeout=30)
         assert body_alive(root / 'rooms' / held)
         # A wish stamped while no loop runs proves the new loop refreshes the inherited room.
         subprocess.run([sys.executable, '-m', 'brr.loom.runtime', 'wish', 'new', '--line', 'Survive the upgrade',

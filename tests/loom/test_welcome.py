@@ -57,7 +57,7 @@ ctx = Ctx(Path(sys.argv[1]))
 owed = ctx.owed()
 marker = Path({str(marker)!r})
 if not marker.exists():
-    marker.write_text(json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
+    ctx.handoff(marker, json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
 for letter in owed:
     if letter.body.startswith("welcome:"):
         ctx.send("thread:inbox", note="read", re=letter.id)
@@ -71,7 +71,7 @@ for letter in owed:
         first_wake = json.loads(marker.read_text())
         assert [row["body"].splitlines()[0].split(":")[0] for row in first_wake if "welcome:" in row["body"]] == [
             "welcome"], first_wake
-        assert not any(row["body"].startswith("pass:") for row in first_wake), first_wake
+        assert not any("A moment to look up." in row["body"] for row in first_wake), first_wake
     finally:
         loom.halt()
         kill_bodies(loom)
@@ -127,7 +127,7 @@ ctx = Ctx(Path(sys.argv[1]))
 owed = ctx.owed()
 marker = Path({str(marker)!r})
 if not marker.exists():
-    marker.write_text(json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
+    ctx.handoff(marker, json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
 for letter in owed:
     if letter.body.startswith("welcome:"):
         ctx.send("thread:inbox", note="read", re=letter.id)
@@ -241,7 +241,7 @@ ctx = Ctx(Path(sys.argv[1]))
 owed = ctx.owed()
 marker = Path({str(marker)!r})
 if not marker.exists():
-    marker.write_text(json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
+    ctx.handoff(marker, json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
 for letter in owed:
     ctx.send("thread:inbox", note="read", re=letter.id)
 ''')
@@ -250,7 +250,7 @@ for letter in owed:
     try:
         wait_until(marker.exists, 20, loom.dump)
         first_wake = json.loads(marker.read_text())
-        assert not any(row["body"].startswith("pass:") for row in first_wake), first_wake
+        assert not any("A moment to look up." in row["body"] for row in first_wake), first_wake
         assert any(row["body"].startswith("welcome:") for row in first_wake), first_wake
     finally:
         loom.halt()
@@ -286,3 +286,18 @@ def test_a_first_letter_on_another_connector_is_not_described_as_the_local_page(
     assert "the person wrote first at channel:mine/ada, not on the local page (channel:web/local)" in body
     assert "wrote first on their local page" not in body
     assert "no separate welcome" in body
+
+
+def test_established_compact_home_does_not_build_all_ids(ledger, monkeypatch):
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    home, _ = ledger
+    rows = [Fact(kind='body.started', id='start:one', by='loom:aaaa',
+                 data={'strand': 's-one', 'gen': 1})]
+    calls = []
+    original = welcome._ids
+    monkeypatch.setattr(welcome, '_ids', lambda facts: (calls.append(True), original(facts))[1])
+    facts = SharedFacts(RouterState.from_facts(rows))
+    welcome.observe_welcome(home, facts, True)
+    welcome.observe_welcome(home, facts, True)
+    assert calls == []
+    assert welcome.fresh_local(home, rows) is None

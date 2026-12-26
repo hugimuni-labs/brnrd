@@ -30,10 +30,19 @@ def test_failed_ingest_keeps_body_ticks_and_quarantines_after_three_tries(tmp_pa
     loop = Loom(root)
     loop.start()
     try:
+        # The refusal is written inside the tick that makes the third attempt;
+        # wait for the next tick to record it, so ticks holds [1, 2, 3] whole.
         wait_until(lambda: (drop / 'refused/poison.md').exists()
-                   and not mail(root, loop.facts(), 'work'), 8, loop.dump)
-        # The router lease is taken in the first tick; ingest follows each one.
-        assert ticks[:4] == [0, 1, 2, 3]
+                   and not mail(root, loop.facts(), 'work')
+                   and ticks[-1:] == [3], 8, loop.dump)
+        # The first tick takes the lease but grants only once its router row
+        # is stored and visible in facts (the live writer commits it), so
+        # ingest starts on tick 2 (or 3); after that each tick attempts once.
+        assert ticks[0] == 0
+        start = ticks.index(1)
+        assert 1 <= start <= 10, ticks
+        assert ticks[start:start + 3] == [1, 2, 3], ticks
+        assert all(n == 0 for n in ticks[:start])
         assert len(attempts) == 3
         assert (drop / 'refused/poison.failures').read_text() == '3'
         assert (drop / 'refused/poison.d/0').read_bytes() == b'attachment'

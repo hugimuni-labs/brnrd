@@ -1,8 +1,10 @@
+import { switchChoices } from '../composerSwitch.ts';
 import {
 	isChatQueued,
 	directSend,
 	keepOrSend,
 	keepQueued,
+	plainRefusal,
 	readQueued,
 	removeQueued,
 	type Delivered,
@@ -25,8 +27,10 @@ import { threadWishes, unechoed } from '../ledger.ts';
 import { evictOldest, forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
+import type { PlaceMark } from '../../marks.ts';
 import { CHAT } from '../replyBox.ts';
 
+import { readFirstAsk, updateFirstAsk } from '../../firstAsk.ts';
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
 import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
 
@@ -58,9 +62,11 @@ const noAnswer = () => (offline() ? 'offline' : 'no answer from brnrd');
 // A server refusal: only a missing upload can be repaired, once, before showing its words.
 export class Refused extends Error {
 	readonly filesGone: boolean;
-	constructor(message: string, filesGone = false) {
+	readonly blocksQueue: boolean;
+	constructor(message: string, filesGone = false, blocksQueue = false) {
 		super(message);
 		this.filesGone = filesGone;
+		this.blocksQueue = blocksQueue;
 	}
 }
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
@@ -87,10 +93,14 @@ const TYPING_QUIET_MS = 1200;
 export const WINDOW = 100;
 
 export class Board {
+	readonly demo: boolean;
 	store: Store;
 	// raw: a sync replaces the model whole and nothing writes into it; a deep proxy put a trap under every read of
 	// every card, and each tick re-ran them all (the live-path bench)
 	model = $state.raw<Model | null>(null);
+	bodyChoices = $derived(
+		switchChoices(this.model?.bodies?.choices, this.model?.fuel, this.model?.bodies?.models)
+	);
 	staleVerdicts = $derived(
 		new SvelteSet(
 			allCalls(this.model?.threads || [])
@@ -114,12 +124,25 @@ export class Board {
 	sentFiles = new SvelteMap<string, Thumb[]>();
 	// The ask that arrived after the first whole model: its position bulges, and the card opens over the write box.
 	fresh = $state<string | null>(null);
-	lists = $derived(
-		yoursLists(
+	lists = $derived.by(() => {
+		const lists = yoursLists(
 			focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending),
 			this.model?.yours
-		)
+		);
+		return this.demo
+			? {
+					...lists,
+					asks: lists.asks.filter(({ call }) => this.askReceipts.get(call.wish)?.action !== 'later')
+				}
+			: lists;
+	});
+	#yoursCalls = $derived(
+		new SvelteSet([...this.lists.judge, ...this.lists.asks].map(({ call }) => callKey(call)))
 	);
+	yoursThread = $state<string | null>(null);
+	actionsInYours(call: Call, thread: string): boolean {
+		return !this.phone && this.yoursThread === thread && this.#yoursCalls.has(callKey(call));
+	}
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
 	#askRequests = new SvelteMap<string, string>();
@@ -132,16 +155,14 @@ export class Board {
 	filters = new SvelteSet<BoardState>(readFilters(local('board.filters', '[]')));
 	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
 	home: () => void = () => {};
-	// `push`: a send moving the screen to where its letter went; on a phone back returns to the column it left.
-	go: (id: string, o?: { push?: boolean }) => Promise<void> = async () => {};
+	// A send can push a back entry. An item in the inbox opens the timeline instead of the chat.
+	go: (id: string, o?: { push?: boolean; item?: boolean }) => Promise<void> = async () => {};
 	// On a desktop the middle shows one thing beside the overview: what waits for him (null), one thread column (its
 	// id) or one goal and its wishes (`goal:<id>`). A jump to a letter in another thread opens that thread here first.
 	opened = $state<string | null>(null);
 	// On a phone, the thread a tag opened, drawn as a sheet over the first screen. The conversation and the settled
 	// stack are not sheets. Null on a desktop, and null while the first screen is what he sees.
 	sheet = $state<string | null>(null);
-	// The verdict whose strip opened the sheet, so the sheet's card is that one and not the thread's first.
-	sheetWish = $state<string | null>(null);
 	// Where the reader stood in a phone thread they left for the conversation: the thread's column reads it once on return.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once when the column mounts, never rendered
 	returnTop = new Map<string, number>();
@@ -152,8 +173,9 @@ export class Board {
 	third = $state<string | null>(null);
 	// Under 800 px: the phone, one screen at a time. Board.svelte keeps it.
 	phone = $state(false);
-	// List picks open the owning thread, or the timeline inspector for a goal or the inbox.
-	inspected = $state<{ goal?: string; wish?: string } | null>(null);
+	placeTab = $state<PlaceMark>('yours');
+	// Goals and the Main conversation list entry can open the timeline inspector.
+	inspected = $state<{ goal?: string } | null>(null);
 	selected = $state<string | null>(null);
 	// The Made row opened by a tap (its verdict, cost, trail, Correct), kept while he follows a trail and comes back.
 	madeOpen = $state<string | null>(null);
@@ -162,10 +184,8 @@ export class Board {
 	activeCallTrace = $derived(
 		this.phone || this.callTrace?.key === this.selected ? this.callTrace : null
 	);
-	choose(key: string, thread: string | null, wish?: string) {
+	choose(key: string, thread: string | null, wish?: string, fromYours = false) {
 		this.inspected = null;
-		const fromChat = thread === null && key.startsWith('call:');
-		this.sheetWish = null;
 		this.callTrace = null;
 		const picked =
 			this.lists.judge.find(({ call }) => callKey(call) === key) ??
@@ -192,17 +212,52 @@ export class Board {
 				item: call.delivery_id ?? call.wish + (call.kind === 'ask' ? ':ask' : ':delivery')
 			};
 		}
-		if (fromChat && thread === 'inbox' && this.phone) return;
-		if (thread && !this.model?.threads.some((candidate) => candidate.id === thread))
+		this.yoursThread = fromYours ? thread : null;
+		if (
+			thread &&
+			thread !== 'inbox' &&
+			!this.model?.threads.some((candidate) => candidate.id === thread)
+		)
 			thread = 'inbox';
-		if (key.startsWith('goal:') || thread === 'inbox') {
+		if (key.startsWith('goal:') || (thread === 'inbox' && !wish)) {
 			this.opened = null;
-			this.inspected = key.startsWith('goal:') ? { goal: key.slice(5) } : { wish };
-		} else if (thread) void this.go(thread);
+			this.inspected = key.startsWith('goal:') ? { goal: key.slice(5) } : {};
+		} else if (thread) {
+			if (picked?.call.kind === 'verdict') {
+				this.selected = key;
+				this.selectedThread = thread;
+				void this.openDelivery(thread, this.callTrace!, picked.call.at);
+				return;
+			}
+			if (thread === 'inbox' && wish) {
+				this.selected = key;
+				this.selectedThread = thread;
+				void this.openThing(wish, thread, this.callTrace?.item);
+				return;
+			}
+			void this.go(thread);
+		}
 		if (this.phone && !this.inspected) return;
 		this.selected = key;
 		this.selectedThread = thread === 'inbox' ? null : thread;
 	}
+	private async openDelivery(thread: string, request: NonNullable<Board['callTrace']>, at: string) {
+		// The result record arrives with the thread part. Page back until the loaded letters
+		// reach its timestamp so it opens in context, then leave earlier pages for the reader.
+		const navigation = this.#navigation;
+		const active = () => this.#navigation === navigation && this.callTrace === request;
+		if (this.model?.partial || !this.store.threads.has(thread)) await this.load();
+		let page = this.store.threads.get(thread);
+		while (active() && at && page?.more && (page.letters[0]?.at ?? at) > at) {
+			const oldest = page.letters[0]?.id;
+			if (!(await this.older(thread))) break;
+			page = this.store.threads.get(thread);
+			if (page?.letters[0]?.id === oldest) break;
+		}
+		if (!active()) return;
+		await this.openThing(request.wish, thread, request.item, 'start');
+	}
+
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
 	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
 	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.
@@ -228,6 +283,10 @@ export class Board {
 	beads = $state.raw<Beads | null>(null);
 	// the composer
 	draft = $state('');
+	#firstAsk = $state.raw<ReturnType<typeof readFirstAsk>>();
+	get firstAskDraft() {
+		return !!this.#firstAsk;
+	}
 	draftId = $state<string>();
 	draftThread = $state<string>();
 	draftItems = $state.raw<LocalDraft[]>([]);
@@ -279,11 +338,13 @@ export class Board {
 	constructor(
 		get: (path: string) => Promise<unknown> = getJSON,
 		held: Held | null = null,
-		onRefused?: () => void
+		onRefused?: () => void,
+		demo = false
 	) {
+		this.demo = demo;
 		this.onRefused = onRefused;
-		this.store = new Store(remembering(get), rememberIndex);
-		if (typeof window !== 'undefined') {
+		this.store = demo ? new Store(get) : new Store(remembering(get), rememberIndex);
+		if (!demo && typeof window !== 'undefined') {
 			try {
 				for (const [wish, receipt] of JSON.parse(sessionStorage.getItem(ASK_RECEIPTS) || '[]'))
 					this.askReceipts.set(wish, receipt);
@@ -292,6 +353,7 @@ export class Board {
 			}
 			window.addEventListener('online', () => void this.resumeOutbox());
 			this.place = readPlace(localStorage.getItem(PLACE));
+			this.placeTab = this.place.phone?.tab ?? 'yours';
 			if (this.place.opened) this.opened = this.place.opened;
 			// the last page's parts: the board paints now, and load() syncs it against the index
 			if (held) {
@@ -360,8 +422,10 @@ export class Board {
 				if (this.store.beads) this.beads = this.store.beads;
 				else if (this.beads && !this.store.beads) this.beads = await this.store.loadBeads();
 			}
-			this.reconcileDrafts();
-			void this.resumeOutbox();
+			if (!this.demo) {
+				this.reconcileDrafts();
+				void this.resumeOutbox().then(() => this.#offerFirstAsk());
+			}
 			this.#reconcileAsks();
 			this.land();
 			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a temporary, not state
@@ -370,6 +434,52 @@ export class Board {
 		} catch (e) {
 			if (!cancelled(e)) this.error = String(e);
 		}
+	}
+
+	// A resident can write first. Only the person's own letters block the
+	// offer, and once the text is in the editor it belongs to the composer.
+	async #offerFirstAsk() {
+		const model = this.model;
+		const owner = this.#owner;
+		if (this.#firstAsk || !owner || !model || model.partial) return;
+		const ask = readFirstAsk();
+		if (!ask) return;
+		const sender = model.person ? 'person:' + model.person : null;
+		let hasWritten = [...model.byId.values()].some(
+			(letter) => letter.person && (!sender || letter.from === sender)
+		);
+		try {
+			// A person's older letters can be outside the thread windows.
+			for (const [page] of (model.conversation ?? []).toReversed()) {
+				if (hasWritten) break;
+				const letters = await this.store.conversationPage(page);
+				if (this.#firstAsk || this.model !== model || this.#owner !== owner) return;
+				hasWritten = letters.some((letter) => letter.person);
+			}
+		} catch {
+			return; // Wait for a complete read before offering the ask.
+		}
+		if (readFirstAsk()?.raw !== ask.raw) return;
+		if (hasWritten) {
+			updateFirstAsk(ask, '');
+			return;
+		}
+		const saved = readDrafts();
+		if (
+			saved.editor ||
+			saved.items.length ||
+			this.draft ||
+			this.draftItems.length ||
+			this.outbox.length ||
+			this.attached.length ||
+			this.about ||
+			this.enqueuing
+		) {
+			updateFirstAsk(ask, '');
+			return;
+		}
+		this.#firstAsk = ask;
+		this.draft = ask.body;
 	}
 
 	// The conversation mounts a window of what it holds: the newest `shown` roots, each with its replies, widened to
@@ -381,19 +491,27 @@ export class Board {
 	away = new SvelteSet<string>();
 	// Scrolled to the top: the 200 letters before the oldest held. One load per thread at a time; true when any came.
 	loading = new SvelteSet<string>();
-	async older(thread: string): Promise<boolean> {
-		if (this.loading.has(thread)) return false;
+	#historyReads = new SvelteMap<string, Promise<boolean>>();
+	older(thread: string): Promise<boolean> {
+		const pending = this.#historyReads.get(thread);
+		if (pending) return pending;
 		this.loading.add(thread);
-		try {
-			if (!(await this.store.older(thread))) return false;
-			this.model = this.store.model();
-			return true;
-		} catch (e) {
-			this.error = String(e);
-			return false;
-		} finally {
-			this.loading.delete(thread);
-		}
+		const read = this.store
+			.older(thread)
+			.then((changed) => {
+				if (changed) this.model = this.store.model();
+				return changed;
+			})
+			.catch((e) => {
+				this.error = String(e);
+				return false;
+			})
+			.finally(() => {
+				this.loading.delete(thread);
+				this.#historyReads.delete(thread);
+			});
+		this.#historyReads.set(thread, read);
+		return read;
 	}
 
 	// A tab in front of the person, on a screen in view: its badge goes to zero on every screen. Only a tab with a
@@ -401,6 +519,7 @@ export class Board {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a guard against a second POST, never rendered
 	#seeing = new Set<string>();
 	async seen(view: string) {
+		if (this.demo) return;
 		if (!this.counts[view] || !this.visible || this.#seeing.has(view)) return;
 		this.#seeing.add(view);
 		try {
@@ -420,6 +539,10 @@ export class Board {
 
 	// SSE first; a tunnel may hold the stream back, so a silent stream falls back to polling the index.
 	connect(): () => void {
+		if (this.demo) {
+			this.live = 'live';
+			return () => {};
+		}
 		let heard = 0;
 		const es = new EventSource(`${BASE}/events`);
 		es.addEventListener('index', () => {
@@ -464,6 +587,7 @@ export class Board {
 	// Written as the page hides and after a scroll or a press, so the next page (this phone drops the tab on every
 	// app switch) lands here. Column scrolls are read off the DOM.
 	savePlace() {
+		if (this.demo) return;
 		if (typeof document === 'undefined' || !this.model) return;
 		const y: Place['y'] = {};
 		for (const c of document.querySelectorAll<HTMLElement>('.brd .column[data-column]')) {
@@ -477,7 +601,27 @@ export class Board {
 		// the overview is a column on the screen and not a thread: its scroll is kept under its own name
 		const ov = document.querySelector<HTMLElement>('.brd #overview .messages');
 		if (ov) y.overview = paneScroll(ov.scrollTop, ov.scrollHeight, ov.clientHeight);
+		const phone = this.phone ? { tab: this.placeTab, sheet: this.sheet } : this.place.phone;
+		const pane =
+			this.phone && this.sheet
+				? document.querySelector<HTMLElement>(
+						'[data-sheet="' + CSS.escape(this.sheet) + '"] .messages'
+					)
+				: null;
+		let letter: Letter | undefined;
+		if (pane) {
+			const bounds = pane.getBoundingClientRect();
+			const row = Array.from(pane.querySelectorAll<HTMLElement>('[data-letter]')).find((el) => {
+				const rect = el.getBoundingClientRect();
+				return rect.bottom > bounds.top && rect.top < bounds.bottom;
+			});
+			letter = this.model.byId.get(row?.dataset.letter ?? '');
+		}
 		const place: Place = {
+			phone:
+				this.phone && phone && letter
+					? { ...phone, letter: { id: letter.id, at: letter.at } }
+					: phone,
 			sel: this.sel,
 			selCol: this.selCol,
 			open: [...this.open],
@@ -498,13 +642,12 @@ export class Board {
 		else set.add(k);
 	}
 	persist() {
+		if (this.demo) return;
 		localStorage.setItem('board.settledOpen', JSON.stringify([...this.settledOpen]));
 		localStorage.setItem('board.showInternal', this.showAll ? '1' : '0');
 	}
 
 	highlight = $state<string | null>(null);
-	// The wish a jump opened above the conversation; another jump, leaving the conversation or its close button clears it.
-	conversationWish = $state<string | null>(null);
 	// A ref that named nothing the board can show (a strand, a note, a letter paged out of the ledger): the board stays
 	// where it is and the ref says so for a moment.
 	missed = $state<string | null>(null);
@@ -517,16 +660,62 @@ export class Board {
 		}, 2400);
 	}
 	#navigation = 0;
-	openCall(call: Call, thread: string) {
+	openCall(call: Call, thread: string, fromYours = false) {
+		this.yoursThread = fromYours
+			? (this.model?.wishes.find((wish) => wish.wish === call.wish)?.thread ?? thread)
+			: null;
 		return this.openThing(
 			call.wish,
 			thread === 'inbox' ? undefined : thread,
 			call.kind === 'ask' ? call.wish + ':ask' : (call.delivery_id ?? call.wish + ':delivery')
 		);
 	}
-	async openThing(raw: string, column?: string, item?: string): Promise<boolean> {
+	// The bar's ask, where its message stands in the chat: its buttons at the foot of the screen, the message above them.
+	showAsk(call: Call, thread: string) {
+		const card = document.querySelector(
+			`.conversation-messages [data-item="${CSS.escape(call.wish)}:ask"]`
+		);
+		if (!card) return void this.openCall(call, thread);
+		card.scrollIntoView({ block: 'end', behavior: 'instant' });
+	}
+	alertNotice = $state('');
+	alertDelivery = $state<string | null>(null);
+	async openAlert(kind: string, ref: string): Promise<void> {
 		const navigation = ++this.#navigation;
-		this.conversationWish = null;
+		await this.load();
+		if (navigation !== this.#navigation) return;
+		this.alertDelivery = null;
+		const target = this.store.index?.ios_alerts?.[ref];
+		const thread = this.model?.threads.find((row) => row.id === target?.thread);
+		const call = thread?.board?.calls?.find(
+			(row) =>
+				!row.closed &&
+				!row.stale &&
+				(kind === 'ask'
+					? row.kind === 'ask' && row.wish === ref
+					: row.kind === 'verdict' && row.delivery_id === ref)
+		);
+		if (!target || target.kind !== kind || !thread || !call) {
+			this.alertNotice = 'This alert is no longer waiting for you.';
+			return;
+		}
+		this.alertNotice = '';
+		const item = kind === 'ask' ? ref + ':ask' : ref;
+		const request = { key: callKey(call), thread: thread.id, wish: call.wish, item };
+		this.callTrace = request;
+		if (kind === 'delivery') {
+			this.alertDelivery = ref;
+			await this.openDelivery(thread.id, this.callTrace!, call.at);
+		} else await this.openThing(call.wish, thread.id, item);
+	}
+
+	async openThing(
+		raw: string,
+		column?: string,
+		item?: string,
+		align: ScrollLogicalPosition = 'center'
+	): Promise<boolean> {
+		const navigation = ++this.#navigation;
 		this.missed = null;
 		const id = normalize(raw, this.model);
 		if (id.startsWith('thread:')) {
@@ -571,7 +760,7 @@ export class Board {
 			this.miss(raw);
 			return false;
 		}
-		await this.go(col);
+		await this.go(col, { item: true });
 		if (navigation !== this.#navigation) return false;
 		const thread = this.model?.threads.find((t) => t.id === col);
 		if (letter && thread && col !== 'inbox') {
@@ -600,17 +789,12 @@ export class Board {
 					? parent.wish
 					: id;
 			if (target !== id && !item) item = id + ':ask';
-			if (col === 'inbox') this.conversationWish = target;
 			this.open.add('w:' + col + '|' + target);
 		}
 		this.highlight = null;
-		if (letter && col === 'inbox') this.reach.set(col, id);
 		await tick();
 		if (navigation !== this.#navigation) return false;
-		// no conversation column on a phone or a desktop: a letter in it is shown in the brnrd chat
-		const pane =
-			document.querySelector('[data-column="' + CSS.escape(col) + '"]') ??
-			(col === 'inbox' ? document.querySelector('.conversation-sheet, .desk-chat') : null);
+		const pane = document.querySelector('[data-column="' + CSS.escape(col) + '"]');
 		const key = CSS.escape(item ?? id);
 		const row =
 			pane?.querySelector(
@@ -630,7 +814,7 @@ export class Board {
 			if (navigation !== this.#navigation) return false;
 		}
 		this.highlight = (row as HTMLElement).dataset.item ?? id;
-		row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+		row.scrollIntoView({ block: align, inline: 'nearest', behavior: 'instant' });
 		setTimeout(() => {
 			if (navigation === this.#navigation) this.highlight = null;
 		}, 1800);
@@ -681,6 +865,7 @@ export class Board {
 	);
 	// Keystrokes update browser storage. The connector sees one revision at a pause or a deliberate save.
 	keep() {
+		if (this.demo) return;
 		try {
 			localStorage.setItem(
 				DRAFTS_KEY,
@@ -688,7 +873,9 @@ export class Board {
 					items: this.draftItems.filter((d) => !this.outbox.some((q) => q.id === d.id)),
 					closed: this.closedDrafts,
 					editor:
-						(this.draft || this.answering) && !this.outbox.some((q) => q.id === this.draftId)
+						!this.#firstAsk &&
+						(this.draft || this.answering) &&
+						!this.outbox.some((q) => q.id === this.draftId)
 							? {
 									id: this.draftId,
 									thread: this.draftThread,
@@ -704,13 +891,6 @@ export class Board {
 			/* Storage can be unavailable; keep the draft in this page. */
 		}
 	}
-	retargetDraft(thread: string) {
-		if (this.enqueuing || this.answering || this.armed || !this.draft.trim()) return;
-		if (this.draftThread === thread) return;
-		this.draftThread = thread;
-		this.keep();
-		void this.saveDraft();
-	}
 	typeDraft(body: string, screen?: string) {
 		const queued = this.outbox.find((q) => q.id === this.draftId);
 		if (queued && body !== queued.body) {
@@ -721,6 +901,12 @@ export class Board {
 		}
 		if (this.draftNote === ASIDE_SENT) this.draftNote = '';
 		this.#typedAt = Date.now();
+		if (this.#firstAsk) {
+			const edited = updateFirstAsk(this.#firstAsk, body);
+			this.#firstAsk = edited.body.trim() ? edited : undefined;
+			this.draft = edited.body;
+			return;
+		}
 		this.draft = body;
 		this.draftThread ??= screen ?? 'inbox';
 		this.keep();
@@ -732,6 +918,10 @@ export class Board {
 		this.keep();
 	}
 	async #queueDraft(row: LocalDraft) {
+		if (this.demo) {
+			this.#putDraft({ ...row, queued: true });
+			return;
+		}
 		const key = row.id + ':' + row.rev;
 		if (row.queued || this.#draftPosts.has(key)) return;
 		this.#draftPosts.add(key);
@@ -790,6 +980,7 @@ export class Board {
 		}
 	}
 	async saveDraft(clear = false) {
+		if (this.#firstAsk) return;
 		clearTimeout(this.#draftTimer);
 		const body = this.draft.replace(/\n+$/, '');
 		if (this.enqueuing || this.outbox.some((q) => q.id === this.draftId)) return;
@@ -819,6 +1010,8 @@ export class Board {
 		await this.#queueDraft(row);
 	}
 	clearDraft() {
+		if (this.#firstAsk) updateFirstAsk(this.#firstAsk, '');
+		this.#firstAsk = undefined;
 		clearTimeout(this.#draftTimer);
 		this.draft = '';
 		this.draftId = undefined;
@@ -842,7 +1035,7 @@ export class Board {
 	async dropDraft(id: string) {
 		if (this.enqueuing) return;
 		try {
-			await postDraft({ id, drop: true });
+			if (!this.demo) await postDraft({ id, drop: true });
 			this.closeDraft(id);
 			if (this.draftId === id) this.clearDraft();
 		} catch (error) {
@@ -885,6 +1078,7 @@ export class Board {
 	// One press on a body choice: send the loom's own wake word to that thread. The loom acts on it
 	// whether a body is live, parked or none is awake, so a stuck body moves without needing to speak.
 	async switchBody(thread: string, choice: string) {
+		if (this.demo) return;
 		this.sendError = '';
 		this.enqueuing = true;
 		try {
@@ -952,6 +1146,7 @@ export class Board {
 			document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
 	}
 	attach(files: Iterable<File>, pasted = false) {
+		if (this.demo) return;
 		const next = [...this.attached];
 		this.fileNote = '';
 		for (const picked of files) {
@@ -975,6 +1170,102 @@ export class Board {
 		this.fileNote = '';
 		this.attached = this.attached.filter((a) => a.id !== id);
 	}
+	demoResult = $state<string | null>(null);
+
+	#postDemo(
+		body: string,
+		extra: {
+			wish?: string;
+			verdict?: string;
+			delivery_id?: string;
+			thread?: string;
+			re?: string;
+			ask_action?: AskAction;
+		}
+	) {
+		const call = allCalls(this.model?.threads ?? []).find(
+			(row) => row.wish === extra.wish && !row.closed
+		);
+		const ask = call?.kind === 'ask';
+		if (extra.ask_action === 'later') return {};
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable send timestamp
+		const at = new Date().toISOString();
+		const id = 'letter:demo:' + crypto.randomUUID();
+		const thread =
+			extra.thread ?? this.model?.wishes.find((w) => w.wish === extra.wish)?.thread ?? 'inbox';
+		const threads = thread === 'inbox' ? ['inbox'] : ['inbox', thread];
+		const verdict = ask ? 'answered' : extra.verdict;
+		const re = extra.re ?? (ask ? call.letter : undefined);
+		if (extra.wish && verdict) {
+			const state = ask ? 'answered' : verdict === 'correct' ? 'granting' : 'accepted';
+			const home = this.model?.wishes.find((wish) => wish.wish === extra.wish)?.thread;
+			const close = (row: Call) =>
+				row.wish === extra.wish && !row.closed
+					? { ...row, closed: { verdict, letter: id, at } }
+					: row;
+			for (const [key, part] of this.store.threads) {
+				const changedWish = part.wishes.some((wish) => wish.wish === extra.wish);
+				const changedCall = part.board?.calls?.some(
+					(row) => row.wish === extra.wish && !row.closed
+				);
+				if (!changedWish && !changedCall) continue;
+				this.store.threads.set(key, {
+					...part,
+					...(!ask &&
+						key === home && {
+							status: state === 'accepted' ? 'settled' : 'open',
+							row: part.row?.map(([wish, mark]) => [wish, wish === extra.wish ? 'agreed' : mark]),
+							strands: state === 'granting' ? [{ id: 's-demo-revision', state: 'working' }] : []
+						}),
+					wishes: part.wishes.map((wish) =>
+						wish.wish === extra.wish
+							? {
+									...wish,
+									state,
+									verdict: { as: verdict, at, delivery_id: extra.delivery_id, id },
+									stamps: [...wish.stamps, { stamp: state, at }]
+								}
+							: wish
+					),
+					board: part.board && {
+						...part.board,
+						...(changedWish &&
+							!ask && {
+								state: verdict === 'correct' ? ('seated' as const) : ('settled' as const)
+							}),
+						calls: part.board.calls?.map(close)
+					}
+				});
+			}
+			this.model = this.store.model();
+		}
+		this.pending = [
+			...this.pending,
+			{
+				id,
+				at,
+				from: 'person:demo',
+				person: true,
+				body,
+				re,
+				threads,
+				wish: extra.wish,
+				verdict,
+				delivery_id: extra.delivery_id
+			},
+			{
+				id: id + '/reply',
+				at,
+				from: 'demo-resident',
+				re: id,
+				threads,
+				body: 'This is a demo. Your message stayed on this device.'
+			}
+		];
+		if (this.fresh === extra.wish) this.fresh = null;
+		return { id, thread };
+	}
+
 	async post(
 		body: string,
 		extra: {
@@ -993,6 +1284,7 @@ export class Board {
 		owner?: string,
 		typedBy = this.typedBy
 	) {
+		if (this.demo) return this.#postDemo(body, extra);
 		let r: Response;
 		const { pressed_at, ...fields } = extra;
 		try {
@@ -1014,9 +1306,12 @@ export class Board {
 		if (r.status === 402) this.onRefused?.();
 		if (!r.ok)
 			throw new Refused(
-				'not sent: ' + (j.error || j.detail || `the server said ${r.status}`),
+				plainRefusal(
+					'not sent: ' + (j.error || j.detail || 'brnrd refused this message. Try again.')
+				),
 				r.status === 410 ||
-					(r.status === 400 && j.error === 'a file is gone from the board: attach it again')
+					(r.status === 400 && j.error === 'a file is gone from the board: attach it again'),
+				[401, 402, 403, 429].includes(r.status)
 			);
 		// An aside lands in a thread the loom names as it takes the letter: no pending copy in the conversation.
 		if (extra.aside || extra.ask_action) return j;
@@ -1182,8 +1477,8 @@ export class Board {
 	}
 	async #drainLocked() {
 		while (this.outbox.length) {
-			const q = this.outbox[0];
-			if (q.held) break;
+			const q = this.outbox.find((entry) => !entry.held || entry.blocksQueue);
+			if (!q || q.held) break;
 			let step: 'owner' | 'files' | 'letters' = 'owner';
 			try {
 				this.activeSend = q.id;
@@ -1258,10 +1553,14 @@ export class Board {
 				}
 				if (e instanceof Refused) {
 					q.held = e.message;
+					// Account and rate refusals apply to the following letters as well.
+					q.blocksQueue = e.blocksQueue;
 					await keepQueued($state.snapshot(q));
-					this.outbox = this.outbox.map((x) => (x.id === q.id ? { ...x, held: q.held } : x));
+					this.outbox = this.outbox.map((x) =>
+						x.id === q.id ? { ...x, held: q.held, blocksQueue: q.blocksQueue } : x
+					);
 					if (this.#mirror(q)) this.sendError = e.message;
-					break;
+					continue;
 				}
 				traceSend(step, this.#outboxAttempt);
 				const status = offline()
@@ -1360,9 +1659,29 @@ export class Board {
 		return true;
 	}
 	async send(screen?: string, o?: { aside?: boolean; chatBubble?: boolean }) {
+		const firstAsk = this.#firstAsk;
 		const body = this.draft,
 			files = this.attached;
 		if ((!body.trim() && !files.length) || this.enqueuing) return;
+		if (this.demo) {
+			const on = this.draftThread ?? screen;
+			const ask = allCalls(this.model?.threads ?? []).find(
+				(call) =>
+					call.kind === 'ask' &&
+					(call.wish === this.answering || (!!call.letter && call.letter === this.replying?.id))
+			);
+			const verdict = ask ? { wish: ask.wish, verdict: 'answered' } : armedVerdict(this.armed);
+			const sent = await this.post(body, {
+				...verdict,
+				delivery_id: this.armedDelivery,
+				thread: on,
+				re: this.replying?.id ?? ask?.letter
+			});
+			if (this.draftId) this.closeDraft(this.draftId);
+			this.clearDraft();
+			await this.#showSent('inbox', sent.id);
+			return;
+		}
 		const previous = this.outbox.find((q) => q.id === this.draftId);
 		if (previous && !previous.held) return;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable press timestamp
@@ -1439,6 +1758,10 @@ export class Board {
 				(item) => this.#keep(item),
 				(item) => this.#direct(item)
 			);
+			if (firstAsk) {
+				if (this.#firstAsk) updateFirstAsk(this.#firstAsk, '');
+				this.#firstAsk = undefined;
+			}
 			if (!kept.queued) return this.#settleDirect(q, kept.sent);
 			this.outbox = [...this.outbox.filter((x) => x.id !== q.id), q];
 			this.force = false;
@@ -1472,6 +1795,7 @@ export class Board {
 			?.scrollIntoView({ block: 'end', behavior: 'instant' });
 	}
 	#keepAskReceipts() {
+		if (this.demo) return;
 		try {
 			sessionStorage.setItem(ASK_RECEIPTS, JSON.stringify([...this.askReceipts]));
 		} catch {
@@ -1557,7 +1881,11 @@ export class Board {
 		this.askErrors.delete(wish);
 		try {
 			const on = thread && thread !== 'inbox' ? thread : undefined;
-			await this.post(`${words} &${wish}`, { wish, verdict: 'agree', thread: on });
+			await this.post(this.demo ? words : `${words} &${wish}`, {
+				wish,
+				verdict: 'agree',
+				thread: on
+			});
 			if (this.fresh === wish) this.fresh = null;
 			if (this.answering === wish) this.dropAbout();
 		} catch (e) {

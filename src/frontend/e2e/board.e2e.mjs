@@ -118,11 +118,25 @@ test('a settled thread opens from its Work row', async () => {
 });
 
 test('the seated column shows its body at work and its plan', async () => {
-	await B.show('alpha');
-	const alpha = B.page.locator('[data-column="alpha"]');
-	// the phone's thread screen has no now-line; the heading says the body is working
-	assert.match(await alpha.locator('.heading .state').innerText(), /claude\/opus is working/);
-	assert.match(await alpha.locator('.heading .state').innerText(), /plan 1\/2/);
+	const viewport = B.page.viewportSize();
+	await B.page.setViewportSize({ width: 1877, height: viewport.height });
+	try {
+		await B.show('alpha');
+		const heading = B.page.locator('[data-column="alpha"] .heading .thread-status');
+		const body = heading.getByRole('button', { name: 'Change the body on alpha' });
+		const state = heading.locator('.state');
+		assert.match(
+			[await body.innerText(), await state.innerText()].join(' '),
+			/claude\/opus\s+is working/
+		);
+		assert.match(await state.innerText(), /plan 1\/2/);
+		const trigger = await body.boundingBox();
+		const status = await heading.locator('.say').boundingBox();
+		assert.ok(trigger.x + trigger.width <= status.x, 'the status follows the body trigger');
+		assert.ok(Math.abs(trigger.y + trigger.height / 2 - (status.y + status.height / 2)) < 3);
+	} finally {
+		await B.page.setViewportSize(viewport);
+	}
 });
 
 // A thread is one timeline, oldest at the top: this says whether a letter with the text now stands in it. Polled.

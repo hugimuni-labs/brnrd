@@ -198,6 +198,14 @@ def _person(letter) -> bool:
     return str(letter.data.get("from", "")).startswith(("p-", "person:"))
 
 
+def boot_install(fact: Fact) -> str | None:
+    """Install named by a router grant or loom start, including legacy rows."""
+    install = fact.data.get("install")
+    if install:
+        return str(install)
+    return fact.by.removeprefix("loom:") if fact.by.startswith("loom:") else None
+
+
 def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     """Every wish, folded from its facts.
 
@@ -209,6 +217,8 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     from .ledger import LedgerView
     if isinstance(facts, LedgerView):
         return told(facts)
+    if getattr(facts, 'told_wishes', None) is not None:
+        return facts.told_wishes()
     ordered = union(facts)
     letters = {str(f.data.get("id", f.id)): f for f in ordered if f.kind == "letter"}
     found: dict[str, Wish] = {}
@@ -315,8 +325,24 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     for letter in letters.values():
         if letter.data.get("wish") and _person(letter):
             named[str(letter.data["wish"])] = max(named.get(str(letter.data["wish"]), ""), letter.at)
-    starts = [f for f in ordered if f.kind == "loom.started"]
-    start = starts[-1].data if starts else None
+    # A follower's newer boot cannot tell us what code the router has loaded.
+    router_gen, router_install, start = None, None, None
+    starts = {}
+    for fact in ordered:
+        if fact.kind == "router":
+            try:
+                gen = int(fact.data["gen"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if router_gen is None or gen > router_gen:
+                router_gen = gen
+                router_install = boot_install(fact)
+        elif fact.kind == "loom.started":
+            start = fact.data
+            if install := boot_install(fact):
+                starts[install] = start
+    if router_install is not None:
+        start = starts.get(router_install)
     for wish in found.values():
         for result in wish.results:
             if not result["delivered"] and start and start.get("commit"):
@@ -440,10 +466,11 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
     nobody else will wake for it.
     """
     from .lifecycle import CLOSED
-    asks = {
-        w.id: w for w in found.values()
-        if w.open and w.sender == "resident" and (w.parent or w.line != ONBOARDING_WISH)
-    }
+    source = found.ask_rows() if hasattr(found, "ask_rows") else found.values()
+    asks = {}
+    for w in source:
+        if w.open and w.sender == "resident" and (w.parent or w.line != ONBOARDING_WISH):
+            asks[w.id] = w
     now = time.time() if now is None else now
     onward: dict[tuple[str, str], Wish] = {}
     for w in asks.values():
@@ -474,8 +501,13 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
 
 def progress(found: dict[str, Wish], thread: str) -> dict | None:
     """A thread's plan is its person wishes: delivered or accepted over all not dropped."""
+    # A compact wish view (the checkpointed loom's) builds a Wish from its stored
+    # row on every value access, so ``values()`` decodes every wish in the home;
+    # called once per thread row of a boundary or the board, that was most of a
+    # tick after #3261. Its thread index serves one thread's rows instead.
+    pool = found.iter_rows(thread=thread) if hasattr(found, "iter_rows") else found.values()
     # ``state`` is worked out on every read: read it once per row.
-    rows = [(w, state) for w in found.values() if w.thread == thread and w.sender == "person"
+    rows = [(w, state) for w in pool if w.thread == thread and w.sender == "person"
             and (state := w.state) != "dropped"]
     if not rows:
         return None
@@ -562,12 +594,17 @@ def _moves(wish: Wish, strand: str, since: str, alone: bool) -> list[tuple[str, 
     return moves
 
 
-def _answered(wish: Wish, found: dict[str, Wish]) -> str:
-    """When ``wish`` last said what is left: a left, a park, an ask, a delivery, a verdict."""
+def _answered(wish: Wish, asks: dict[str, str]) -> str:
+    """When ``wish`` last said what is left: a left, a park, an ask, a delivery, a verdict.
+
+    ``asks`` is the newest birth of a resident wish under each parent, built in
+    one walk by the caller.
+    """
     times = [left["at"] for left in wish.lefts]
     times += [r["at"] for r in wish.reads if r["reading"].startswith("waiting:")]
     times += [r["at"] for r in wish.results if r["delivered"]]
-    times += [w.born for w in found.values() if w.sender == "resident" and w.parent == wish.id]
+    if wish.id in asks:
+        times.append(asks[wish.id])
     if wish.verdict:
         times.append(wish.verdict["at"])
     return max(times, default="")
@@ -577,7 +614,16 @@ def owed_lefts(found: dict[str, Wish], facts: Iterable[Fact], thread: str, stran
     """``(wish, why)`` for each open person wish on ``thread`` moved since it last said
     what is left, and not yet asked of this body at a stop. Derived at every read."""
     from .ledger import kind_facts
-    rows = [w for w in found.values() if w.thread == thread and w.open and w.sender == "person"]
+    # One walk: the tick's CompactWishes builds a Wish at every value read, and
+    # walking every wish once per open row cost the inbox boundary about 180 ms
+    # a render (43 rows x 1070 wishes, 2026-12-21).
+    rows = []
+    asks: dict[str, str] = {}
+    for w in found.values():
+        if w.sender == "resident" and w.parent:
+            asks[w.parent] = max(asks.get(w.parent, ""), w.born)
+        if w.thread == thread and w.open and w.sender == "person":
+            rows.append(w)
     if not rows:
         return []
     # The lease is this body's start on every install; body.started stays on one machine.
@@ -589,7 +635,7 @@ def owed_lefts(found: dict[str, Wish], facts: Iterable[Fact], thread: str, stran
                 asked[ident] = max(asked.get(ident, ""), f.at)
     out = []
     for wish in sorted(rows, key=lambda w: w.born):
-        answered = max(_answered(wish, found), asked.get(wish.id, ""))
+        answered = max(_answered(wish, asks), asked.get(wish.id, ""))
         moves = _moves(wish, strand, since, len(rows) == 1)
         if wish.state == "delivered":
             # Handed over and waiting on a verdict: only a steer reopens what is left.
@@ -617,10 +663,20 @@ def _letter_word(ident: str) -> str:
 def opened_results(found: dict[str, Wish], opened: Iterable[Fact], by: str) -> list[Fact]:
     """A ``pr.opened`` is a result on its thread's wish when the thread has exactly one
     open person wish: no other wish could own the work. Same id as a landed row's."""
-    out, seen = [], {(w.id, r["ref"]) for w in found.values() for r in w.results}
+    # One pass over the wishes, grouped by thread: scanning all of them per
+    # pr.opened was quadratic (1063 wishes x 691 opened, 2.6 s on a live copy,
+    # and CompactWishes rebuilds a Wish per value access).
+    seen = set()
+    open_by_thread: dict[str, list[Wish]] = {}
+    for w in found.values():
+        for r in w.results:
+            seen.add((w.id, r["ref"]))
+        if w.open and w.sender == "person":
+            open_by_thread.setdefault(w.thread, []).append(w)
+    out = []
     for fact in opened:
         thread, url = fact.data.get("thread"), fact.data.get("url")
-        rows = [w for w in found.values() if w.thread == thread and w.open and w.sender == "person"]
+        rows = open_by_thread.get(thread, ())
         # A wish born after the pull request was not what it was opened for.
         if len(rows) != 1 or not url or (rows[0].id, url) in seen or rows[0].born > fact.at:
             continue
@@ -769,7 +825,7 @@ def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan
         if condition:
             lines.append("  waits on: " + _short(condition, 120))
     if since:
-        said = [f'{_letter_word(i)} "{_short((bodies or {}).get(i, ""), 60)}"'
+        said = [f'{_letter_word(i)} "{_short(bodies.get(i, "") if bodies is not None else "", 60)}"'
                 for letters in since[-3:] for i in letters[:1]]
         lines.append("  steered since: " + " · ".join(said))
     return lines
@@ -780,7 +836,9 @@ def ask_heard(ask: Wish, bodies: dict[str, str] | None, heard) -> list[str]:
     since = [ident for at, ident in heard if at >= ask.born]
     if not since:
         return []
-    said = " · ".join(f'{_letter_word(i)} "{_short((bodies or {}).get(i, ""), 60)}"' for i in since[-3:])
+    said = " · ".join(
+        f'{_letter_word(i)} "{_short(bodies.get(i, "") if bodies is not None else "", 60)}"'
+        for i in since[-3:])
     more = f" · +{len(since) - 3} more" if len(since) > 3 else ""
     if ask.ask_type == "action":
         close = f"closes on a checked act (wish {ask.id} --accept act --ref <receipt>) or their own 'done'"
@@ -795,14 +853,39 @@ def _delivered_lines(wish: Wish) -> list[str]:
     return [wish_line(wish)] + ([f"  {count_line(wish)}"] if waiting(wish) else [])
 
 
+class _LetterBodies:
+    """Letter id to text for wake quotes; a stripped compact letter hydrates on use."""
+
+    def __init__(self, source, letters):
+        self._source = source
+        self._letters = {str(f.data.get("id", f.id)): f for f in letters}
+        self._cache: dict[str, str] = {}
+
+    def get(self, ident, default=""):
+        if ident in self._cache:
+            return self._cache[ident]
+        fact = self._letters.get(ident)
+        if fact is None:
+            return default
+        data = fact.data or {}
+        text = data.get("body")
+        if text is None:
+            body_of = getattr(self._source, "body_of", None)
+            text = body_of(fact) if body_of is not None else None
+        value = "" if text is None else str(text)
+        self._cache[ident] = value
+        return value
+
+
 def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | None = None) -> str:
+    source = facts
     facts = list(facts)
     told = wishes(facts) if told is None else told
     rows = [w for w in told.values() if w.thread == thread and w.open]
     if not rows:
         return ""
     rows.sort(key=lambda w: (w.sender != "resident", w.id))
-    bodies = {str(f.data.get("id", f.id)): str(f.data.get("body", "")) for f in facts if f.kind == "letter"}
+    bodies = _LetterBodies(source, [f for f in facts if f.kind == "letter"])
     heard = sorted((f.at, str(f.data.get("id", f.id))) for f in facts if f.kind == "letter" and _person(f)) \
         if any(w.sender == "resident" for w in rows) else []
     section = "## Wishes\n"

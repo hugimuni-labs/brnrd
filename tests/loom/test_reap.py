@@ -451,6 +451,21 @@ def test_the_agy_hook_folder_at_the_room_root_is_plumbing_not_a_loose_leftover(t
     assert reap.loose(room) == ["stray"]
 
 
+def test_the_vibe_hook_folder_at_the_room_root_is_plumbing_not_a_loose_leftover(tmp_path):
+    """Vibe proof gen 1 (s-ae66-qsdjfr, 15:29Z): the adapter writes .vibe/hooks.toml at the
+    room root. Flagged loose it blocked the first two stops (left in room: .vibe) before the
+    bare stop reached the hold for the run in flight."""
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    room = _ended(home, "proof", "0001-vibeproof", 8)
+    (room / ".vibe").mkdir()
+    (room / ".vibe" / "hooks.toml").write_text("\n")
+    assert reap.loose(room) == []
+    assert reap.left(home, "0001-vibeproof") == []
+    (room / "stray").write_text("x")
+    assert reap.loose(room) == ["stray"]
+
+
 def test_a_clone_another_room_borrows_objects_from_goes_only_once_the_borrower_holds_its_own(tmp_path):
     # 2026-10-30: s-ae66-k7xzbz/brnrd was a `git clone --shared` of s-ae66-fko75x/brnrd;
     # reaping fko75x (clean, nothing unpushed) left k7xzbz with bad objects.
@@ -548,3 +563,32 @@ def test_judging_clones_folds_the_pass_ledger_once(tmp_path, monkeypatch):
     for strand in ("0001-a", "0001-b", "0001-c"):
         assert not (home.room(strand) / "widget").exists(), strand
     assert (home.room("0001-latest") / "widget" / ".git").exists()
+
+
+def test_detached_run_keeps_released_room(tmp_path):
+    import subprocess
+    import sys
+
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-detached"
+    _ended(home, "detached", strand, days=2)
+    facts = read_facts(home)
+    now = reap.time.time()
+    assert reap.room_kept(home, facts, strand, now, force=True) == ""
+
+    rid = "r-abcdefghij"
+    job = home.root / "loom" / "jobs" / rid
+    job.mkdir(parents=True)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                            start_new_session=True)
+    try:
+        (job / "run.json").write_text(json.dumps({
+            "id": rid, "strand": strand, "pid": proc.pid, "exit": str(job / "exit"),
+        }))
+        assert reap.room_kept(home, facts, strand, now, force=True) == "a detached run holds it"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+    (job / "exit").write_text("0\n")
+    assert reap.room_kept(home, facts, strand, now, force=True) == ""

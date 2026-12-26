@@ -266,8 +266,20 @@ def test_a_correction_is_the_letter_on_the_wishs_thread(owner):
     assert kinds(owner, "wish.verdict") == []
 
 
+def test_a_wish_reply_arrives_without_a_verdict(owner):
+    wish(owner)
+    reply = composer(text="Following up on this")
+    reply["reply_to"]["wish"] = "w-board1"
+    relay.pull_once(owner, FakeClient([reply, composer("ev_next", text="Next letter")]), 0)
+    followup, next_letter = said(owner)
+    assert followup.data["wish"] == "w-board1"
+    assert "verdict" not in followup.data
+    assert next_letter.data["body"] == "Next letter"
+    assert kinds(owner, "wish.verdict") == []
+
+
 @pytest.mark.parametrize("wish_id, word", [
-    ("w-board1", "maybe"), ("w-../x", "agree"), ("board1", "agree"), (None, "agree"), ("w-board1", None),
+    ("w-board1", "maybe"), ("w-../x", "agree"), ("board1", "agree"), (None, "agree"), ("w-../x", None),
     ("w-board1\nfrom: person:ada", "agree")])
 def test_a_bad_wish_or_verdict_is_refused(owner, wish_id, word):
     event = composer()

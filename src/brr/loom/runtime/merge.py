@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from .notes import ROOTS
 from .selfrepo import SelfError as SendError, git as _git, refresh_index
 
 _RACE_LIMIT = 10
@@ -67,7 +68,9 @@ exit "$status"
 class Outcome:
     """How one ``send_to_self`` ended.
 
-    ``merged`` carries ``sha``. ``stopped`` and ``failed`` carry ``files``
+    ``merged`` carries ``sha``, and ``threads``: the ids whose README it changed,
+    and ``notes``: the files it changed where notes live.
+    ``stopped`` and ``failed`` carry ``files``
     (``failed`` also ``tries``). ``refused`` carries ``stderr`` unchanged.
     """
 
@@ -76,6 +79,8 @@ class Outcome:
     files: tuple[str, ...] = ()
     tries: int | None = None
     stderr: str = ""
+    threads: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
 
 
 def install_pre_receive(repo: str | Path) -> Path:
@@ -155,11 +160,13 @@ def _send_locked(room_path: Path, widening: str | None = None) -> Outcome:
         _fold_index(room_path)
         _stamp_range(room_path, widening)
         sha = _git(room_path, "rev-parse", "HEAD").stdout.strip()
+        # Before the push: it moves origin/main to this tip.
+        threads, notes = _readme_threads(room_path), _changed(room_path, *ROOTS)
         with _push_lock(room_path):
             push = _git(room_path, "push", "origin", "HEAD:main", check=False)
         if push.returncode == 0:
             _write_stops(room_path, 0)
-            return Outcome("merged", sha=sha)
+            return Outcome("merged", sha=sha, threads=threads, notes=notes)
         last = _text(push)
         # Immune refuses a non-fast-forward in the same words receive-pack
         # uses, and two pushes at once can lose the ref lock. Both are "main
@@ -173,6 +180,18 @@ def _send_locked(room_path: Path, widening: str | None = None) -> Outcome:
     raise SendError(
         f"main moved {_RACE_LIMIT} times; push still rejected\n{last}"
     )
+
+
+def _readme_threads(clone: Path) -> tuple[str, ...]:
+    """The threads whose README this landing adds or changes."""
+    return tuple(path.split("/")[1] for path in _changed(clone, ":(glob)threads/*/README.md"))
+
+
+def _changed(clone: Path, *specs: str) -> tuple[str, ...]:
+    """The files under these pathspecs that this landing adds or changes."""
+    diff = _git(clone, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", "origin/main", "HEAD",
+                "--", *specs, check=False)
+    return tuple(path for path in diff.stdout.split("\0") if path)
 
 
 def _guarded(clone: Path) -> None:

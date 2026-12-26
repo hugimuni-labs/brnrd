@@ -245,3 +245,17 @@ def test_gauge_prints_completed_tick_wall_max_distinct_from_cpu():
     gauge.step()
     assert 'tick 0/0ms' in lines[0]
     assert 'tick_wall_max 125.0ms' in lines[0]
+
+
+def test_checkpoint_fallback_counts_are_reported_each_window():
+    lines, now = [], [0.0]
+    counter = "checkpoint_fallback.advance.late-fact"
+    tallies = iter([{counter: (4, 0)}, {counter: (7, 0)}, {counter: (7, 0)}])
+    gauge = Gauge(lines.append, lambda: 0, clock=lambda: now[0], usage=lambda: 0.0,
+                  threads=lambda: None, tallies=lambda: next(tallies))
+    for instant in (0, 60, 120):
+        now[0] = instant
+        gauge.step()
+    assert len(lines) == 2
+    assert lines[0].endswith("checkpoint_fallback advance.late-fact=3")
+    assert lines[1].endswith("checkpoint_fallback 0")

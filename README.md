@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <strong>4,478 commits on main · 3,697 by the resident · 2,308 merged PRs · since March 2026 · as of 2026-12-18.</strong><br>
+  <strong>4,702 commits on main · 3,921 by the resident · 2,368 merged PRs · since March 2026 · as of 2026-12-22.</strong><br>
   <sub>This repo is built with brnrd, by brnrd; the git log is the demo.</sub>
 </p>
 

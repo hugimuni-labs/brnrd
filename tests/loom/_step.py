@@ -144,8 +144,18 @@ class Loom:
         return "\n".join(lines)
 
 
-def wait_until(predicate, timeout: float, dump) -> None:
-    deadline = time.monotonic() + timeout
+# The shortest a wait may run out. A CI shard with four workers starts a body and gets its
+# letter back many times slower than a laptop. It stays under the 20 s a held stop waits by
+# default, so a letter that arrives only because the hold ended is still a failure.
+FLOOR = 18.0
+
+
+def wait_until(predicate, timeout: float, dump, *, exact: bool = False) -> None:
+    """Return when ``predicate`` holds; fail after ``timeout``, never sooner than ``FLOOR``.
+
+    ``exact`` keeps a shorter limit: for a limit that is itself the claim, or a wait
+    that is expected to run out."""
+    deadline = time.monotonic() + (timeout if exact else max(timeout, FLOOR))
     while time.monotonic() < deadline:
         if predicate():
             return

@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -389,6 +390,52 @@ def fetch_from(room: Path | str, name: str, worker: str) -> Fetched:
     return Fetched(worker, name, branch, commit, int(ahead or 0), who.checkout)
 
 
+def _remote_caught_up(gate, shuttle, *, clock=time.monotonic, sleep=time.sleep,
+                      timeout=None) -> bool:
+    from .gitlease import LEDGERS
+    from .shuttle import HEARTBEAT
+    deadline = clock() + (2 * HEARTBEAT if timeout is None else timeout)
+    while True:
+        refs = gate.poll()
+        if all(shuttle.caught_up(ref[len(LEDGERS):], sha)
+               for ref, sha in refs.items() if ref.startswith(LEDGERS)):
+            return True
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        sleep(min(1.0, remaining))
+
+
+def _own_pinned_writer(who: _Caller, *, fresh: bool = False) -> bool:
+    """Use the follower's pin and body fence; fresh reads must fail closed."""
+    from .project import fold
+    from .router import pinned_to, gate_for
+    from .ledger import shared_reader
+
+    facts = who.facts
+    if fresh:
+        from .shuttle import Shuttle
+        try:
+            gate = gate_for(who.home, load_config(who.home.root))
+            if gate is None:
+                return False
+            shuttle = Shuttle(who.home, gate)
+            if not _remote_caught_up(gate, shuttle):
+                return False
+            facts = shared_reader(who.home).now(who.home)
+        except Exception as exc:
+            raise PublishError("publish: cannot confirm this thread is still here") from exc
+    state = fold(facts)
+    lease = next((f for f in reversed(state.accepted) if f.kind == "lease"
+                  and f.data.get("strand") == who.strand), None)
+    return bool(lease and lease.data.get("thread") == who.thread
+                and lease.data.get("gen") == _gen(who.facts, who.strand)
+                and lease.data.get("pin") == who.home.install_id()
+                and lease.data.get("install") == who.home.install_id()
+                and state.holder.get(who.thread) == (who.strand, lease.data["gen"])
+                and pinned_to(facts, who.thread, who.home) == who.home.install_id())
+
+
 def publish(room: Path | str, name: str, *, worker: str | None = None,
             commit: str | None = None) -> Published:
     """Push ``loom/<thread>`` of ``<room>/<name>`` to its declared source.
@@ -402,7 +449,8 @@ def publish(room: Path | str, name: str, *, worker: str | None = None,
 
     who = _caller(room, name)
     from .loom import _fenced
-    if _fenced(who.home, who.facts):
+    fenced = _fenced(who.home, who.facts)
+    if fenced and (worker is not None or not _own_pinned_writer(who)):
         raise PublishError(
             "publish: this machine lost the inbox lease; a push would go out "
             "from here. Land locally."
@@ -462,6 +510,8 @@ def publish(room: Path | str, name: str, *, worker: str | None = None,
     refusal = door_refusal(who.room)
     if refusal:
         raise PublishError("publish: " + refusal)
+    if fenced and not _own_pinned_writer(who, fresh=True):
+        raise PublishError("publish: cannot confirm this thread is still here")
     args, env, lane, note = push_command(source, branch,
                                          load_config(who.home.root).forge_token)
     try:

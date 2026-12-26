@@ -18,11 +18,10 @@ from brr.daemon2.leases import Lease, LocalLeaseAuthority
 from .adapters import body_label
 from .config import LoomConfig, granting_window, load_config, loom_clock
 from .home import HOME_THREAD, Home, is_channel, mint
-from .ledger import LedgerConflict, LedgerView, kind_facts, shared_reader
+from .ledger import LedgerConflict, attempt_fact_id, kind_facts, shared_reader
 from .project import (
     fold, holder, is_notice, reply_channels, sender_threads,
 )
-from .selfrepo import ReadmeError, parse_readme
 from .owners import active_owners, letter_owners, letters_for, mail_by_thread
 from .lifecycle import main_snapshot
 from .speak import speak
@@ -54,6 +53,8 @@ def install_silent(facts: list[Fact], install: str, ttl: float) -> bool:
     Fact timestamps are wall time. The skewed lease clock is not used here;
     a peer that is merely ahead on the lease clock is not "silent".
     """
+    if hasattr(facts, "is_install_silent"):
+        return facts.is_install_silent(install, ttl)
     latest: datetime | None = None
     mark = f"loom:{install}"
     for fact in facts:
@@ -75,11 +76,23 @@ def readme_for(home: Home, thread: str) -> str | None:
 
 
 
-def pinned_to(facts: list[Fact], thread: str) -> str | None:
-    """The install the newest ``machines.pin`` for ``thread`` names; None when
-    it was never pinned or the newest pin is an unpin."""
-    pins = [f for f in kind_facts(facts, "machines.pin") if f.data.get("thread") == thread]
-    return str(pins[-1].data.get("install") or "") or None if pins else None
+def pinned_to(facts: list[Fact], thread: str, home: Home | None = None) -> str | None:
+    """A person's latest pin/unpin overrides the atomically landed opening pin.
+
+    The README travels with the assignment: another install cannot see a new
+    runnable thread before seeing where it belongs. Historical callers with
+    no home retain the terminal-pin fold.
+    """
+    return computer_pins(facts, main_snapshot(home) if home else {}).get(thread)
+
+
+def computer_pins(facts, inventory):
+    """Opening assignments with the person's latest pin or unpin applied."""
+    pins = {thread: row.get("opening-install") or None for thread, row in inventory.items()}
+    for fact in kind_facts(facts, "machines.pin"):
+        if fact.by.startswith("person:"):
+            pins[fact.data.get("thread")] = fact.data.get("install") or None
+    return pins
 
 
 def gate_for(home: Home, config: LoomConfig):
@@ -148,6 +161,8 @@ class Router:
     def __init__(self, home: Home, config: LoomConfig | None = None):
         self.home = home
         self.reader = shared_reader(home)
+        #: SharedFacts kept between ticks when a checkpointed compact tick runs.
+        self.shared = None
         self.projections = {}
         self.projection_revision = -1
         self.live_observations: dict[str, tuple] = {}
@@ -176,6 +191,7 @@ class Router:
             self.gate.before_yield = self._fence_local
         self.gate_lease: Lease | None = None
         self._gate_at: float | None = None
+        self._protocol_refusal: tuple[int, str] | None = None
         # A git renew is a network round trip that may stall for tens of
         # seconds; the local 30 s default would fence on one slow push.
         self.gate_ttl = max(float(self.config.router_ttl), GATE_MIN_TTL)
@@ -188,6 +204,40 @@ class Router:
         self._lane_sync_at = None
         self._lane_discard = False
         self._tick_facts = []
+        self._outage_gen = None
+        self._outage_rooms = {}
+        self._outage_successor = None
+
+    def promise_restart(self, ttl=600.0, timeout=20.0) -> None:
+        """Serialize the last promise with lease I/O; bound the wait for exec."""
+        # Observed restart tails: 403 s first tick, 284 s re-exec to router.
+        import threading
+        from .loom import _log
+        self._finish_outage(resume=False)
+        started = time.monotonic()
+        lease = self.gate_lease
+        lane = self.lease_lane
+        if self.gate is None or lease is None:
+            _log(self.home, "restart lease: refused (0.000s; no lease)")
+            return
+        done = threading.Event()
+        outcome = ["refused"]
+
+        def promise():
+            try:
+                outcome[0] = "landed" if self.gate.promise_restart(lease, ttl) else "refused"
+            except Exception:
+                outcome[0] = "unreachable"
+            finally:
+                done.set()
+
+        if lane is not None:
+            lane.finish(promise, before_yield=self._fence_local)
+        else:
+            threading.Thread(target=promise, daemon=True, name="restart-lease").start()
+        finished = done.wait(timeout)
+        result = outcome[0] if finished else "timed out"
+        _log(self.home, f"restart lease: {result} ({time.monotonic() - started:.3f}s)")
 
     def start_lease_lane(self) -> None:
         """The running loom hands the gate and shuttle to their sole I/O owner.
@@ -224,6 +274,7 @@ class Router:
         for kind, result in lane.take():
             if kind == "yield":
                 self._lane_authorized = False
+                self._finish_outage(resume=False)
                 self._fence_local()
                 result.set()
                 continue
@@ -239,6 +290,18 @@ class Router:
                 self._lane_discard = False
                 continue
             old = self.gate_lease
+            if self._outage_gen is not None:
+                predecessor = result.predecessor
+                if old is None and result.lease is not None and result.authorized:
+                    if (predecessor is not None and predecessor.holder == self.home.install_id()
+                            and predecessor.gen == self._outage_gen and not predecessor.released):
+                        self._outage_successor = result.lease.gen
+                    else:
+                        self._finish_outage(resume=False)
+                elif result.observed is not None and (
+                        result.observed.gen > (self._outage_successor or self._outage_gen)
+                        or result.observed.gen == self._outage_gen and result.observed.released):
+                    self._finish_outage(resume=False)
             self._lane_authorized = result.authorized
             self._lane_graced = result.graced
             self._lane_contested = result.contested
@@ -283,6 +346,20 @@ class Router:
             self.config.max_skew, self.config.margin,
         )
 
+    def following(self) -> tuple[str, int] | None:
+        """The other install's live inbox lease, as last observed by the lease lane.
+
+        Never infer leadership from a run receipt: a follower has those too.
+        This reads the cached lease only; the updater must not perform lease I/O.
+        """
+        if self.gate is None:
+            return None
+        current = self.gate.view("inbox")
+        if (not current or current.get("expired") or current.get("released")
+                or not current.get("holder") or current["holder"] == self.home.install_id()):
+            return None
+        return current["holder"], int(current["gen"])
+
     def armed(self) -> bool:
         """Authorize, then refuse the skew window. A false steps down now."""
         if self.lease is None or not self.granting or not self.caught_up:
@@ -308,27 +385,83 @@ class Router:
             pass
         return facts
 
-    def _prior_visible(self, facts: list[Fact], gen: int) -> bool:
-        if gen <= 1:
-            return True
-        for fact in kind_facts(facts, "router", "router.renewed"):
-            if fact.kind not in {"router", "router.renewed"}:
+    def _keep_nowait(self, facts: list[Fact], kind: str, data: dict, fact_id: str) -> list[Fact]:
+        """Record a state-changing fact without waiting on the folder lock.
+
+        Authority closes before this is called and the row is best effort:
+        ``machines.name``, ``lease.fenced``, ``loom.degraded``,
+        ``loom.recovered`` and ``lease.handed`` are re-derived on the next
+        tick from state that survives a restart (the released local lease,
+        the missing name, the open degraded streak, the unhanded prefer). A
+        tick that waits on the lock never comes back to renew at the next
+        stage (the 2026-12-07 failure by another door). Stored now: folded
+        into ``facts``. Handed to a live writer lane: the spool carries it;
+        not folded here. Folder lock held with no live writer: dropped and
+        retried next tick. A conflicting id is ignored, as ``_keep`` does.
+        """
+        from .ledger import QUEUED, LockContended
+        from .loom import _try_record
+        try:
+            recorded = _try_record(self.home, kind, data, fact_id)
+        except LedgerConflict:
+            return facts
+        except LockContended:
+            return facts
+        if recorded is not QUEUED and facts is not None:
+            facts.append(recorded)
+        return facts
+
+    def _router_row_visible(self, facts: list[Fact], gen: int) -> bool:
+        """The ``router`` row for this generation is stored and visible in facts."""
+        for fact in kind_facts(facts, "router"):
+            if fact.kind != "router":
                 continue
             try:
-                previous = int(fact.data["gen"])
-            except (KeyError, TypeError, ValueError):
+                if int(fact.data.get("gen", -1)) == gen:
+                    return True
+            except (TypeError, ValueError):
                 continue
-            if previous < gen:
-                return True
         return False
 
+    def _write_router_row(self, facts: list[Fact], lease) -> list[Fact]:
+        """Record the lease generation's ``router`` row without waiting.
+
+        The payload is the generation's identity only (install and gen), never
+        a deadline: the deadline belongs to ``router.renewed``. One immutable
+        payload and the stable id ``router:<gen>`` mean a retry after
+        LockContended or a stalled writer is the same request the spool
+        already holds, so the id-and-content dedup skips it instead of
+        queueing another version. Until the row is visible in ``facts`` this
+        generation grants nothing and stamps nothing. Stored now: folded into
+        ``facts``. Handed to a live writer lane: queued, not folded here.
+        Folder lock held with no live writer: dropped until the next tick.
+        """
+        from .ledger import QUEUED, LockContended
+        from .loom import _try_record
+        try:
+            recorded = _try_record(self.home, "router", {
+                "install": self.home.install_id(),
+                "gen": lease.gen,
+            }, f"router:{lease.gen}")
+        except LedgerConflict:
+            return facts
+        except LockContended:
+            return facts
+        if recorded is not QUEUED and facts is not None:
+            facts.append(recorded)
+        return facts
+
     def _caught_up(self, facts: list[Fact], gen: int) -> bool:
-        """Under the git lease, the previous holder's ledger, at the sha its
-        lease carried, is in this install's folder for it; any earlier router
-        fact (``_prior_visible``) passes for an install that synced an hour
-        ago."""
+        """Whether this generation may proceed.
+
+        Locally the rule is only that the ``router`` row for ``gen`` is
+        visible in facts, whoever wrote it and whatever came before: the
+        visible row is what makes the local lease authority's generation
+        real. Under the git lease, the previous holder's ledger, at the sha
+        its lease carried, is in this install's folder for it (the lane's
+        last answer with the lane, the shuttle fetch without)."""
         if self.gate is None:
-            return self._prior_visible(facts, gen)
+            return self._router_row_visible(facts, gen)
         if self.lease_lane is not None:
             return self._lane_caught_up
         holder, sha = self.gate.prior.get("inbox", ("", ""))
@@ -398,7 +531,7 @@ class Router:
         if streak is None:
             return facts
         install = self.home.install_id()
-        return self._keep(facts, "loom.recovered", {
+        return self._keep_nowait(facts, "loom.recovered", {
             "install": install, "step": "lease", "since": streak.data["since"],
             "count": 1, "last": streak.data.get("error", ""),
         }, streak.id.replace("loom.degraded:", "loom.recovered:", 1))
@@ -420,8 +553,9 @@ class Router:
         if not to or to == install or any(f.id == handed for f in kind_facts(facts, "lease.handed")):
             return facts
         lease = self.gate_lease
+        self._finish_outage(resume=False)
         self._step_down()
-        facts = self._keep(facts, "lease.handed", {
+        facts = self._keep_nowait(facts, "lease.handed", {
             "install": install, "gen": lease.gen, "prefer": prefer.id, "to": to,
         }, handed)
         if self.lease_lane is not None:
@@ -444,17 +578,58 @@ class Router:
         self.granting = False
         self.caught_up = False
 
+    def _begin_outage(self, facts: list[Fact], gen: int) -> None:
+        from . import outage_hold
+        from .bodies import fact_for, state_of
+
+        self._outage_gen = gen
+        install = self.home.install_id()
+        pins = computer_pins(facts, main_snapshot(self.home))
+        for thread, (strand, body_gen) in fold(facts).holder.items():
+            if install_of(strand) != install or pins.get(thread) is not None:
+                continue
+            start = fact_for(facts, "body.started", strand, body_gen)
+            if (start is None or start.data.get("shell") not in outage_hold.SHELLS
+                    or state_of(facts, strand, body_gen).name != "running"):
+                continue
+            room = self.home.room(strand)
+            if not (room / "port").is_dir():
+                continue
+            existing = outage_hold.read(room)
+            if existing.get("gen") == body_gen and existing.get("state") == "end":
+                continue
+            outage_hold.record(room, body_gen, "hold")
+            self._outage_rooms[room] = body_gen
+
+    def _finish_outage(self, *, resume: bool) -> None:
+        from . import outage_hold
+
+        for room, gen in self._outage_rooms.items():
+            current = outage_hold.read(room)
+            if current.get("gen") != gen or current.get("state") != "hold":
+                continue
+            if resume:
+                outage_hold.clear(room)
+            else:
+                outage_hold.record(room, gen, "end")
+        self._outage_rooms.clear()
+        self._outage_gen = self._outage_successor = None
+
     def _fence(self, facts: list[Fact], why: str) -> list[Fact]:
         gen = self.gate_lease.gen if self.gate_lease else 0
         self._step_down()
+        if self._outage_gen is not None:
+            self._finish_outage(resume=False)
+        elif why == "expired" and gen and self.lease_lane is not None:
+            self._begin_outage(facts, gen)
         install = self.home.install_id()
-        facts = self._keep(facts, "lease.fenced", {
+        facts = self._keep_nowait(facts, "lease.fenced", {
             "install": install, "gen": gen, "why": why,
         }, f"lease.fenced:{install}:{gen}:{why}")
         if self._lease_streak(facts) is None:
             from .health import _iso
             since = _iso(time.time())
-            facts = self._keep(facts, "loom.degraded", {
+            facts = self._keep_nowait(facts, "loom.degraded", {
                 "install": install, "step": "lease", "error": f"fenced: inbox gen {gen} {why}",
                 "where": "", "since": since,
             }, f"loom.degraded:{install}:lease:{since}")
@@ -467,15 +642,48 @@ class Router:
         names = [f for f in kind_facts(facts, "machines.name")
                  if f.data.get("install") == self.home.install_id()]
         if not names or names[-1].data.get("name") != name:
-            facts = self._keep(facts, "machines.name", {
+            facts = self._keep_nowait(facts, "machines.name", {
                 "install": self.home.install_id(), "name": name,
-            }, "machines.name:" + mint(12))
+            }, f"machines.name:{self.home.install_id()}:{len(names)}:{name}")
         if self.gate is not None:
             facts = self._gate_tick(facts)
             if self.lease_lane is None:
                 self.shuttle.sync(holding=self.gate_lease is not None)
+            from .health import open_streaks
+            required = self.gate.refusals.get("inbox")
+            if required is None:
+                self._protocol_refusal = None
+                for streak in open_streaks(facts, self.home.install_id()):
+                    if (streak.data.get("step") == "lease-protocol"
+                            and self.gate.protocol >= int(streak.id.rsplit(":", 1)[1])):
+                        facts = self._keep_nowait(facts, "loom.recovered", {
+                            "install": self.home.install_id(), "step": "lease-protocol",
+                            "since": streak.data["since"], "count": 1,
+                            "last": streak.data.get("error", ""),
+                        }, streak.id.replace("loom.degraded:", "loom.recovered:", 1))
             if self.gate_lease is None:
+                required = self.gate.refusals.get("inbox")
+                if required is not None:
+                    install = self.home.install_id()
+                    if self._protocol_refusal is None or self._protocol_refusal[0] != required:
+                        self._protocol_refusal = (required, datetime.now(timezone.utc).isoformat())
+                    if not any(f.data.get("step") == "lease-protocol"
+                               for f in open_streaks(facts, install)):
+                        facts = self._keep_nowait(facts, "loom.degraded", {
+                            "install": install, "step": "lease-protocol",
+                            "since": self._protocol_refusal[1], "where": "runtime/router.py:begin_tick",
+                            "error": f"This computer needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}. It will stay a follower, even if no leader remains.",
+                        }, f"loom.degraded:{install}:lease-protocol:{required}")
+                    from .loom import notice
+                    notice(self.home, facts, "degraded", f"lease-protocol:{install}:{required}",
+                           f"Computer {install} needs a brnrd update: shared lease requires protocol {required}; this build supports {self.gate.protocol}.",
+                           "Update this computer. It stays a follower even if no leader remains.",
+                           thread=self.home.main_thread())
                 return facts
+            if self._gate_authorized():
+                # A recovered row dropped under contention is re-derived every
+                # tick the gate lease is authorized while the streak is open.
+                facts = self._recovered(facts)
             if self.lease is None or self.lease.gen != self.gate_lease.gen:
                 return self._acquire(facts, gen=self.gate_lease.gen)
             if not self.caught_up:
@@ -495,8 +703,17 @@ class Router:
             # fail until the remote generation catches up.
             return self._acquire(facts, gen=self.gate_lease.gen if self.gate_lease else None)
         self.lease = renewed
+        if not self._router_row_visible(facts, self.lease.gen):
+            facts = self._write_router_row(facts, self.lease)
+        if self.gate is None:
+            # The local grant rule, evaluated every tick: the visible row for
+            # this generation, whoever wrote it and whatever came before.
+            self.caught_up = self._router_row_visible(facts, self.lease.gen)
         facts = self._mark_renewed(facts)
-        self.granting = self.caught_up and self._window()
+        self.granting = (self._router_row_visible(facts, self.lease.gen)
+                         and self.caught_up and self._window())
+        if self.granting and self._outage_successor == self.lease.gen:
+            self._finish_outage(resume=True)
         return facts
 
     def keep(self) -> None:
@@ -567,18 +784,16 @@ class Router:
             return facts
         self.lease = acquired
         self._renew_bucket = self._bucket()
-        known = any(
-            fact.kind == "router" and int(fact.data.get("gen", -1)) == acquired.gen
-            for fact in facts
-        )
-        if not known:
-            facts = self._keep(facts, "router", {
-                "install": self.home.install_id(),
-                "gen": acquired.gen,
-                "until": acquired.until,
-            }, f"router:{acquired.gen}")
+        if not self._router_row_visible(facts, acquired.gen):
+            facts = self._write_router_row(facts, acquired)
         self.caught_up = self._caught_up(facts, acquired.gen)
-        self.granting = self.caught_up and self._window()
+        # An unrecorded generation grants nothing and stamps nothing: the
+        # lease is held and renewed, but granting waits until its router row
+        # is stored and visible in facts.
+        self.granting = (self._router_row_visible(facts, acquired.gen)
+                         and self.caught_up and self._window())
+        if self.granting and self._outage_successor == acquired.gen:
+            self._finish_outage(resume=True)
         return facts
 
     def _bucket(self) -> int:
@@ -593,12 +808,32 @@ class Router:
         bucket = self._bucket()
         if bucket == self._renew_bucket:
             return facts
+        if not self._router_row_visible(facts, self.lease.gen):
+            # Never a heartbeat for a generation whose router row is not in
+            # facts: the live lane drains by content hash, so a renewal could
+            # be stored ahead of the authority row it renews.
+            return facts
+        from .ledger import QUEUED, LockContended
+        from .loom import _try_record
+        try:
+            recorded = _try_record(self.home, "router.renewed", {
+                "install": self.home.install_id(),
+                "gen": self.lease.gen,
+                "until": self.lease.until,
+            }, f"router.renewed:{self.home.install_id()}:{self.lease.gen}:{bucket}")
+        except LedgerConflict:
+            self._renew_bucket = bucket
+            return facts
+        except LockContended:
+            # Dropped for this tick, not waited on: the bucket stays unspent,
+            # so the next tick tries the same id again. It grants nothing:
+            # renewals.py keeps this row outside authority, and the local
+            # lease was renewed above through authority.renew.
+            return facts
         self._renew_bucket = bucket
-        return self._keep(facts, "router.renewed", {
-            "install": self.home.install_id(),
-            "gen": self.lease.gen,
-            "until": self.lease.until,
-        }, f"router.renewed:{self.home.install_id()}:{self.lease.gen}:{bucket}")
+        if recorded is not QUEUED and facts is not None:
+            facts.append(recorded)
+        return facts
 
     def route(self, facts: list[Fact], bodies: dict, default: tuple[str, str]) -> list[Fact]:
         """The inbox holder grants every thread not pinned to another install.
@@ -610,18 +845,23 @@ class Router:
         holding = self.armed()
         if not holding and self.gate is None:
             return facts
-        from .loom import _attention, _closures, _policy, _start, body_alive, notice
+        from .loom import _closures, _policy, _start, body_alive, notice
 
         home = self.home
         install = home.install_id()
         ours = (None, install) if holding else (install,)
-        threads = [t for t in _routable(home, facts) if pinned_to(facts, t) in ours]
+        inventory = main_snapshot(home)
+        pins = computer_pins(facts, inventory)
+        if holding:
+            from .presence import notify_waiting
+            notify_waiting(home, facts, self.gate, inventory, pins, install)
+        threads = [t for t in _routable(home, facts) if pins.get(t) in ours]
         if not threads and not holding:
             return facts
         armed = self.armed if holding else (lambda: True)
-        from .loom import _commands
-        for thread in threads:
-            _commands(home, facts, thread, default, authorize=armed)
+        from .loom import CONTINUE_REFRESHING, _commands
+        refreshing = {thread for thread in threads
+                      if CONTINUE_REFRESHING in _commands(home, facts, thread, default, authorize=armed)}
         facts = _closures(home, facts, threads)
         from .lifecycle import CLOSED, landed_reader
         pending = []
@@ -634,7 +874,7 @@ class Router:
                 self.keep()
                 if self.lease is None:
                     break
-            if read_thread(thread).get("status") in CLOSED:
+            if thread in refreshing or read_thread(thread).get("status") in CLOSED:
                 continue
             # armed() takes the lease's lock: asked before each write, not for every thread a tick passes over.
             if thread in state.holder:
@@ -734,19 +974,21 @@ class Router:
                 for fact in reversed(kind_facts(facts, "lease", "letter.disposed")):
                     if fact.kind == "lease" and fact.data.get("thread") == thread:
                         break
-                    command = next((d["id"].removesuffix("#wake") for d in fact.data.get("dispositions", ())
-                                    if d.get("thread") == thread and d.get("body") == body_label(*choice)), None)
+                    command = next((d for d in fact.data.get("dispositions", ())
+                                    if d.get("thread") == thread and d.get("body") == body_label(*choice, tank)), None)
                     if command:
-                        data["wake_letter"] = command
+                        data["wake_letter"] = command["id"].removesuffix("#wake")
+                        if command.get("probe_core"):
+                            data["probe_core"] = True
                         break
-            if pinned_to(facts, thread) == install:
+            if pins.get(thread) == install:
                 # Counts whatever router leads: only the pinned install grants it.
                 data["pin"] = install
             parent = heir_of(home, facts, letters, thread, gen)
             if parent:
                 data["parent"] = parent
             try:
-                stored = _record(home, "lease", data, f"lease:{thread}:{gen}")
+                stored = _record(home, "lease", data, attempt_fact_id("lease", thread, gen, strand))
             except LedgerConflict:
                 continue
             facts.append(stored)
@@ -757,7 +999,8 @@ class Router:
             if holding:
                 self.keep()
             facts = _start(home, strand, thread, gen, bodies, facts, choice,
-                           repos=declared, reader=self.reader)
+                           repos=declared, reader=_compact_reader(facts, self) or self.reader,
+                           lane=getattr(self, "start_lane", None))
         if not holding or not self.armed():
             return facts
         facts = self._unrouted(facts, set(threads))
@@ -818,7 +1061,7 @@ class Router:
             "thread": thread, "strand": strand, "gen": gen,
             "why": "holder gone", "install": self.home.install_id(),
             "router_gen": self.lease.gen,
-        }, f"released:{thread}:{gen}")
+        }, attempt_fact_id("released", thread, gen, strand))
 
     def _refused(self, facts: list[Fact], thread: str, letters: list[Fact], kind: str,
                  reason: str, what: str, can: str) -> None:
@@ -1085,7 +1328,8 @@ def _header(state, letter: Fact, facts: list[Fact] | None = None, *, home: Home 
         return LOOM_HEADER
     strand = letter.by.removeprefix("strand:")
     lease = next((f for f in reversed(state.accepted)
-                  if f.kind == "lease" and f.data["strand"] == strand), None)
+                  if f.kind == "lease" and f.data["strand"] == strand
+                  and (letter.data.get("gen") is None or f.data["gen"] == letter.data["gen"])), None)
     if lease is None:
         return f"{REST_FACE} ⌁"
     thread, gen = lease.data["thread"], lease.data["gen"]
@@ -1097,16 +1341,22 @@ def _header(state, letter: Fact, facts: list[Fact] | None = None, *, home: Home 
     if home is not None:
         here = home.install_id()
         known = {here} | {str(f.data["install"]) for f in facts
-                          if f.kind in {"router", "router.renewed", "loom.started"}
+                          if f.kind in {"router", "router.renewed", "loom.started", "machines.name", "lease"}
                           and f.data.get("install")}
         folder = home.root / "ledger" / "facts"
         if folder.is_dir():
             known.update(p.name for p in folder.iterdir() if p.is_dir())
         if len(known) > 1:
-            # Identify this transport's sender, never the cached lease holder
-            # or the install that originally drafted a shuttled letter.
             from .installs import display_name
-            machine = f" · {display_name(load_config(home.root))}"
+            from .presence import names
+            known_names = names(facts)
+            origin = lease.data.get("install") or (lease.by.removeprefix("loom:") if lease.by.startswith("loom:") else None)
+            sender_name = known_names.get(here, display_name(load_config(home.root)))
+            origin_name = known_names.get(origin, str(origin or sender_name))
+            machine = f" · {origin_name}"
+            if origin and origin != here:
+                machine += f" · sent through {sender_name}"
+
     return f"{face} ⌁ [ {thread}{machine} ]" + (f" · {said}" if said else "")
 
 
@@ -1138,3 +1388,10 @@ def _can_run(home, shell: str) -> bool:
     from .providers import installed
     from .usage import dry_until
     return installed(home, shell) and dry_until(home, shell) is None
+
+
+def _compact_reader(facts, router=None):
+    """The reader a compact route passes into ``_start``: refresh returns the
+    shared facts already current, never a full ledger read."""
+    from .routerviews import CompactReader, SharedFacts
+    return CompactReader(facts, router=router) if isinstance(facts, SharedFacts) else None

@@ -390,7 +390,20 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
             re=None if saving else data.get("re") or None,
         )
     except ValidationError as exc:
-        return JSONResponse({"error": exc.errors(include_url=False, include_context=False)[0]["msg"]}, status_code=400)
+        error = exc.errors(include_url=False, include_context=False)[0]
+        link_error = "this message could not be linked. Reload the page and send it again."
+        if error["loc"] in {("wish",), ("verdict",), ("delivery_id",), ("aside",), ("re",)}:
+            message = link_error
+        else:
+            message = {
+                "Value error, text must not be blank": "write a message or attach a file",
+                "Value error, an answer to an ask carries no file":
+                    "this answer carries no file. Remove the attachment and try again.",
+                "Value error, wish and verdict come together": link_error,
+                "Value error, an aside is a new letter, not a verdict": link_error,
+                "Value error, a delivery id needs a verdict": link_error,
+            }.get(error["msg"], "brnrd could not accept this message. Review it and try again.")
+        return JSONResponse({"error": message}, status_code=400)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     # The admission reads and the commit off the event loop, as the parts push is (10099).

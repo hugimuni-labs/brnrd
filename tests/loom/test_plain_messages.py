@@ -278,6 +278,10 @@ def test_the_web_chat_reads_a_delivery_in_words_and_never_repeats_a_letter_the_p
     _ingest(home)
     assert wishes(read_facts(home))[again].state == "delivered"
     assert not [row for row in chat_page(board) if "first task" in row.get("body", "")]
+    delivery_id = wishes(read_facts(home))[again].results[-1]["delivery_id"]
+    assert board.parts["index"]["ios_alerts"][delivery_id] == {
+        "kind": "delivery", "thread": "work", "wish": again,
+    }
 
 
 def to_chat_on(home, channel, ident):

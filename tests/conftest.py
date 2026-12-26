@@ -139,12 +139,10 @@ def _isolate_hosting_body(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_morning_pass(_isolate_hosting_body, monkeypatch):
-    """A live test loop does not wake the home thread after the local hour.
+    """A live test loop does not wake the home thread for a pass.
 
-    The morning pass defaults to 08:00 local. Without this, any test that
-    ticks a loom past that hour starts an inbox body, and the failure moves
-    with the clock. Tests that drive the pass delete ``BRNRD_LOOM_PASS``.
-    Production leaves the variable unset; ``pass_hour`` is the switch there.
+    Tests that drive the pass delete ``BRNRD_LOOM_PASS``.
+    Production leaves the variable unset; ``pass_hour`` and ``pass_quiet_hours`` configure it.
     """
     monkeypatch.setenv("BRNRD_LOOM_PASS", "off")
 

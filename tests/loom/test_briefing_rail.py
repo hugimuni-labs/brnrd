@@ -1,7 +1,7 @@
-"""Step 3 of body-rails (§5): one body at a time moves onto the run rail.
+"""The run rail is the one briefing every seat reads.
 
-An agy seat's wake says run and stop; every other body keeps the old wait
-verbs. The lease's shell is what the wake reads.
+The old wait verbs are gone; every shell gets the same text, and its wake
+carries the rail. The lease's shell is still read (``lease_shell``).
 """
 
 from io import StringIO
@@ -9,24 +9,14 @@ from io import StringIO
 import pytest
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime.briefing import OLD_WAIT, RAIL_WAIT, lease_shell, on_rail, section
+from brr.loom.runtime.briefing import DOORS, RAIL_WAIT, lease_shell, section
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.selfrepo import init_self, room, run_wake
 from _step import home_with_install
 from test_wake import commit, write_thread
 
 
-@pytest.mark.parametrize("shell, expected", [
-    ("agy", True), ("agy/gemini-pro", True),
-    ("claude", False), ("claude/opus", False), ("codex", False), ("codex/gpt-6-sol", False),
-    ("grok", False), ("vibe", False), ("opencode", False), ("opencode-go", False), ("", False),
-])
-def test_on_rail_matches_only_the_moved_body(shell, expected):
-    assert on_rail(shell) is expected
-
-
-def test_an_agy_seat_reads_run_and_stop_and_no_old_wait_verb():
-    text = section(None, shell="agy")
+def _assert_rail_text(text):
     assert "brnrd runtime run -- <cmd>" in text
     assert "ending your turn is the wait" in text
     assert "stop holds while runs are in flight" in text
@@ -37,24 +27,42 @@ def test_an_agy_seat_reads_run_and_stop_and_no_old_wait_verb():
     assert "brnrd runtime expect" not in text
     assert "`sense <name>" not in text
     assert "brnrd runtime attend" not in text
-    assert OLD_WAIT not in text and RAIL_WAIT in text
+    assert "brnrd runtime job" not in text
+    assert "stay aliases for one release" not in text
+    assert RAIL_WAIT in text
 
 
-@pytest.mark.parametrize("shell", ["claude", "codex", "grok", "vibe", "opencode", "opencode-go", "", None])
-def test_every_other_body_keeps_the_old_wait_verbs(shell):
+@pytest.mark.parametrize("shell", [
+    "agy", "agy/gemini-pro", "grok", "claude", "claude/opus", "vibe", "codex",
+    "codex/gpt-6-sol", "opencode-go", "opencode-go/deepseek-v4.1-flash",
+    "copilot", "deepseek", "openrouter", "opencode", "fake", "", None,
+])
+def test_every_shell_reads_the_same_rail_text(shell):
     text = section(None, shell=shell)
-    assert "brnrd runtime expect" in text
-    assert "`sense <name>" in text
-    assert "brnrd runtime attend" in text
-    assert "brnrd runtime run -- <cmd>" not in text
+    _assert_rail_text(text)
     assert text == section(None)
 
 
-def test_the_rail_briefing_stays_within_the_wake_ceiling():
-    old = len(section(None).encode("utf-8"))
-    rail = len(section(None, shell="agy").encode("utf-8"))
-    # Preserve the accepted agy text against the shorter legacy wait block.
-    assert rail <= old + 330
+def test_a_walled_rail_body_is_told_that_run_carries_its_wrapped_command_s_mark():
+    # Claude is the walled body: mark.loom_verbs_only refuses an unmarked `run -- <cmd>`
+    # because the wrapped command is the call's reach, so the wall note must say so.
+    assert "no mark required, except `brnrd runtime run -- <cmd>`" in DOORS
+    assert "the wrapped command is the call's reach" in DOORS
+    assert "`look · <what>` for a watch or read" in DOORS
+    assert "`change · <what it does> · <for> · <back>` for a job" in DOORS
+    # The wall note names BRNRD_SAY once, in its opening sentence; the examples give the mark's value only.
+    assert DOORS.count("BRNRD_SAY") == 1
+    # The two shapes the note shows are the two marks mark.parse accepts for a run.
+    from brr.loom.runtime.mark import parse
+    look, why = parse("look · gh pr checks 1 --watch", owed=("l-1",))
+    assert look is not None and look.reach == "look", why
+    change, why = parse("change · run sleep 90 · waiting on the hold · ends in 90s", owed=("l-1",))
+    assert change is not None and change.reach == "change", why
+
+
+def test_the_briefing_carries_the_rail_wait_and_fits_the_wake_ceiling():
+    text = section(None)
+    assert len(text.encode("utf-8")) <= len(RAIL_WAIT.encode("utf-8")) + 9000
 
 
 def _lease(thread, shell, gen=1):
@@ -86,21 +94,12 @@ def _agy_ledger(tmp_path, monkeypatch, shell):
     return home, clone.parent
 
 
-def test_the_wake_of_an_agy_seat_carries_the_rail_text(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "agy")
+@pytest.mark.parametrize("shell", ["agy", "grok", "vibe", "codex", "claude", "opencode-go",
+                                   "copilot", "deepseek", "openrouter", "opencode", "fake"])
+def test_the_wake_of_every_seat_carries_the_rail_text(shell, tmp_path, monkeypatch):
+    home, seat = _agy_ledger(tmp_path, monkeypatch, shell)
     output = StringIO()
     assert run_wake(seat, "work", stdout=output) == 0
     text = output.getvalue()
-    assert "brnrd runtime run -- <cmd>" in text
-    assert "brnrd runtime expect" not in text
-
-
-def test_the_wake_of_another_body_keeps_the_old_wait_verbs(tmp_path, monkeypatch):
-    _home, seat = _agy_ledger(tmp_path, monkeypatch, "fake")
-    output = StringIO()
-    assert run_wake(seat, "work", stdout=output) == 0
-    text = output.getvalue()
-    assert "brnrd runtime expect" in text
-    assert "brnrd runtime run -- <cmd>" not in text
-    facts = read_facts(_home)
-    assert lease_shell(facts, "work") == "fake"
+    _assert_rail_text(text)
+    assert lease_shell(read_facts(home), "work") == shell

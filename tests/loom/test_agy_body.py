@@ -197,7 +197,8 @@ print(json.dumps([os.getcwd(), sys.argv[1:]]))
     )
     launched_cwd, argv = json.loads(result.stdout)
     assert Path(launched_cwd).samefile(room)
-    assert argv == ["-p", "Incoming letter", "--output-format", "stream-json"] + (
+    assert argv == ["-p", "Incoming letter", "--output-format", "stream-json",
+                    "--dangerously-skip-permissions"] + (
         ["--model", model] if model else []
     )
     hooks = json.loads((room / ".agents/hooks.json").read_text())["brnrd"]

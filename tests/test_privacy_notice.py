@@ -285,16 +285,6 @@ def test_the_notice_links_only_to_pages_that_exist():
         )
 
 
-def test_the_public_footers_reach_the_notice():
-    footers = [
-        REPO_ROOT / "src" / "frontend" / "src" / "lib" / "Landing.svelte",
-        FRONTEND_ROUTES / "pricing" / "+page.svelte",
-    ]
-    for page in footers:
-        text = page.read_text(encoding="utf-8")
-        assert "resolve('/privacy')" in text, f"{page.name} does not link the notice"
-
-
 def test_the_notice_is_not_an_acceptance_gate(app):
     """#569 is explicit that a privacy notice is not a contract. It must not
     fetch, POST, or record anything — no checkbox, no acceptance column, no

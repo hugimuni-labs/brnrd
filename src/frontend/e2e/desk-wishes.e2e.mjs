@@ -4,7 +4,7 @@ import { at, fixture, reindex } from './fixture.mjs';
 import { open } from './harness.mjs';
 import { chromium, webkit } from 'playwright';
 
-// A wish follows its source in the chat at every width; desktop keeps provenance in the lens.
+// A wish follows its source in the chat at every width; desktop opens the Main conversation thread block.
 function parts() {
 	const p = fixture();
 	const letter = (step, body, parent, person = false) => ({
@@ -64,10 +64,11 @@ for (const browserType of [chromium, webkit]) {
 					await chat.locator('.trace-lines path').first().waitFor({ state: 'attached' });
 				} else {
 					const lens = page.getByRole('region', { name: 'Main conversation timeline' });
-					await lens.locator('[data-trace-node="w-alpha0000000"]').waitFor();
+					const block = page.locator('[data-column="inbox"]');
+					await block.locator('.outline-wish[data-wish="w-alpha0000000"].highlight').waitFor();
 					assert.ok(await chat.isVisible());
 					await page.keyboard.press('Escape');
-					await lens.waitFor({ state: 'detached' });
+					await block.waitFor({ state: 'detached' });
 					await page.locator('.desk-chat .chat-head .face').click();
 					await lens.waitFor();
 				}

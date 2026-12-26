@@ -58,6 +58,25 @@ def test_the_index_derives_rows_from_the_tree(tmp_path: Path) -> None:
     assert run_index(work, "--rev", "HEAD").stdout == text
 
 
+def test_the_index_recipe_resolves_python3_to_brnrds_interpreter(tmp_path: Path, monkeypatch) -> None:
+    """refresh_index starts core/loom/index by its shebang; a failing login python3 must not win."""
+    from brr.loom.runtime.selfrepo import refresh_index
+
+    bare = published(tmp_path)
+    work = room(bare, tmp_path / "w", "strand/w")
+    write(work, "threads/fresh/README.md",
+          "---\nid: fresh\nstatus: open\ntense: plan\n---\n# Fresh work\n")
+    commit(work, "fresh thread")
+    stub = tmp_path / "stub-bin"
+    stub.mkdir()
+    python3 = stub / "python3"
+    python3.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    python3.chmod(0o755)
+    monkeypatch.setenv("PATH", str(stub) + os.pathsep + os.environ.get("PATH", os.defpath))
+    assert "INDEX.md" in refresh_index(work)
+    assert "threads/fresh/README.md" in (work / "INDEX.md").read_text()
+
+
 def test_the_scar_folder_index_derives_from_its_scars(tmp_path: Path) -> None:
     bare = published(tmp_path)
     work = room(bare, tmp_path / "w", "strand/w")

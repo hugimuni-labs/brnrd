@@ -12,12 +12,15 @@ const proposal = [
 	'Then compare the checklist against the acceptance criteria. Leave any missing evidence in the review thread so we have one place to resolve it.'
 ];
 const extra = [...details, ...proposal];
+// the chat's page carries the loom's words without its ids (plain.py for_person); a fixture with the raw heading hid
+// a second box for every delivery (his screenshot, 2026-12-23)
+const chatBody = body.replace(`delivered &${wish}: `, 'Delivered: ');
 const receipt = {
 	id: 'letter:synthetic:receipt',
 	from: 's-inbox/test',
 	threads: ['inbox'],
 	at: at(575),
-	body: body.replace(fileRef, prRef) + proposal.join('\n')
+	body: chatBody.replace(fileRef, prRef) + proposal.join('\n')
 };
 const request = {
 	id: 'letter:synthetic:request',
@@ -46,7 +49,7 @@ const parts = (withReceipt, withResult, tagged) => {
 	const letter = tagged
 		? {
 				...receipt,
-				body: body + proposal.join('\n'),
+				body: chatBody + proposal.join('\n'),
 				delivery_receipt: id,
 				blobs: [
 					{ sha: 'a'.repeat(64), mime: 'application/pdf', size: 10, name: 'review-notes.pdf' }
@@ -193,3 +196,63 @@ for (const narrow of [false, true]) {
 		}
 	});
 }
+
+test('phone chat shows the person’s delivery and keeps legacy results visible', async (t) => {
+	const fixtureParts = parts(true, true, true);
+	const inbox = fixtureParts['thread/inbox'];
+	const personResult = inbox.wishes[0].results[0];
+	personResult.audience = 'person';
+	const worker = {
+		...personResult,
+		delivery_id: 'wish.result:worker',
+		audience: 'thread:inbox',
+		line: 'Delivered to the opener',
+		at: at(574)
+	};
+	const noted = {
+		kind: 'pr',
+		ref: prRef,
+		line: 'Draft is green',
+		at: at(577),
+		delivered: false,
+		delivery_id: 'wish.result:noted'
+	};
+	// the same kind of note once its pull request is merged and loaded: the loom counts it delivered, nobody handed it over
+	const merged = {
+		...worker,
+		audience: undefined,
+		line: 'PR #7 opened',
+		at: at(578),
+		held: 'f'.repeat(40),
+		delivery_id: 'wish.result:landed-merged'
+	};
+	inbox.wishes[0].results.push(worker, noted, merged);
+	inbox.board.calls.push({
+		...inbox.board.calls.at(-1),
+		delivery_id: merged.delivery_id,
+		at: merged.at,
+		result: merged.line
+	});
+	inbox.board.calls.push({
+		...inbox.board.calls.at(-1),
+		delivery_id: worker.delivery_id,
+		at: worker.at,
+		result: worker.line
+	});
+	const B = await open({
+		parts: reindex(fixtureParts),
+		viewport: { width: 390, height: 844 }
+	});
+	t.after(() => B.close());
+	await B.page.locator('#compose .face').click();
+	const chat = B.page.locator('.conversation-sheet');
+	const personCard = chat.locator(`[data-item="${id}"]`);
+	const workerCard = chat.locator(`[data-item="${worker.delivery_id}"]`);
+	await personCard.waitFor();
+	equal(await workerCard.count(), 0);
+	equal(await chat.getByText(noted.line).count(), 0, 'a step on the way is not a delivery');
+	equal(await chat.getByText(merged.line).count(), 0, 'nor is it once its pull request is merged');
+	delete worker.audience;
+	B.loom.set(reindex(fixtureParts));
+	await workerCard.waitFor();
+});

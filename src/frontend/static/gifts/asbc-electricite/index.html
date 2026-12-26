@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>ASBC</title><style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth}
+html[lang=fr] span[lang=en],html[lang=en] span[lang=fr]{display:none}
+body{margin:0}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer}
+button,a,input,textarea,select{outline-offset:5px}
+a{color:inherit}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px clamp(20px,5vw,80px);border-bottom:1px solid currentColor;font:14px Arial,sans-serif}
+header button,.outline{color:inherit;background:transparent;border:1px solid currentColor;min-height:44px;padding:8px 14px}
+.hero{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+h1{margin:0 0 16px}
+.lead{font-size:clamp(16px,2vw,24px);margin:0 0 18px}
+.cta{display:inline-flex;align-items:center;min-height:46px;padding:10px 17px;text-decoration:none;font:600 14px Arial,sans-serif}
+.hero figure{margin:0}
+.art{position:relative}
+.art img{display:block;width:100%;height:auto}
+figcaption{font:13px Arial,sans-serif;margin:8px 0}
+.panel{max-width:820px;margin:55px auto;padding:30px 24px;border-top:1px solid currentColor}
+h2{font:400 clamp(32px,6vw,64px)/1 Georgia,serif;margin:0 0 26px}
+fieldset{border:0;padding:0;margin:0 0 20px}
+fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;border-bottom:1px solid #8886}
+input[type=checkbox],input[type=radio]{accent-color:#41618e;width:18px;height:18px}
+textarea,input[type=text]{display:block;width:100%;padding:12px;margin:8px 0 16px;color:#171723;background:#fff;border:1px solid #706e72}
+textarea{min-height:145px}
+footer{margin-top:24px;display:grid;gap:8px;overflow-wrap:anywhere}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
+.status{min-height:1.3em}
+#print-text{display:none}
+@media(max-width:740px){.hero{grid-template-columns:1fr!important}
+.hero figure{min-width:0}
+header{font-size:12px}
+.hero figcaption{padding-inline:6px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}
+}
+@media print{body{color:#111!important;background:white!important}
+body>header,.hero,footer,.actions,form,.status{display:none!important}
+.panel{margin:0;border:0}
+#result label{display:none}
+#print-text{display:block;white-space:pre-wrap;font:18px/1.6 Georgia,serif}
+}
+body{background:#151526;color:#f6e8d6;font-family:"Helvetica Neue",Arial,sans-serif}
+.hero{position:relative;display:block;max-width:1600px;margin:auto}
+.art img{aspect-ratio:1.9;object-fit:cover;object-position:center 61%}
+.intro{position:absolute;top:7%;left:5%;z-index:1;padding:20px;background:#151526e8;max-width:80%}
+h1{font:400 clamp(56px,8vw,130px)/.8 Georgia,serif;letter-spacing:-.06em}
+.cta{background:#ffcf91;color:#211523}
+.point{position:absolute;transform:translate(-50%,-50%);border-radius:50%;background:#151526;color:#ffe0ad;border:1px solid #ffc684;width:44px;height:44px}
+.point[aria-current=true]{background:#ffdd9c;color:#171423;box-shadow:0 0 34px 14px #f8ae5570}
+.p1{left:28%;top:58%}
+.p2{left:55%;top:60%}
+.p3{left:79%;top:77%}
+@media(max-width:740px){.hero .intro{position:static;max-width:none}
+.art img{aspect-ratio:1;object-position:center}
+}
+h1{line-height:1;letter-spacing:-.035em}
+.hero{display:block!important}
+.art img{aspect-ratio:1.55;object-fit:fill}
+.intro{top:3%;left:5%;background:transparent;padding:0;max-width:85%;text-shadow:0 2px 14px #151526}
+.intro #language{display:block;background:none;color:#fff4e5;border:0;border-bottom:1px solid currentColor;min-height:40px;padding:0;margin-bottom:10px;font-size:13px}
+.intro .cta{min-height:42px}
+.point{display:grid;place-items:center;padding:0;z-index:2}
+.p1{left:28%;top:63%}
+.p2{left:56%;top:65%}
+.p3{left:81%;top:82%}
+.hero figcaption{padding:0 5%}
+@media(max-width:740px){.hero .intro{position:absolute;padding:0;top:12px;left:20px;max-width:calc(100% - 40px)}
+.hero .art img{aspect-ratio:.63;object-fit:fill}
+.hero h1{font-size:60px;margin-bottom:8px}
+.hero .lead{max-width:290px;font-size:15px}
+.hero .intro #language{margin-bottom:7px}
+.hero figcaption{padding-inline:20px}
+}
+
+#lang, .intro #language, header #language {
+  min-height:44px;
+  min-width:44px;
+  white-space:nowrap;
+}
+#lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+html[lang=fr] button[lang=en] bdi[lang=fr],
+html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+</style></head>
+<body>
+<main><section class="hero"><div class="intro"><button id="language" type="button" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button><h1>ASBC</h1><p class="lead"><span lang="fr">Électricité · Climatisation · Automatismes</span><span lang="en">Electrical work · Air conditioning · Automation</span></p><a class="cta" href="#electricite"><span lang="fr">Choisir un projet</span><span lang="en">Choose a project</span></a></div>
+<figure><div class="art"><img src="study.svg" width="640" height="640" alt=""><a class="point p1" href="#electricite" data-fr="Électricité générale" data-en="Electrical work" aria-label="Électricité générale"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M11 1L4 11h6l-1 8 7-11h-6Z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></a><a class="point p2" href="#climatisation" data-fr="Chauffage et climatisation" data-en="Heating and air conditioning" aria-label="Chauffage et climatisation"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1v18M1 10h18M4 4l12 12M16 4L4 16" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></a><a class="point p3" href="#automatismes" data-fr="Portails et volets" data-en="Gates and shutters" aria-label="Portails et volets"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 17V4h16v13M6 4v13m4-13v13m4-13v13" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></a></div><figcaption><span lang="fr">Étude illustrative</span><span lang="en">Illustrative study</span></figcaption>
+</figure></section>
+<section class="panel" id="project"><h2><span lang="fr">Que souhaitez-vous faire ?</span><span lang="en">What do you need done?</span></h2>
+<form><fieldset><legend><span lang="fr">Vos priorités</span><span lang="en">Your priorities</span></legend><label><input type="radio" name="detail" value="electricite" data-fr="Électricité générale" data-en="Electrical work"><span lang="fr">Électricité générale</span><span lang="en">Electrical work</span></label><label><input type="radio" name="detail" value="climatisation" data-fr="Chauffage et climatisation" data-en="Heating and air conditioning"><span lang="fr">Chauffage et climatisation</span><span lang="en">Heating and air conditioning</span></label><label><input type="radio" name="detail" value="automatismes" data-fr="Portails et volets" data-en="Gates and shutters"><span lang="fr">Portails et volets</span><span lang="en">Gates and shutters</span></label></fieldset>
+<label><span lang="fr">Commune et nature des travaux</span><span lang="en">Town and type of work</span><input type="text" id="room" maxlength="240"></label>
+<button class="outline" type="submit"><span lang="fr">Préparer le texte</span><span lang="en">Prepare text</span></button></form>
+<div id="result" hidden><label><span lang="fr">Votre texte, modifiable</span><span lang="en">Your editable text</span><textarea id="draft"></textarea></label><div class="actions">
+<a id="mail" class="cta"><span lang="fr">Ouvrir mon application mail</span><span lang="en">Open my email app</span></a>
+<button id="copy" class="outline"><span lang="fr">Copier le texte</span><span lang="en">Copy text</span></button></div>
+<p class="status" role="status"></p></div>
+<footer><a href="tel:+33630773557"><span lang="fr">Appeler</span><span lang="en">Call</span> · 06 30 77 35 57</a><a href="mailto:asbc.elec@gmail.com">asbc.elec@gmail.com</a></footer>
+</section></main>
+<script>
+const recipient = "asbc.elec@gmail.com";
+const subject = ["Que souhaitez-vous faire ?", "What do you need done?"];
+const page = document.documentElement;
+const result = document.querySelector('#result');
+const draft = document.querySelector('#draft');
+const room = document.querySelector('#room');
+const form = document.querySelector('form');
+const status = document.querySelector('[role=status]');
+const mail = document.querySelector('#mail');
+const options = [...document.querySelectorAll('[name=detail]')];
+const points = [...document.querySelectorAll('.point')];
+const translate = (fr, en) => page.lang === 'en' ? en : fr;
+let generated = '';
+function updateMail() {
+  mail.href = 'mailto:' + recipient + '?subject=' + encodeURIComponent(translate(...subject)) + '&body=' + encodeURIComponent(draft.value);
+}
+function prepare() {
+  const choices = options.filter(option => option.checked).map(option => option.dataset[page.lang]);
+  const prompts = {
+    electricite: ['Installation, rénovation ou panne à décrire', 'Describe the installation, renovation or fault'],
+    climatisation: ['Pièces concernées et équipement existant', 'Rooms and existing equipment'],
+    automatismes: ['Type de portail ou de volet, déjà motorisé ou non', 'Gate or shutter type and whether it is already motorised']
+  };
+  const selected = options.find(option => option.checked);
+  if (selected) choices.push(translate(...prompts[selected.value]) + ' : __________________');
+  generated = [translate('Bonjour,', 'Hello,'), translate('Je souhaite discuter de mon projet.', 'I would like to discuss my project.'), choices.join('\n'), room.value.trim(), translate('Merci,', 'Thank you,')].filter(Boolean).join('\n\n');
+  draft.value = generated;
+  updateMail();
+}
+function language(lang) {
+  const switcher = document.querySelector('#language');
+  switcher.lang = lang === 'fr' ? 'en' : 'fr';
+  switcher.setAttribute('aria-label', lang === 'fr' ? 'Switch to English' : 'Passer en français');
+  page.lang = lang;
+  points.forEach(point => point.setAttribute('aria-label', point.dataset[lang]));
+  if (!result.hidden && draft.value === generated) prepare();
+  updateMail();
+  status.textContent = '';
+}
+function specialty(scroll) {
+  const key = location.hash.slice(1);
+  const option = options.find(input => input.value === key);
+  points.forEach(point => point.setAttribute('aria-current', String(point.hash === location.hash)));
+  if (!option || !points.length) return;
+  option.checked = true;
+  if (scroll) {
+    document.querySelector('#project').scrollIntoView();
+    option.focus({preventScroll:true});
+  }
+}
+const url = new URL(location.href);
+language(url.searchParams.get('lang') === 'en' ? 'en' : 'fr');
+document.querySelector('#language').onclick = () => {
+  language(translate('en','fr'));
+  const next = new URL(location.href);
+  next.searchParams.set('lang', page.lang);
+  history.replaceState(null, '', next);
+};
+if (points.length) {
+  specialty(true);
+  addEventListener('hashchange', () => specialty(true));
+  for (const point of points) point.addEventListener('click', () => {
+    if (point.hash === location.hash) specialty(true);
+  });
+  form.addEventListener('change', event => {
+    if (!options.includes(event.target)) return;
+    history.replaceState(null, '', '#' + event.target.value);
+    specialty(false);
+  });
+}
+const sketch = document.querySelector('#sketch');
+if (sketch) sketch.onclick = () => {
+  const showing = sketch.getAttribute('aria-pressed') === 'true';
+  sketch.setAttribute('aria-pressed', String(!showing));
+  document.querySelector('.art').dataset.sketch = String(!showing);
+};
+form.onsubmit = event => {
+  event.preventDefault();
+  prepare();
+  result.hidden = false;
+  status.textContent = '';
+  draft.focus();
+};
+draft.addEventListener('input', updateMail);
+document.querySelector('#copy').onclick = async () => {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(draft.value);
+    copied = true;
+  } catch {
+    draft.focus();
+    draft.select();
+    try { copied = document.execCommand('copy'); } catch { copied = false; }
+  }
+  status.textContent = copied ? translate('Texte copié.', 'Text copied.') :
+    translate('Texte sélectionné. Copiez-le avec votre appareil.', 'Text selected. Use your device to copy it.');
+};
+const print = document.querySelector('#print');
+if (print) print.onclick = () => window.print();
+</script></body></html>

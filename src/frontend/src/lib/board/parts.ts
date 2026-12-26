@@ -187,6 +187,10 @@ export const awake = (p: Presence | undefined): boolean =>
 // alone. An empty seat shows only its resting state: no engine, no model.
 const ENGINES: Record<string, string> = {
 	claude: 'Claude',
+	'opencode-go': 'OpenCode Go',
+	opencode: 'OpenCode',
+	copilot: 'Copilot',
+	agy: 'Antigravity',
 	codex: 'Codex',
 	grok: 'Grok',
 	vibe: 'Vibe',

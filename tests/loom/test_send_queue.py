@@ -260,3 +260,18 @@ def test_receipt_survives_delayed_route_and_replays_committed_transport(
     assert receipt["transport_state"] == "sent"
     assert receipt["platform_ids"] == ["platform-1"]
     assert receipt["visibility"] == "unknown"
+
+
+def test_queued_send_survives_restart_promise_and_same_install_gen_bump(pair, monkeypatch, capsys):
+    a_home, _b_home, a = pair
+    key = _lapsed_send(a_home, a, monkeypatch, capsys)
+    old_gen = a.gate_lease.gen
+    a.promise_restart()
+    recovered = _router(a_home, 100)
+    facts = recovered.begin_tick(read_facts(a_home))
+    assert recovered.armed() and recovered.gate_lease.gen == old_gen + 1
+    assert recovered.gate.view('inbox')['ttl'] == recovered.gate_ttl
+    facts = _ingest(a_home, facts)
+    recovered.speak_out(facts)
+    recovered.speak_out(read_facts(a_home))
+    assert [item['key'] for item in _sent(a_home)] == [key]

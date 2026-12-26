@@ -82,7 +82,9 @@ def test_tick_reconciles_remote_main(tmp_path, mode, monkeypatch):
         home.install_id = lambda: "test"
         home.main_thread = lambda: "inbox"
         notices = []
-        monkeypatch.setattr(health, "NOTICE_AFTER", 0)
+        # Below 0: a streak's start is rounded to the microsecond before it is cut to the
+        # millisecond, so it can read later than the clock it was taken from.
+        monkeypatch.setattr(health, "NOTICE_AFTER", -1)
         monkeypatch.setattr(health, "append", lambda *a: None)
         monkeypatch.setattr(ledger, "read_facts", lambda *a: [])
         monkeypatch.setattr(loom, "notice", lambda *a, **kw: notices.append(a))

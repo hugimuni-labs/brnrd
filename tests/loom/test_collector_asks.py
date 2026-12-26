@@ -287,3 +287,28 @@ def test_an_engine_the_person_named_reaches_them_before_any_body_ran(fresh):
 def usage_shells(home):
     from brr.loom.runtime import usage
     return set(usage.shells(home))
+
+
+def test_unchanged_compact_collectors_reuse_wish_family_and_see_refresh(home, monkeypatch):
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    from brr.loom.runtime.wishviews import WishState
+    from brr.loom.runtime import wishes as wishmod
+    home, _ = home
+    path = home.root / 'loom/usage/claude.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {'at': _now(), 'windows': [{'name': 'week', 'left_pct': 50}]}
+    path.write_text(json.dumps(payload))
+    rows = read_facts(home)
+    facts = SharedFacts(RouterState.from_facts(rows), wishes=WishState().ingest(rows).found)
+    called = []
+    original = wishmod.told
+    monkeypatch.setattr(wishmod, 'told', lambda rows: (called.append(True), original(rows))[1])
+    collectors.observe_collectors(home, facts, True)
+    called.clear()
+    collectors.observe_collectors(home, facts, True)
+    assert called == []
+    # File refreshes are still consumed even when the wish projection is unchanged.
+    payload['at'] = _now()
+    path.write_text(json.dumps(payload))
+    collectors.observe_collectors(home, facts, True)
+    assert collectors._last_clean(home, 'claude') == payload['at']

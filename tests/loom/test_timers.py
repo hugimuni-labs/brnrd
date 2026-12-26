@@ -297,3 +297,36 @@ def test_failed_self_timer_reaches_opener_or_operator(tmp_path, monkeypatch, ope
         loom.halt()
         kill_bodies(loom)
     assert not loom.errors
+
+
+def test_compact_schedule_reuses_parse_and_keeps_clock_deadline(tmp_path, monkeypatch):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.routerviews import RouterState, SharedFacts
+    from brr.loom.runtime import home as homes
+    due = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=1)
+    class Clock(datetime):
+        instant = due - timedelta(seconds=1)
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant
+    monkeypatch.setattr(timers, 'datetime', Clock)
+    letter = Fact(kind='letter', id='timer-letter', by='person:ada',
+                  data={'from': 'person:ada', 'to': 'thread:inbox', 'body': 'later',
+                        'at': due.strftime('%Y-%m-%dT%H:%M:%SZ')})
+    facts = SharedFacts(RouterState.from_facts([letter]))
+    home = homes.Home(tmp_path, install='aaaa')
+    parsed = []
+    original = timers.parse_instant
+    monkeypatch.setattr(timers, 'parse_instant', lambda value: (parsed.append(value), original(value))[1])
+    wrote = []
+    monkeypatch.setattr(timers, 'append', lambda home, fact: (wrote.append(fact), fact)[1])
+    timers.observe_due(home, facts, True)
+    count = len(parsed)
+    timers.observe_due(home, facts, True)
+    assert len(parsed) == count
+    assert not wrote
+    Clock.instant = due
+    timers.observe_due(home, facts, True)
+    assert [f.data['letter'] for f in wrote] == ['timer-letter']
+    timers.observe_due(home, facts, True)
+    assert len(wrote) == 1

@@ -384,7 +384,7 @@ def molt_weight(home, facts, shell: str, thread: str) -> float | None:
     return _MEDIAN[key]
 
 
-_WINDOW: dict[tuple, tuple[float, dict]] = {}
+_WINDOW: dict[tuple, tuple[tuple, dict]] = {}
 
 
 def window(home, facts, shell: str, payload) -> dict | None:
@@ -395,21 +395,23 @@ def window(home, facts, shell: str, payload) -> dict | None:
         return None
     at = float(payload["at"])
     key = (str(home.root), shell)
-    if key in _WINDOW and _WINDOW[key][0] == at:
-        return _WINDOW[key][1]
     reset = _reset(session)
+    left = float(session["left_pct"])
+    reading_key = (at, reset, left)
+    if key in _WINDOW and _WINDOW[key][0] == reading_key:
+        return _WINDOW[key][1]
     start = reset - WINDOW if reset > at else at - RECENT
     rows = [row for row in requests(home, facts, shell, min(start, at - RECENT), at) if row[0] <= at]
-    used = 100 - float(session["left_pct"])
+    used = 100 - left
     spent = sum(weight for stamp, weight, _ in rows if stamp >= start)
     ratio = used / spent if used >= MIN_USED and spent > 0 else None
     by: dict[str, float] = {}
     for stamp, weight, thread in rows:
         if stamp > at - RECENT:
             by[thread] = by.get(thread, 0.0) + weight
-    value = {"left": float(session["left_pct"]), "reset_min": max(0, round((reset - at) / 60)) if reset else None,
+    value = {"left": left, "reset_min": max(0, round((reset - at) / 60)) if reset else None,
              "ratio": ratio, "recent": by}
-    _WINDOW[key] = (at, value)
+    _WINDOW[key] = (reading_key, value)
     _forget(min(start, at - RECENT))
     return value
 
@@ -437,7 +439,7 @@ def line(home, facts, shell: str, payload, thread: str, seated: bool) -> str:
 
 def lines_for(home, facts, shell: str, thread: str) -> str:
     """One line per engine with a session window, the seated engine first."""
-    from .tick_inputs import read_json
+    from .tick_inputs import read_json_value
     from .usage import _SHELL_NAME, usage_files
 
     out = []
@@ -445,12 +447,13 @@ def lines_for(home, facts, shell: str, thread: str) -> str:
         name = path.stem
         if not _SHELL_NAME.fullmatch(name):
             continue
-        valid, payload = read_json(path)
-        if valid:
+        def project(payload, _stamp, name=name):
             try:
                 text = line(home, facts, name, payload, thread, name == shell)
             except (KeyError, TypeError, ValueError):
                 text = ""
-            if text:
-                out.append(text)
+            return text, text
+
+        if text := read_json_value(path, project):
+            out.append(text)
     return "\n".join(out)

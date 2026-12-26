@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>Café de l’Avenir · Mas-Thibert</title>
+<style>
+*{box-sizing:border-box}html{background:#f4e4bc;color:#243b31}body{margin:0;font:1rem/1.5 Georgia,serif}main{max-width:1510px;margin:auto;padding:16px clamp(14px,4vw,65px)}header{display:flex;align-items:center;justify-content:space-between;border-block:1px solid;padding-block:5px;font:700 .72rem/1.3 system-ui;letter-spacing:.13em;text-transform:uppercase}button,select{font:inherit;color:inherit;background:transparent;border:1px solid;min-height:44px;padding:.45em .85em;cursor:pointer}header button{border:0}figure{position:relative;margin:0;background:#df8b53;overflow:hidden}figure img{display:block;width:100%;height:auto}h1{position:absolute;inset:2% 2% auto;margin:0;text-align:center;color:#42251c;font-size:clamp(2.6rem,7vw,7.3rem);font-weight:normal;font-style:italic;letter-spacing:-.088em;line-height:.98;text-shadow:1px 1px #fbc97b}h1 span{display:block;font-size:.57em;letter-spacing:-.05em}figcaption{position:absolute;bottom:2%;left:3%;color:#fff3cb;font:600 .65rem system-ui;letter-spacing:.06em}.body{padding:18px 0}.trade{font:700 .73rem system-ui;letter-spacing:.13em;text-transform:uppercase;color:#87341f}h2{font-size:clamp(2.05rem,4.2vw,4.6rem);letter-spacing:-.06em;line-height:.95;font-weight:normal;margin:.25em 0}.actions{display:flex;flex-wrap:wrap;gap:10px;margin:17px 0}.actions a{padding:.65em 1em;color:inherit}.primary{background:#263e33;color:#fff4d5!important;text-decoration:none}.calendar{padding:16px;background:#fff0cd;border-top:4px solid #aa432e;box-shadow:0 6px 0 #e7cf9f}.calendar label{display:block;margin-bottom:8px}output{display:block;margin-top:8px;font-size:1.35rem}.calendar p{margin:4px 0;font-size:.88rem}address a{color:#243b31;text-decoration:underline}address{font-style:normal;margin:16px 0}.print{margin-top:5px}a:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid #a43523;outline-offset:3px}@media(min-width:850px){section{display:grid;grid-template-columns:1.55fr 1fr;gap:clamp(25px,6vw,90px);align-items:center;margin-top:24px}.body{max-width:470px}}@media print{@page{size:A5 landscape;margin:8mm}html,body{background:white}main{padding:0}header,.body{display:none}figure{border:1px solid #9a6346;width:125mm;margin:auto;print-color-adjust:exact}h1{font-size:38pt}.postal{display:block!important;text-align:center;margin:3mm}}
+
+#lang, .intro #language, header #language {
+  min-height:44px;
+  min-width:44px;
+  white-space:nowrap;
+}
+#lang:focus-visible, #language:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+html[lang=fr] button[lang=en] bdi[lang=fr],
+html[lang^=en] button[lang=fr] bdi[lang=en] {font-weight:700;text-decoration:underline;text-underline-offset:.2em}
+</style>
+<main>
+<header><span>Mas-Thibert · Camargue</span><button type="button" id="lang" aria-label="Switch to English" lang="en"><bdi lang="fr">Français</bdi><span aria-hidden="true"> / </span><bdi lang="en">English</bdi></button></header>
+<section>
+<figure><img src="marais.svg" alt="" width="720" height="680"><h1><span>Café de</span> l’Avenir</h1><figcaption data-text="study">Paysage imaginaire</figcaption></figure>
+<div class="body">
+<div class="trade" data-text="trade">Bar-restaurant à Mas-Thibert</div>
+<h2 data-text="tagline">Un café avant les marais.</h2>
+<div class="actions"><a class="primary" href="#visit" data-text="plan">Préparer ma visite</a><a href="tel:+33659464661" data-text="call">Appeler le café</a></div>
+<div class="calendar" id="visit">
+<label for="day" data-text="day">Votre jour de passage</label>
+<select id="day"></select>
+<output for="day" id="hours" aria-live="polite"></output>
+<p data-text="lunch">Pour déjeuner, appelez pour confirmer le service et les éventuelles exceptions.</p>
+</div>
+<address>2, avenue Alain Guigue<br>13104 Mas-Thibert · <a href="https://www.google.com/maps/search/?api=1&amp;query=Caf%C3%A9%20de%20l%27Avenir%2C%202%20avenue%20Alain%20Guigue%2C%2013104%20Mas-Thibert" data-text="map">Voir la carte</a></address>
+<button type="button" class="print" id="print" data-text="print">Imprimer la carte postale</button>
+</div>
+</section>
+<p class="postal" hidden>Café de l’Avenir · 2, avenue Alain Guigue · 13104 Mas-Thibert · 06 59 46 46 61</p>
+</main>
+<script>
+const days = {
+  fr: ['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche'],
+  en: ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
+};
+const labels = {
+  study:'Imagined landscape',trade:'Café and restaurant in Mas-Thibert',
+  tagline:'A coffee before the marshes.',plan:'Plan my visit',call:'Call the café',
+  day:'Day of your visit',lunch:'Call to confirm lunch service and any exceptions.',
+  map:'Open the map',print:'Print the postcard'
+};
+const nodes = [...document.querySelectorAll('[data-text]')];
+const french = nodes.map(node => node.textContent);
+const day = document.querySelector('#day');
+const hours = document.querySelector('#hours');
+const toggle = document.querySelector('#lang');
+let locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr';
+function renderHours() {
+  const valid = new Intl.DateTimeFormat('fr', {year:'numeric', timeZone:'Europe/Paris'}).format(new Date()) === '2026';
+  const sunday = day.value === '6';
+  const published = valid && day.value !== '0';
+  if (!published) {
+    hours.textContent = locale === 'en' ? 'Call to confirm opening hours' : 'Appelez pour confirmer les horaires';
+    return;
+  }
+  hours.textContent = locale === 'en'
+    ? (sunday ? '7 am – 3 pm · 2026 listing' : '7 am – 4 pm · 2026 listing')
+    : (sunday ? '7 h – 15 h · fiche 2026' : '7 h – 16 h · fiche 2026');
+}
+function render() {
+  const selected = day.value || '6';
+  document.documentElement.lang = locale;
+  toggle.lang = locale === 'fr' ? 'en' : 'fr';
+  toggle.setAttribute('aria-label', toggle.lang === 'en' ? 'Switch to English' : 'Passer en français');
+  nodes.forEach((node, index) => {
+    node.textContent = locale === 'en' ? labels[node.dataset.text] : french[index];
+  });
+  day.replaceChildren(...days[locale].map((name, index) => new Option(name, index)));
+  day.value = selected;
+  renderHours();
+}
+toggle.addEventListener('click', () => {
+  locale = locale === 'fr' ? 'en' : 'fr';
+  render();
+});
+day.addEventListener('change', renderHours);
+document.querySelector('#print').addEventListener('click', () => window.print());
+render();
+</script>
+</html>

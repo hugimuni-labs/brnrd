@@ -49,6 +49,8 @@ a body has settled; every other reason still keeps it.
 
 from __future__ import annotations
 
+import fcntl
+
 import argparse
 import ctypes
 import json
@@ -58,6 +60,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -85,9 +88,10 @@ SAMPLES_KEEP = 50
 FLOOR_BYTES = 5 * 1024 ** 3
 # What the loom and the harness put at a room's root; checkouts are read by leftovers.
 # lib/ holds links into a person's own folders; nothing here follows a link.
-#: ``.agents`` is agy's room hook folder, as ``.claude`` is Claude's: plumbing,
-#: never a loose leftover at the room's root (it would hold every agy stop).
-PLUMBING = {"self", "port", ".body", ".starting", ".claude", ".agents", ".pytest-tmp", "delegates", "lib", "tmp"}
+#: ``.agents`` is agy's room hook folder, as ``.claude`` is Claude's, and ``.vibe``
+#: is Vibe's: plumbing, never a loose leftover at the room's root (it would hold
+#: every agy or vibe stop).
+PLUMBING = {"self", "port", ".body", ".starting", ".claude", ".agents", ".vibe", ".pytest-tmp", "delegates", "lib", "tmp"}
 # Scratch dirs a body leaves at the root that nobody settles: loose, but never a reason to keep.
 DISPOSABLE = {"shots", "runs", "cache-probes", "scratch"}
 # Reasons only a body can settle; the rest are the loom's or time's.
@@ -96,6 +100,10 @@ KEPT = "loom/reap-kept.json"
 # The last reap pass's room count and the bytes ``size`` measured for ``rooms/``.
 # The board reads this. It does not walk ``rooms/`` on a render.
 ROOMS_MEASURED = "loom/rooms.json"
+# Scratch an attempt's end moved out of its room, until ``rm`` has deleted it.
+SCRATCH_ASIDE = "loom/scratch"
+# A move aside takes moments; what is still there after this lost its ``rm``.
+SCRATCH_AGE = 3600
 # Bounds the scratch probe the way the adoption probe bounds ``busy``.
 SCRATCH_PROBE = 5
 # Caches a tool rebuilds on its next install; each runs only where its binary is on PATH.
@@ -350,6 +358,9 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
         return f"gen {gen}'s port is not drained"
     if not force and _thread(facts, strand) not in settled and now - _seconds(released.at) < FINISHED_AGE:
         return "released less than 1 day ago"
+    from .runs import room_has_in_flight_run
+    if room_has_in_flight_run(home, strand):
+        return "a detached run holds it"
     if body_alive(room):
         return "a body holds it"
     out = room / "port" / "out"
@@ -470,27 +481,30 @@ def held_under(root: Path, timeout: float = SCRATCH_PROBE) -> set[Path] | None:
             continue
         if resolved == root_resolved or root_resolved in resolved.parents:
             held.add(resolved)
+        # A link a command line names stays with its target: the name must still open.
+        for base in bases:
+            if name.startswith(base + "/"):
+                named = Path(os.path.normpath(root_resolved / name[len(base) + 1:]))
+                if named.is_symlink() and root_resolved in named.parents:
+                    held.add(named)
     return held
-
-
-def _under_held(path: Path, held_dirs: set[Path]) -> bool:
-    """True when ``path`` is a held directory or sits inside one.
-
-    Parents of a held file are not in ``held_dirs``: ``tmp`` is always one of
-    those parents, and treating it as a subtree root would keep every file.
-    """
-    return any(path == directory or directory in path.parents for directory in held_dirs)
 
 
 def clear_scratch(room: Path) -> None:
     """Empty ``room/tmp`` when the attempt ends.
 
+    This runs on the loom's tick, so its cost must not follow the number of
+    files: a room held about 190k on 2026-12-26 and resolving each one stopped
+    the tick for 31 s. What nothing holds is renamed, whole trees at a time, to
+    ``loom/scratch``, and an ``rm`` of its own deletes it there. The room is
+    empty when this returns, so a successor or a restart meets no deletion.
+
     A path ``held_under`` still finds open stays, and so does each directory
     above it. A held path that is a directory keeps its whole subtree, so a
     job whose cwd is ``tmp/work`` keeps the files it has not opened. Holding
     ``tmp`` itself then keeps everything, which is intended. ``tmp`` itself
-    stays: it is plumbing. A symlink is unlinked, never followed, so a link at
-    a checkout does not become a delete of the checkout. Nothing outside
+    stays: it is plumbing. A symlink is moved as itself, never followed, so a
+    link at a checkout does not become a delete of the checkout. Nothing outside
     ``tmp`` is touched. A probe that cannot be read leaves the scratch in place.
     """
     tmp = room / "tmp"
@@ -504,51 +518,55 @@ def clear_scratch(room: Path) -> None:
     held = held_under(tmp)
     if held is None:
         return
-    kept: set[Path] = set()
-    held_dirs: set[Path] = set()
-    tmp_resolved = tmp.resolve()
-    for path in held:
+    top = tmp.resolve()
+    if top in held:
+        return
+    above = {parent for path in held for parent in path.parents}
+    root = room.parent.parent / SCRATCH_ASIDE
+    root.mkdir(parents=True, exist_ok=True)
+    aside = Path(tempfile.mkdtemp(prefix=f"{room.name}-", dir=root))
+    moved = 0
+    folders = [top]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            found = [Path(entry.path) for entry in entries]
+        for path in found:
+            if path in held:
+                continue
+            if path in above and not path.is_symlink():
+                folders.append(path)
+                continue
+            try:
+                os.rename(path, aside / str(moved))
+                moved += 1
+            except OSError:
+                pass  # stays until the room is reaped
+    if not moved:
+        aside.rmdir()
+        return
+    try:
+        # Its own session: a loom that restarts does not take the delete with it.
+        subprocess.Popen(["rm", "-rf", "--", str(aside)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass  # sweep_scratch finishes it
+
+
+def sweep_scratch(home) -> None:
+    """Delete what an ``rm`` left in ``loom/scratch``: killed, or stopped by a read-only folder."""
+    now = time.time()
+    for aside in (home.root / SCRATCH_ASIDE).glob("*"):
         try:
-            resolved = path.resolve()
-        except OSError:
+            if now - aside.lstat().st_mtime < SCRATCH_AGE:
+                continue
+        except FileNotFoundError:
             continue
-        kept.add(resolved)
-        if resolved.is_dir():
-            held_dirs.add(resolved)
-        parent = resolved.parent
-        while True:
-            kept.add(parent)
-            if parent == tmp_resolved or parent == parent.parent:
-                break
-            parent = parent.parent
-    for dirpath, dirnames, filenames in os.walk(tmp, topdown=False, followlinks=False):
-        base = Path(dirpath)
-        for name in filenames + dirnames:
-            path = base / name
-            try:
-                resolved = path.resolve()
-            except OSError:
-                continue
-            try:
-                parent_resolved = path.parent.resolve()
-            except OSError:
-                parent_resolved = None
-            # resolve() follows a symlink. The node stays when its parent is
-            # inside a held directory, even if the target is not.
-            if resolved in kept or _under_held(resolved, held_dirs) or (
-                    parent_resolved is not None and _under_held(parent_resolved, held_dirs)):
-                continue
-            try:
-                # A symlink is removed as itself. resolve() was only the keep check.
-                if path.is_symlink() or not path.is_dir():
-                    path.unlink()
-                else:
-                    path.rmdir()
-            except OSError:
-                pass
+        # -R follows no link inside the tree.
+        subprocess.run(["chmod", "-R", "u+rwx", str(aside)], capture_output=True, check=False)
+        subprocess.run(["rm", "-rf", "--", str(aside)], capture_output=True, check=False)
 
 
-def busy(rooms: Path, timeout: float = 300) -> set[str]:
+def busy(rooms: Path, timeout: float = 300, *, own_lock_fd: int | None = None) -> set[str]:
     """Rooms some process works in: its cwd, an open file or its command line under the room.
 
     One ``lsof`` and one ``ps`` for the whole pass. A failed probe raises: an
@@ -556,13 +574,29 @@ def busy(rooms: Path, timeout: float = 300) -> set[str]:
     caller on the start path passes a few seconds, since a hung ``lsof``
     (a dead mount, swap) would hold the tick.
     """
+    from .start_deadline import remaining
+
     prefix = str(rooms.resolve()) + os.sep
     plain = str(rooms) + os.sep
-    out = subprocess.run(["lsof", "-n", "-w", "-Fn"], capture_output=True, text=True, timeout=timeout).stdout
+    fields = "-Fn" if own_lock_fd is None else "-Ffn"
+    out = subprocess.run(["lsof", "-n", "-w", fields], capture_output=True, text=True, timeout=remaining(timeout)).stdout
     if not out:
         raise OSError("lsof printed nothing")
+    if own_lock_fd is not None:
+        # The takeover itself holds one predecessor lock. Other descriptors of
+        # this process, and even the same descriptor number in others, count.
+        process = fd = ""
+        names = []
+        for line in out.splitlines():
+            if line.startswith("p"):
+                process, fd = line[1:], ""
+            elif line.startswith("f"):
+                fd = line[1:]
+            elif line.startswith("n") and (process, fd) != (str(os.getpid()), str(own_lock_fd)):
+                names.append(line)
+        out = "\n".join(names)
     out += subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True,
-                          check=True, timeout=min(timeout, 60)).stdout
+                          check=True, timeout=remaining(min(timeout, 60))).stdout
     return {match for base in {prefix, plain}
             for match in re.findall(re.escape(base) + r"([^/\s]+)", out)}
 
@@ -712,6 +746,7 @@ class Reaper:
     def _pass(self) -> None:
         try:
             self.rotate()
+            sweep_scratch(self.home)
             self.reap()
             free, least = floor(self.home.root)
             if free < least:   # measured after the reap: a reap that cleared the floor prunes nothing
@@ -898,42 +933,51 @@ class Reaper:
             if room.name.startswith(".") or not room.is_dir():
                 continue
             try:
-                if key(room) in reaped:
-                    if live is None:
-                        live = self._live_ownership(facts)
-                    self._remove(room, "room", room.name, done=True, facts=facts, live=live)
+                lock = (room / ".starting").open("a")
+            except FileNotFoundError:
+                continue
+            with lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
                     continue
-                why = room_kept(home, facts, room.name, now, settled=settled, holding=holding, seen=seen)
-                if not why:
-                    if live is None:
-                        live = self._live_ownership(facts)
-                    self._remove(room, "room", room.name, facts=facts, live=live)
-                    gone += 1
-                    continue
-            except Exception as exc:
-                why = f"inspection failed: {type(exc).__name__}: {exc}"
-            kept[why.split(":")[0]] = kept.get(why.split(":")[0], 0) + 1
-            if why.startswith(BODY_REASONS):
-                settle[room.name] = why
-            for name, done, bytes_, reason in self.clones(
-                    room, facts, reaped, now, working, latest, settled, seen):
-                if done:
-                    cloned += 1
-                    freed += bytes_
-                    continue
-                if not reason:
-                    continue
-                held[reason.split(":")[0]] = held.get(reason.split(":")[0], 0) + 1
-                if reason.startswith(BODY_REASONS) and room.name not in settle:
-                    settle[room.name] = reason
-            for aside in sorted(room.glob("self.broken-*")):
-                at = asides.get(aside.resolve())
-                if key(aside) in reaped or (at and now - _seconds(at) >= BROKEN_AGE):
-                    self._remove(aside, "self.broken", room.name, done=key(aside) in reaped)
-            for clone in sorted(room.glob(".self-clone-*")):
-                pid = clone.name.split("-")[2]
-                if not (pid.isdigit() and _pid_alive(int(pid))):
-                    self._remove(clone, "self-clone", room.name, done=key(clone) in reaped)
+                try:
+                    if key(room) in reaped:
+                        if live is None:
+                            live = self._live_ownership(facts)
+                        self._remove(room, "room", room.name, done=True, facts=facts, live=live)
+                        continue
+                    why = room_kept(home, facts, room.name, now, settled=settled, holding=holding, seen=seen)
+                    if not why:
+                        if live is None:
+                            live = self._live_ownership(facts)
+                        self._remove(room, "room", room.name, facts=facts, live=live)
+                        gone += 1
+                        continue
+                except Exception as exc:
+                    why = f"inspection failed: {type(exc).__name__}: {exc}"
+                kept[why.split(":")[0]] = kept.get(why.split(":")[0], 0) + 1
+                if why.startswith(BODY_REASONS):
+                    settle[room.name] = why
+                for name, done, bytes_, reason in self.clones(
+                        room, facts, reaped, now, working, latest, settled, seen):
+                    if done:
+                        cloned += 1
+                        freed += bytes_
+                        continue
+                    if not reason:
+                        continue
+                    held[reason.split(":")[0]] = held.get(reason.split(":")[0], 0) + 1
+                    if reason.startswith(BODY_REASONS) and room.name not in settle:
+                        settle[room.name] = reason
+                for aside in sorted(room.glob("self.broken-*")):
+                    at = asides.get(aside.resolve())
+                    if key(aside) in reaped or (at and now - _seconds(at) >= BROKEN_AGE):
+                        self._remove(aside, "self.broken", room.name, done=key(aside) in reaped)
+                for clone in sorted(room.glob(".self-clone-*")):
+                    pid = clone.name.split("-")[2]
+                    if not (pid.isdigit() and _pid_alive(int(pid))):
+                        self._remove(clone, "self-clone", room.name, done=key(clone) in reaped)
         self.log(home, f"reap: {gone} rooms reaped; kept " + (
             ", ".join(f"{n} ({why})" for why, n in sorted(kept.items())) or "none"))
         self.log(home, f"reap: {cloned} clones reaped ({freed / 1024 ** 3:.2f} GB); kept " + (

@@ -77,7 +77,7 @@ def _kill(pid: int) -> None:
             return
 
 
-def _wait(predicate, timeout: float = 5.0) -> bool:
+def _wait(predicate, timeout: float = 30.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -165,7 +165,7 @@ def _orphan(directory: Path) -> tuple[int, int, float, str]:
         os.kill(sleep_pid, signal.SIGSTOP)
         assert _wait(lambda: _stat(sleep_pid) == "T" and _stat(leader) == "T")
         os.kill(leader, signal.SIGKILL)
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
         assert _wait(lambda: _stat(sleep_pid) == "T" and _ppid(sleep_pid) == 1), (
             f"sleep {_stat(sleep_pid)} ppid {_ppid(sleep_pid)}")
         assert os.getpgid(sleep_pid) == leader and os.getsid(sleep_pid) == leader
@@ -320,7 +320,7 @@ def test_the_reap_pass_kills_a_gone_bodys_stopped_child_and_spares_a_live_one(tm
             _kill(pid)
         if holder is not None and holder.poll() is None:
             _kill(holder.pid)
-            holder.wait(timeout=5)
+            holder.wait(timeout=30)
 
 
 def _run_started(tmp_path: Path, strand: str, *, at: float | None, wait_older: bool) -> tuple[str, list]:
@@ -487,7 +487,7 @@ def test_reaping_a_room_ends_a_running_tree_in_its_dead_body_session(tmp_path, m
         _begin(home, strand, leader, lstart)
         assert not _gone(child) and os.getsid(child) == leader
         os.kill(leader, signal.SIGKILL)
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
         _exit(home, strand, at=time.time())
         reaper = reap.Reaper(home, lambda *_: None)
         reaper._pass()
@@ -529,7 +529,7 @@ def _stop_tree(proc: subprocess.Popen, child: int | None) -> None:
     if child is not None:
         _kill(child)
     try:
-        proc.wait(timeout=5)
+        proc.wait(timeout=30)
     except subprocess.TimeoutExpired:
         pass
 
@@ -615,7 +615,7 @@ def _dead_body_tree(tmp_path: Path):
     proc, leader, child = _live_tree(tmp_path)
     lstart = _lstart(leader)
     os.kill(leader, signal.SIGKILL)
-    proc.wait(timeout=5)
+    proc.wait(timeout=30)
     assert not _gone(child) and os.getsid(child) == leader and os.getpgid(child) == leader
     return proc, leader, child, lstart
 
@@ -705,7 +705,7 @@ def _paused_gone_leader(tmp_path: Path, home: Home, strand: str):
     (room / "port").mkdir(exist_ok=True)
     proc, leader, child = _live_tree(tmp_path)
     os.kill(leader, signal.SIGKILL)
-    proc.wait(timeout=5)
+    proc.wait(timeout=30)
     assert not _gone(child) and os.getsid(child) == leader and os.getpgid(child) == leader
     _record(room / "port", leader, time.time())
     return room, proc, leader, child

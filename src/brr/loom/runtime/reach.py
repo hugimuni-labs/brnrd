@@ -271,13 +271,11 @@ class Door:
 
 def serve(parts, port: int, hosts: list[str], spa=None):
     """The reach door on 127.0.0.1:``port``: ``board.handler`` behind ``Door``."""
-    from http.server import ThreadingHTTPServer
-    from .board import handler, spa_root
+    from .board import LoopbackServer, handler, spa_root
     if not hosts:
         raise ValueError("reach_hosts is empty: name the address your tunnel gives you")
     door = Door(parts.home.root, hosts)
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler(parts, port, spa or spa_root, door=door))
-    server.daemon_threads = True
+    server = LoopbackServer(("127.0.0.1", port), handler(parts, port, spa or spa_root, door=door))
     threading.Thread(target=server.serve_forever, name="reach-http", daemon=True).start()
     return server
 

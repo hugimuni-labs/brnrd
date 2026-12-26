@@ -58,7 +58,7 @@ ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
 REGISTRY = (
-    _kind("view.checkpoint", "view", "view version count digest frontier? threads next_check?", "loom", "global"),
+    _kind("view.checkpoint", "view", "view version counts digests frontier? max_order? missing? views? wishes_zlib? wishes_index? wishes_rows? wishes_state? wishes_small? projections_zlib? startup_zlib? router_zlib? next_check? count? digest? threads?", "loom", "global"),
     _kind("draft",         "draft", "id rev body thread from", "person", "global"),
     _kind("draft.sent",    "draft", "id letter",              "person", "global"),
     _kind("draft.dropped", "draft", "id",                     "person", "global"),
@@ -67,6 +67,7 @@ REGISTRY = (
     _kind("letter.read", "letter", "letter strand", "strand", "global"),
     _kind("letter.routed", "letter", "letter to strand how read shown gen", "strand", "global"),
     #     kind                resource   fields                                              writer         scope
+    _kind("core.refilled",     "usage",   "shell core refusal", "loom", "global", once=True),
     _kind("body.pending",      "body",    "strand gen shell core why?",                       "loom",        "machine", once=True),
     _kind("body.parked",       "body",    "strand gen shell core window left_pct until",      "loom",        "machine"),
     _kind("body.started",      "body",    "strand gen pid shell core readme lstart",          "loom",        "machine", once=True),
@@ -82,7 +83,7 @@ REGISTRY = (
     _kind("ask.deferred",      "wish",    "wish seconds",                                    "loom",        "global"),
     _kind("ask.answer",        "wish",    "wish as ref",                                      "strand person loom", "global"),
     _kind("wish.read",         "wish",    "wish reading by wait? thread?",                             "strand person loom", "global"),
-    _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet? cost?", "strand loom", "global"),
+    _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet? cost? ios_alert?", "strand loom", "global"),
     _kind("wish.delivery.grant", "wish",  "thread wishes",                                    "strand",        "global"),
     _kind("wish.reopened",     "wish",    "wish close",                                          "loom",        "global"),
     _kind("wish.verdict",      "wish",    "wish as evidence ref delivery_id? same_as?",                              "strand person loom", "global"),
@@ -97,13 +98,14 @@ REGISTRY = (
     _kind("wish.judged",       "wish",    "wish of verdict came hit spent? tokens?",          "strand person", "global"),
     # One confirm of one goal, for one body (strand:gen). Who is ``by``, when is ``at``.
     # ``why`` is what the route waits on and on whom; a move is recorded by its own act.
-    _kind("goal.confirm",      "goal",    "goal body why",                                    "strand",        "global"),
+    # ``tried`` is the move this body tried and what stopped it; the next wakes show it under the goal.
+    _kind("goal.confirm",      "goal",    "goal body why tried?",                             "strand",        "global"),
     _kind("left.asked",        "wish",    "strand gen wishes letters?",                        "strand",        "global"),
     _kind("thread.reopened",   "wish",    "thread wish was closed? why?",                      "strand",        "global"),
     _kind("pr.opened",         "pr",      "thread repo number url head",                       "strand",        "global"),
     _kind("pr.merged",         "pr",      "thread repo number head merge_commit",              "strand",        "global"),
     # Read by the body's table, owned elsewhere, not enforced here.
-    _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source? tank?", "loom", "global", once=True),
+    _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source? tank? wake_letter? probe_core?", "loom", "global", once=True),
     _kind("released",          "thread",  "thread strand gen why install router_gen?",        "loom",        "global",  once=True),
     _kind("shown",             "letter",  "strand gen ids wait? read?",                             "loom strand", "global"),
     _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction? body? body_reason? continuation?", "strand",      "global"),
@@ -114,17 +116,21 @@ REGISTRY = (
     _kind("block.lifted",      "block",   "block",                                          "person",      "global"),
     _kind("hold",              "letter",  "strand gen why context",                           "strand",      "global"),
     _kind("rest.why",          "rest",    "strand gen why wishes",                            "strand",      "global"),
+    # What one hook output asked of the body, or one rest (cuelog.py): counted, never shown.
+    _kind("cue.shown",         "cue",     "strand gen event asks shell? ahead? runs?",         "strand",      "global"),
     _kind("guard.granted",     "letter",  "strand gen thread class target letter wish",       "strand",      "global"),
     _kind("guard.refused",     "letter",  "strand gen thread class target",                   "strand",      "global"),
     # A person's standing sentence, kept with their words (grants.check); a final mark cites grant:<id>.
     _kind("grant.standing",    "grant",   "grant letter person quote hand label thread strand", "strand",     "global"),
-    _kind("grant.dropped",     "grant",   "grant thread strand",                              "strand person", "global"),
+    _kind("grant.dropped",     "grant",   "grant thread strand why? letter?",                 "strand person", "global"),
+    # A person's words kept whole for one thread's every wake (grants.words). Its drop carries why or letter.
+    _kind("grant.pinned",      "grant",   "grant letter person quote thread strand",          "strand",        "global"),
     _kind("attempt.ended",     "attempt", "thread strand gen ids cause code dispositions evidence", "loom",  "global",  once=True),
-    _kind("wake.sizes",        "wake",    "thread strand gen budget total parts folded?",     "loom",        "global",  once=True),
+    _kind("wake.sizes",        "wake",    "thread strand gen budget total parts folded? foldable? goals_tip?",     "loom",        "global",  once=True),
     # Measured on the wake a molt opened, at its first act that moved something.
     _kind("molt.cost",         "molt",    "thread strand gen opened first_s? tokens reset repeated carry_bytes read_bytes", "loom", "global", once=True),
     # The model the body's engine named at its first reply (seatmodel.py): with no core, the engine's own default.
-    _kind("seat.model",        "seat",    "thread strand gen shell model",                    "loom",        "global",  once=True),
+    _kind("seat.model",        "seat",    "thread strand gen shell model core? cli_version?",                    "loom",        "global",  once=True),
     _kind("port.drained",      "port",    "thread strand gen",                                "loom",        "global",  once=True),
     _kind("update.offered", "update", "install root offer subject old new own dirty pulls omitted?", "loom", "machine"),
     _kind("update.decided", "update", "install root offer tip action why", "loom", "machine"),

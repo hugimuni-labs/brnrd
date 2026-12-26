@@ -25,7 +25,10 @@ same face again does not count.
 from __future__ import annotations
 
 import json
+import logging
+import queue
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,7 +56,7 @@ _WAKE_NOTE = re.compile(r"\[(?:Folded|Cut|the wake (?:folded|cut)) [^\]\n]*\]\n"
 # Fixed parts of a wake, and the loom's own reservation around them, recomputed at this pace
 # while the README is unchanged. A README edit busts both at once. One slot per root and
 # thread: the next key drops the previous parts, README included.
-_CUT: dict[tuple, tuple[float, int, int | None]] = {}
+_CUT: dict[tuple, tuple[float, tuple[int, int], tuple[int | None, int]]] = {}
 _AROUND: dict[str, tuple[tuple, float, int]] = {}
 _WAKE = None
 
@@ -344,7 +347,8 @@ def _read_goals(repo, tip: str) -> list[dict[str, str]]:
 
 
 def goal_lines(home, now: float | None = None, *, told=None, waits=None,
-               repo=None, tip: str | None = None) -> list[str]:
+               repo=None, tip: str | None = None, facts=None,
+               previous_tip: str = "", expand: bool = False) -> list[str]:
     """Read landed goals. Age follows the last commit that touched each file.
 
     ``repo`` and ``tip`` read a commit other than the home self's main. The landing
@@ -364,11 +368,21 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None,
         goals = active_goals(home, tip)
     else:
         goals = _read_goals(repo, tip)
+    previous = {g["id"]: g["now"] for g in active_goals(home, previous_tip)} if previous_tip else {}
+    resolved = set()
     lines = []
     if told is not None:
         from .board import goal_progress
 
-        goals = goal_progress(goals, told, waits or {}, now=now)
+        goals = goal_progress(goals, told, waits or {}, now=now, facts=facts)
+        if expand and facts is not None:
+            from .home import notice_id
+            from .ledger import kind_facts
+            from .waits import live_rows, subject
+
+            notices = {fact.id for fact in kind_facts(facts, "letter")}
+            resolved = {wish.id for wish, read in live_rows(told, facts)
+                        if notice_id("wait", subject(wish, read)) in notices}
     for goal in goals:
         name = goal["id"]
         path = f"goals/{name}.md"
@@ -379,8 +393,20 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None,
             lines.append(f"goal {name}: {goal['stands']} · next: {goal['next']}"
                          f" · now: {goal['now']} · stake: {goal['stake']}{unmoved}")
             continue
-        lines.append("\n".join([f"goal {name}: {goal['stands']} · next: {goal['next']}"
-                                f" · stake: {goal['stake']}{unmoved}", *goal_tree(goal)]))
+        note = goal["now"]
+        if previous.get(name) == note:
+            date = re.match(r"\d{4}-\d{2}-\d{2}", note)
+            day = date[0] if date else datetime.fromtimestamp(int(changed), timezone.utc).date().isoformat()
+            note = f"{day} · unchanged, whole in goals/"
+        stake = re.split(r"[.!?;](?:\s|$)", " ".join(goal["stake"].split()), maxsplit=1)[0]
+        next_step = " ".join(goal["next"].split())
+        from .cues import tried_line
+        tried = tried_line(facts, name, now) if facts is not None else ""
+        lines.append("\n".join([
+            f"goal {name}: next: {next_step} · stake: {stake}{unmoved}",
+            *goal_tree(dict(goal, now=note), compact=True, expand=expand, now=now, resolved=resolved),
+            *([tried] if tried else []),
+        ]))
     return lines
 
 
@@ -396,7 +422,7 @@ def _attempt_wait(goal: dict, attempt: dict) -> str:
     return " · waits on " + " · ".join(parts)
 
 
-def goal_tree(goal: dict) -> list[str]:
+def goal_tree(goal: dict, *, compact=False, expand=False, now=0, resolved=()) -> list[str]:
     """A goal's branches at a decision moment (linking step 5): what waits on the person, what is mine,
     and what we are trying with what we expect (threads/attempts).
 
@@ -412,14 +438,31 @@ def goal_tree(goal: dict) -> list[str]:
         out.append(f"  yours · {ask['wish']}: {_short(ask['line'], 70)} · since {ask['at'][:10]}")
     if len(asks) > 3:
         out.append(f"  yours · +{len(asks) - 3} more open asks: brnrd runtime asks")
-    if move := goal.get("move"):
+    if (move := goal.get("move")) and (not compact or expand):
         out.append(f"  mine · ready {move['wish']}: {move['step']}")
-    else:
+    if compact or not move:
         out.append(f"  mine · now: {goal['now']}")
     for t in goal.get("trying") or ():
         moved = f" · moved {t['moved']}× before judging" if t["moved"] else ""
-        moved += f" · sent {t['sent'][5:10]}" if t.get("sent") else ""
+        moved += f" · delivered {t['sent'][5:10]}" if t.get("sent") else ""
         wait = _attempt_wait(goal, t)
+        if compact:
+            try:
+                due = _epoch(t["by"])
+            except ValueError:
+                due = now
+            if not expand or (due > now + 3 * 86400 and t["wish"] not in resolved):
+                if not wait and not t.get("sent"):
+                    wait = " · no recorded wait"
+                out.append(f"  trying · {t['wish']}: by {t['by'][:10]}{moved}{wait}")
+                continue
+            status = "overdue" if t["overdue"] else "trying"
+            line, expect, cost = (_short(" ".join(t[field].split()), size)
+                                  for field, size in (("line", 50), ("expect", 70), ("cost", 40)))
+            judge = f" · judge it: wish {t['wish']} --judge keep|change|stop" if t["overdue"] else ""
+            out.append(f"  {status} · {t['wish']}: {line} · expects {expect}"
+                       f" · by {t['by'][:10]} · cost {cost}{moved}{judge}{wait}")
+            continue
         if t["overdue"]:
             out.append(f"  overdue · {t['wish']}: {_short(t['line'], 50)} · expected {_short(t['expect'], 70)}"
                        f" · by {t['by'][5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop{wait}")
@@ -428,15 +471,18 @@ def goal_tree(goal: dict) -> list[str]:
                        f" · by {t['by'][5:10]} · cost {_short(t['cost'], 40)}{moved}{wait}")
     for j in goal.get("judged") or ():
         came = "came true" if j["hit"] else "did not come true"
-        sent = f"sent {j['sent'][5:10]}, " if j.get("sent") else ""
+        sent = f"delivered {j['sent'][5:10]}, " if j.get("sent") else ""
         out.append(f"  {j['verdict']} · {_short(j['line'], 40)} ({sent}judged {j['at'][5:10]}): {came}; "
                    f"{_short(j['came'], 60)}")
     score = goal.get("score") or {}
     if score.get("judged"):
         out.append(f"  judged {score['judged']} · came true {score['hit']}")
     if "trying" in goal and not goal["trying"]:
-        out.append(f"  no open attempt: what are we trying, and what do we expect? "
-                   f"wish <w-id> --goal {goal['id']} --because … --expect … --by … --cost …")
+        if compact:
+            out.append("  no open attempt: wish --goal …")
+        else:
+            out.append(f"  no open attempt: what are we trying, and what do we expect? "
+                       f"wish <w-id> --goal {goal['id']} --because … --expect … --by … --cost …")
     if goal.get("unexpected"):
         out.append(f"  {goal['unexpected']} linked with no expectation: give each its four parts, or --goal none")
     return out
@@ -507,19 +553,26 @@ def fuel_line(home, now: float | None = None) -> str:
     left out. Cached readings only: this never starts a collector.
     """
     from .usage import reading, shells
-    now = time.time() if now is None else now
     parts = []
     for name in shells(home):
-        value = reading(home, name, cached_only=True)
-        if not ahead(value, now, share=share_for(home, name)):
+        share = share_for(home, name)
+
+        def display(value, share=share):
+            at = time.time() if now is None else now
+            if not ahead(value, at, share=share):
+                return None
+            week = next(w for w in value["windows"] if isinstance(w, dict) and w.get("name") == "week")
+            days = max(_reset(week) - at, 0.0) / 86400
+            return f"{float(week['left_pct']):g}%", f"{days:.1f}d"
+
+        shown = display(reading(home, name, cached_only=True, display=display))
+        if shown is None:
             continue
-        week = next(w for w in value["windows"] if isinstance(w, dict) and w.get("name") == "week")
-        days = max(_reset(week) - now, 0.0) / 86400
-        pct = float(week["left_pct"])
+        pct, days = shown
         if not parts:
-            parts.append(f"{name} week {pct:g}% left, {days:.1f}d to reset")
+            parts.append(f"{name} week {pct} left, {days} to reset")
         else:
-            parts.append(f"{name} {pct:g}% left, {days:.1f}d")
+            parts.append(f"{name} {pct} left, {days}")
     return ("fuel readings: " + "; ".join(parts)) if parts else ""
 
 
@@ -532,8 +585,14 @@ def wants_block(home, shell, thread: str) -> bool:
     """
     from .home import HOME_THREAD
     from .usage import reading
-    if shell and ahead(reading(home, shell), share=share_for(home, shell)):
-        return True
+    if shell:
+        share = share_for(home, shell)
+
+        def display(value):
+            return ahead(value, share=share)
+
+        if display(reading(home, shell, display=display)):
+            return True
     return thread == HOME_THREAD and bool(fuel_line(home))
 
 
@@ -583,8 +642,9 @@ def _bytes_removed(original: str, rendered: str) -> int:
     return max(0, len(original.encode("utf-8")) - kept)
 
 
-def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
-    """Bytes ``run_wake`` reserves before the recipe fits the README: briefing, topic heads, wishes."""
+def _around(home, root: Path, thread: str, facts, key: tuple) -> tuple[int, int]:
+    """Bytes ``run_wake`` reserves before the recipe fits the README (briefing, topic heads,
+    wishes), and how many of them it gets back by folding the wishes."""
     slot = _AROUND.get(thread)
     if slot and slot[0] == key and time.monotonic() - slot[1] < EVERY:
         base = slot[2]
@@ -594,24 +654,36 @@ def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
         base = len((briefing_section(home, shell=lease_shell(facts, thread))
                     + _wake_topics(root, thread, None)).encode("utf-8"))
         _AROUND[thread] = (key, time.monotonic(), base)
-    extra = ""
+    extra, foldable = "", 0
     try:
         from .lifecycle import main_snapshot
+        from .selfrepo import wishes_foldable
         from .wishes import told, waits_on, wake_wishes
         main = main_snapshot(home)
         found = told(facts)
         extra = wake_wishes(facts, thread, main.get(thread, {}).get("plan_rows") or (), told=found)
+        foldable = wishes_foldable(thread, extra)
         if thread == home.main_thread():
             from .queues import queues, render
             extra += render(queues(found, waits_on(found, main)))
     except Exception:  # noqa: BLE001 - a wishes section that fails reserves nothing; the cut still reads the rest
-        extra = ""
-    return base + len(extra.encode("utf-8"))
+        extra, foldable = "", 0
+    return base + len(extra.encode("utf-8")), foldable
+
+
+def _readme_stamp(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, stat.st_ino
 
 
 def readme_cut(home, facts, thread: str, root: Path | None = None,
-               scratch: Path | None = None, room: Path | None = None) -> tuple[int, int, str] | None:
-    """``(cut, size, text)``: README bytes the next wake would not show, the file's size, its text.
+               scratch: Path | None = None, room: Path | None = None, *,
+               around: int | None = None, foldable: int = 0) -> tuple[int, int, str, int] | None:
+    """``(cut, size, text, budget)``: README bytes the next wake would not show, the file's
+    size, its text, and the recipe's budget in that wake.
 
     The one count for the unease line and the compaction (compact.py), and the stop's
     table's own: the wake is ``nextboot.render`` of the self's recipe at ``root`` (the
@@ -619,45 +691,52 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
     The reservation is ``run_wake``'s, measured against an empty occasion: the next
     letter's size is not known at a quiet stop. The loom parts around the recipe are
     what ``room`` received at its last wake (``nextboot.reserved``); without one, rebuilt
-    here (:func:`_around`). ``scratch`` holds the part, the occasion and the core, the
+    here (:func:`_around`). ``foldable`` of them are the Wishes' to give back when the
+    README would be cut (``nextboot.next_wake``); it is read with ``around`` when that is
+    not given. ``scratch`` holds the part, the occasion and the core, the
     home's loom/ by default (a body cannot write there: its room's port/). One render
     per README and recipe budget in ``EVERY``. None when it cannot be measured, or when the
     recipe refuses the wake (exit 3): trimming the README would not deliver it.
     """
     import subprocess
 
-    from .nextboot import recipe_limit, render, reserved, shape
+    from . import nextboot
+    from .nextboot import recipe_limit, reserved
     root = Path(root) if root is not None else home.root / "self"
     path = root / "threads" / thread / "README.md"
     try:
+        stamp = _readme_stamp(path)
         text = path.read_text(encoding="utf-8")
-        stat = path.stat()
     except (OSError, UnicodeDecodeError):
         return None
+    if stamp is None:
+        return None
     size = len(text.encode("utf-8"))
-    key = (str(root), thread, stat.st_mtime_ns, stat.st_size)
-    around = reserved(room)
+    key = (str(root), thread, *stamp)
     if around is None:
-        around = _around(home, root, thread, facts, key)
+        around, foldable = reserved(room), nextboot.foldable(room)
+        if around is None:
+            around, foldable = _around(home, root, thread, facts, key)
     try:
         limit = recipe_limit(root, around)
     except ValueError:
         return None
     slot = _CUT.get(key)
-    if slot and slot[1] == limit and time.monotonic() - slot[0] < EVERY:
-        cut = slot[2]
+    if slot and slot[1] == (limit, foldable) and time.monotonic() - slot[0] < EVERY:
+        cut, limit = slot[2]
     else:
         loom = Path(scratch) if scratch is not None else home.root / "loom"
         work = loom / "wake-next" / (thread.replace("/", "_") or "_")
         try:
-            wake, refused = render(room, thread, around, clone=root, scratch=work)
+            now, _wake, around = nextboot.next_wake(room, thread, text, around, foldable, clone=root, scratch=work)
+            asked, limit = (limit, foldable), recipe_limit(root, around)
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
-        cut = None if refused else shape(wake, thread, text).cut
+        cut = None if now.refused else now.cut
         for old in [item for item in _CUT if item[:2] == key[:2] and item != key]:
             del _CUT[old]
-        _CUT[key] = (time.monotonic(), limit, cut)
-    return None if cut is None else (cut, size, text)
+        _CUT[key] = (time.monotonic(), asked, (cut, limit))
+    return None if cut is None else (cut, size, text, limit)
 
 
 def _readme_unease(home, facts, thread: str, room=None) -> tuple[str, str] | None:
@@ -666,15 +745,55 @@ def _readme_unease(home, facts, thread: str, room=None) -> tuple[str, str] | Non
     The line names what a compaction of its biggest dated section would free and
     the command (compact.hint), and stays at every stop until the cut is gone.
     """
-    found = readme_cut(home, facts, thread, room=Path(room) if room else None)
+    return _cut_unease(readme_cut(home, facts, thread, room=Path(room) if room else None), thread)
+
+
+def _cut_unease(found, thread: str) -> tuple[str, str] | None:
     if not found or found[0] <= 0:
         return None
-    cut, size, text = found
+    cut, size, text, _budget = found
     from .compact import hint
     more = hint(text, cut, thread)
     more = f" {more[0].upper()}{more[1:]}" if more else ""
     return (f"readme:{thread}",
             f"unease: cut {cut} of {size} README bytes at wake. Whole on disk.{more}")
+
+
+def landed_cut(clone: Path, thread: str) -> str:
+    """The line ``send-self`` prints when the README it landed is cut at wake, else "".
+
+    The README has no budget of its own: it gets what the wake's other parts leave.
+    So this is :func:`readme_cut` on the landed file, against what the thread's last wake
+    really held around it (``wake.sizes``), with Held at its share when it took less.
+    Letters are left out, as at the stop: they have no ceiling, and reserving for one
+    would flag every README. "" outside a home's room, or when the recipe refuses the
+    wake whatever the README.
+    """
+    from .home import home_of_room
+    from .ledger import kind_facts, read_facts
+    from .nextboot import loom_bytes
+    from .selfrepo import HELD_SHARE, wake_budget
+    room = clone.parent
+    if clone.name != "self" or room.parent.name != "rooms":
+        return ""
+    home = home_of_room(room)
+    facts = read_facts(home)
+    woken = [fact.data for fact in kind_facts(facts, "wake.sizes") if fact.data.get("thread") == thread]
+    last = woken[-1] if woken else {}
+    held = wake_budget() // HELD_SHARE
+    around, foldable = loom_bytes(last.get("parts"), held), int(last.get("foldable") or 0)
+    if around is None:  # a thread that never woke, or woke minimal
+        stamp = _readme_stamp(clone / "threads" / thread / "README.md") or ()
+        around, foldable = _around(home, clone, thread, facts, (str(clone), thread, *stamp))
+        around += held
+    found = readme_cut(home, facts, thread, clone, room / "port",
+                       room if last.get("strand") == room.name else None, around=around, foldable=foldable)
+    if not found or found[0] <= 0:
+        return ""
+    cut, size, _text, budget = found
+    return (f"threads/{thread}/README.md is {size} bytes and a wake would cut {cut} of them "
+            f"({budget}-byte budget, shared with the wake's other parts). "
+            "Move older Now entries to an archive file in the thread's folder and link it from the README.")
 
 
 def _who(home, head: str) -> str:
@@ -748,11 +867,92 @@ def unease(home, facts, thread: str, room, now: float | None = None) -> tuple[st
     return "", ""
 
 
+_UNEASE_JOBS: queue.SimpleQueue = queue.SimpleQueue()
+_UNEASE_LOCK = threading.Lock()
+_UNEASE_PENDING: set[tuple[Path, str]] = set()
+_UNEASE_WORKER: threading.Thread | None = None
+_UNEASE_RETRY_AT: dict[tuple[Path, str], float] = {}
+
+
+def unease_pending(home, thread: str) -> bool:
+    with _UNEASE_LOCK:
+        return (home.root, thread) in _UNEASE_PENDING
+
+
+def queue_unease(home, facts, thread: str, room: Path) -> bool:
+    """Hand the recipe to one serial worker, with at most one measure per thread in flight."""
+    from .home import HOME_THREAD
+    from .nextboot import foldable, reserved
+
+    global _UNEASE_WORKER
+    key = (home.root, thread)
+    with _UNEASE_LOCK:
+        if _UNEASE_WORKER is None or not _UNEASE_WORKER.is_alive():
+            _UNEASE_WORKER = threading.Thread(
+                target=_measure_unease, args=(_UNEASE_JOBS,), name="readme-unease", daemon=True,
+            )
+            _UNEASE_WORKER.start()
+        if key in _UNEASE_PENDING:
+            return True
+        now = time.monotonic()
+        for expired in [item for item, retry_at in _UNEASE_RETRY_AT.items() if retry_at <= now]:
+            del _UNEASE_RETRY_AT[expired]
+        if key in _UNEASE_RETRY_AT:
+            return False
+        _UNEASE_PENDING.add(key)
+    try:
+        root = home.root / "self"
+        readme = root / "threads" / thread / "README.md"
+        stamp = _readme_stamp(readme)
+        # Keep the mutable tick projections on the tick thread.
+        around, spare = reserved(room), foldable(room)
+        if around is None and stamp is not None:
+            around, spare = _around(home, root, thread, facts, (str(root), thread, *stamp))
+        fallback = _ask_unease(home, facts, time.time()) if thread == HOME_THREAD else None
+        _UNEASE_JOBS.put((home, thread, room, readme, stamp, around, spare, fallback))
+        return True
+    except BaseException:
+        with _UNEASE_LOCK:
+            _UNEASE_PENDING.discard(key)
+        raise
+
+
+def _defer_unease(key: tuple[Path, str]) -> None:
+    with _UNEASE_LOCK:
+        _UNEASE_RETRY_AT[key] = time.monotonic() + EVERY
+
+
+def _measure_unease(jobs: queue.SimpleQueue) -> None:
+    while True:
+        home, thread, room, readme, stamp, around, spare, fallback = jobs.get()
+        key = (home.root, thread)
+        result = error = None
+        try:
+            if _readme_stamp(readme) == stamp:
+                cut = readme_cut(home, (), thread, room=room, around=around,
+                                 foldable=spare) if stamp is not None else None
+                result = _cut_unease(cut, thread) or fallback or ("", "")
+        except Exception as exc:  # noqa: BLE001 - keep the previous receipt and back off
+            error = exc
+            _defer_unease(key)
+        finally:
+            with _UNEASE_LOCK:
+                _UNEASE_PENDING.discard(key)
+        if error is not None:
+            logging.getLogger(__name__).warning("unease for %s skipped: %s", thread, error)
+        try:
+            if result is not None and _readme_stamp(readme) == stamp and room.is_dir():
+                publish_unease(room, *result)
+        except Exception as exc:  # noqa: BLE001 - keep the previous receipt and back off
+            _defer_unease(key)
+            logging.getLogger(__name__).warning("unease for %s skipped: %s", thread, exc)
+
+
 def publish_unease(room, key: str, line: str) -> None:
     """``port/in/unease.md`` is the line without its shown-count.
 
     No key clears the count and leaves an empty file. The file's mtime is the
-    stamp: the next boundary inside ``EVERY`` does not recompute.
+    stamp: a boundary reuses it inside ``EVERY`` while the README is unchanged.
     """
     from .home import atomic_write
     room = Path(room)

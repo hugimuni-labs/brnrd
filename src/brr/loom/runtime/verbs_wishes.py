@@ -18,15 +18,37 @@ from .wishes import WISH_KINDS, Say, waits_on, waits_word, wishes, wish_line
 from .refusals import Parser, refuse
 
 
-def _context(args):
-    from .verbs_loom import _room
-    from .lifecycle import own_thread
+def _room_path(arg: str | None) -> Path:
+    raw = arg or os.environ.get("BRNRD_ROOM")
+    if not raw:
+        raise SystemExit("no --room and BRNRD_ROOM is unset")
+    return Path(raw)
+
+
+def _context(args, *, need_thread: bool = True):
     if args.room or os.environ.get("BRNRD_ROOM"):
         if args.home:
             raise ValueError("--home is not allowed inside a strand room")
-        room = _room(args.room)
-        return home_of_room(room), "strand:" + strand_of_room(room), own_thread(room)
+        room = _room_path(args.room)
+        thread = None
+        if need_thread:
+            from .lifecycle import own_thread
+            thread = own_thread(room)
+        return home_of_room(room), "strand:" + strand_of_room(room), thread
     return Home(resolve_home(args.home)[0]), "person:operator", None
+
+
+def checkpointed_wishes(home):
+    """The wishes projection: newest checkpoint plus tail, else the narrow kinds fold."""
+    from .checkpoint import Fallback, load_wishes
+    try:
+        loaded = load_wishes(home)
+        if loaded is not None:
+            return loaded.to_wishes()
+    except Fallback:
+        pass
+    from .ledger import read_kinds
+    return wishes(read_kinds(home, (*WISH_KINDS, "wish.same")))
 
 
 def _declare(args, how: str) -> None:
@@ -181,10 +203,62 @@ def _wish_arguments(parser):
                         help="with --deliver: waiting rows this delivery does not meet, named to the person")
 
 
+class SeekFacts:
+    """A cmd_wish snapshot whose wishes projection starts from the checkpoint.
+
+    The full fact list loads only if a branch asks for facts beyond the
+    checkpointed projection; the common reads and writes never do.
+    """
+    def __init__(self, home):
+        self.home = home
+        self._loaded = None
+        self._told = None
+        self._state = None
+
+    def _checkpoint(self):
+        if self._state is None:
+            from .checkpoint import Fallback, load_wishes
+            try:
+                loaded = load_wishes(self.home)
+            except Fallback:
+                loaded = None
+            self._state = loaded
+
+    def told_wishes(self):
+        if self._told is None:
+            if self._loaded is not None:
+                return wishes(self._loaded)
+            self._checkpoint()
+            if self._state is not None:
+                self._told = self._state.to_wishes()
+            else:
+                self._loaded = read_facts(self.home)
+                self._told = wishes(self._loaded)
+        return self._told
+
+    def strand_gen(self, strand: str) -> int:
+        self._checkpoint()
+        return self._state.gens.get(strand, 0) if self._state is not None else _gen(self._facts(), strand)
+
+    def _facts(self):
+        if self._loaded is None:
+            self._loaded = read_facts(self.home)
+        return self._loaded
+
+    def __iter__(self):
+        return iter(self._facts())
+
+    def __len__(self):
+        return len(self._facts())
+
+    def __getitem__(self, index):
+        return self._facts()[index]
+
+
 def cmd_wish(args):
     try:
         home, by, thread = _context(args)
-        facts = read_facts(home)
+        facts = SeekFacts(home)
         if args.id is None and not args.needs:
             raise ValueError("wish: name the wish (wish <w-id> …); only --needs goes without one")
         if args.id is not None and args.id != "new":
@@ -241,7 +315,7 @@ def cmd_wish(args):
             left = _left_fact(args, facts, by) if args.left else None
             append(home, rank)
             if left is not None:
-                append(home, left)
+                _record_left(home, facts, left)
                 _declare(args, "left")
             print(args.id)
             return 0
@@ -258,7 +332,7 @@ def cmd_wish(args):
         if left is not None and not actions:
             if args.say or any(x is not None for x in (args.line, args.sender, args.thread, args.parent)):
                 raise ValueError("--left restates what is left; it takes no touch flags")
-            append(home, left)
+            _record_left(home, facts, left)
             _declare(args, "left")
             print(args.id)
             return 0
@@ -379,6 +453,14 @@ def cmd_wish(args):
                 return 0
             if current.verdict or not args.ref or not args.ref.strip():
                 raise ValueError("implied close needs an unjudged wish and --ref evidence")
+        if actions and kind == "wish.result" and data.get("delivered") and by.startswith("strand:"):
+            from .home import is_channel
+
+            delivering = found[args.id]
+            if delivering.sender == "person":
+                target = _delivery_target(home, delivering, thread, facts=facts, quiet=True)
+                if target is None or is_channel(target):
+                    data["ios_alert"] = True
         append(home, fact)
         if fact.kind == "wish":
             for row in _touch_rows(facts, fact, args, by):
@@ -386,7 +468,7 @@ def cmd_wish(args):
         if closing:
             _tell_closed(home, args, current, thread)
         if left is not None:
-            append(home, left)
+            _record_left(home, facts, left)
         # A park is a reading that says what it waits on, the one the board shows.
         if actions and kind == "wish.result" and data.get("unverified"):
             # Held: the body hears the fact at this boundary, and its left says it.
@@ -831,15 +913,28 @@ def _held_left(args, facts, by, held: str, left):
 
 
 def _gen(facts, strand: str) -> int:
+    if getattr(facts, 'strand_gen', None) is not None:
+        return facts.strand_gen(strand)
     return max((int(f.data["gen"]) for f in facts if f.kind == "lease" and f.data.get("strand") == strand),
                default=0)
 
 
-def _delivery_target(home, wish, thread) -> str | None:
-    """Send a receipt to the opener or the original chat, or explain why there is no send."""
+def _direct_delivery(facts, thread: str, opener: str, wish: str) -> bool:
     from .ledger import kind_facts
+    from .project import sender_threads
+
+    if opener.startswith("person:"):
+        return True
+    writers = sender_threads(facts)
+    return any(grant.data["thread"] == thread and wish in grant.data["wishes"]
+               and f"thread:{writers.get(grant.by.removeprefix('strand:'))}" == opener
+               for grant in kind_facts(facts, "wish.delivery.grant"))
+
+
+def _delivery_target(home, wish, thread, *, facts=None, quiet=False) -> str | None:
+    """Send a receipt to the opener or the original chat, or explain why there is no send."""
     from .lifecycle import read_thread
-    from .project import reply_channels, sender_threads
+    from .project import reply_channels
     from .spend import door
 
     person = wish.sender == "person"
@@ -857,21 +952,16 @@ def _delivery_target(home, wish, thread) -> str | None:
             return
         target = f"thread:{recipient}"
     else:
-        facts = read_facts(home)
-        if thread != home.main_thread():
-            writers = sender_threads(facts)
-            granted = opener.startswith("person:") or any(
-                grant.data["thread"] == thread and wish.id in grant.data["wishes"]
-                and f"thread:{writers.get(grant.by.removeprefix('strand:'))}" == opener
-                for grant in kind_facts(facts, "wish.delivery.grant")
-            )
-            if not granted:
-                target = f"thread:{door(home, opener)}"
+        if facts is None:
+            facts = read_facts(home)
+        if thread != home.main_thread() and not _direct_delivery(facts, thread, opener, wish.id):
+            target = f"thread:{door(home, opener)}"
         if target is None:
             chats = reply_channels(facts, home)
             target = next((chats[s.letter] for s in reversed(wish.says) if s.letter in chats), None)
             if target is None:
-                print("not delivered: no reply channel for the wish")
+                if not quiet:
+                    print("not delivered: no reply channel for the wish")
                 return
     return target
 
@@ -1120,15 +1210,6 @@ def _left_fact(args, facts, by):
         raise ValueError("--left: a step is empty")
     if steps == ["none"]:
         raise ValueError("--left none: nothing left is a delivery: --result <kind>:<ref> --line … --deliver")
-    from .needs import row_line, uncited
-    dropped = uncited(current, (current.left or {}).get("steps", []) if steps == ["same"] else steps)
-    if dropped:
-        # A left is rewritten from memory each wake; the person's rows are not (12796, 12807 on 2026-12-07).
-        raise ValueError(
-            f"--left drops {len(dropped)} waiting row(s) of the person's on {args.id}: "
-            + " | ".join(row_line(r, 80) for r in dropped)
-            + ". Cite each in a step (row #n or its letter number), or settle it first: "
-            f"wish {args.id} --need <n> --met <kind:ref>, or --dropped --say <their letter>")
     data = {"wish": args.id, "steps": [] if steps == ["same"] else steps,
             "gen": _gen(facts, by.removeprefix("strand:"))}
     if steps == ["same"]:
@@ -1136,6 +1217,19 @@ def _left_fact(args, facts, by):
             raise ValueError(f"--left same: {args.id} has no left yet; write its steps")
         data["same"] = True
     return Fact(kind="wish.left", by=by, id="wish.left:" + mint(12), data=data)
+
+
+def _record_left(home, facts, left):
+    """Record the plan and list waiting rows that remain on the wish independently."""
+    from .needs import row_line, uncited
+
+    current = wishes(facts)[left.data["wish"]]
+    steps = current.left["steps"] if left.data.get("same") else left.data["steps"]
+    kept = uncited(current, steps)
+    append(home, left)
+    if kept:
+        print(f"--left kept {len(kept)} waiting row(s) on {current.id}: "
+              + " | ".join(row_line(row, 80) for row in kept))
 
 
 def _person_dm(home, facts, person: str | None) -> str | None:
@@ -1197,6 +1291,21 @@ def _ask_in_chat(facts, room, to, ident):
     from .raises import _links
     return any(f.kind == "letter" and (f.data or {}).get("to") == to and ident in _links(f.data or {})
                for f in facts)
+
+
+def _ask_recipient(home, facts, main, thread, parent, head):
+    """Apply the inbox opener's right to answer or forward an ask."""
+    from .lifecycle import CLOSED
+
+    opener = (main.get(thread) or {}).get("opened-by") or ""
+    opener_thread = main.get(opener.removeprefix("thread:"))
+    if ((head == "operator" or head.startswith("person:")) and thread != home.main_thread()
+            and opener.startswith("thread:") and opener_thread is not None
+            and opener_thread.get("status") not in CLOSED
+            and not _direct_delivery(facts, thread, opener, parent)):
+        from .spend import door
+        head = f"thread:{door(home, opener)}"
+    return head
 
 
 def cmd_ask(args):
@@ -1266,7 +1375,9 @@ def cmd_ask(args):
         from .verbs_loom import _room
         facts = read_facts(home)
         found = wishes(facts)
-        head = waits_on(found, main_snapshot(home)).get(ident, "")
+        main = main_snapshot(home)
+        head = waits_on(found, main).get(ident, "")
+        head = _ask_recipient(home, facts, main, thread, args.wish, head)
         ask = found[ident]
         details = (f"rec: {ask.rec}\n" if ask.rec else "")
         if ask.steps:
@@ -1282,8 +1393,7 @@ def cmd_ask(args):
             write_send(room, to=head, sender=strand_of_room(room), body=body)
             _say([f"mailed {head}: a body there wakes on it"])
         elif head == "operator" or head.startswith("person:"):
-            # Typing an ask is sending it (requests R3): any thread may write the
-            # person, and the &ref binds their reply-to on this message to the ask.
+            # The &ref binds the person’s reply to this ask.
             to = _person_dm(home, facts, head.removeprefix("person:") if head != "operator" else None)
             if to is None:
                 print(f"ask: their word moves {ident}. No person has a direct channel: "
@@ -1338,11 +1448,10 @@ def _ask_arguments(parser):
 
 def cmd_wishes(args):
     try:
-        home, _by, _thread = _context(args)
+        home, _by, _thread = _context(args, need_thread=False)
         buckets = {name: [] for name in ("in hand", "asks (yours)", "put off", "delivered", "heard", "done")}
         from .lifecycle import main_snapshot
-        from .ledger import read_kinds
-        told = wishes(read_kinds(home, (*WISH_KINDS, "wish.same")))
+        told = checkpointed_wishes(home)
         now = time.time()
         heads = waits_on(told, main_snapshot(home), now=now)
         if args.queues:
@@ -1350,18 +1459,23 @@ def cmd_wishes(args):
             found = queues(told, heads)
             print(render(found) + (render_idle(found) if args.all else ""), end="")
             return 0
-        rows = sorted(told.values(), key=lambda w: (w.at, w.id), reverse=True)
+        streamed = hasattr(told, "iter_rows")
+        rows = told.iter_rows(args.thread) if streamed else sorted(
+            told.values(), key=lambda w: (w.at, w.id), reverse=True)
+        sortable = {name: [] for name in buckets}
         for w in rows:
-            if (args.thread and w.thread != args.thread) or (not args.all and not w.open):
+            if (not streamed and args.thread and w.thread != args.thread) or (not args.all and not w.open):
                 continue
             bucket = ("done" if not w.open else "asks (yours)" if w.sender == "resident" else
                       "delivered" if w.state == "delivered" else "heard" if w.state == "heard" else "in hand")
             if bucket == "asks (yours)" and w.deferred(now):
                 bucket = "put off"
-            buckets[bucket].append(wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else ""))
-        for name, lines in buckets.items():
-            if lines:
-                print(name + "\n" + "\n".join(lines))
+            line = wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else "")
+            sortable[bucket].append((w.at, w.id, line))
+        for name, items in sortable.items():
+            if items:
+                items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                print(name + "\n" + "\n".join(item[2] for item in items))
         return 0
     except (ValueError, OSError, RuntimeError) as exc:
         return refuse("wishes", exc)
@@ -1401,7 +1515,7 @@ def _confirm_goal(args) -> None:
     from .cues import confirm_goal
     from .verbs_loom import _room
     home, by, _thread = _context(args)
-    confirm_goal(home, args.goal, by, _body_key(_room(args.room)), args.why)
+    confirm_goal(home, args.goal, by, _body_key(_room(args.room)), args.why, tried=args.tried)
     print(args.goal)
 
 
@@ -1413,6 +1527,8 @@ def _goal(argv: list[str]) -> int:
                         help="record that one goal's route only waits, for this body, with --why")
     parser.add_argument("--why", default=None,
                         help="what the route waits on and on whom")
+    parser.add_argument("--tried", default=None,
+                        help="the move you tried for this goal and what stopped it; the next wakes show it")
     args = parser.parse_args(argv)
     try:
         _confirm_goal(args)

@@ -54,7 +54,7 @@ def _home_with(tmp_path, text: str, *, cache: str | None = None, tanks: str | No
 
 def test_every_bundled_body_declares_a_complete_template(tmp_path):
     home = Home(tmp_path)
-    assert set(OFFERED) | set(providers.PROVIDERS) == set(BUNDLED)
+    assert set(OFFERED) | set(providers.PROVIDERS) | {"kiro"} == set(BUNDLED)
     for shell in BUNDLED:
         template = manifest.declared(home, shell)
         assert set(template.values) == set(manifest.FIELDS)
@@ -108,10 +108,10 @@ def test_every_provider_body_declares_the_harness_it_runs_on(tmp_path):
             assert template[field] == claude[field], (name, field)
 
 
-def test_the_shell_guard_contract_covers_every_offered_body():
+def test_the_shell_guard_contract_covers_offered_bodies_and_draft_kiro():
     import test_shell_guard_contract
 
-    assert test_shell_guard_contract.ORDER == OFFERED
+    assert test_shell_guard_contract.ORDER == [*OFFERED, "kiro"]
 
 
 @pytest.mark.parametrize("field", manifest.REQUIRED)

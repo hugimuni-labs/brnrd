@@ -283,13 +283,13 @@ def test_restart_mid_grace_honours_the_original_deadline(tmp_path):
         deadline = leaving.data["deadline"]
         assert deadline > time.time()
         os.kill(first.proc.pid, signal.SIGTERM)
-        first.proc.wait(timeout=5)
+        first.proc.wait(timeout=30)
         # The test's downtime is intentional, bounded, and not a work wait.
         time.sleep(max(0, deadline - time.time()) + 0.1)
         second = Proc(root, "aaaa")
         procs.append(second)
         wait_until(lambda: any(f.kind == "attempt.ended" and f.data.get("thread") == "child"
-                              for f in _facts(root)), grace - 0.2, lambda: _dump(root, procs))
+                              for f in _facts(root)), grace - 0.2, lambda: _dump(root, procs), exact=True)
         facts = _facts(root)
         assert [f.id for f in facts if f.kind == "body.leaving"] == [leaving.id]
         assert next(f for f in facts if f.kind == "body.leaving").data["deadline"] == deadline

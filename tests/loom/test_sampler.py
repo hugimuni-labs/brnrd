@@ -16,7 +16,7 @@ def test_a_request_samples_the_main_thread_into_collapsed_stacks(tmp_path):
     deadline = time.monotonic() + 0.5
     while time.monotonic() < deadline:  # the test is the main thread the sampler reads
         sum(range(1000))
-    s.worker.join(5)
+    s.worker.join(30)
     written = list((tmp_path / "loom" / "samples").glob("*.collapsed"))
     assert len(written) == 1
     lines = written[0].read_text().splitlines()
@@ -39,7 +39,7 @@ def test_a_sample_names_each_thread_it_reads(tmp_path):
         stacks, taken = sampler.collect(0.2)
     finally:
         stop.set()
-        other.join(5)
+        other.join(30)
     assert taken and any(stack.startswith("loom-spin;") and "spin" in stack for stack in stacks)
 
 

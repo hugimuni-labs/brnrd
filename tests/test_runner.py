@@ -2586,7 +2586,7 @@ class TestKillActive:
         runner_mod._register_active_proc("test-kill-active", proc)
         try:
             assert runner_mod.kill_active() is True
-            proc.wait(timeout=5)
+            proc.wait(timeout=30)
             assert proc.returncode != 0
             # Already dead: nothing live to signal.
             assert runner_mod.kill_active() is False

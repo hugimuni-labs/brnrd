@@ -90,6 +90,7 @@ for (const browserType of [chromium, webkit]) {
 				const dialog = page.locator('dialog.write-page');
 				const mark = page.getByRole('button', { name: 'Open the writing page' });
 				const into = surface === 'sheet' ? 'charlie' : undefined;
+				if (into) await page.getByRole('button', { name: 'Write to this thread' }).tap();
 
 				await mark.tap();
 				await dialog.waitFor();
@@ -121,7 +122,7 @@ for (const browserType of [chromium, webkit]) {
 				const before = sentCount(B);
 				await dialog.getByRole('button', { name: 'send', exact: true }).tap();
 				const sent = await waitSent(B, before);
-				assert.equal(sent.thread, into, 'the thread the box belonged to');
+				assert.equal(sent.thread, into, 'the explicit composer target');
 				assert.equal(sent.body.includes('Say it plainly'), true);
 				await dialog.waitFor({ state: 'detached' });
 				await page.waitForFunction(() => document.querySelector('#say')?.value === '');

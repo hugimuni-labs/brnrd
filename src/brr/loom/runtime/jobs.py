@@ -1,98 +1,17 @@
-"""Start a command in its own session and park on its exit marker."""
+"""Process identity and liveness for a run's process group.
 
-import argparse
+The ``job`` verb was removed with the old wait verbs; a command is now a
+``brnrd runtime run``. What stays here is what runs, parks and delivery read:
+identity, liveness, group_alive, alive and mark_death.
+"""
+
+import errno
 import os
-import shlex
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-from brr.daemon2.facts import Fact
-from . import gate
-from .home import atomic_write, mint
-from .ledger import append, read_facts
-from .refusals import Parser, refuse
-from .verbs_wishes import _context, _declare, _wait
-from .waits import SETTLED
-from .wishes import wishes
-
-# The pipe keeps the command behind its ledger write. EOF without a line means
-# the launcher failed before committing the park.
-_RUN = r"""
-read -r start || exit 125
-exit_path=$1
-shift
-("$@") </dev/null
-printf '%s\n' "$?" > "$exit_path.pending" && mv -- "$exit_path.pending" "$exit_path"
-"""
-
-# A heavy command (gate.py) waits for a slot after the ledger park, in the
-# detached child: the launcher returns at once and must not hold one.
-_GATED = r"""
-read -r start || exit 125
-exit_path=$1
-take=$2
-shift 2
-__brnrd_gate=$(eval "$take")
-("$@") </dev/null
-printf '%s\n' "$?" > "$exit_path.pending" && mv -- "$exit_path.pending" "$exit_path"
-"""
-
-
-def main(argv):
-    parser = Parser(verb="job", prog="brnrd runtime job")
-    parser.add_argument("--room", help=argparse.SUPPRESS)
-    parser.add_argument("--wish", required=True)
-    parser.add_argument("--name", help="label for the wait")
-    parser.add_argument("command", nargs=argparse.REMAINDER, metavar="-- COMMAND [ARG ...]")
-    args = parser.parse_args(argv)
-    try:
-        if len(args.command) < 2 or args.command[0] != "--":
-            raise ValueError("use -- followed by a command and its arguments")
-        args.home = None
-        home, by, thread = _context(args)
-        if thread is None or not home.routable(thread):
-            raise ValueError("start the job from a thread room")
-        facts = read_facts(home)
-        wish = wishes(facts).get(args.wish)
-        if wish is None or wish.state in SETTLED:
-            raise ValueError(f"no open wish {args.wish}")
-        name = " ".join((args.name or Path(args.command[1]).name).split())
-        root = home.root / "loom" / "jobs"
-        root.mkdir(parents=True, exist_ok=True)
-        folder = Path(tempfile.mkdtemp(dir=root))
-        log, exit_path = folder / "output.log", folder / "exit"
-        wait = _wait(home, facts, wish.id, f"file:{exit_path}", None, thread=thread, writer=by)
-        script = ["/bin/sh", "-c", _RUN, "brnrd job", str(exit_path)]
-        heavy = gate.heavy(shlex.join(args.command[1:]), gate.patterns(home.root)) if gate.limit(home.root) > 0 else None
-        if heavy:
-            take = gate.invocation(home.root, f"{heavy} from {by.removeprefix('strand:')}", "$$")
-            script = ["/bin/sh", "-c", _GATED, "brnrd job", str(exit_path), take]
-        # A job outlives the call that started it, so a slot that call holds is not its own.
-        env = {k: v for k, v in os.environ.items() if k != gate.HELD}
-        with log.open("wb") as stream:
-            proc = subprocess.Popen(
-                [*script, *args.command[1:]],
-                stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
-                start_new_session=True, bufsize=0, env=env,
-            )
-        with proc.stdin:
-            wait["job"] = {"pid": proc.pid, "install": home.install_id()}
-            append(home, Fact(kind="wish.read", by=by, id="wish.read:" + mint(12), data={
-                "wish": wish.id, "reading": f"waiting: job {name}", "by": "resident",
-                "thread": thread, "wait": wait,
-            }))
-            try:
-                proc.stdin.write(b"start\n")
-            except BrokenPipeError:
-                # The park is already committed. The observer reports the death.
-                pass
-        _declare(args, "park")
-        print(f"pid: {proc.pid}\nlog: {log}\nexit: {exit_path}")
-        return 0
-    except (OSError, ValueError, RuntimeError) as exc:
-        return refuse("job", exc)
+from .home import atomic_write
 
 
 _DARWIN_PROC = None
@@ -119,7 +38,10 @@ def _darwin_identity(pid: int) -> str:
                 ("pbi_start_tvsec", ctypes.c_uint64), ("pbi_start_tvusec", ctypes.c_uint64),
             ]
         try:
-            lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib")
+            # use_errno keeps the call's errno: ESRCH is gone, EPERM is a sandbox (or another
+            # user's process) refusing to show it.
+            lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib",
+                              use_errno=True)
             lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
                                          ctypes.c_void_p, ctypes.c_int]
             lib.proc_pidinfo.restype = ctypes.c_int
@@ -130,8 +52,11 @@ def _darwin_identity(pid: int) -> str:
     if lib is None:
         return ""
     info = info_type()
+    ctypes.set_errno(0)
     got = lib.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
     if got != ctypes.sizeof(info):
+        if ctypes.get_errno() in {errno.EPERM, errno.EACCES}:
+            raise PermissionError(errno.EPERM, "proc_pidinfo cannot see this process")
         return ""
     return f"darwin:{info.pbi_start_tvsec}:{info.pbi_start_tvusec}"
 
@@ -139,11 +64,15 @@ def _darwin_identity(pid: int) -> str:
 def identity(pid: int) -> str:
     """A start identity for ``pid`` that changes when the kernel reuses the number.
 
-    Empty when it cannot be read (the process is gone, or no answer)."""
+    Empty when the process is gone (or no answer). Raises PermissionError when the OS
+    refuses the lookup — a body's sandbox shows only the processes it started itself, and
+    another user's process answers the same: that is cannot-see, never gone."""
     if sys.platform.startswith("linux"):
         try:
             fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
             return "linux:" + fields[19].decode()
+        except PermissionError:
+            raise
         except (OSError, IndexError, ValueError):
             return ""
     if sys.platform == "darwin":
@@ -204,16 +133,25 @@ def identities_equal(a: str, b: str) -> bool:
     return sec_a == sec_b
 
 
-def alive(pid: int, ident: str | None = None) -> bool:
-    """Is the process group ``pid`` alive, and — given ``ident`` — still the same process?
+def liveness(pid: int, ident: str) -> bool | None:
+    """Is ``pid`` this recorded process: True alive, False gone, None cannot see.
 
-    With an identity (a string, even empty), a missing or different current
-    identity is never alive: an empty identity matches nothing. ``None`` keeps
-    the one-argument group check for jobs and senses."""
-    if ident is not None:
+    None when the identity lookup is refused (PermissionError): a body's sandbox
+    answers EPERM for a process another command started, and a reused pid owned
+    by someone else answers the same. Unknown is neither alive nor dead, so a
+    caller that cannot see never calls a live run ended and never writes a
+    death marker; only a caller that can read the identity records a death."""
+    try:
         current = identity(pid)
-        if not current or not identities_equal(ident, current):
-            return False
+    except PermissionError:
+        return None
+    if not current or not identities_equal(ident, current):
+        return False
+    return group_alive(pid)
+
+
+def group_alive(pid: int) -> bool:
+    """Whether the process group ``pid`` exists. A refused signal is proof it exists."""
     if sys.platform.startswith("linux"):
         # A detached process can be a zombie under a non-reaping PID 1.
         # A worker can also outlive the session leader that started it.
@@ -238,6 +176,19 @@ def alive(pid: int, ident: str | None = None) -> bool:
         return False
     except PermissionError:
         return True
+
+
+def alive(pid: int, ident: str | None = None) -> bool:
+    """Is the process group ``pid`` alive, and — given ``ident`` — still the same process?
+
+    With an identity (a string, even empty), only a verified same process is alive: an
+    empty identity matches nothing and a refused lookup (cannot see) is not alive
+    either. Callers that decide a death use :func:`liveness` instead, which keeps
+    cannot-see apart from gone. ``None`` keeps the one-argument group check for jobs
+    and senses."""
+    if ident is not None:
+        return liveness(pid, ident) is True
+    return group_alive(pid)
 
 
 def mark_death(path: Path) -> None:

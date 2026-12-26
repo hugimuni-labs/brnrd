@@ -41,6 +41,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from .loom.runtime.tally import measured_run
+
 #: The daemon-owned control file recording which pids this run's own
 #: pause put to sleep. Lives beside `.card` / `.mood` / `.room` in the run's
 #: outbox dir — same drawer, same "read fresh, never cached" doctrine.
@@ -96,7 +98,7 @@ class Stopped:
 
 def _run_ps(args: list[str]) -> str:
     try:
-        completed = subprocess.run(
+        completed = measured_run(
             args, capture_output=True, text=True, timeout=10, check=False,
             # `_parse_lstart` reads the C layout; en_AU puts the day first
             # ("Mon 19 Oct"), which parsed to None and made every pause inert.
@@ -754,7 +756,7 @@ def stopped_processes() -> list[Stopped] | None:
     if not _POSIX_CAPABLE:
         return []
     try:
-        out = subprocess.run(
+        out = measured_run(
             ["ps", "-ax", "-o", "pid=,pgid=,stat=,etime=,ucomm="],
             capture_output=True, text=True, timeout=10, check=False,
         )

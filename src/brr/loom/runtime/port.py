@@ -69,6 +69,10 @@ CLOCK = r"\d{4}-\d\d-\d\d \d\d:\d\dZ"
 
 
 def clock(now=None) -> str:
+    # Read the clock through time.time() so a frozen-clock test (which patches
+    # time.time) freezes this header too; gmtime(None) would read the OS clock.
+    if now is None:
+        now = time.time()
     return time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(now))
 
 
@@ -232,7 +236,11 @@ def letter_replies(facts: list[Fact]) -> dict[str, str]:
     """Reply context for inbound sources; an unknown native id is not a letter id."""
     if isinstance(facts, LedgerView):
         return facts.project_letters("reply-context", (), _letter_replies)
-    return cached_projection(facts, "reply-context", (), _letter_replies)
+    # The build gets sources and letters only: the senders' threads come from the
+    # view. Asked of those rows they were a whole replay, and one without a lease.
+    from .project import sender_threads
+    return cached_projection(facts, "reply-context", (),
+                             lambda rows: _letter_replies(rows, threads=sender_threads(facts)))
 
 
 # A non-reply is read against the last turns on its channel, from the person and the resident;
@@ -242,13 +250,23 @@ TURNS = 4
 BURST = 600
 
 
-def _letter_replies(facts, selected=None):
+def _letter_body(facts, fact: Fact) -> str:
+    """A letter's text, restoring a stripped checkpoint body from its ledger row."""
+    data = fact.data or {}
+    if "body" in data:
+        return str(data.get("body") or "")
+    body_of = getattr(facts, "body_of", None)
+    if body_of is not None:
+        return str(body_of(fact) or "")
+    return str(data.get("body") or "")
+
+
+def _letter_replies(facts, selected=None, threads=None):
     sources = facts.by_id if isinstance(facts, LedgerView) else {f.id: f for f in kind_facts(facts, "source")}
     letters = facts.named_letters if isinstance(facts, LedgerView) else {str(f.data.get("id") or f.id): f for f in kind_facts(facts, "letter")}
     result = {}
     picked = None if selected is None else {letter.id for letter in selected}
     turns: dict[str, list[Fact]] = {}
-    threads = None
     # Canonical order: a letter is read against the turns before it, so its
     # line never changes once projected.
     for letter in kind_facts(facts, "letter"):
@@ -272,11 +290,12 @@ def _letter_replies(facts, selected=None):
                 threads = sender_threads(facts)
             result[letter.id] = "\n".join(
                 ["not a reply; the conversation before it on this channel:"]
-                + [_turn_line(turn, letter, threads) for turn in before[-TURNS:]])
+                + [_turn_line(turn, letter, threads, _letter_body(facts, turn))
+                   for turn in before[-TURNS:]])
             continue
         target = letters.get(letter.data.get("re"))
         if target is not None:
-            first = str(target.data.get("body") or "").split("\n", 1)[0]
+            first = _letter_body(facts, target).split("\n", 1)[0]
             result[letter.id] = f"replying to your {letter.data['re']}: {first}"
         else:
             result[letter.id] = f"replying to an earlier message ({native})"
@@ -298,8 +317,9 @@ def _follows(previous: Fact, letter: Fact) -> bool:
     return seconds is not None and seconds < BURST
 
 
-def _turn_line(turn: Fact, letter: Fact, threads: dict[str, str]) -> str:
-    first = " ".join(str(turn.data.get("body") or "").split("\n", 1)[0].split())
+def _turn_line(turn: Fact, letter: Fact, threads: dict[str, str], body: str | None = None) -> str:
+    text = body if body is not None else str(turn.data.get("body") or "")
+    first = " ".join(text.split("\n", 1)[0].split())
     first = first if len(first) <= 160 else first[:159] + "…"
     sender = str(turn.data.get("from") or "")
     who = threads.get(sender, sender) if is_channel(str(turn.data.get("to") or "")) else sender
@@ -357,6 +377,41 @@ class BoundaryText:
         return self._text
 
 
+def opened_line(line: str) -> bool:
+    return line.startswith("opened: ") or (
+        line.startswith("idle: ") and "more opened here" in line)
+
+
+def opened_lines(thread: str, opened, forge: str = "", *, opened_since: float | None = None) -> list[str]:
+    children, idle = [], 0
+    for row in opened:
+        if row['opened-by'] != f"thread:{thread}" or row['status'] in {"settled", "retired"}:
+            continue
+        now, _, detail = row['now'].partition(' ')
+        # A pull request's age is said in minutes too: a kept render may be 30 s old (loom.RENDER_MAX_AGE).
+        prs = [re.sub(r" (\d+)s$", lambda m: f" {int(m[1]) // 60}m", pr) for pr in row.get('prs') or []]
+        # Only a moving thread gets a line (wake-vision); a due park is moving by the notice it owes.
+        moved = row.get('activity_at', 0) > opened_since if opened_since is not None else bool(prs)
+        if now not in MOVING and not row['owed'] and not moved:
+            idle += 1
+            continue
+        # Child fuel is not a change of state; ages cost at most one write a minute.
+        if re.fullmatch(r"\d+[smhd]", detail):
+            now += ' ' + (f"{int(detail[:-1]) // 60}m" if detail.endswith('s') else detail)
+        # The jack reads ``split()[1:3]`` and what follows `` · owed ``: new fields go after it.
+        fields = [f"owed {row['owed']}", *prs]
+        if row.get('waits'):
+            fields.append(f"waits {row['waits']}")
+        if row.get('headline'):
+            fields.append(row['headline'])
+        if forge:
+            fields.append(f"{forge}/{row['thread']}")
+        children.append(f"opened: {row['thread']} {now} · " + " · ".join(fields))
+    if idle:
+        children.append(f"idle: {idle} more opened here (brnrd runtime threads)")
+    return children
+
+
 def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     shown: set[str], sender_threads: dict[str, str], fuel: str = "",
                     settled: str | None = None,
@@ -373,6 +428,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     waits: tuple[str, ...] | list[str] = (), held_next: str = "",
                     rest_price: str = "", pace: str = "",
                     runs: tuple[str, ...] | list[str] = (),
+                    heavy_holds: tuple[str, ...] | list[str] = (),
                     defer_budget: bool = False) -> str | BoundaryText:
     """Shown letters keep their first line, reply context and attachments when compacted.
 
@@ -391,6 +447,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         "owed:",
     ]
     lines[2:2] = waits
+    lines[2:2] = heavy_holds
     if runs:
         # This thread's runs still in flight: what the next body's wake lists.
         lines[2:2] = [f"runs: {row}" for row in runs]
@@ -431,32 +488,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         lines.insert(2, room)
     if settled is not None:
         lines.insert(2, f"settled: {settled}")
-    children, idle = [], 0
-    for row in opened:
-        if row['opened-by'] != f"thread:{thread}" or row['status'] in {"settled", "retired"}:
-            continue
-        now, _, detail = row['now'].partition(' ')
-        # A pull request's age is said in minutes too: a kept render may be 30 s old (loom.RENDER_MAX_AGE).
-        prs = [re.sub(r" (\d+)s$", lambda m: f" {int(m[1]) // 60}m", pr) for pr in row.get('prs') or []]
-        # Only a moving thread gets a line (wake-vision); a due park is moving by the notice it owes.
-        if now not in MOVING and not row['owed'] and not prs:
-            idle += 1
-            continue
-        # Child fuel is not a change of state; ages cost at most one write a minute.
-        if re.fullmatch(r"\d+[smhd]", detail):
-            now += ' ' + (f"{int(detail[:-1]) // 60}m" if detail.endswith('s') else detail)
-        # The jack reads ``split()[1:3]`` and what follows `` · owed ``: new fields go after it.
-        fields = [f"owed {row['owed']}", *prs]
-        if row.get('waits'):
-            fields.append(f"waits {row['waits']}")
-        if row.get('headline'):
-            fields.append(row['headline'])
-        if forge:
-            fields.append(f"{forge}/{row['thread']}")
-        children.append(f"opened: {row['thread']} {now} · " + " · ".join(fields))
-    if idle:
-        children.append(f"idle: {idle} more opened here (brnrd runtime threads)")
-    lines[2:2] = children
+    lines[2:2] = opened_lines(thread, opened, forge)
     for letter in letters:
         compact = str(letter.data["id"]) in shown
         reply = replies.get(letter.id, "-") if replies is not None else _reply(letter, sender_threads, thread, channels or {})
@@ -761,6 +793,40 @@ def _refuse_unopened(room: Path, re: str) -> None:
         + ". It is part of the letter: open it, then send again (a second send goes as written).")
 
 
+def _words_owed_at_thread(letter: Fact | None, own: str, writers: dict[str, str],
+                          letters: dict[str, Fact]) -> str | None:
+    """The thread address a letter's answer is owed at, or None when no thread is.
+
+    The same walk ``owners.reply_address`` makes for the reply address shown on the letter's line:
+    the sender strand's thread, then a notice's ``about``. A channel or ``-`` returns None."""
+    seen = set()
+    while letter is not None and letter.id not in seen:
+        seen.add(letter.id)
+        sender = writers.get(letter.by.removeprefix("strand:"))
+        if sender and sender != own:
+            return f"thread:{sender}"
+        about = letter.data.get("about")
+        letter = letters.get(about) if isinstance(about, str) else None
+    return None
+
+
+def _own_reply(room: Path, home, facts, re: str | None, to: str) -> str | None:
+    """The person letter an unmarked send answers on that letter's own reply address, or None.
+
+    Only behind the marks switch, and only with no mark given: a typed mark is judged as typed."""
+    import os
+    from .dispositions import is_person, letter_index
+    from .mark import MARKS, SAY
+    from .project import reply_channels
+    if os.environ.get(MARKS) != "1" or os.environ.get(SAY, "").strip() or not re:
+        return None
+    re = _full_re(room, re)
+    letter = (facts.named_letters if isinstance(facts, LedgerView) else letter_index(facts)).get(re)
+    if letter is None or not is_person(letter) or reply_channels(facts, home).get(re) != to:
+        return None
+    return re
+
+
 def _newest_router(facts) -> tuple[int, str] | None:
     """The newest router gen this ledger shows, and the install that holds it."""
     from .ledger import kind_facts
@@ -787,7 +853,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                clean: bool = False, kind: str | None = None,
                refs: tuple[str, ...] | list[str] = (),
                reincarnate: str | None = None, body_choice: str | None = None,
-               spend: bool = False,
+               spend: bool = False, on: str | None = None,
                at: str | None = None, repo_sources: tuple[str, ...] | list[str] = (),
                wish: str | tuple | list | None = None,
                budget: int | None = None, chatter: list[str] | None = None,
@@ -832,12 +898,35 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .loom import _fenced
         from .ledger import read_facts, shared_reader
         from .mark import door_refusal
-        refusal = door_refusal(room) if note is None and reincarnate is None and not receipt else None
+        seen = shared_reader(home).now(home) if ack else read_facts(home)
+        refusal = said = None
+        answered = None if note is not None or reincarnate is not None or receipt else _own_reply(
+            Path(room), home, seen, re, to)
+        if answered:
+            # No mark typed, and none to judge: the letter answered is the letter cited (qfbik). The
+            # door still asks the one rule, so a held letter or one not the owner's grants nothing.
+            from .grants import final
+            from .mark import FINAL_EXAMPLE, _fix
+            if final(Path(room), f"reply on {answered}", answered)[0]:
+                said = f"final · reply on {answered} · {answered}"
+            else:
+                refusal = _fix(f"refused at the door: no mark, and {answered} is no unheld letter of the "
+                               "owner's to stand for one", "prefix the command with a mark", FINAL_EXAMPLE)
+        elif note is None and reincarnate is None and not receipt:
+            refusal = door_refusal(room)
         if refusal:
             missing.append((refusal, 'BRNRD_SAY="final · <what> · <letter it serves>" before the command', None))
         from .loom import _handed_away
-        seen = shared_reader(home).now(home) if ack else read_facts(home)
-        if _handed_away(home, seen):
+        from .project import fold
+        from .router import pinned_to
+        state = fold(seen)
+        lease = next((f for f in reversed(state.accepted) if f.kind == "lease"
+                      and f.data.get("strand") == sender), None)
+        pinned_writer = bool(lease and lease.data.get("pin") == home.install_id()
+                             and lease.data.get("install") == home.install_id()
+                             and state.holder.get(lease.data["thread"]) == (sender, lease.data["gen"])
+                             and pinned_to(seen, lease.data["thread"], home) == home.install_id())
+        if _handed_away(home, seen) and not pinned_writer:
             raise PortError(
                 "send: this machine handed the inbox lease to another; a letter to a person "
                 "would go out from here. Send to a thread or land with send-self."
@@ -849,7 +938,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         # for review as stale-speech, never re-stamped. Only this install's
         # own lapse queues: once another install's gen is the newest here, a
         # gen stamped now would be the new holder's, and it would send at once.
-        queued = _fenced(home, seen)
+        queued = _fenced(home, seen) and not pinned_writer
         newest = _newest_router(seen)
         captured = newest[0] if newest else None
         if queued and (newest is None or newest[1] != home.install_id()):
@@ -900,6 +989,22 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             if note is not None or reincarnate is not None:
                 raise PortError(f"send: no thread {thread} on main")
             opening = thread
+    target_install = None
+    if on is not None:
+        if opening is None:
+            raise PortError("send: --on is only for opening a new thread")
+        from .presence import resolve
+        from .router import gate_for
+        from .config import load_config
+        from .ledger import read_facts
+        gate = gate_for(home, load_config(home.root))
+        if gate:
+            from .gitlease import Unreachable
+            try:
+                gate.poll()
+            except Unreachable as exc:
+                raise PortError(f"send: cannot resolve a computer while the lease remote is unreachable: {exc}") from exc
+        target_install = resolve(on, read_facts(home), gate, home.install_id())
     if may_deliver and opening is None:
         raise PortError("send: --may-deliver is only for opening a new thread")
     if opening is not None:
@@ -1007,6 +1112,21 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             letters = letter_index(facts)
             if re and re not in letters:
                 re = _letter_re(letters, re)
+    if note is not None and re and not is_channel(to):
+        from .ledger import read_kinds
+        from .project import sender_threads
+        writers = sender_threads(read_kinds(home, ("router", "lease")))
+        own = writers.get(sender)
+        if own is not None and own != thread_of(to):
+            reply = _words_owed_at_thread(letters.get(re), own, writers, letters)
+            if reply == to:
+                raise PortError(
+                    f"send: a note is read by nobody; {to} is waiting for words; "
+                    "send the same call without --note, the words as the body")
+            if reply is not None:
+                raise PortError(
+                    f"send: a note is read by nobody; {reply} is waiting for words; "
+                    f"send the letter to {reply} without --note, the words as the body")
     if chatter is not None:
         from .dispositions import resolve_or_refuse
         named = []
@@ -1063,6 +1183,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 if note is not None:
                     raise PortError("send --answered: a note has no words to be the receipt")
                 answer = {"kind": "letter", "ref": letter_id, "delivered": True}
+                if is_channel(to):
+                    answer["ios_alert"] = True
                 from .needs import refuse_held
                 from .wishes import wishes as fold
                 held_wish = fold([*facts, stamp, *need_rows]).get(stamp.data["wish"])
@@ -1241,8 +1363,9 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 lines = [f'  {a.id} · "{a.line}" · {why}\n'
                          f'    --answer {a.id} or --not-answer {a.id} "<why>"'
                          for a, why in plausible]
-                raise PortError("send: --not-answer all cannot dismiss a plausible answer; "
-                                "give each ask its own verdict:\n" + "\n".join(lines))
+                missing.append(("send: --not-answer all cannot dismiss a plausible answer; "
+                                "give each ask its own verdict:\n" + "\n".join(lines),
+                                " ".join(f"--not-answer {ask.id}" for ask, _ in plausible), None))
             # The judgement stays, the typing goes: 'all' settles every ask listed, and prints them as it passes.
             not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
             if open_asks and echo is not None:
@@ -1252,6 +1375,15 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             if echo is not None:
                 echo += ["Pending review on " + re + ":", *ask_lines(open_asks)]
             open_asks = []
+        if open_asks:
+            # No verdict given: only a plausible answer is asked for (a direct raise, or a recent ask
+            # sharing its words). The rest stay open, recorded and printed as 'all' would.
+            plausible = [a for a, _ in plausible_answers(open_asks, letters[re], letters)]
+            rest = [a for a in open_asks if a not in plausible]
+            not_answer = [*not_answer, *(a.id for a in rest)]
+            if rest and echo is not None:
+                echo += [f"not answering {len(rest)} ask(s), each stays open:", *ask_lines(rest)]
+            open_asks = plausible
         if open_asks:
             missing.append((
                 f"{re} replies to a letter that carried {len(open_asks)} open ask(s); say for each whether it answers"
@@ -1340,12 +1472,24 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         else:
             fields["label"] = sender_label.trailer()
     text = _front(fields, "" if note is not None else body)
+    if wish_stamps or need_rows or results or opening is not None:
+        # All of these facts use the non-sense ledger route. Check before
+        # reopening a thread or letting the router see an outbox file.
+        from .ledger_spool import preflight
+        preflight(home, "send", "wish")
     reopened = []
     if wish_stamps:
-        from .lifecycle import effects, reopen_for
-        reopened = reopen_for(Path(room), wish_stamps)
+        from .dispositions import is_person
+        from .lifecycle import effects, read_thread, reopen_for
+        work = wish_stamps
+        if is_channel(to) and re in letters and is_person(letters[re]):
+            # A reply can cite a settled thread's work without addressing the thread.
+            work = [stamp for stamp in wish_stamps
+                    if not stamp.data.get("thread")
+                    or read_thread(home, stamp.data["thread"]).get("status") != "settled"]
+        reopened = reopen_for(Path(room), work)
         if echo is not None:
-            echo.extend(effects(home, wish_stamps, reopened))
+            echo.extend(effects(home, work, reopened))
     if opening is not None:
         from .lifecycle import open_thread
         pending, fingerprint = _opening_pending
@@ -1365,7 +1509,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         open_thread(Path(room), opening, sender, body, body_choice, repo_sources,
                     opened_for=opened_for,
                     wish_lines={stamp.data["wish"]: stamp.data.get("line", "") for stamp in wish_stamps},
-                    letter=letter_id, prepare=prepare)
+                    letter=letter_id, opening_install=target_install, prepare=prepare)
         return finish_opening(Path(room), pending, state)
     if ack:
         from .acknowledgments import resume
@@ -1390,7 +1534,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     if is_channel(to) and note is None:
         # The send door: a letter to a person's channel, recorded with its mark (refused above without one).
         from .audit import passage
-        passage(Path(room), "send", "letter", to)
+        passage(Path(room), "send", "letter", to, inferred=said)
         if queued:
             print(f"Queued for delivery: this install's inbox lease (router gen {captured}) has lapsed. "
                   "The letter goes out when this install holds the lease again; if another machine "

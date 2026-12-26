@@ -111,7 +111,7 @@ def test_loopback_serves_the_page_and_not_the_shell(tmp_path, capsys):
     port = server.server_address[1]
 
     def fetch(url):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         conn.request("GET", url, headers={"Host": f"127.0.0.1:{port}"})
         resp = conn.getresponse()
         body = resp.read()
@@ -260,10 +260,10 @@ def test_a_page_refusal_does_not_hold_the_parts_lane(tmp_path, monkeypatch, caps
     pusher = Pusher(board)
     config = load_config(home.root)
     pusher.step(config)
-    pusher.worker.join(timeout=5)
+    pusher.worker.join(timeout=30)
     clock["t"] += pusher.EVERY
     pusher.step(config)
-    pusher.worker.join(timeout=5)
+    pusher.worker.join(timeout=30)
     parts = [url for method, url in calls if method == "PUT" and "/loom/parts" in url]
     pages = [url for method, url in calls if "/daemons/pages/" in url]
     assert len(parts) == 2

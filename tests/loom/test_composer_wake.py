@@ -61,7 +61,7 @@ def test_composer_body_moves_a_parked_thread_and_its_text_stays_owed(tmp_path, m
         wait_until(lambda: home.starts.is_file(), 10, loom.dump)
         assert _leases(loom, "inbox") == [("claude", "echo"), ("spare", "x")]
         assert _woken(loom) == [{"id": letter + "#wake", "outcome": "done", "reason": "wake: on spare/x",
-                                 "thread": "inbox", "body": "spare/x", "continuation": None}]
+                                 "thread": "inbox", "body": "spare/x", "probe_core": True, "continuation": None}]
         assert letter in {str(l.data["id"]) for l in mail(home.root, loom.facts(), "inbox")}
     finally:
         loom.halt()
@@ -129,7 +129,7 @@ def test_composer_wake_text_moves_a_live_thread_while_its_body_runs(tmp_path, mo
         disposed = [d for f in loom.facts() if f.kind == "letter.disposed" and f.id == f"letter.disposed:{letter}"
                     for d in f.data["dispositions"]]
         assert disposed == [{"id": letter, "outcome": "done", "reason": "wake: on claude/echo",
-                             "thread": "second", "body": "claude/echo", "continuation": None}]
+                             "thread": "second", "body": "claude/echo", "probe_core": True, "continuation": None}]
     finally:
         loom.halt()
         kill_bodies(loom)

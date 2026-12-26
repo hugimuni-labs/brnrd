@@ -173,7 +173,7 @@ def lease_cores(facts, *, proven_only: bool = True) -> dict[str, list[str]]:
 DISCOVERABLE_SHELLS = frozenset({"claude", "codex", "grok", "vibe"})
 
 
-def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
+def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False, include_unavailable=False):
     """Known IDs from the registry, leases and best-effort local discovery."""
     from brr.runner_cores import all_cores, probe_shell_models
     known = set(recorded)
@@ -181,10 +181,10 @@ def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
                  if entry["shell"] == shell and entry.get("model"))
     if shell in DISCOVERABLE_SHELLS:
         known.update(probe_shell_models(shell, allow_help=allow_help))
-    return {core for core in known if (shell, core) not in refused and not core_refusal(shell, core)}
+    return {core for core in known if include_unavailable or ((shell, core) not in refused and not core_refusal(shell, core))}
 
 
-def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None) -> list[dict]:
+def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None, *, include_unavailable=False) -> list[dict]:
     """Every body the loom can seat now, as records in menu order.
 
     Harness bodies come from the cores on record and the home's default. Every
@@ -199,7 +199,7 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
     """
     from . import tanks
     from .config import load_config
-    from .providers import PROVIDERS, configured_providers
+    from .providers import PROVIDERS, configured_providers, settings
     entries: dict[str, dict] = {}
     recorded = cores or {}
     bad = unproven_cores(facts or ())
@@ -208,7 +208,7 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
             choice = body_label(shell, core)
             entries[choice] = {"choice": choice, "words": choice, "shell": shell, "core": core}
     for name, said in configured_providers(home):
-        entries.setdefault(name, {"choice": name, "words": said, "shell": name, "core": ""})
+        entries.setdefault(name, {"choice": name, "words": said, "shell": name, "core": "", "model": settings(home, name).get("model") or PROVIDERS[name].model})
     if default:
         try:
             shell, core, _tank = parse_choice(default)
@@ -224,12 +224,13 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
             continue
         entries[shell] = {"choice": shell, "words": shell, "shell": shell, "core": ""}
     for shell in set(body_order(home)) & DISCOVERABLE_SHELLS:
-        for core in selectable_cores(shell, recorded.get(shell, ()), bad):
+        for core in selectable_cores(shell, recorded.get(shell, ()), bad, include_unavailable=include_unavailable):
             choice = body_label(shell, core)
             entries.setdefault(choice, {"choice": choice, "words": choice, "shell": shell, "core": core})
     for choice in [choice for choice, entry in entries.items()
                    if (entry["shell"], entry["core"]) in bad or core_refusal(entry["shell"], entry["core"])]:
-        del entries[choice]
+        if not include_unavailable:
+            del entries[choice]
     config = load_config(home.root)
     for entry in list(entries.values()):
         shell = entry["shell"]
@@ -255,7 +256,7 @@ def format_menu(found: dict) -> str:
         for choice in choices)
 
 
-def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "", facts=None) -> dict:
+def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "", facts=None, *, include_unavailable=False) -> dict:
     """The ``bodies`` document: default, choices, and words where they differ.
 
     One source for ``runtime body``, the board snapshot, help and errors.
@@ -265,13 +266,26 @@ def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: st
     except ValueError:
         default = fallback
     kept = []
-    for entry in body_menu(home, cores, default, facts=facts):
+    unavailable = {}
+    bad = unproven_cores(facts or ())
+    for entry in body_menu(home, cores, default, facts=facts, include_unavailable=include_unavailable):
+        reason = "not available on this login" if core_refusal(entry["shell"], entry["core"]) else ""
+        if (entry["shell"], entry["core"]) in bad:
+            reason = "failed when last tried"
         try:
             if resolve(home, entry["shell"]):
                 kept.append(entry)
-        except ValueError:
-            continue
-    found = {"default": default, "choices": [entry["choice"] for entry in kept]}
+        except ValueError as exc:
+            reason = "not set up on this computer"
+            if include_unavailable:
+                kept.append(entry)
+        if reason:
+            unavailable[entry["choice"]] = reason
+    from .seatmodel import menu_models
+    found = {"default": default, "choices": [entry["choice"] for entry in kept if entry["choice"] not in unavailable],
+             "models": {choice: model for choice, model in menu_models(kept, facts).items() if model}}
+    if include_unavailable and unavailable:
+        found["unavailable"] = unavailable
     words = {entry["choice"]: entry["words"] for entry in kept if entry["words"] != entry["choice"]}
     if words:
         found["words"] = words
@@ -903,9 +917,12 @@ def failed_at_start(data):
             and classify_failure(detail=evidence.get("tail")) not in {HOST_SUSPENDED, TRANSPORT_ERROR})
 
 
-def _pin_fallback(facts, thread, pin, source, ending=None):
-    """Two consecutive startup failures on the pin make its last working alternative eligible."""
+def _pin_fallback(home, facts, thread, pin, source, ending=None):
+    """A credit refusal or two startup failures make an alternative eligible."""
+    from brr.runner_failures import CREDIT_BALANCE_TOO_LOW
+
     from .ledger import LedgerView, kind_facts
+    from .usage import dry_until_for
 
     # An omitted tank and @plan both boot the subscription.
     pin_choice = (pin[0], pin[1], pin[2] or "plan")
@@ -916,6 +933,8 @@ def _pin_fallback(facts, thread, pin, source, ending=None):
         ends[(ending["strand"], ending["gen"])] = ending
     failures = []
     completed = None
+    funded = None
+    credit_refused = False
     for fact in reversed(history):
         data = fact.data
         if data.get("thread") != thread:
@@ -932,22 +951,44 @@ def _pin_fallback(facts, thread, pin, source, ending=None):
         finished = (ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}
                     and (ended.get("code") in (None, 0) or ended.get("evidence", {}).get("reads")))
         same_body = (choice[0], choice[1], tank or "plan") == pin_choice
-        if same_body and len(failures) < 2:
+        if same_body and len(failures) < 2 and not credit_refused:
             if data.get("body_source") == source:
                 if not failed_at_start(ended):
                     return None
                 failures.append(ended)
+                tail = str(ended.get("evidence", {}).get("tail") or "")
+                credit_refused = tank == "key" and CREDIT_BALANCE_TOO_LOW.search(tail) is not None
             elif finished:
                 return None
-        if completed is None and not same_body and finished:
-            completed = choice
-        if len(failures) == 2 and completed is not None:
+        if not same_body and finished:
+            if completed is None:
+                completed = choice
+            if funded is None and tank != "key":
+                funded = choice
+        if credit_refused and funded is not None:
+            shell, core, tank = funded
+            if dry_until_for(home, shell, tank=tank) is None:
+                break
+            funded = None
+        if not credit_refused and len(failures) == 2 and completed is not None:
             last = failures[0]
             tail = " ".join(str(last.get("evidence", {}).get("tail") or "").split())
             why = tail or f"exit {last.get('code')}"
             shell, core, tank = completed
             return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {why}", tank
-    return None
+    if not credit_refused:
+        return None
+    if funded is None:
+        try:
+            shell = spend_choice(home, paced=False)
+        except ValueError:
+            return None
+        if shell is None:
+            return None
+        funded = (shell, "", "plan")
+    shell, core, tank = funded
+    tail = " ".join(failures[-1]["evidence"]["tail"].split())
+    return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {tail}", tank
 
 
 def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None):
@@ -970,7 +1011,7 @@ def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None)
         boot_shell, boot_core, source, boot_tank = boot
         if source != "back on the plan":
             effective_tank = "key" if source == "API credits" else boot_tank
-            fallback = _pin_fallback(facts, thread, (boot_shell, boot_core, effective_tank), source)
+            fallback = _pin_fallback(home, facts, thread, (boot_shell, boot_core, effective_tank), source)
             if fallback:
                 return fallback
         reason = core_refusal(shell, core) or check_tank(home, shell, tank)

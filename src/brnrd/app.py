@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from brr import __version__
@@ -16,10 +18,11 @@ from .inbox import Forwarder, make_default_forwarder
 from .migrations import run_startup_migrations
 from . import handoff_relay
 from .pack_relay import PackRelayStore
+from .platforms.apple import configured_client, retry_revocations
 from .web_files import WebFileStore
 from .file_proxy import FileProxy
 from .page_views import PROMO_STATUS, PageViewMiddleware
-from .routers import accounts, admin, billing, config_approval, daemons, dev, github_app, ios, pairing, pages, render, stats, webhooks
+from .routers import accounts, admin, apple_signin, billing, config_approval, daemons, dev, github_app, ios, pairing, pages, render, stats, webhooks
 from .routers import dashboard as dashboard_router
 from .routers import loom as loom_router
 from .routers import repo_actions as repo_actions_router
@@ -130,7 +133,21 @@ def create_app(
         _maybe_derive_telegram_bot_username(settings)
         _maybe_register_telegram_webhook(settings)
         _app.state.messenger_identities = _derive_messenger_identities(settings)
-        yield
+        async def apple_revocation_loop():
+            while True:
+                await asyncio.sleep(60)
+                try:
+                    await asyncio.to_thread(retry_revocations, _app.state.SessionLocal, _app.state.apple_client)
+                except Exception:
+                    logging.getLogger(__name__).error("Apple revocation queue sweep failed")
+
+        task = asyncio.create_task(apple_revocation_loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     # Same source as `brnrd --version` and the dashboard's `daemon_version`
     # (#674): this one is published in the OpenAPI schema, so a literal here
@@ -145,6 +162,7 @@ def create_app(
     Base.metadata.create_all(engine)
     run_startup_migrations(engine)
 
+    app.state.apple_client = configured_client(settings)
     app.state.settings = settings
     app.state.engine = engine
     app.state.SessionLocal = make_session_factory(engine)
@@ -182,6 +200,7 @@ def create_app(
         billing.router,
         pairing.router,
         ios.router,
+        apple_signin.router,
         config_approval.router,
         daemons.router,
         render.router,

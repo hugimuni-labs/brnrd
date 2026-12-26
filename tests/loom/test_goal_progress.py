@@ -178,7 +178,7 @@ def test_board_and_wake_show_the_same_runnable_step_beside_an_open_ask(tmp_path,
 
     def check(expected):
         board = goal_progress([GOAL], told, waits, now=NOW.timestamp())[0]
-        wake, = idle.goal_lines(home, now=NOW.timestamp(), told=told, waits=waits)
+        wake, = idle.goal_lines(home, now=NOW.timestamp(), told=told, waits=waits, expand=True)
         assert board["asks"][0]["wish"] == "w-ask"
         assert "\n  yours · w-ask: " in wake, "the goal tree: what waits on him, under the goal"
         assert board.get("move") == expected

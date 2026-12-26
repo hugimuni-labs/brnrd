@@ -21,7 +21,11 @@ export function attachScene(
 	const pause = document.createElement('button');
 	pause.type = 'button';
 	pause.className = 'landing-scene-pause';
-	pause.textContent = 'pause motion';
+	const verb = document.createTextNode('pause');
+	const motion = document.createElement('span');
+	motion.textContent = ' motion';
+	pause.append(verb, motion);
+	pause.setAttribute('aria-label', 'pause motion');
 
 	const scene = createScene(canvas, context, grain);
 	// pictures of a transition at a set point (e2e/zz-strip.mjs); never in a build
@@ -90,7 +94,8 @@ export function attachScene(
 
 	function toggle() {
 		paused = !paused;
-		pause.textContent = paused ? 'play motion' : 'pause motion';
+		verb.data = paused ? 'play' : 'pause';
+		pause.setAttribute('aria-label', `${verb.data} motion`);
 		pause.setAttribute('aria-pressed', String(paused));
 		if (paused) {
 			cancelAnimationFrame(frame);
@@ -129,7 +134,10 @@ export function attachScene(
 		choose();
 		canvas.dataset.landingScene = '';
 		content.prepend(layer);
-		content.append(pause);
+		// among the menu's links, so a phone's rows make room for it; a wide page pins it to the corner
+		const signin = content.querySelector('header nav a:last-child');
+		if (signin) signin.before(pause);
+		else content.append(pause);
 		canvas.addEventListener('webglcontextlost', dispose);
 		pause.addEventListener('click', toggle);
 		window.addEventListener('resize', resize);

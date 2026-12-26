@@ -87,6 +87,8 @@ def cached_projection(facts, name, inputs, build, kinds=None):
     """
     if isinstance(facts, LedgerView):
         return facts.project(name, inputs, build, kinds)
+    if hasattr(facts, "project"):
+        return facts.project(name, inputs, build, kinds)
     if kinds is not None:
         facts = kind_facts(facts, *kinds)
     cache = _projection_cache.get()
@@ -99,8 +101,32 @@ def cached_projection(facts, name, inputs, build, kinds=None):
     return cache[key][1]
 
 
+def revision_excluding(facts, excluded):
+    """All indexed kinds except proven non-inputs; unknown kinds remain inputs."""
+    if hasattr(facts, "kind_changes"):
+        counts = facts.kind_changes
+    elif isinstance(facts, LedgerView):
+        counts = {kind: len(rows) for kind, rows in facts.by_kind.items()}
+    else:
+        return None
+    return (getattr(facts, "rebuilds", 0),
+            tuple(sorted((kind, count) for kind, count in counts.items()
+                         if kind not in excluded and count)))
+
+
+def excluding_projection(facts, name, inputs, build, excluded):
+    revision = revision_excluding(facts, excluded)
+    if revision is None:
+        return build(ordered_facts(facts))
+    key = ("excluding", name, inputs)
+    prior = facts.cache.get(key)
+    if prior is None or prior[0] != revision:
+        prior = facts.cache[key] = (revision, build(facts))
+    return prior[1]
+
+
 def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or hasattr(facts, "fold_state"):
         return facts
     cache = _projection_cache.get()
     if cache is None:
@@ -113,9 +139,27 @@ def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
 
 
 def fold(facts: Iterable[Fact]) -> Fold:
-    if not isinstance(facts, (list, tuple)):
+    if not isinstance(facts, (list, tuple, LedgerView)) and not hasattr(facts, "fold_state"):
         facts = tuple(facts)
     state = _explicit_fold(facts)
+    if state.merge_reminders <= state.handled:
+        return state
+    cache = getattr(facts, "cache", None)
+    if cache is None:
+        return _with_retired_reminders(facts, state)
+
+    # Only the full fold is shared. The owner projection overlays a partial
+    # Fold of its own and must never populate this entry.
+    revision = facts.revision
+    prior = cache.get("fold-with-retired-reminders")
+    if prior is not None and prior[0] == revision and prior[1] is state:
+        return prior[2]
+    result = _with_retired_reminders(facts, state)
+    cache["fold-with-retired-reminders"] = (revision, state, result)
+    return result
+
+
+def _with_retired_reminders(facts, state):
     if state.merge_reminders <= state.handled:
         return state
 
@@ -134,6 +178,8 @@ def _explicit_fold(facts: Iterable[Fact]) -> Fold:
         if facts.reducer is None:
             facts.reducer = Reducer()
         return facts.reducer.resume(facts)
+    if hasattr(facts, "fold_state"):
+        return facts.fold_state()
     cache = _projection_cache.get()
     if cache is None:
         return _fold(facts)
@@ -459,7 +505,7 @@ def generation(facts: Iterable[Fact], strand: str) -> int | None:
 
 def sender_threads(facts: Iterable[Fact]) -> dict[str, str]:
     """Latest lease wins, including a strand that has since been released."""
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or hasattr(facts, "fold_state"):
         return fold(facts).writers
     return cached_projection(facts, "senders", (), _sender_threads)
 
@@ -482,6 +528,9 @@ def reply_channels(facts: Iterable[Fact], home=None) -> dict[str, str]:
     if isinstance(facts, LedgerView):
         return facts.project_letters("reply-channels", enabled,
                                      lambda rows, selected: _reply_channels(rows, enabled, selected))
+    if hasattr(facts, "project"):
+        return facts.project("reply-channels", enabled,
+                             lambda rows: _reply_channels(rows, enabled))
     return cached_projection(facts, "reply-channels", enabled,
                              lambda rows: _reply_channels(rows, enabled))
 

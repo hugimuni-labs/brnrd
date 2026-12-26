@@ -1,6 +1,7 @@
 """A folder, including a passive fake, pairs through the one letter API."""
 import getpass
 import json
+import os
 import re
 import shutil
 import socket
@@ -965,6 +966,51 @@ def test_setup_is_done_when_the_first_reply_is_delivered(tmp_path):
     assert 'brnrd got your message' in words and 'brnrd answered in that chat (s-1)' in words
 
 
+def _seed_early_setup_reply(home):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+
+    append(home, Fact(kind='letter', by='person:ada', id='hello',
+                      data={'from': 'person:ada', 'body': 'ok'}))
+    append(home, Fact(kind='shown', by='s-1', id='shown',
+                      data={'strand': 's-1', 'gen': 1, 'ids': ['hello']}))
+    append(home, Fact(kind='letter', by='s-1', id='s-1/answer',
+                      data={'from': 's-1', 're': 'hello', 'to': 'channel:page/ada'}))
+    append(home, Fact(kind='speech', by='loom', id='sent',
+                      data={'key': 's-1/answer', 'state': 'sent'}))
+
+
+def test_setup_counts_first_letter_landed_before_wait(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
+    monkeypatch.setattr(setup_channel, '_fuel_step', lambda *a: None)
+    step = setup_channel._step
+
+    def show_step(label):
+        step(label)
+        if label.startswith('Say hello'):
+            _seed_early_setup_reply(Home(tmp_path))
+
+    monkeypatch.setattr(setup_channel, '_step', show_step)
+    assert setup_channel.main(['--home', str(tmp_path), '--kind', 'web',
+                               '--person', 'ada', '--wait', '1']) == 0
+    out = capsys.readouterr().out
+    assert 'brnrd got your message' in out
+    assert 'brnrd answered in that chat (s-1)' in out
+
+
+def test_setup_counts_first_letter_landed_during_loom_start(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
+    monkeypatch.setattr(setup_channel, '_fuel_step', lambda *a: None)
+    monkeypatch.setattr(setup_channel, '_run_loom',
+                        lambda home, before: _seed_early_setup_reply(home))
+
+    assert setup_channel.main(['--home', str(tmp_path), '--kind', 'web',
+                               '--person', 'ada', '--wait', '1']) == 0
+    out = capsys.readouterr().out
+    assert 'brnrd got your message' in out
+    assert 'brnrd answered in that chat (s-1)' in out
+
+
 def test_setup_says_when_nothing_is_running_to_hear_the_first_letter(tmp_path):
     home = home_at(tmp_path)
     said = []
@@ -1005,6 +1051,30 @@ def test_the_body_step_shows_every_harness_with_its_fuel_and_keeps_a_set_one_on_
     monkeypatch.setattr('sys.stdin', io.StringIO('2\n'))
     setup_channel._choose_body(home)
     assert default_body(home) == 'codex'
+
+
+def test_the_ai_screen_ticks_opencode_free_with_a_stub_python3_first_on_path(tmp_path, monkeypatch, capsys,
+                                                                             no_harness_on_path):
+    """The live setup-screen defect: a login PATH whose python3 exits 1 still reads OpenCode unmetered."""
+    home = home_at(tmp_path)
+    stub = tmp_path / 'stub-bin'
+    stub.mkdir()
+    python3 = stub / 'python3'
+    python3.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+    python3.chmod(0o755)
+    monkeypatch.setenv('PATH', str(stub) + os.pathsep + os.environ.get('PATH', os.defpath))
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    monkeypatch.setattr(setup_channel, '_has_binary', lambda shell: shell == 'opencode')
+    found = tmp_path / 'opencode'
+    found.write_text('#!/bin/sh\n', encoding='utf-8')
+    found.chmod(0o755)
+    monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(found))
+    choice = setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert choice
+    assert '1. opencode: unmetered (free models: no account, a daily request limit)' in out
+    assert 'probe exited 1' not in out
+    assert 'No AI here is signed in with use left yet' not in out
 
 
 def test_a_plain_start_pairs_nothing_and_the_chat_asks_for_the_code(tmp_path):

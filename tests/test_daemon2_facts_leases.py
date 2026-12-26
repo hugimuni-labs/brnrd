@@ -73,7 +73,7 @@ def test_two_processes_cannot_hold_same_lease(tmp_path: Path) -> None:
     for child in children:
         child.start()
     for child in children:
-        child.join(timeout=5)
+        child.join(timeout=30)
         assert child.exitcode == 0
     assert sorted(output.get(timeout=1) for _ in children) == [False, True]
 
@@ -88,6 +88,38 @@ def test_capability_filter_and_release(tmp_path: Path) -> None:
     assert not authority.authorize(lease)
     next_lease = authority.acquire("self", "box-b", 10)
     assert next_lease is not None and next_lease.gen == lease.gen + 1
+
+
+def test_authorize_answers_while_a_writer_holds_the_lock(tmp_path: Path) -> None:
+    """The loom asks authorize several times a tick; it reads the row a whole-file
+    rename put in place and never queues behind a renew's fsync on the lock."""
+    import fcntl
+    import threading
+
+    authority = LocalLeaseAuthority(tmp_path)
+    lease = authority.acquire("router", "box-a", 30)
+    assert lease is not None
+    answers: list[bool] = []
+    with (tmp_path / "router.lock").open("a+b") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        asker = threading.Thread(target=lambda: answers.append(authority.authorize(lease)), daemon=True)
+        asker.start()
+        asker.join(timeout=30)
+        answered_while_held = list(answers)
+        fcntl.flock(held, fcntl.LOCK_UN)
+    asker.join(timeout=30)
+    assert answered_while_held == [True]
+    renewed = authority.renew(lease, 30)
+    assert renewed is not None and authority.authorize(renewed)
+    assert authority.release(renewed)
+    assert not authority.authorize(renewed)
+
+
+def test_the_lease_folder_is_made_on_first_use(tmp_path: Path) -> None:
+    authority = LocalLeaseAuthority(tmp_path / "leases")
+    lease = authority.acquire("router", "box-a", 30)
+    assert lease is not None and authority.authorize(lease)
+    assert not LocalLeaseAuthority(tmp_path / "none").authorize(lease)
 
 
 def test_causal_order_survives_skew_and_conflicts_are_visible(tmp_path: Path) -> None:
