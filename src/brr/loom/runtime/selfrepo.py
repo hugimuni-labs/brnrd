@@ -1502,12 +1502,13 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
              loom_part: Path | None = None, repos: Path | None = None,
              core: Path | None = None, stdout=None, stderr=None,
              recipe: Path | None = None, sizes: Path | None = None,
-             facts=None, revision: str = "") -> int:
+             facts=None, revision: str = "", carry: str = "") -> int:
     """Run the self recipe and add the loom briefing and thread wishes within the wake budget.
 
     With ``core``, a recipe that knows ``LOOM_CORE`` writes the core there and
     leaves it out of stdout; one that does not leaves the file unwritten.
     ``recipe`` runs another recipe (the packaged one) against the same clone.
+    The whole ``carry`` is reserved before the recipe fits its foldable parts.
     With ``sizes``, a wake that ran writes there its bytes per part and its
     ``total``, measured on what it delivered (``wake_sizes``).
     """
@@ -1617,8 +1618,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
 
     spare = core_room(clone)
 
+    carry_bytes = len(carry.encode("utf-8"))
+
     def recipe_budget() -> str:
-        return str(max(0, limit + spare - len(
+        return str(max(0, limit + spare - carry_bytes - len(
             (section + briefing + topics + decision + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
     env["LOOM_BUDGET_BYTES"] = recipe_budget()
@@ -1712,9 +1715,15 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             measured = wake_sizes(
                 Path(sizes), kept + output, briefing=briefing, generated=generated, held=held,
                 legacy_letters=legacy_letters, receipt_edits=tuple(receipt_edits))
+            if carry:
+                measured["parts"]["carry"] = carry_bytes
+                measured["total"] += carry_bytes
             if folded:
                 measured["folded"] = folded
             Path(sizes).write_text(json.dumps(measured), encoding="utf-8")
+        if proc.returncode == 0 and carry:
+            receipt = cost + "\n" if cost else ""
+            output = receipt + carry + output.removeprefix(receipt)
         (stdout or sys.stdout).write(output)
         return proc.returncode
     finally:

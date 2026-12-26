@@ -486,6 +486,7 @@ def test_the_next_wake_opens_on_the_last_molt_line(tmp_path: Path) -> None:
     owed, part = tmp_path / "owed.json", tmp_path / "part"
     owed.write_text("[]")
     part.write_text("loom part\n")
+    carry = "Molted at 01:00Z. Carried across:\n" + "carry payload " * 390 + "last line\n"
     core, sizes, out = tmp_path / "core.md", tmp_path / "sizes.json", tmp_path / "out"
     with out.open("w") as stdout:
         assert (
@@ -494,6 +495,7 @@ def test_the_next_wake_opens_on_the_last_molt_line(tmp_path: Path) -> None:
                 "w-1",
                 owed,
                 loom_part=part,
+                carry=carry,
                 core=core,
                 stdout=stdout,
                 sizes=sizes,
@@ -502,6 +504,8 @@ def test_the_next_wake_opens_on_the_last_molt_line(tmp_path: Path) -> None:
         )
     text = out.read_text()
     assert text.startswith(moltcost.line(reading) + "\n")
+    assert text.count(carry) == 1
+    assert text.count("carry payload") == 390
     got = json.loads(sizes.read_text())
     delivered = core.read_bytes() + out.read_bytes()
     assert got["total"] == len(delivered)
