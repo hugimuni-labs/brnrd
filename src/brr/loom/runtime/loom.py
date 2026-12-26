@@ -952,7 +952,6 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     _record_sizes(home, room, strand, gen, thread, core + occasion, facts=facts, goals_tip=goals_tip)
     from .threads import thread_table
     from .runs import in_flight_lines
-    from .gate import long_holds
     state = fold(facts)
     shown = state.shown.get(strand, set())
     from .port import opened_lines
@@ -967,7 +966,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
         render_boundary(strand, gen, thread, letters, shown, threads,
                         fuel=fuel, channels=reply_channels(facts, home),
                         runs=in_flight_lines(home, facts, thread),
-                        heavy_holds=long_holds(),
+                        heavy_holds=_heavy_holds(),
                         opened=opened, forge=forge, plan=_plan(home, thread, facts),
                         replies={f.letter.id: f.reply_to for f in active_owners(facts, main_snapshot(home))},
                         attachments=attachments, reply_context=reply_context,
@@ -3254,11 +3253,16 @@ def _boundary_revision(home, facts, strand, thread):
                   for name in sorted(threads)))
 
 
+def _heavy_holds():
+    from .gate import long_holds
+    from .tick_inputs import once
+
+    return once("heavy-gate", None, lambda: tuple(long_holds()))
+
+
 @stage_counted("render")
 def _boundary(home, facts, strand, gen, context):
-    from .gate import long_holds
-
-    heavy_holds = tuple(long_holds())
+    heavy_holds = _heavy_holds()
     room = home.room(strand)
     budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
     prior = budget if budget_gen == gen else {}
