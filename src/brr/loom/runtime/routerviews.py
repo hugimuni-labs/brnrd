@@ -1021,11 +1021,11 @@ _WISH_ROW_KINDS = frozenset((
 ))
 
 
-# Within a stable lease these rows only contribute activity maxima and
-# ordered indexes. They do not change another fact's interpretation.
+# While their strand's lease stands, these rows only contribute activity maxima
+# and ordered indexes. They do not change another fact's interpretation.
 _LATE_RAW_KINDS = frozenset((
     "guard.refused", "letter.read", "seat.model", "run", "run.ended",
-    "molt.cost", "branch.published",
+    "molt.cost", "branch.published", "cue.shown", "guard.granted",
 ))
 
 
@@ -1416,7 +1416,8 @@ class SharedFacts:
         # older than a local append on the same key falls back as late.
         self._local_latest: dict[tuple, tuple] = {}
         self._late_raw_kinds: set[str] = set()
-        self._local_lease_order = None
+        # Latest order of a local lease or release per strand whose standing it moved.
+        self._local_leases: dict[str, tuple] = {}
         # LedgerView's revision without the router's own heartbeat: a renewal arrives
         # in the tail but the board's inputs do not move, so it does not reassemble.
         self.semantic_revision = 0
@@ -1568,6 +1569,9 @@ class SharedFacts:
                 or fact.id in self.router.extra_by_id):
             return
         from .checkpoint import _order_tuple
+        # A lease moves two strands: its own, and the holder it takes the thread from.
+        displaced = (self.router.holder.get(str(fact.data.get("thread")))
+                     if fact.kind == "lease" else None)
         self.router.ingest([fact])
         self._ingest_views([fact])
         if self.ownership is not None and fact.kind != "router.renewed":
@@ -1584,8 +1588,9 @@ class SharedFacts:
         # is in raw_by_id/_local and is filtered out by id when its row later
         # arrives in the tail.
         order = _order_tuple(fact)
-        if fact.kind in ("router", "lease", "released"):
-            self._local_lease_order = max(self._local_lease_order or order, order)
+        if fact.kind in ("lease", "released"):
+            for strand in {str(fact.data.get("strand")), *(displaced or ())[:1]}:
+                self._local_leases[strand] = max(self._local_leases.get(strand, order), order)
         for key in _fact_keys(fact):
             prior = self._local_latest.get(key)
             if prior is None or order > prior:
@@ -1810,11 +1815,11 @@ class SharedFacts:
             if behind_tail:
                 return fell_back(f"late fact {fact.id} (kind {fact.kind})", "late-fact")
             if conflict is not None:
-                # The router admits generation-bearing rows against the active
-                # lease. Their activity maxima commute only within that lease.
+                # The router admits a generation-bearing row while its strand holds
+                # that generation, and its activity maxima commute only within that
+                # lease. Another strand's lease or release decides nothing for it.
                 lease_crossed = (fact.data.get("gen") is not None
-                                 and self._local_lease_order is not None
-                                 and self._local_lease_order > order)
+                                 and self._local_leases.get(str(strand_of(fact)), order) > order)
                 if not fact.after and not lease_crossed and fact.kind in _LATE_RAW_KINDS:
                     late_raw.add(fact.kind)
                 elif (not fact.after and not lease_crossed and fact.kind == "wish.left"
