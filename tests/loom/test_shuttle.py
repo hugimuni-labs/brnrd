@@ -9,10 +9,11 @@ import shutil
 import subprocess
 
 from brr.daemon2.facts import Fact
+from brr.loom.runtime.gitlease import GitLeaseAuthority
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.router import GATE_MIN_TTL, Router
-from brr.loom.runtime.shuttle import segments
+from brr.loom.runtime.shuttle import Shuttle, segments
 
 
 class Clock:
@@ -53,6 +54,124 @@ def test_a_sealed_segment_keeps_its_cut_when_the_file_grows():
     after = segments(lines + b"x" * 10 + b"\n", 64)
     assert b"".join(before) == lines
     assert after[:-1] == before[:-1] and all(len(s) >= 64 for s in before[:-1])
+
+
+def _offline(home):
+    """A shuttle as a loom that just started has it: no cache, no remote."""
+    gate = GitLeaseAuthority(home.root / "ledger/git", "none",
+                             lambda args: subprocess.CompletedProcess(args, 128, "", ""))
+    if not gate.repo.exists():
+        subprocess.run(["git", "init", "--bare", "-q", str(gate.repo)], check=True)
+    return Shuttle(home, gate, size=64)
+
+
+def _one_by_one(folder, repo, size):
+    """The tree built with one ``hash-object`` per blob, as every loom did
+    before 2026-12-26: what the peers' folders are made of."""
+    def git(*args, stdin=None):
+        return subprocess.run(["git", "-C", str(repo), *args], input=stdin,
+                              capture_output=True, check=True).stdout.decode().strip()
+    subprocess.run(["git", "init", "--bare", "-q", str(repo)], check=True)
+    pieces = {}
+    for path in folder.iterdir():
+        raw = path.read_bytes()
+        raw = raw[:raw.rfind(b"\n") + 1]
+        if path.name == "loom.jsonl":
+            pieces.update({f"loom.{n:04d}.jsonl": s for n, s in enumerate(segments(raw, size))})
+        elif path.suffix == ".jsonl":
+            pieces[path.name] = raw
+    return git("mktree", stdin="".join(
+        f"100644 blob {git('hash-object', '-w', '--stdin', stdin=raw)}\t{name}\n"
+        for name, raw in sorted(pieces.items())).encode())
+
+
+def _tree_of(shuttle, sha):
+    # Listing with sizes opens every blob, so a tree naming an absent one fails.
+    shuttle._git("ls-tree", "-l", sha)
+    shuttle._git("fsck", "--strict", "--no-dangling")
+    return shuttle._git("rev-parse", sha + "^{tree}")
+
+
+def test_a_pack_builds_the_tree_one_hash_per_file_built(tmp_path, monkeypatch):
+    home = Home(tmp_path / "home", install="aaaa")
+    folder = home.facts_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "loom.jsonl").write_bytes(b"".join(b'{"n":%d}\n' % n for n in range(60)) + b'{"cut')
+    (folder / "whole.jsonl").write_bytes(b'{"a":1}\n')
+    (folder / "same.jsonl").write_bytes(b'{"a":1}\n')
+    (folder / "crlf.jsonl").write_bytes(b'{"a":"\xc3\xa9"}\r\n\x00\n')
+    (folder / "partial.jsonl").write_bytes(b'{"a":1}\n{"b":')
+    (folder / "only-partial.jsonl").write_bytes(b'{"b":')
+    grows = folder / "grows.jsonl"
+    grows.write_bytes(b'{"g":1}\n')
+
+    # A cold repo, every blob new; a file grows after its read, before git has it.
+    before = _one_by_one(folder, tmp_path / "before.git", 64)
+    run = subprocess.run
+
+    def growing(args, *a, **kw):
+        if b'{"g":1}' in (kw.get("input") or b""):
+            with grows.open("ab") as handle:
+                handle.write(b'{"late":1}\n')
+        return run(args, *a, **kw)
+
+    shuttle = _offline(home)
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", growing)
+        first = shuttle.pack()
+    assert grows.read_bytes() == b'{"g":1}\n{"late":1}\n'
+    assert _tree_of(shuttle, first) == before
+
+    # The same loom sees the growth, and one that just started agrees.
+    after = _one_by_one(folder, tmp_path / "after.git", 64)
+    assert after != before
+    second = shuttle.pack()
+    assert _tree_of(shuttle, second) == after
+    assert _offline(home).pack() == second
+
+    # Several files and the loom's open segment move between two starts.
+    for name in ("whole", "partial", "loom"):
+        with (folder / f"{name}.jsonl").open("ab") as handle:
+            handle.write(b'1}\n{"half')
+    shuttle = _offline(home)
+    assert _tree_of(shuttle, shuttle.pack()) == _one_by_one(folder, tmp_path / "moved.git", 64)
+
+
+def test_the_first_pack_calls_git_as_often_for_a_thousand_files_as_for_ten(tmp_path, monkeypatch):
+    """Each start of the loom hashed 3,652 files in 3,652 processes (2026-12-26)."""
+    calls = []
+    popen = subprocess.Popen.__init__
+    monkeypatch.setattr(subprocess.Popen, "__init__",
+                        lambda self, args, *a, **kw: calls.append(args) or popen(self, args, *a, **kw))
+    cost = {}
+    for count in (10, 1000):
+        home = Home(tmp_path / str(count), install="aaaa")
+        home.facts_dir().mkdir(parents=True, exist_ok=True)
+        for n in range(count):
+            (home.facts_dir() / f"s-{n}.jsonl").write_text(f'{{"n":{n}}}\n')
+        (home.facts_dir() / "loom.jsonl").write_text('{"n":1}\n' * count)
+        for start in ("new repo", "restart"):
+            shuttle = _offline(home)
+            calls.clear()
+            assert shuttle.pack()
+            # The ledger's repo only: the computer's name is one more call, once.
+            cost[start, count] = sum(str(shuttle.gate.repo) in args for args in calls)
+    assert cost["new repo", 1000] == cost["new repo", 10] <= 8, cost
+    assert cost["restart", 1000] == cost["restart", 10] <= 5, cost
+
+
+def test_a_blob_the_repo_lost_is_stored_again(tmp_path):
+    home = Home(tmp_path / "home", install="aaaa")
+    home.facts_dir().mkdir(parents=True, exist_ok=True)
+    for n in range(3):
+        (home.facts_dir() / f"s-{n}.jsonl").write_text(f'{{"n":{n}}}\n')
+    shuttle = _offline(home)
+    sha = shuttle.pack()
+    blob = shuttle._git("rev-parse", sha + ":s-1.jsonl")
+    (shuttle.gate.repo / "objects" / blob[:2] / blob[2:]).unlink()
+    shuttle = _offline(home)
+    assert shuttle.pack() == sha
+    _tree_of(shuttle, sha)
 
 
 def test_a_peers_folder_arrives_and_then_grows_in_place(tmp_path):
