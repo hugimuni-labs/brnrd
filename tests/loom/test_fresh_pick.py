@@ -11,7 +11,7 @@ import pytest
 
 from _step import Loom, wait_until, write_thread
 from brr.daemon2.facts import Fact
-from brr.loom.runtime import cuelog, grants, jack, loom, review, selfrepo
+from brr.loom.runtime import cuelog, grants, jack, loom, review, selfrepo, stop_preview
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, inject_letter, read_facts
 from brr.loom.runtime.port import render_boundary
@@ -183,6 +183,42 @@ def test_the_goals_are_whole_and_only_a_fresh_home_body_gets_them(worker, monkey
         other = _reads(home, thread, is_fresh)
         assert other.goals == ""
         assert any(row.startswith("goal earning") for row in other.goal_rows)
+
+
+def test_a_pick_made_on_a_parked_wish_is_the_decision_and_its_park_the_date(worker, monkeypatch):  # noqa: F811
+    """The replay is 2026-12-26 22:41Z: a wish parked on its judging date was picked, and the wake, the port
+    line and the preview all said "no pick recorded"."""
+    room, home = _setup(worker, monkeypatch)
+    _molt(home, 1, room)
+    date = "at:2099-12-29T07:00:00Z"
+
+    def park():
+        append(home, Fact(kind="wish.read", by=f"strand:{STRAND}", data={
+            "wish": "w-aaaa", "reading": "waiting: the judging date", "by": "resident",
+            "wait": {"on": date, "thread": "inbox"}, "thread": "inbox"}))
+
+    def said():
+        """The decision in the wake, on the port line and in the stop preview: one text."""
+        facts = read_facts(home)
+        held = loom._held_boundary(home, facts, loom.main_snapshot(home), "inbox")
+        wake = _reads(home, "inbox", False)
+        (room / "port/in/boundary.md").write_text(render_boundary(STRAND, 2, "inbox", [], set(), {}, **held))
+        _source, items = stop_preview.collect(room)
+        shown = [item.text for item in items if item.consequence == "recorded next move"]
+        decision = held["held_next"].partition(" · then ")[0].partition(" · rest costs ")[0]
+        assert decision in wake.decision and decision in wake.compact_decision
+        assert len(shown) == 1 and shown[0].startswith(decision)
+        return decision
+
+    _pick(home)
+    park()
+    assert said() == f"no pick recorded · parked: w-aaaa waits on {date}", "a park answers the pick before it"
+    _pick(home)
+    day = max(f.at for f in read_facts(home) if f.kind == "wish.pick")[5:10]
+    assert said() == f"picked {day} w-aaaa: the shortest route · it waits on {date}"
+    assert not _holds(room), "the first rest counts it too"
+    park()
+    assert said() == f"no pick recorded · parked: w-aaaa waits on {date}"
 
 
 @pytest.mark.parametrize("owed", [True, False])

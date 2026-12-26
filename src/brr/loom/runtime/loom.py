@@ -3680,7 +3680,10 @@ def _held_boundary(home, facts, main, thread):
 
 
 def _parked_decision(found, heads, facts, thread, blocker):
-    """Keep the queue's parked lead as context for the seat's actual decision."""
+    """Keep the queue's parked lead as context for the seat's actual decision.
+
+    A park answers the picks before it. A pick made on a wish already parked is a decision, and the
+    park beside it is when the wish is due (w-cadiwhazs6rq, 2026-12-26 22:41Z)."""
     from .queues import queues
     from .waits import unresolved
     from .wishes import _short
@@ -3693,16 +3696,17 @@ def _parked_decision(found, heads, facts, thread, blocker):
         top = next((ident for ident in parks if f" · {ident} waits on " in blocker), "")
     if not top:
         return ""
-    read = parks[top]
-    wait = read["wait"].get("on") or read["reading"].removeprefix("waiting:").strip()
-    picks = [w for w in (*queue.mine, *queue.idle) if w.pick and w.id not in parks and w.id not in queue.blocked]
-    if picks:
-        picked = max(picks, key=lambda w: w.pick["at"])
+    picks = [w for w in (*queue.mine, *queue.idle) if w.pick and w.id not in queue.blocked
+             and (w.id not in parks or w.pick["at"] > parks[w.id]["at"])]
+    picked = max(picks, key=lambda w: w.pick["at"], default=None)
+    choice = "no pick recorded"
+    if picked:
         day = picked.pick["at"][5:10]
         choice = f"picked {day} {picked.id}: {_short(picked.pick['why'] or picked.line, 160)}"
-    else:
-        choice = "no pick recorded"
-    return f"{choice} · parked: {top} waits on {wait}"
+    own = picked is not None and picked.id in parks
+    read = parks[picked.id if own else top]
+    wait = read["wait"].get("on") or read["reading"].removeprefix("waiting:").strip()
+    return f"{choice} · {'it' if own else f'parked: {top}'} waits on {wait}"
 
 
 def _available_moves(found, heads, facts, thread):
