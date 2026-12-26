@@ -452,15 +452,22 @@ def key_transcript_stamp(home, shell: str = "claude") -> tuple:
         folders = _rooms_file(home, f"{shell}-key").read_text(encoding="utf-8").splitlines()
     except OSError:
         return ()
-    found = []
-    for line in dict.fromkeys(folders):
-        folder = Path(line)
-        for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]:
-            try:
-                st = path.stat()
-            except OSError:
-                continue
-            found.append((f"key:{path}", st.st_mtime_ns, st.st_size))
+    def scan(folder, include_subagents=False):
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.name.endswith(".jsonl"):
+                        try:
+                            st = entry.stat()
+                        except OSError:
+                            continue
+                        yield (f"key:{entry.path}", st.st_mtime_ns, st.st_size)
+                    if include_subagents and entry.is_dir():
+                        yield from scan(os.path.join(entry.path, "subagents"))
+        except OSError:
+            return
+
+    found = [row for line in dict.fromkeys(folders) for row in scan(str(Path(line)), True)]
     found.sort()
     return tuple(found)
 
