@@ -475,6 +475,8 @@ def _record_sizes(home, room, strand, gen, thread, wake, facts=None):
                 "total": total, "parts": parts}
         if sizes.get("folded"):
             data["folded"] = list(sizes["folded"])
+        if sizes.get("foldable"):
+            data["foldable"] = int(sizes["foldable"])
         stored = _record(home, "wake.sizes", data, f"wake.sizes:{strand}:{gen}")
         # The compact state carries wake.sizes rows now; fold this local write
         # so the tail advance does not meet it later as a late fact.

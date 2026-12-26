@@ -238,6 +238,25 @@ def render(room: Path | None, thread: str, added: int, part: str | None = None, 
     return kept + output, ""
 
 
+def next_wake(room: Path | None, thread: str, disk: str, around: int, foldable: int,
+              part: str | None = None, **where) -> tuple[Shape, str, int]:
+    """``(shape, wake, around)`` of a fresh wake, by ``run_wake``'s rule for the Wishes.
+
+    The recipe runs with ``around`` bytes of loom parts reserved. When it cuts the README,
+    it runs again with the Wishes folded (``foldable`` bytes less), and that wake counts if
+    it shows more README. The returned ``around`` is the one the counted wake had.
+    """
+    wake, refused = render(room, thread, around, part, **where)
+    if refused:
+        return Shape(refused=refused), wake, around
+    now = shape(wake, thread, disk)
+    if now.cut and foldable > 0:
+        again, refused = render(room, thread, around - foldable, part, **where)
+        if not refused and (less := shape(again, thread, disk)).cut < now.cut:
+            return less, again, around - foldable
+    return now, wake, around
+
+
 def compare(before: Shape, now: Shape, budget: int) -> tuple[list[str], bool]:
     """The rows that changed, before → now, and whether anything got worse."""
     rank = STATES.index
@@ -318,6 +337,16 @@ def reserved(room: Path | None) -> int | None:
         return None
 
 
+def foldable(room: Path | None) -> int:
+    """The bytes this room's last wake would have got back by folding its Wishes; 0 once folded."""
+    if room is None:
+        return 0
+    try:
+        return int(json.loads((Path(room) / "port" / "sizes.json").read_text(encoding="utf-8")).get("foldable", 0))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 0
+
+
 def added(room: Path, before: Shape | None) -> int:
     """The bytes of loom parts the recipe's budget was cut by at this body's wake
     (:func:`reserved`); a port without ``sizes.json`` counts them as received."""
@@ -346,12 +375,14 @@ def _measure(room: Path, thread: str, part: str | None = None):
     size = added(room, before)
     if before is not None and _minimal(room):
         before.refused = "minimal wake"
-    wake, refused = render(room, thread, size, part)
-    now = Shape(refused=refused) if refused else shape(wake, thread, disk)
+    now, wake, around = next_wake(room, thread, disk, size, foldable(room), part)
     kept = [name for name in ADDED if before is not None and name in before.parts]
-    if not refused:
+    if not now.refused:
         now.parts.update({name: before.parts[name] for name in kept})
-        now.total += size
+        if around < size and "Wishes" in kept:
+            now.parts["Wishes"] = (before.parts["Wishes"][0] - (size - around), "folded")
+            kept.remove("Wishes")
+        now.total += around
     return before, now, wake_budget() + core_room(clone), kept, split(wake, thread, tuple(sections(disk))).get("Tree", "")
 
 
