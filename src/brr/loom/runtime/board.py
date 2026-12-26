@@ -2035,7 +2035,8 @@ class Parts:
         self.computer_threads, self.computers = {}, {}
         self.pace, self.clock, self.not_before = pace, clock or (lambda: time.monotonic()), 0.0
         self.owed = False  # a typed note seen while paced, still to be computed
-        self.heard, self.looked = 0, None  # a person's letters at the last compute; the revision last counted
+        self.heard = 0  # conversation letters shown by the last compute
+        self.conversation_cursor = None
         self.verdict_deadline: float | None = None
         self.ask_deadline: float | None = None
         self.taped, self.tape_at = False, None  # a tape move not shown yet; when the last one was
@@ -2094,7 +2095,7 @@ class Parts:
         verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < wall
         ask_due = self.ask_deadline is not None and self.ask_deadline <= wall
         due = revision != self.revision or self.owed or verdict_aged or ask_due or not self.parts
-        if due and self.parts and now < self.not_before and not self._person_wrote(facts, revision):
+        if due and self.parts and now < self.not_before and self._person_letters(facts) <= self.heard:
             due = False
         if due:
             heard, began = self._person_letters(facts) if self.pace else 0, time.thread_time()
@@ -2168,21 +2169,16 @@ class Parts:
                               for (pin, name), threads in self.computer_threads.items() for thread in threads}
         return self.computers
 
-    @staticmethod
-    def _person_letters(facts) -> int:
-        """The letters of a conversation with a person: theirs, and the resident's to a person's channel.
-
-        Only the person's own skipped the pace once, so a reply waited out ``pace`` times the last compute's
-        CPU (BOARD_PACE is 10): on 2026-12-10 replies showed up a minute late."""
-        from .wishes import _person
-        return sum(_person(f) or str(f.data.get("to") or "").startswith("channel:")
-                   for f in kind_facts(facts, "letter"))
-
-    def _person_wrote(self, facts, revision) -> bool:
-        """A conversation letter the last compute did not hold; counted once per ledger change."""
-        if self.looked is None or self.looked[0] != revision:
-            self.looked = revision, self._person_letters(facts) > self.heard
-        return self.looked[1]
+    def _person_letters(self, facts) -> int:
+        """Count new conversation letters so their presence can bypass the pace."""
+        letters = kind_facts(facts, "letter")
+        cursor = self.conversation_cursor
+        _, offset, count = cursor if cursor is not None and cursor[0] is letters else (None, 0, 0)
+        end = len(letters)
+        count += sum(_person(f) or str(f.data.get("to") or "").startswith("channel:")
+                     for f in letters[offset:end])
+        self.conversation_cursor = letters, end, count
+        return count
 
     def _usage_stamp(self) -> tuple:
         """``(name, mtime_ns, size)`` for each ``loom/usage/*.json`` and each key-tank transcript file.
