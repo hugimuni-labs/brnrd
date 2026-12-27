@@ -90,6 +90,16 @@ function build(work, out, mark) {
 		pricing,
 		original.replace('id="pricing-title"', `id="pricing-title" data-deploy-build="${mark}"`)
 	);
+	const css = join(work, 'src/routes/layout.css');
+	writeFileSync(css, readFileSync(css, 'utf8') + `\nhtml { --deploy-build: ${mark}; }\n`);
+	const home = join(work, 'src/routes/+page.svelte');
+	writeFileSync(
+		home,
+		readFileSync(home, 'utf8').replace(
+			'<BoardDoor />',
+			`<div data-home-build="${mark}"><BoardDoor /></div>`
+		)
+	);
 	const html = join(work, 'src/app.html');
 	writeFileSync(
 		html,
@@ -124,8 +134,9 @@ test(
 		t.after(() => rmSync(temp, { recursive: true, force: true }));
 		const a = join(temp, 'a');
 		const b = join(temp, 'b');
+		const c = join(temp, 'c');
 		// Independent build workspaces: no mutation of the checkout or another test's .svelte-kit output.
-		for (const mark of ['A', 'B']) {
+		for (const mark of ['A', 'B', 'C']) {
 			const work = join(temp, 'work-' + mark);
 			cpSync(process.cwd(), work, {
 				recursive: true,
@@ -141,7 +152,7 @@ test(
 					].includes(basename(path))
 			});
 			symlinkSync(resolve('node_modules'), join(work, 'node_modules'), 'dir');
-			build(work, mark === 'A' ? a : b, mark);
+			build(work, join(temp, mark.toLowerCase()), mark);
 		}
 		const oldOnly = scripts(a).filter((path) => !existsSync(join(b, path)));
 		assert.ok(oldOnly.length > 0, 'B replaces hashed chunks from A');
@@ -189,7 +200,47 @@ test(
 		});
 		for (const path of pricingA)
 			assert.ok(!held.includes(path), `pricing is lazy and unheld: ${path}`);
+		// Isolate a second phone whose held root document has lost a stylesheet.
+		const damaged = await browser.newPage();
+		await damaged.goto(base + '/');
+		await damaged.waitForSelector(OVERVIEW, { state: 'attached' });
+		await damaged.waitForFunction(() => !!navigator.serviceWorker?.controller);
+		const homeA = oldOnly.find((path) =>
+			readFileSync(join(a, path), 'utf8').includes('data-home-build')
+		);
+		assert.ok(homeA, 'the server dropped the old home route module');
+		const oldCss = await damaged.evaluate(async (home) => {
+			const href = [...document.querySelectorAll('link[rel=stylesheet]')]
+				.map((link) => link.href)
+				.find((url) =>
+					[...document.styleSheets].some(
+						(sheet) =>
+							sheet.href === url &&
+							[...sheet.cssRules].some((rule) => rule.cssText.includes('--deploy-build: A'))
+					)
+				);
+			for (const key of await caches.keys()) {
+				const cache = await caches.open(key);
+				await cache.delete(href);
+				await cache.delete(home);
+			}
+			return new URL(href).pathname;
+		}, homeA);
+		assert.ok(!existsSync(join(b, oldCss)), 'the server dropped the old stylesheet');
+		const phone = await browser.newContext();
+		const first = await phone.newPage();
+		await first.goto(base + '/');
+		await first.waitForSelector(OVERVIEW, { state: 'attached' });
+		await first.waitForFunction(() => !!navigator.serviceWorker?.controller);
 		served = b;
+		await first.goto(base + '/');
+		assert.equal(await first.locator('html').getAttribute('data-deploy-build'), 'A');
+		await first.waitForFunction(async () => {
+			const root = await caches.match('/');
+			return (await root?.text())?.includes('data-deploy-build="B"');
+		});
+		await first.close();
+
 		await page.reload();
 		await page.waitForSelector(OVERVIEW, { state: 'attached', timeout: 60_000 });
 		assert.equal(
@@ -225,5 +276,27 @@ test(
 		);
 		t.diagnostic(`Dropped A chunks requested: ${JSON.stringify(misses)}`);
 		assert.deepEqual(errors, []);
+		await damaged.goto(base + '/');
+		assert.equal(
+			await damaged.evaluate(() =>
+				getComputedStyle(document.documentElement).getPropertyValue('--deploy-build').trim()
+			),
+			'B',
+			'the app entry URL loads the current stylesheet when its held copy is incomplete'
+		);
+		await damaged.waitForSelector(OVERVIEW, { state: 'attached' });
+		assert.equal(await damaged.locator('[data-landing]').count(), 0);
+
+		served = c;
+		const reopened = await phone.newPage();
+		await reopened.goto(base + '/');
+		assert.equal(
+			await reopened.evaluate(() =>
+				getComputedStyle(document.documentElement).getPropertyValue('--deploy-build').trim()
+			),
+			'B',
+			'the background refresh cached B and its stylesheet before C replaced them'
+		);
+		await reopened.waitForSelector(OVERVIEW, { state: 'attached' });
 	}
 );

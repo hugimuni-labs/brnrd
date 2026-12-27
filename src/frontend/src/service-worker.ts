@@ -20,18 +20,21 @@ const IMMUTABLE = '/_app/immutable/';
 const named = (html: string) =>
 	[...new Set(html.match(/_app\/immutable\/[^"'`\s)]+/g) ?? [])].map((p) => '/' + p);
 
-async function hold(cache: Cache, paths: string[]) {
-	await Promise.all(
+async function hold(cache: Cache, paths: string[]): Promise<boolean> {
+	const held = await Promise.all(
 		paths.map(async (path) => {
 			try {
-				if (await cache.match(path)) return;
-				const r = await fetch(path);
-				if (r.ok) await cache.put(path, r);
+				if (await cache.match(path)) return true;
+				const response = await fetch(path);
+				if (!response.ok) return false;
+				await cache.put(path, response);
+				return true;
 			} catch {
-				// the next page that loads it holds it
+				return false;
 			}
 		})
 	);
+	return held.every(Boolean);
 }
 
 sw.addEventListener('install', (event) => {
@@ -41,8 +44,10 @@ sw.addEventListener('install', (event) => {
 			const r = await fetch(DOC, { cache: 'no-store' });
 			if (!r.ok || r.redirected) throw new Error(`the board page answered ${r.status}`);
 			const cache = await caches.open(SHELL);
-			await cache.put(DOC, r.clone());
-			await hold(cache, named(await r.text()));
+			if (!(await hold(cache, named(await r.clone().text())))) {
+				throw new Error('the board page has missing assets');
+			}
+			await cache.put(DOC, r);
 			await sw.skipWaiting();
 		})()
 	);
@@ -85,20 +90,27 @@ async function immutable(event: FetchEvent): Promise<Response> {
 	return r;
 }
 
-// The board page: the held copy at once, the server's behind it for the next open. With none held, the network.
+// Reuse a held document only when its named assets are held too. A deployment can remove the old
+// hashes while this worker still controls the root, and a partial cache would render unstyled HTML.
 async function doc(event: FetchEvent): Promise<Response> {
 	const cache = await caches.open(SHELL);
-	const fresh = fetch(event.request).then(async (r) => {
-		if (r.ok && r.type === 'basic' && !r.redirected) await cache.put(DOC, r.clone());
-		return r;
-	});
+	const fresh = fetch(event.request);
+	event.waitUntil(
+		fresh
+			.then(async (response) => {
+				if (!response.ok || response.type !== 'basic' || response.redirected) return;
+				const copy = response.clone();
+				const html = await response.clone().text();
+				if (await hold(cache, named(html))) {
+					await cache.put(DOC, copy);
+				}
+			})
+			.catch(() => undefined)
+	);
 	const held = await cache.match(DOC);
 	if (!held) return fresh;
-	event.waitUntil(
-		fresh.then(
-			() => undefined,
-			() => undefined
-		)
-	);
+	const paths = named(await held.clone().text());
+	const assets = await Promise.all(paths.map((path) => cache.match(path)));
+	if (assets.some((asset) => !asset)) return fresh.catch(() => held);
 	return held;
 }
