@@ -90,6 +90,16 @@ function build(work, out, mark) {
 		pricing,
 		original.replace('id="pricing-title"', `id="pricing-title" data-deploy-build="${mark}"`)
 	);
+	const css = join(work, 'src/routes/layout.css');
+	writeFileSync(css, readFileSync(css, 'utf8') + `\nhtml { --deploy-build: ${mark}; }\n`);
+	const home = join(work, 'src/routes/+page.svelte');
+	writeFileSync(
+		home,
+		readFileSync(home, 'utf8').replace(
+			'<BoardDoor />',
+			`<div data-home-build="${mark}"><BoardDoor /></div>`
+		)
+	);
 	const html = join(work, 'src/app.html');
 	writeFileSync(
 		html,
@@ -189,6 +199,33 @@ test(
 		});
 		for (const path of pricingA)
 			assert.ok(!held.includes(path), `pricing is lazy and unheld: ${path}`);
+		// Isolate a second phone whose held root document has lost a stylesheet.
+		const damaged = await browser.newPage();
+		await damaged.goto(base + '/');
+		await damaged.waitForSelector(OVERVIEW, { state: 'attached' });
+		await damaged.waitForFunction(() => !!navigator.serviceWorker?.controller);
+		const homeA = oldOnly.find((path) =>
+			readFileSync(join(a, path), 'utf8').includes('data-home-build')
+		);
+		assert.ok(homeA, 'the server dropped the old home route module');
+		const oldCss = await damaged.evaluate(async (home) => {
+			const href = [...document.querySelectorAll('link[rel=stylesheet]')]
+				.map((link) => link.href)
+				.find((url) =>
+					[...document.styleSheets].some(
+						(sheet) =>
+							sheet.href === url &&
+							[...sheet.cssRules].some((rule) => rule.cssText.includes('--deploy-build: A'))
+					)
+				);
+			for (const key of await caches.keys()) {
+				const cache = await caches.open(key);
+				await cache.delete(href);
+				await cache.delete(home);
+			}
+			return new URL(href).pathname;
+		}, homeA);
+		assert.ok(!existsSync(join(b, oldCss)), 'the server dropped the old stylesheet');
 		served = b;
 		await page.reload();
 		await page.waitForSelector(OVERVIEW, { state: 'attached', timeout: 60_000 });
@@ -225,5 +262,15 @@ test(
 		);
 		t.diagnostic(`Dropped A chunks requested: ${JSON.stringify(misses)}`);
 		assert.deepEqual(errors, []);
+		await damaged.goto(base + '/');
+		assert.equal(
+			await damaged.evaluate(() =>
+				getComputedStyle(document.documentElement).getPropertyValue('--deploy-build').trim()
+			),
+			'B',
+			'the app entry URL loads the current stylesheet when its held copy is incomplete'
+		);
+		await damaged.waitForSelector(OVERVIEW, { state: 'attached' });
+		assert.equal(await damaged.locator('[data-landing]').count(), 0);
 	}
 );

@@ -85,7 +85,8 @@ async function immutable(event: FetchEvent): Promise<Response> {
 	return r;
 }
 
-// The board page: the held copy at once, the server's behind it for the next open. With none held, the network.
+// Reuse a held document only when its named assets are held too. A deployment can remove the old
+// hashes while this worker still controls the root, and a partial cache would render unstyled HTML.
 async function doc(event: FetchEvent): Promise<Response> {
 	const cache = await caches.open(SHELL);
 	const fresh = fetch(event.request).then(async (r) => {
@@ -94,6 +95,9 @@ async function doc(event: FetchEvent): Promise<Response> {
 	});
 	const held = await cache.match(DOC);
 	if (!held) return fresh;
+	const paths = named(await held.clone().text());
+	const assets = await Promise.all(paths.map((path) => cache.match(path)));
+	if (assets.some((asset) => !asset)) return fresh.catch(() => held);
 	event.waitUntil(
 		fresh.then(
 			() => undefined,
