@@ -616,6 +616,12 @@ def test_a_body_line_is_news_when_its_state_changes_not_when_a_counter_ticks(tmp
     said = post(changed)
     assert changed in said and "gone:" not in said
     assert "gone: body: cpu 35% of a core; memory pressure critical; swap used" in post("")
+    # A long row that leaves is named, not said again whole.
+    goal = "goal earning: " + "no outside income reported; " * 40
+    assert goal.strip() in post(goal)
+    left = post("")
+    assert "gone: goal earning: no outside income" in left and "…" in left
+    assert len(left) < len(goal) / 2
 
 
 def test_the_memory_holders_are_news_by_name_never_by_size():
