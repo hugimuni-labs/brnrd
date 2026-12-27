@@ -159,7 +159,7 @@ def test_a_room_made_before_the_shim_converges_at_its_next_wake(home, tmp_path):
         alias = Path(proc.stdout.strip())
         assert alias.is_symlink()
         assert alias.resolve() == scratch.resolve()
-        assert len(os.fsencode(alias)) < 48
+        assert len(os.fsencode(alias)) <= 24
     finally:
         remove_alias(scratch)
     assert not alias.is_symlink()

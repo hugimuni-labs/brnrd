@@ -7,8 +7,8 @@ from pathlib import Path
 
 
 def _alias(scratch: Path) -> Path:
-    digest = hashlib.sha256(os.fsencode(scratch)).hexdigest()[:24]
-    return Path("/tmp") / f"brnrd-{os.getuid()}-{digest}"
+    digest = hashlib.sha256(os.fsencode(scratch)).hexdigest()[:16]
+    return Path("/tmp") / f"b-{digest}"
 
 
 def _ours(alias: Path, scratch: Path) -> bool:
