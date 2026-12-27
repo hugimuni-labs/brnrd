@@ -2293,13 +2293,11 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             and re.search(r"oauth|not (?:logged in|authenticated)|login required|failed to authenticate", tail, re.I)):
         previous = _auth_block(facts, thread, home.install_id())
         command = lease.data.get("wake_letter") or (previous or {}).get("command")
-        auth_block = {"core": lease.data["core"], "retry_at": time.time() + AUTH_RETRY_SECONDS,
+        blocked_at = time.time()
+        auth_block = {"core": lease.data["core"], "retry_at": blocked_at + AUTH_RETRY_SECONDS,
+                      "blocked_at": blocked_at,
                       "episode": previous["episode"] if previous else f"{strand}:{gen}",
                       "command": command}
-        for letter, channel in _person_dms(home, facts, thread, include=command):
-            notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
-                   "Your message is kept. I’ll retry automatically.", about=letter,
-                   channel=channel, passive=True)
     if limit and lease and lease.data.get("probe_core"):
         command = lease.data.get("wake_letter")
         for letter, channel in _person_dms(home, facts, thread, include=command):
@@ -2320,12 +2318,27 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
         "evidence": {"home_failure": failure_origin == "home", "reads": reads,
                      "first_word_s": first_word_s, "auth_block": auth_block, "tail": tail},
     }
-    if (pinned and not limit and (cause == "failed" or (cause == "idle" and code not in (0, None)))
-            and failed_at_start(ending)):
+    pin_failed = (pinned and not limit
+                  and (cause == "failed" or (cause == "idle" and code not in (0, None)))
+                  and failed_at_start(ending, include_auth=True))
+    if pin_failed:
         cause = "failed"
         data = lease.data
         pin = (data["shell"], data["core"], data.get("tank") or ("key" if source == "API credits" else ""))
         fallback = _pin_fallback(home, facts, thread, pin, source, ending)
+    if auth_block:
+        recovery = "Your message is kept. I’ll retry automatically."
+        candidate = fallback
+        # The notice is sent on the first block and deduplicated for the episode.
+        if candidate is None and pin_failed:
+            candidate = _pin_fallback(home, facts, thread, pin, source, ending, threshold=1)
+        if candidate:
+            label = body_label(candidate[0], candidate[1], candidate[3])
+            when = " meanwhile." if fallback else " if the retry is also blocked."
+            recovery = f"Your message is kept. The seat carries on with {label}{when}"
+        for letter, channel in _person_dms(home, facts, thread, include=auth_block["command"]):
+            notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
+                   recovery, about=letter, channel=channel, passive=True)
     for letter in letters:
         ident, author = letter.id, str(letter.data.get("from", ""))
         if cause == "failed" and failure_origin == "home" and ident not in failure_letters:
@@ -2336,7 +2349,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             continue
         if fallback:
             channel = channels.get(ident)
-            if channel and author.startswith(("p-", "person:")):
+            if not auth_block and channel and author.startswith(("p-", "person:")):
                 notice(home, facts, "start-failed", f"{thread}:{ident}",
                        "The pinned body couldn't start." + _body_origin(facts, strand, gen),
                        "Your message stays queued on this thread.",

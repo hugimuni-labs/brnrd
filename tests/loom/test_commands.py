@@ -1054,3 +1054,68 @@ def test_named_wake_reports_an_active_login_block(tmp_path, monkeypatch):
         loom.halt()
         kill_bodies(loom)
     assert not loom.errors
+
+
+@pytest.mark.parametrize("signed_out", [True, False], ids=["sign-in", "startup"])
+def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypatch, signed_out):
+    from brr.loom.runtime import loom as runtime, usage
+    from test_lifecycle import _parked_home
+
+    restored = tmp_path / "restored"
+    failure = "Failed to authenticate: OAuth session expired" if signed_out else "startup failed"
+    home = _parked_home(
+        tmp_path, monkeypatch, left="100",
+        run=f"from pathlib import Path\nimport time\n"
+            f"if not Path({str(restored)!r}).exists(): raise SystemExit({failure!r})\n"
+            "time.sleep(30)",
+    )
+    monkeypatch.setattr(runtime, "AUTH_RETRY_SECONDS", 0.1)
+    def spend(home, *, paced, exclude=""):
+        assert not paced
+        return "spare"
+
+    monkeypatch.setattr(adapters, "spend_choice", spend)
+    if signed_out:
+        spare = home.root / "loom/bodies/spare/run"
+        spare.write_text(spare.read_text().replace(
+            "time.sleep(30)", f"while not pathlib.Path({str(restored)!r}).exists(): time.sleep(0.05)"
+        ))
+    original_reading = usage.reading
+
+    def reading(home, shell, after=0, **kwargs):
+        if shell == "claude" and after:
+            if restored.exists():
+                return {"windows": [{"name": "week"}], "at": time.time()}
+            return {"windows": [], "error": "log in", "at": time.time()}
+        return original_reading(home, shell, after, **kwargs)
+
+    monkeypatch.setattr(usage, "reading", reading)
+    loom = Loom(home.root)
+    loom.start()
+    try:
+        def ended():
+            return [f for f in loom.facts() if f.kind == "attempt.ended"
+                    and f.data.get("thread") == "inbox"]
+
+        wait_until(lambda: len(ended()) >= 2, 15, loom.dump)
+        assert ended()[1].data["dispositions"][0]["reason"] == adapters.PIN_FALLBACK
+        wait_until(home.starts.is_file, 10, loom.dump)
+        assert _leases(loom, "inbox")[:3] == [("claude", "echo"), ("claude", "echo"), ("spare", "")]
+        if signed_out:
+            assert adapters.resolve_seat(loom.home, loom.facts(), "inbox")[2].endswith(
+                "Claude Code is logged out")
+            wait_until(lambda: any("carries on with spare" in m["body"] for m in home.sent), 10, loom.dump)
+            assert sum("claude auth login" in m["body"] for m in home.sent) == 1
+            restored.touch()
+            assert adapters.resolve_seat(loom.home, loom.facts(), "inbox")[:3] == (
+                "claude", "echo", adapters.SEAT_PIN)
+            home.person.says("back", "pick up from here")
+            wait_until(lambda: len(_leases(loom, "inbox")) >= 4, 15, loom.dump)
+            assert _leases(loom, "inbox")[3] == ("claude", "echo")
+            wait_until(lambda: any(
+                f.kind == "body.started" and f.data.get("gen") == 4 for f in loom.facts()
+            ), 10, loom.dump)
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors

@@ -849,7 +849,7 @@ def burn_fuel(home) -> tuple[str, float] | None:
     return None
 
 
-def spend_choice(home, *, paced: bool = True) -> str | None:
+def spend_choice(home, *, paced: bool = True, exclude: str = "") -> str | None:
     """Pin an eligible engine in spend order when there is a choice of engines.
 
     ``paced`` is the resident's own initiative rule (``send --spend``): the engine must also be ahead of
@@ -868,6 +868,8 @@ def spend_choice(home, *, paced: bool = True) -> str | None:
     candidates = preferences.get("spend.burn", installed)
     now = time.time()
     for shell, windows in _spend_readings(home, installed, candidates, preferences.get("spend.keep"), now):
+        if shell == exclude:
+            continue
         if not paced or ahead({"windows": windows}, now, share=share_for(home, shell)):
             return shell
     line = fuels(home, installed[0])
@@ -906,23 +908,23 @@ def prefer(home, role: str, body: str | None) -> None:
     atomic_write(path, "\n".join(lines) + "\n" if lines else "")
 
 
-def failed_at_start(data):
+def failed_at_start(data, *, include_auth=False):
     from brr.runner_failures import HOST_SUSPENDED, TRANSPORT_ERROR, classify_failure
 
     evidence = data.get("evidence", {})
     return (data.get("cause") == "failed" and not evidence.get("home_failure")
-            and not evidence.get("core_limit") and not evidence.get("auth_block")
+            and not evidence.get("core_limit") and (include_auth or not evidence.get("auth_block"))
             and not evidence.get("reads")
             and not any(value is not None for value in (evidence.get("first_word_s") or {}).values())
             and classify_failure(detail=evidence.get("tail")) not in {HOST_SUSPENDED, TRANSPORT_ERROR})
 
 
-def _pin_fallback(home, facts, thread, pin, source, ending=None):
+def _pin_fallback(home, facts, thread, pin, source, ending=None, *, threshold=2):
     """A credit refusal or two startup failures make an alternative eligible."""
     from brr.runner_failures import CREDIT_BALANCE_TOO_LOW
 
     from .ledger import LedgerView, kind_facts
-    from .usage import dry_until_for
+    from .usage import collector_failed, dry_until_for, reading
 
     # An omitted tank and @plan both boot the subscription.
     pin_choice = (pin[0], pin[1], pin[2] or "plan")
@@ -935,6 +937,7 @@ def _pin_fallback(home, facts, thread, pin, source, ending=None):
     completed = None
     funded = None
     credit_refused = False
+    auth = None
     for fact in reversed(history):
         data = fact.data
         if data.get("thread") != thread:
@@ -951,10 +954,15 @@ def _pin_fallback(home, facts, thread, pin, source, ending=None):
         finished = (ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}
                     and (ended.get("code") in (None, 0) or ended.get("evidence", {}).get("reads")))
         same_body = (choice[0], choice[1], tank or "plan") == pin_choice
-        if same_body and len(failures) < 2 and not credit_refused:
+        if same_body and len(failures) < threshold and not credit_refused:
             if data.get("body_source") == source:
-                if not failed_at_start(ended):
+                blocked = ended.get("evidence", {}).get("auth_block")
+                if not failed_at_start(ended, include_auth=True):
                     return None
+                if failures and (blocked or {}).get("episode") != (auth or {}).get("episode"):
+                    return None
+                if not failures:
+                    auth = blocked
                 failures.append(ended)
                 tail = str(ended.get("evidence", {}).get("tail") or "")
                 credit_refused = tank == "key" and CREDIT_BALANCE_TOO_LOW.search(tail) is not None
@@ -970,25 +978,37 @@ def _pin_fallback(home, facts, thread, pin, source, ending=None):
             if dry_until_for(home, shell, tank=tank) is None:
                 break
             funded = None
-        if not credit_refused and len(failures) == 2 and completed is not None:
-            last = failures[0]
-            tail = " ".join(str(last.get("evidence", {}).get("tail") or "").split())
-            why = tail or f"exit {last.get('code')}"
-            shell, core, tank = completed
-            return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {why}", tank
+        if not credit_refused and len(failures) == threshold and completed is not None:
+            break
     if not credit_refused:
-        return None
+        if len(failures) < threshold:
+            return None
+        funded = completed
+        if auth:
+            from .loom import AUTH_RETRY_SECONDS
+
+            after = auth.get("blocked_at", auth["retry_at"] - AUTH_RETRY_SECONDS)
+            gauge = reading(home, "claude", after=after, fresh=True) if ending is None else None
+            if (gauge and gauge.get("at", 0) > after and gauge.get("windows")
+                    and not collector_failed(gauge)):
+                return None
+            if funded and (funded[0] == "claude" or
+                           dry_until_for(home, funded[0], tank=funded[2]) is not None):
+                funded = None
     if funded is None:
         try:
-            shell = spend_choice(home, paced=False)
+            shell = (spend_choice(home, paced=False) if credit_refused
+                     else spend_choice(home, paced=False, exclude=pin[0]))
         except ValueError:
             return None
         if shell is None:
             return None
         funded = (shell, "", "plan")
     shell, core, tank = funded
-    tail = " ".join(failures[-1]["evidence"]["tail"].split())
-    return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {tail}", tank
+    last = failures[-1] if credit_refused else failures[0]
+    tail = " ".join(str(last.get("evidence", {}).get("tail") or "").split())
+    why = "Claude Code is logged out" if auth else tail or f"exit {last.get('code')}"
+    return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {why}", tank
 
 
 def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None):

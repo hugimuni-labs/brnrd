@@ -916,7 +916,9 @@ class Router:
                 if auth and (shell == "claude" or (auth["command"] and not explicit)):
                     if not fallback and source != "wake word" and time.time() < auth["retry_at"]:
                         continue
-                    if not explicit:
+                    # A retry of the same pin belongs to its startup streak.
+                    retry_pin = source == SEAT_PIN and core == auth["core"] and not auth["command"]
+                    if not explicit and not retry_pin:
                         shell, core, source, tank = "claude", auth["core"], "login recovery", ""
                 choice = (shell, core)
                 if (not fallback and tank not in {"key", "native"}
