@@ -249,6 +249,19 @@ def _asks_once(unit: list[str], seen: dict[str, str]) -> list[str]:
     return out
 
 
+GONE_WIDTH = 100
+
+
+def _gone_label(key: str) -> str:
+    """What a row that left is called: enough of its first line to know which one, never the row again.
+
+    A goal row is one line of a thousand characters; said whole when it arrived, it was said whole a
+    second time on leaving (seen 2026-12-27 01:40Z: three goals, twice).
+    """
+    line = key.split("\n")[0]
+    return line if len(line) <= GONE_WIDTH else line[:GONE_WIDTH].rstrip() + "…"
+
+
 def _slot(key: str) -> str:
     """The place a line holds: a line that changed in place (``body:``, ``asks:``,
     one ``opened:`` thread, the session pace) is said anew, never also as gone."""
@@ -322,7 +335,7 @@ def _news(text: str, state: dict, plan_changed: bool, *,
     # A thread line that changed is said anew, not gone: its slot (``opened: <thread>``, ``idle:``) is still here.
     slots = {_slot(key) for key in said}
     footer_prefixes = ("wakes at: ", "held next: ")
-    body.extend("gone: " + key.split("\n")[0] for key in state.get("said", [])
+    body.extend("gone: " + _gone_label(key) for key in state.get("said", [])
                 if not letters_only and key not in said and _slot(key) not in slots
                 and not key.startswith(("status:", PRICE, *footer_prefixes)))
     if not body and not letters:
