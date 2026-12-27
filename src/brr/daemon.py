@@ -4704,6 +4704,17 @@ def _change_token(payload: dict[str, object]) -> str:
             key: value for key, value in card.items()
             if key not in {"age_seconds", "state_moved_seconds"}
         }
+    # ``outbound.oldest_pending_age_seconds`` is the wall-clock age of the
+    # oldest staged outbox file: it grows every heartbeat while the state is
+    # unchanged, so folding it in made the token move on the clock alone (and
+    # trip the Stop/post-tool gates keyed on it). The age stays in the portal
+    # state file for readers; only its drift is kept out of the token.
+    outbound = stable.get("outbound")
+    if isinstance(outbound, dict):
+        stable["outbound"] = {
+            key: value for key, value in outbound.items()
+            if key != "oldest_pending_age_seconds"
+        }
     # ``heddles[].brightness`` is a *decay curve*: it moves every heartbeat
     # for as long as a heddle has ever been lit, whether or not anything
     # happened. Folding it in put a self-moving value back inside the token

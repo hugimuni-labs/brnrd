@@ -317,7 +317,11 @@ def _parse_block(lines: list[str], base_indent: int) -> tuple[dict[str, Any], in
             i = j
             continue
         if val:
-            result[key] = _coerce(val)
+            # ``to:`` addresses a child by its spawn edge — 12 hex digits,
+            # which can be all decimal (``012345678901``) — or by run id.
+            # It is an identifier, never a number: read as an int, the id
+            # loses its leading zero and matches no child.
+            result[key] = _unquoted(val) if key == "to" else _coerce(val)
             i += 1
         else:
             child_indent = indent + 2
@@ -334,6 +338,12 @@ def _parse_block(lines: list[str], base_indent: int) -> tuple[dict[str, Any], in
     return result, i
 
 
+def _unquoted(val: str) -> str:
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+        return val[1:-1]
+    return val
+
+
 def _coerce(val: str) -> Any:
     if val in ("true", "True"):
         return True
@@ -341,12 +351,17 @@ def _coerce(val: str) -> Any:
         return False
     if val in ("null", "None", "~"):
         return None
-    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-        return val[1:-1]
+    text = _unquoted(val)
+    if text != val:
+        return text
     try:
-        return int(val)
+        number = int(val)
     except ValueError:
         return val
+    # Only the canonical decimal spelling is a number: an id-like scalar
+    # such as a spawn edge ``012345678901`` must keep its text, or ``str()``
+    # of the int drops the leading zero and the id matches nothing.
+    return number if str(number) == val else val
 
 
 # ── Atomic file I/O ──────────────────────────────────────────────────

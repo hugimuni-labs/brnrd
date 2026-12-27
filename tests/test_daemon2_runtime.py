@@ -982,6 +982,47 @@ def test_to_delivers_steer_to_child(tmp_path: Path, child_status: str) -> None:
     assert runtime2._child_allowance("ask1", child.run, edge) == 20_050_000
 
 
+def test_to_steers_a_child_whose_edge_is_decimal_with_a_leading_zero(
+        tmp_path: Path) -> None:
+    """A 12-hex spawn edge can be all decimal digits, leading zero included.
+
+    ``to: 012345678901`` read through the number-coercing frontmatter parser
+    came back as ``12345678901``, matched no child, and created no
+    dispatch_message. The edge is an identifier and must stay text.
+    """
+    home = tmp_path / "home"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "AGENTS.md").write_text("# Test\n")
+    inbox = home / "dispatch" / "inbox"
+    edge = "012345678901"
+    to_shell = tmp_path / "to-shell"
+    _verb_shell(
+        to_shell,
+        ("to.md",
+         f"---\nto: {edge}\n---\nallowance: +50k\nHere is the steer.\n"),
+    )
+    protocol.create_event(
+        inbox, "telegram", "Steer the child",
+        conversation_key="c", trust_tier="owner", ask_id="ask1")
+    runtime = Daemon2(repo, home, runtime_dir=tmp_path / "runtime",
+                      runner_name="fake",
+                      runner_config={"runner_cmd": [str(to_shell)]},
+                      tick_seconds=0.02)
+    runtime.supervisor.register("ask1", "c", "run-parent", edge, "run-child")
+    runtime._run_id = lambda: "run-parent"
+    result = runtime.once(role="resident")
+    assert result is not None
+    pending = runtime.door.pending()
+    steer_msgs = [e for e in pending
+                  if e.get("source") == "dispatch_message"
+                  and e.get("spawn_message_for_run") == "run-child"]
+    assert steer_msgs, (
+        "no dispatch_message created for child id 012345678901 by to: verb")
+    assert "Here is the steer" in steer_msgs[0].get("body", "")
+    assert steer_msgs[0]["allowance_tokens"] == 20_050_000
+
+
 def test_halt_ends_seat_and_replies(tmp_path: Path) -> None:
     """halt: ends the seat and uses the body as the reply."""
     home = tmp_path / "home"

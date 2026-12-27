@@ -2151,6 +2151,46 @@ def test_live_portal_state_file_summarizes_run_attention(tmp_path):
     assert payload2["budget"]["elapsed_seconds"] >= payload["budget"]["elapsed_seconds"]
 
 
+def test_live_portal_state_change_token_ignores_the_oldest_pending_age(tmp_path):
+    """The oldest pending file's age is a clock reading, not a state change.
+
+    It stays in ``portal-state.json`` for readers, but with nothing else
+    changed its growth must not move ``change_token`` — otherwise the token
+    (and every gate keyed on it) moves by itself on the heartbeat.
+    """
+    brr_dir = tmp_path / ".brr"
+    inbox = brr_dir / "inbox"
+    outbox = brr_dir / "outbox" / "evt-A"
+    outbox.mkdir(parents=True)
+    protocol.create_event(inbox, source="github", body="current")
+    current = protocol.list_pending(inbox)[0]
+    protocol.set_status(current, "processing")
+    draft = outbox / "draft.md"
+    draft.write_text("queued reply\n", encoding="utf-8")
+    os.utime(draft, (time.time() - 10, time.time() - 10))
+    task = Run(
+        id="run-1", event_id=current["id"], body="work", status="running",
+        env="host", meta={"branch_name": "brr/live-state"},
+    )
+    kwargs = dict(
+        phase="running", attempt=1, runner_name="codex",
+        card_state={"last": "working"},
+        output_stats={"current": 1, "other": 2, "outbound": 3},
+        start_monotonic=daemon.time.monotonic(),
+    )
+    path = daemon._write_live_portal_state(
+        outbox, inbox, current["id"], task, **kwargs)
+    first = json.loads(path.read_text(encoding="utf-8"))
+    assert first["outbound"]["oldest_pending_age_seconds"] is not None
+
+    os.utime(draft, (time.time() - 40, time.time() - 40))
+    daemon._write_live_portal_state(outbox, inbox, current["id"], task, **kwargs)
+    second = json.loads(path.read_text(encoding="utf-8"))
+    assert second["outbound"]["oldest_pending_age_seconds"] >= (
+        first["outbound"]["oldest_pending_age_seconds"] + 25)
+    assert second["change_token"] == first["change_token"]
+
+
 def test_live_portal_state_flags_stale_card(tmp_path):
     # 2026-07-05: a card that hasn't changed in a while is itself a signal
     # the resident should see — mirrors the pending-event framing fix from
