@@ -259,3 +259,14 @@ def test_checkpoint_fallback_counts_are_reported_each_window():
     assert len(lines) == 2
     assert lines[0].endswith("checkpoint_fallback advance.late-fact=3")
     assert lines[1].endswith("checkpoint_fallback 0")
+
+
+def test_steps_name_wall_delay_even_when_no_cpu_is_used(monkeypatch):
+    before = tally.snapshot()
+    monkeypatch.setattr(tally.time, "monotonic", lambda: 10.0)
+    monkeypatch.setattr(tally.time, "thread_time", lambda: 2.0)
+    lap = tally.laps("observe", wall=True)
+    monkeypatch.setattr(tally.time, "monotonic", lambda: 78.0)
+    lap("displace")
+    steps = Gauge._steps(before, tally.snapshot())
+    assert "wall.observe.displace 1/68000ms" in steps

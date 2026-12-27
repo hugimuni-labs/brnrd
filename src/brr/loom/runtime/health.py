@@ -249,7 +249,7 @@ class Health:
             watchdog.daemon = True
             watchdog.start()
         try:
-            with probe(f"step.{step}"):
+            with probe(f"step.{step}", wall=True):
                 fn(*args)
         except Exception as exc:
             self._failed(step, exc, backoff)

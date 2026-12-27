@@ -4639,17 +4639,19 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     from .router import Router
     if router is None:
         router = Router(home)
+    timed = laps("tick", wall=True)
     lane = getattr(router, "start_lane", None)
     asked = None
     if lane is not None:
         lane.collect(bodies)
         # Taken before the read below, so the answer sees all the worker wrote before it asked.
         asked = lane.take()
-    timed = laps("tick")
+    timed("start-collect")
 
     def lap(stage: str) -> None:
         timed(stage)
         router.keep()
+        timed("keep")
 
     _unstick(home)
     from .checkpoint import Fallback as CheckpointFallback, LockContended, checkpoint_exists
@@ -4681,7 +4683,7 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     if deferred and shared is None:
         # No checkpointed view to serve yet and a writer holds the folder lock:
         # leave the whole tick for the next one; the lease still gets renewed.
-        router.keep()
+        lap("read-deferred")
         return
     if shared is not None:
         if router.shared is not shared:
@@ -4728,7 +4730,7 @@ def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         # max_skew + margin before its end, and no other holder can take it sooner,
         # so asking again per observer only reopens the lease file (seven times a
         # tick, each a lock-file open that waits behind the board thread).
-        observe_lap = laps("observe")
+        observe_lap = laps("observe", wall=True)
         armed = router.armed()
         observe_lap("armed")
         presence = getattr(router, "presence", None)
