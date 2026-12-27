@@ -49,5 +49,10 @@ core_text, occasion = wake_parts(os.environ)
 system = ["--append-system-prompt-file", os.environ["BRNRD_CORE"]] if core_text else []
 # An empty core leaves the model to Claude Code: the person's own /model.
 model = ["--model", core] if core else []
+# The loom creates scratch before launch. Direct adapter calls may omit it.
+scratch = (room.parent if room.name == "self" else room) / "tmp"
+if scratch.is_dir():
+    from brr.loom.runtime.claude_scratch import short_path
+    os.environ["CLAUDE_CODE_TMPDIR"] = str(short_path(scratch))
 os.execvp("claude", ["claude", "-p", *model, "--settings", str(path), *system,
                      "--dangerously-skip-permissions", "--", occasion])

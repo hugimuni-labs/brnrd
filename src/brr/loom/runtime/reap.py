@@ -1387,6 +1387,9 @@ class Reaper:
             append(self.home, Fact(kind="room.reaped", by=f"loom:{install}", id=f"room.reaped:{self._key(path)}",
                                    data=data))
             self.log(self.home, f"reaped {what} {path}")
+        if what == "room":
+            from .claude_scratch import remove_alias
+            remove_alias(path / "tmp")
         _delete_tree(path)
 
 

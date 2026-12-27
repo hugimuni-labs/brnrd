@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import reap, scar_log
+from brr.loom.runtime.claude_scratch import short_path
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.selfrepo import _commit, git, init_self, room as clone_room
@@ -65,12 +66,17 @@ def test_the_loop_reaps_only_what_is_held_elsewhere(tmp_path, monkeypatch):
     log.write_text("x" * 100)
     monkeypatch.setattr(reap, "LOG_MAX", 50)
 
+    scratch = done / "tmp"
+    scratch.mkdir(exist_ok=True)
+    alias = short_path(scratch)
     looming = Loom(home.root, tick=0.01)
     looming.start()
     try:
         wait_until(lambda: "reap: " in _text(log), 20, looming.dump)
+        assert not alias.is_symlink()
     finally:
         looming.halt()
+        alias.unlink(missing_ok=True)
     assert not looming.errors
 
     found = _reaped(home)
