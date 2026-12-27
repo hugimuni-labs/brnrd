@@ -23,8 +23,8 @@ header,section,footer{padding:3rem 7vw}
 .intro{max-width:23em;margin:1.6rem auto;font-size:1.25rem}
 .actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.45rem 2rem}
 a{display:inline-block;color:inherit;padding:.75rem 0;text-underline-offset:.32em}
-.book{background:var(--apricot);color:var(--ink);padding:1rem 1.6rem;text-decoration:none;border-radius:3px}
-.book span{margin-left:.5em}
+.book{background:var(--apricot);color:var(--ink);padding:1rem clamp(.75rem,calc(25vw - 4.25rem),1.6rem);text-decoration:none;border-radius:3px}
+.book svg{margin-left:.4em;vertical-align:-.13em}
 .book:hover{background:var(--accent);color:var(--paper)}
 a:focus-visible{outline:3px solid currentColor;outline-offset:5px}
 .book:focus-visible{outline-color:var(--ink)}
