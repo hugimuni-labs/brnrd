@@ -182,5 +182,13 @@
   "src/frontend/static/gifts/previews/ollivier-depannage.webp": {
     "max_bytes": 29577,
     "reason": "Preview thumbnail of the Ollivier Dépannage gift page on the /gifts/ index, served beside it at /gifts/previews/ollivier-depannage.webp; moved from hugimuni.fr on Arseni's word 2026-12-21"
+  },
+  "src/frontend/static/gifts/sage-femme-arles/fonts/cormorant-garamond-latin-500-normal.woff2": {
+    "max_bytes": 21908,
+    "reason": "Local cormorant-garamond-latin-500-normal for the Arles midwife gift preview. Preserves approved line breaks without sending visitors to an external font service. OFL license alongside."
+  },
+  "src/frontend/static/gifts/sage-femme-arles/fonts/source-sans-3-latin-400-normal.woff2": {
+    "max_bytes": 15524,
+    "reason": "Local source-sans-3-latin-400-normal for the Arles midwife gift preview. Preserves approved line breaks without sending visitors to an external font service. OFL license alongside."
   }
 }
