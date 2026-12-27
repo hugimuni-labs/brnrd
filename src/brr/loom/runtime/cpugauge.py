@@ -20,6 +20,9 @@ not the CPU total. An unfinished tick cannot report until it returns.
 A second line, ``gauge: steps ...``, names the rest in the same form, biggest first, those at 1ms or more:
 ``step.<name>`` is one guarded step of the loop, ``tick.<stage>`` a stage of ``tick_once`` (stage ms add to
 ``tick``), ``rc.<stage>`` a stage of the board's ``compute`` (they add to ``recompute``).
+Rows prefixed with ``wall.`` count only laps taking at least 100 ms and report
+elapsed time, including blocked or descheduled time. Observe laps are nested
+inside the tick observe lap.
 
 The shares are per core. Threads are keyed by name (``threading`` name, as the profiles use) and
 summed when several share one. A thread that began inside the window counts from its birth; one that
@@ -201,7 +204,7 @@ class Gauge:
 
     @staticmethod
     def _steps(before: dict, after: dict) -> str:
-        """Every other row the tally keeps (a loop step, a ``tick`` stage, a board ``rc`` stage), CPU ms, biggest first."""
+        """Every other row the tally keeps (a loop step, a ``tick`` stage, a board ``rc`` stage), CPU or explicitly labeled wall ms, biggest first."""
         spent = []
         partitions = {name.split(".", 1)[0] for name, (n, _) in after.items()
                       if name.startswith(("bodycpu.", "pubcpu.")) and n > before.get(name, (0, 0.0))[0]}

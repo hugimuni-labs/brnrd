@@ -191,3 +191,57 @@ def test_reexec_waits_for_active_and_queued_sends_before_closing_inputs(home, he
         gate.set()
         router.speaker.settle(5)
         router.speaker.close()
+
+
+def test_tick_stays_responsive_during_an_attachment_transport(home, tmp_path, monkeypatch):
+    from pathlib import Path
+    import subprocess
+
+    from brr.loom.runtime import speak as transport
+    from brr.loom.runtime.loom import tick_once
+    from brr.loom.runtime.verbs_wishes import store_host_file
+
+    home, seat = home
+    file = tmp_path / "photo.png"
+    file.write_bytes(b"fake image")
+    stored = store_host_file(home, str(file))
+    key = write_send(seat, to=CHANNEL, sender=seat.name, body="photo",
+                     attach=f"{stored['sha256']} {stored['name']}")
+    entered, release = threading.Event(), threading.Event()
+    real_carries = transport.carries
+    real_run = subprocess.run
+
+    def carries(home):
+        name, folder, flags = real_carries(home)["mine"]
+        return {"mine": (name, folder, {*flags, "attach"})}
+
+    def run(argv, *args, **kwargs):
+        if Path(argv[0]).name != "out":
+            return real_run(argv, *args, **kwargs)
+        assert threading.current_thread().name == "speech"
+        assert "attach-name: photo.png" in Path(argv[1]).read_text()
+        entered.set()
+        assert release.wait(30)
+        return subprocess.CompletedProcess(argv, 0, '{"ids": [1], "attach": {"sent": true}}', "")
+
+    monkeypatch.setattr(transport, "carries", carries)
+    monkeypatch.setattr(subprocess, "run", run)
+    _ingest(home)
+    router = Router(home)
+    router.speaker = Speaker(home)
+    try:
+        router.speak_out(router.begin_tick(read_facts(home)))
+        assert entered.wait(5)
+        began = time.monotonic()
+        tick_once(home, {}, "fake", "fake", router)
+        assert time.monotonic() - began < 1
+        assert router.speaker.busy(key)
+        assert not _spoken(home, key)
+        release.set()
+        assert router.speaker.settle(5)
+        router.speak_out(router.begin_tick(read_facts(home)))
+        assert _spoken(home, key)
+    finally:
+        release.set()
+        router.speaker.close()
+        router.speaker.thread.join(5)

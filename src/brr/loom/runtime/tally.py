@@ -28,16 +28,25 @@ def add(name: str, cpu: float) -> None:
 class probe:
     """``with probe("recompute"): ...`` counts the block once and adds its thread CPU."""
 
-    def __init__(self, name: str):
-        self.name = name
+    def __init__(self, name: str, *, wall: bool = False):
+        self.name, self.wall = name, wall
 
     def __enter__(self):
+        self.wall_start = time.monotonic() if self.wall else None
         self.start = time.thread_time()
         return self
 
     def __exit__(self, *exc):
         add(self.name, time.thread_time() - self.start)
+        if self.wall_start is not None:
+            _slow_wall(self.name, self.wall_start, time.monotonic())
         return False
+
+
+def _slow_wall(name: str, start: float, end: float) -> None:
+    elapsed = end - start
+    if elapsed >= 0.1:
+        add(f"wall.{name}", elapsed)
 
 
 class laps:
@@ -46,13 +55,18 @@ class laps:
     One timer for a long body that cannot be re-indented into ``with`` blocks. Call it at the end of each stage.
     """
 
-    def __init__(self, prefix: str):
+    def __init__(self, prefix: str, *, wall: bool = False):
         self.prefix, self.last = prefix, time.thread_time()
+        self.wall = time.monotonic() if wall else None
 
     def __call__(self, name: str) -> None:
         now = time.thread_time()
         add(f"{self.prefix}.{name}", now - self.last)
         self.last = now
+        if self.wall is not None:
+            wall_now = time.monotonic()
+            _slow_wall(f"{self.prefix}.{name}", self.wall, wall_now)
+            self.wall = wall_now
 
 
 def counted(name: str):
