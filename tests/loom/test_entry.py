@@ -164,6 +164,18 @@ def test_a_room_made_before_the_shim_converges_at_its_next_wake(home, tmp_path):
         remove_alias(scratch)
     assert not alias.is_symlink()
     assert scratch.is_dir()
+    alias.write_text("occupied")
+    env["CLAUDE_CODE_TMPDIR"] = str(tmp_path / "inherited")
+    try:
+        fallback = subprocess.run([sys.executable, str(run), str(prepared), "opus"], env=env,
+                                  capture_output=True, text=True)
+        assert fallback.returncode == 0, fallback.stderr
+        assert fallback.stdout == "\n"
+        assert len(fallback.stderr.splitlines()) == 1
+        assert "alias is occupied" in fallback.stderr
+        assert alias.read_text() == "occupied"
+    finally:
+        alias.unlink()
     text = hooks.read_text()
     commands = [h["command"] for group in json.loads(text)["hooks"].values()
                 for entry_ in group for h in entry_["hooks"]]

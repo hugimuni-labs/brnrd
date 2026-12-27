@@ -53,6 +53,11 @@ model = ["--model", core] if core else []
 scratch = (room.parent if room.name == "self" else room) / "tmp"
 if scratch.is_dir():
     from brr.loom.runtime.claude_scratch import short_path
-    os.environ["CLAUDE_CODE_TMPDIR"] = str(short_path(scratch))
+    try:
+        os.environ["CLAUDE_CODE_TMPDIR"] = str(short_path(scratch))
+    except (OSError, ValueError) as exc:
+        os.environ.pop("CLAUDE_CODE_TMPDIR", None)
+        reason = " ".join(str(exc).splitlines())
+        print(f"Claude scratch: using the default temp directory ({reason})", file=sys.stderr)
 os.execvp("claude", ["claude", "-p", *model, "--settings", str(path), *system,
                      "--dangerously-skip-permissions", "--", occasion])
