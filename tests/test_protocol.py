@@ -44,6 +44,17 @@ class TestFrontmatter:
         fm = protocol.parse_frontmatter(text)
         assert fm["count"] == 42
 
+    def test_coerce_keeps_leading_zero_ids_as_text(self):
+        text = "---\nto: 012345678901\nspawn_edge: 012345678901\n---\n"
+        fm = protocol.parse_frontmatter(text)
+        assert fm["to"] == "012345678901"
+        assert fm["spawn_edge"] == "012345678901"
+
+    def test_outbox_to_keeps_a_decimal_child_edge_as_text(self):
+        meta, _ = protocol.parse_outbox_message(
+            "---\nto: 012345678901\n---\nsteer\n")
+        assert meta["to"] == "012345678901"
+
 
 class TestEvents:
     def test_create_and_list(self, tmp_path):
