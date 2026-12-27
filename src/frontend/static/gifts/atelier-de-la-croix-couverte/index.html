@@ -48,7 +48,7 @@ html[lang=fr] #project span[lang=en],html[lang^=en] #project span[lang=fr]{displ
 <figure><img src="study.jpg" alt=""><figcaption><span data-fr="Étude illustrée · création fictive" data-en="Illustrative study · fictional design">Étude illustrée · création fictive</span></figcaption></figure></section>
 <section class="work" id="guide"><div><h2><span data-fr="Préparer mes photos" data-en="Prepare my photos">Préparer mes photos</span></h2><nav><a href="#face"><span data-fr="De face" data-en="Front">De face</span></a><a href="#profil"><span data-fr="De profil" data-en="Side">De profil</span></a><a href="#detail"><span data-fr="En détail" data-en="Detail">En détail</span></a></nav><div id="face"></div><div id="profil"></div><div id="detail"></div><h3 id="plate-title"></h3><p id="plate-copy"></p><figure class="plate"><img src="plate-1.jpg" alt=""><figcaption><span data-fr="Étude illustrée · création fictive" data-en="Illustrative study · fictional design">Étude illustrée · création fictive</span></figcaption></figure></div>
 <div id="project"><h2><span lang="fr">Demander un rappel</span><span lang="en">Request a call back</span></h2>
-<form id="request" hidden data-email="laurence.camus.68@sfr.fr" data-sms="" data-title="Demande de rappel">
+<form id="request" hidden data-email="atelierdecroixcouverte@gmail.com" data-sms="" data-title="Demande de rappel">
 <label><span lang="fr">Votre demande</span><span lang="en">Your request</span><select name="work" data-label="Demande" required><option value="" data-fr="Choisir…" data-en="Choose…">Choisir…</option><option value="Tapisserie : siège ou meuble à refaire" data-fr="Tapisserie : siège ou meuble à refaire" data-en="Upholstery: a seat or furniture to redo">Tapisserie : siège ou meuble à refaire</option><option value="Décoration" data-fr="Décoration" data-en="Decoration">Décoration</option><option value="Autre" data-fr="Autre" data-en="Other">Autre</option></select></label>
 <fieldset data-label="À conserver"><legend><span lang="fr">À conserver (facultatif)</span><span lang="en">Keep (optional)</span></legend><label><input type="checkbox" value="Le tissu"> <span lang="fr">Le tissu</span><span lang="en">The fabric</span></label><label><input type="checkbox" value="La forme"> <span lang="fr">La forme</span><span lang="en">The shape</span></label><label><input type="checkbox" value="Les finitions"> <span lang="fr">Les finitions</span><span lang="en">The trim</span></label></fieldset>
 <label><span lang="fr">Commune</span><span lang="en">Town</span><input type="text" name="town" data-label="Commune" required maxlength="80" autocomplete="address-level2"></label>
@@ -60,12 +60,12 @@ html[lang=fr] #project span[lang=en],html[lang^=en] #project span[lang=fr]{displ
 <div class="actions"><button class="send" value="mail"><span lang="fr">Préparer l’e-mail</span><span lang="en">Prepare the email</span></button><button class="send second" value="sms" hidden><span lang="fr">Préparer le SMS</span><span lang="en">Prepare the text message</span></button></div>
 <p class="note"><span lang="fr">Votre application s’ouvre avec le message prêt : c’est vous qui l’envoyez. Ce site n’enregistre rien.</span><span lang="en">Your own app opens with the message ready: you send it yourself. This site stores nothing.</span></p>
 </form>
-<div id="result" hidden><p><span lang="fr">Si rien ne s’est ouvert, copiez ce message et envoyez-le à</span><span lang="en">If nothing opened, copy this message and send it to</span> laurence.camus.68@sfr.fr</p><pre id="message"></pre>
+<div id="result" hidden><p><span lang="fr">Si rien ne s’est ouvert, copiez ce message et envoyez-le à</span><span lang="en">If nothing opened, copy this message and send it to</span> atelierdecroixcouverte@gmail.com</p><pre id="message"></pre>
 <div class="actions"><button id="copy" class="send second" type="button"><span lang="fr">Copier le message</span><span lang="en">Copy the message</span></button></div></div>
 <p id="form-status" role="status"></p>
 <noscript><p>Appelez ou écrivez avec les liens de cette page.</p></noscript>
 </div></section></main>
-<footer><strong>L&#x27;Atelier de la Croix Couverte</strong><address>Beaucaire<br><a href="tel:+33466024101">04 66 02 41 01</a><br><a href="mailto:laurence.camus.68@sfr.fr">laurence.camus.68@sfr.fr</a></address></footer>
+<footer><strong>L&#x27;Atelier de la Croix Couverte</strong><address>Beaucaire<br><a href="tel:+33466024101">04 66 02 41 01</a><br><a href="mailto:atelierdecroixcouverte@gmail.com">atelierdecroixcouverte@gmail.com</a></address></footer>
 <script>
 const alt = [["Fauteuil en tissu bordeaux vu de face", "Oxblood upholstered chair from the front"], ["Fauteuil bordeaux vu de profil", "Oxblood chair in profile"], ["Gros plan du galon et du tissage bordeaux", "Close-up of oxblood piping and woven upholstery"]];
 const items = [["face", "De face", "Front", "Cadrez le fauteuil entier, pieds compris.", "Fit the whole chair in the frame, including its feet."], ["profil", "De profil", "Side", "Montrez le dossier et la profondeur de l’assise.", "Show the backrest and the depth of the seat."], ["detail", "En détail", "Detail", "Photographiez la couture ou la zone à reprendre.", "Photograph the seam or the area that needs work."]];
@@ -76,7 +76,7 @@ let english = new URLSearchParams(location.search).get('lang') === 'en';
 let edited = false;
 let current;
 const langText = (fr,en) => english ? en : fr;
-const mailto = () => { mail.href = 'mailto:laurence.camus.68@sfr.fr?subject=' + encodeURIComponent(langText('Une question pour votre atelier','An enquiry for your studio')) + '&body=' + encodeURIComponent(draft.value); };
+const mailto = () => { mail.href = 'mailto:atelierdecroixcouverte@gmail.com?subject=' + encodeURIComponent(langText('Une question pour votre atelier','An enquiry for your studio')) + '&body=' + encodeURIComponent(draft.value); };
 function render() {
   const position = Math.max(0, items.findIndex(([id]) => '#' + id === location.hash));
   current = items[position];
