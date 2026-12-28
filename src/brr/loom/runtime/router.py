@@ -909,7 +909,7 @@ class Router:
             from .repos import AuthorError, require_body_author
             try:
                 text = seat_text(home, thread)
-                from .adapters import PIN_FALLBACK, SEAT_PIN, resolve_seat
+                from .adapters import PIN_FALLBACK, SEAT_PIN, resolve_seat, seat_body
                 shell, core, source, tank = resolve_seat(home, facts, thread, default, text)
                 fallback = source.startswith(PIN_FALLBACK)
                 explicit = fallback or source in {"wake word", "continue command"} or source.startswith("chosen by brnrd")
@@ -980,9 +980,15 @@ class Router:
                                     if d.get("thread") == thread and d.get("body") == body_label(*choice, tank)), None)
                     if command:
                         data["wake_letter"] = command["id"].removesuffix("#wake")
+                        if command.get("remember_body"):
+                            data["remember_body"] = True
                         if command.get("probe_core"):
                             data["probe_core"] = True
                         break
+            if thread == home.main_thread():
+                data["configured_pin"] = seat_body(text)
+                if (fallback or source in {SEAT_PIN, "quota recovery"}) and tank in {"", "plan"}:
+                    data["remember_body"] = True
             if pins.get(thread) == install:
                 # Counts whatever router leads: only the pinned install grants it.
                 data["pin"] = install
