@@ -1119,3 +1119,49 @@ def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypat
         loom.halt()
         kill_bodies(loom)
     assert not loom.errors
+
+
+def test_inbox_wake_survives_release_and_router_restart(tmp_path, monkeypatch):
+    from test_lifecycle import _parked_home
+
+    home = _parked_home(tmp_path, monkeypatch)
+    run = home.root / "loom/bodies/spare/run"
+    run.write_text(run.read_text().replace("time.sleep(30)", """
+from brr.loom.runtime.fakebody import Ctx
+ctx = Ctx(pathlib.Path(sys.argv[1]))
+for letter in ctx.owed():
+    ctx.send('thread:' + ctx.thread, note='ok', re=letter.id)
+"""))
+    for index in (1, 2):
+        loom = Loom(home.root)
+        home.person.says(f"switch-{index}", "/wake spare/y" if index == 1 else "more work")
+        loom.start()
+        try:
+            wait_until(lambda: sum(f.kind == "released" and f.data.get("thread") == "inbox"
+                                   for f in loom.facts()) >= index, 15, loom.dump)
+            assert _leases(loom, "inbox") == [("spare", "y")] * index
+        finally:
+            loom.halt()
+            kill_bodies(loom)
+        assert not loom.errors
+
+
+@pytest.mark.parametrize("cause,code,tank,expected", [
+    ("idle", 0, "", ("spare", "y")),
+    ("failed", 1, "", ("claude", "echo")),
+    ("idle", 1, "", ("claude", "echo")),
+    ("idle", 0, "key", ("claude", "echo")),
+])
+def test_recovery_requires_success_and_unchanged_pin(tmp_path, monkeypatch, cause, code, tank, expected):
+    from test_lifecycle import _parked_home
+
+    home = Loom(_parked_home(tmp_path, monkeypatch).root).home
+    attempt = {"thread": "inbox", "strand": "s", "gen": 1}
+    facts = [
+        Fact(kind="lease", by="loom:test", data=dict(
+            attempt, shell="spare", core="y", body_source=adapters.PIN_FALLBACK,
+            configured_pin="claude/echo", remember_body=True, tank=tank)),
+        Fact(kind="attempt.ended", by="loom:test", data=dict(attempt, cause=cause, code=code)),
+    ]
+    assert adapters.resolve_seat(home, facts, "inbox")[:2] == expected
+    assert adapters.resolve_seat(home, facts, "inbox", text="body: claude/opus\n")[:2] == ("claude", "opus")

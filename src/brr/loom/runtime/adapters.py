@@ -1011,6 +1011,35 @@ def _pin_fallback(home, facts, thread, pin, source, ending=None, *, threshold=2)
     return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {why}", tank
 
 
+def _working_inbox_body(facts, thread, configured):
+    """Replay successful recoveries only within the current seat configuration."""
+    from .ledger import LedgerView, kind_facts
+
+    history = (facts.seat_history.get(thread, ()) if isinstance(facts, LedgerView)
+               else kind_facts(facts, "lease", "attempt.ended"))
+    ends = {}
+    for fact in reversed(history):
+        data = fact.data
+        if data.get("thread") != thread:
+            continue
+        key = (data.get("strand"), data.get("gen"))
+        if fact.kind == "attempt.ended":
+            ends[key] = data
+            continue
+        if data.get("configured_pin") != configured:
+            break
+        ended = ends.pop(key, None)
+        if not ended or not data.get("remember_body"):
+            continue
+        if (ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}
+                and ended.get("code") in (None, 0) and data.get("tank") != "key"):
+            if data.get("body_source") == SEAT_PIN and configured:
+                if parse_choice(configured)[:2] == (data["shell"], data["core"]):
+                    return configured
+            return body_label(data["shell"], data["core"])
+    return None
+
+
 def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None):
     """``(shell, core, source, tank)``: one precedence rule, with a readable receipt of the winning setting."""
     from .config import load_config
@@ -1025,6 +1054,10 @@ def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None)
     if text is None:
         text = seat_text(home, thread)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
+    # Only inbox leases carry configured_pin. Other seats stop at the first lease.
+    working = _working_inbox_body(facts, thread, pinned or "")
+    if working and working != pinned:
+        pinned, seat = working, None
     if pinned:
         shell, core, tank = parse_choice(pinned)
         boot = (*seat, "") if seat and not tank else _tank_boot(home, shell, core, SEAT_PIN, tank)

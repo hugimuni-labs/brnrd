@@ -3079,8 +3079,11 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         if probe:
             disposition["probe_core"] = True
     if not isinstance(named, str) and (continuation or said[1]):
-        # A named molt continues on that body. A named wake selects one lease
-        # and clears the standing continuation.
+        # A direct inbox wake earns the next lease only after a successful run.
+        # Composer picks and explicit funding overrides stay temporary.
+        if (said and said[1] and not chosen and not molt and not named[2]
+                and thread == home.main_thread() and disposition.get("body")):
+            disposition["remember_body"] = True
         # Keep this separate from "body", which requests an immediate wake.
         disposition.update(thread=thread, continuation=label if continuation or molt else None)
     try:
