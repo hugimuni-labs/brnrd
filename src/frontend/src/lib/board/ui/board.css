@@ -3800,3 +3800,30 @@ html.phone-board body {
 		height: calc(var(--visible-height, 100dvh) - var(--demo-header));
 	}
 }
+
+/* iPad keeps the board beside the conversation while its keyboard shortens the window. */
+@media (min-width: 800px) {
+	.brd.ios {
+		position: fixed;
+		inset: var(--visible-top, 0px) 0 auto;
+		height: var(--visible-height, 100dvh);
+		overflow: hidden;
+		font-size: 14px;
+	}
+	.brd.ios > header {
+		height: 56px;
+		padding-block: 6px;
+	}
+	.brd.ios .topics-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
+	.brd.ios #compose .send {
+		min-height: 44px;
+		min-width: 44px;
+	}
+	.brd.ios #say {
+		font-size: 16px;
+	}
+}
