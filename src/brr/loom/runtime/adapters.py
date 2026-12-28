@@ -1054,10 +1054,10 @@ def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None)
     if text is None:
         text = seat_text(home, thread)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
-    if thread == home.main_thread():
-        working = _working_inbox_body(facts, thread, pinned or "")
-        if working and working != pinned:
-            pinned, seat = working, None
+    # Only inbox leases carry configured_pin. Other seats stop at the first lease.
+    working = _working_inbox_body(facts, thread, pinned or "")
+    if working and working != pinned:
+        pinned, seat = working, None
     if pinned:
         shell, core, tank = parse_choice(pinned)
         boot = (*seat, "") if seat and not tank else _tank_boot(home, shell, core, SEAT_PIN, tank)
