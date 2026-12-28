@@ -41,6 +41,7 @@
 	},
 	"dependencies": {
 		"lil-gui": "^0.21.0",
+		"pdfjs-dist": "6.5.438",
 		"three": "0.160.0"
 	}
 }

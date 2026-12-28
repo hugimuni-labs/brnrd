@@ -2,6 +2,7 @@
 	// Made on a phone: finished things by day, newest day first, with a search and one row of chips that scrolls
 	// sideways. A row is its title and one meta line; a tap opens the rest (verdict, cost, trail, Correct). The title of
 	// a thing sent to read (a page, a doc, a picture) opens the thing itself; its trail is the letter that carried it.
+	import { iosApp } from '$lib/iosApp';
 	import { verdictWord } from '../item.ts';
 	import { costKinds, costMissing, costShort } from '../cost.ts';
 	import Mark from '../../Mark.svelte';
@@ -102,7 +103,19 @@
 					<div class="made-body">
 						{#if href}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the thing itself, outside the app -->
-							<a class="title" {href} target="_blank" rel="external noopener">{s.title}</a>
+							<a
+								class="title"
+								{href}
+								target="_blank"
+								rel="external noopener"
+								onclick={(e) => {
+									if (iosApp() && s.sha && !s.url && s.kind === 'file') {
+										e.preventDefault();
+										const file = byLetter.get(s.letter)?.blobs?.find((f) => f.sha === s.sha);
+										b.attachment = { url: href, name: file?.name || s.title };
+									}
+								}}>{s.title}</a
+							>
 						{:else}
 							<b class="title">{s.title}</b>
 						{/if}
