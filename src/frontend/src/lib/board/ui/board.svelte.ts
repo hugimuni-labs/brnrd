@@ -93,6 +93,7 @@ const TYPING_QUIET_MS = 1200;
 export const WINDOW = 100;
 
 export class Board {
+	attachment = $state<{ url: string; name: string } | null>(null);
 	readonly demo: boolean;
 	store: Store;
 	// raw: a sync replaces the model whole and nothing writes into it; a deep proxy put a trap under every read of

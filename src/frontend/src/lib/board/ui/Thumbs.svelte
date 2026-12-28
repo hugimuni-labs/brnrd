@@ -2,6 +2,7 @@
 	// The files a letter carried: those sent from this page by their own blob: URL, else the ledger's (after a reload,
 	// or from another device) through the server. A picture is a thumbnail that opens it, anything else a name; a
 	// picture the server cannot give shows what it was, never a bare time (the 2026-12-10 20:54Z screenshots).
+	import { iosApp } from '$lib/iosApp';
 	import type { Queued } from '../outbox.ts';
 	import type { Thumb } from '../files.ts';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -36,7 +37,13 @@
 				target="_blank"
 				rel="noopener"
 				title={t.name}
-				onclick={(e) => e.stopPropagation()}
+				onclick={(e) => {
+					e.stopPropagation();
+					if (iosApp() && !t.image) {
+						e.preventDefault();
+						b.attachment = { url: t.url, name: t.name };
+					}
+				}}
 				>{#if t.image && !broken.has(t.url)}<img
 						src={t.url}
 						alt={t.name}

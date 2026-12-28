@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AttachmentReader from './AttachmentReader.svelte';
 	import { iosApp } from '$lib/iosApp';
 	import type { Letter } from '../types.ts';
 	import { timelineWishes, withWishAncestors } from '../timeline.ts';
@@ -718,7 +719,7 @@
 		const hide = () => document.hidden && remember();
 		// The desktop's keyboard (desk-flow §3, deskKeys.ts); a phone has none
 		const escape = (e: KeyboardEvent) => {
-			if (narrow || view !== 'board' || workView) return;
+			if (b.attachment || narrow || view !== 'board' || workView) return;
 			// Esc drops the box's dot before it closes anything (board-lens, his rule 2)
 			if (e.key === 'Escape' && b.about) {
 				e.preventDefault();
@@ -752,6 +753,9 @@
 	});
 </script>
 
+{#if b.attachment}
+	<AttachmentReader {...b.attachment} close={() => (b.attachment = null)} />
+{/if}
 {#if demoArtifact}
 	<dialog
 		bind:this={demoDialog}
