@@ -86,11 +86,11 @@
 	// iOS keeps the layout viewport tall while its keyboard shrinks and pans the visual viewport.
 	// Bound the whole board, including its fixed sheets, to the visible part, not just the writing dialog.
 	$effect(() => {
-		if (!narrow || !boardElement) return;
+		if ((!narrow && !app) || !boardElement) return;
 		const el = boardElement;
 		const root = document.documentElement;
 		const vv = window.visualViewport;
-		root.classList.add('phone-board');
+		if (narrow) root.classList.add('phone-board');
 		let dismissed = false;
 		let focusFrame = 0;
 		const isEditor = (target: EventTarget | null) =>
@@ -155,8 +155,10 @@
 			}
 			if (event.cancelable) event.preventDefault();
 		};
-		root.addEventListener('touchstart', start, { passive: true });
-		root.addEventListener('touchmove', move, { passive: false });
+		if (narrow) {
+			root.addEventListener('touchstart', start, { passive: true });
+			root.addEventListener('touchmove', move, { passive: false });
+		}
 		window.addEventListener('scroll', follow);
 		root.addEventListener('focusin', focusIn);
 		root.addEventListener('focusout', focusOut);
@@ -815,6 +817,7 @@
 
 <div
 	class="brd"
+	class:ios={!!app}
 	class:demo
 	bind:this={boardElement}
 	class:sheet-open={conversationOpen || (!!b.sheet && !workView)}
