@@ -1049,7 +1049,9 @@ def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None)
         return woken
     continued = _continuation_choice_full(facts, thread)
     if continued:
-        return continued[0], continued[1], "continue command", continued[2]
+        # A standing continuation retries like a seat pin. A fresh wake above still wins.
+        fallback = _pin_fallback(home, facts, thread, continued, "continue command")
+        return fallback or (continued[0], continued[1], "continue command", continued[2])
     seat = _api_credit_return(home, facts, thread)
     if text is None:
         text = seat_text(home, thread)

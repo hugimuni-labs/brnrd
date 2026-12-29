@@ -1057,7 +1057,8 @@ def test_named_wake_reports_an_active_login_block(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("signed_out", [True, False], ids=["sign-in", "startup"])
-def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypatch, signed_out):
+@pytest.mark.parametrize("continued", [False, True], ids=["seat", "continued"])
+def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypatch, signed_out, continued):
     from brr.loom.runtime import loom as runtime, usage
     from test_lifecycle import _parked_home
 
@@ -1091,6 +1092,12 @@ def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypat
 
     monkeypatch.setattr(usage, "reading", reading)
     loom = Loom(home.root)
+    if continued:
+        from brr.loom.runtime.ledger import append
+
+        append(loom.home, Fact(kind="letter.disposed", by="loom:aaaa", id="letter.disposed:cmd", data={
+            "dispositions": [{"id": "cmd", "outcome": "done", "thread": "inbox",
+                              "body": "claude/echo", "continuation": "claude/echo"}]}))
     loom.start()
     try:
         def ended():
@@ -1108,7 +1115,7 @@ def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypat
             assert sum("claude auth login" in m["body"] for m in home.sent) == 1
             restored.touch()
             assert adapters.resolve_seat(loom.home, loom.facts(), "inbox")[:3] == (
-                "claude", "echo", adapters.SEAT_PIN)
+                "claude", "echo", "continue command" if continued else adapters.SEAT_PIN)
             home.person.says("back", "pick up from here")
             wait_until(lambda: len(_leases(loom, "inbox")) >= 4, 15, loom.dump)
             assert _leases(loom, "inbox")[3] == ("claude", "echo")
