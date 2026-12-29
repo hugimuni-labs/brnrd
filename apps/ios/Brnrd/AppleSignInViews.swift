@@ -1,4 +1,5 @@
 import AuthenticationServices
+import VisionKit
 import SwiftUI
 
 struct AppleSignInControl: View {
@@ -63,31 +64,110 @@ struct AppleAccountChoice: View {
 
 struct AppleComputerSetup: View {
     @Bindable var model: AppModel
+    @State private var scanning = false
+    @State private var connecting = false
+    @State private var manual = false
+    private let link = URL(string: "https://brnrd.dev/mac")!
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("brnrd").font(.title.weight(.semibold))
-                Spacer()
-                Button { model.settings = true } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel("Settings")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    Text("brnrd").font(.title.weight(.semibold))
+                    Spacer()
+                    Button { model.settings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
+                }
+                Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 46))
+                    .foregroundStyle(Color.amber).padding(.top, 18)
+                Text("Set up your Mac").font(.largeTitle.bold())
+                Text("Your Mac does the work. Send it this link with AirDrop or Messages, then open brnrd there.")
+                    .foregroundStyle(Color.quiet)
+                ShareLink(item: link) {
+                    Label("Share brnrd.dev/mac", systemImage: "square.and.arrow.up")
+                }.buttonStyle(.bordered)
+                Divider()
+                Text("Back on your iPhone").font(.headline)
+                Text("Only connect a computer you control. Scan the square on your Mac, check the code, then confirm.")
+                if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
+                    Button { scanning = true } label: {
+                        Label("Scan Mac code", systemImage: "qrcode.viewfinder")
+                    }.buttonStyle(.borderedProminent).foregroundStyle(Color.void)
+                }
+                if manual || !model.computerCode.isEmpty {
+                    TextField("BR-XXXXXXXX", text: $model.computerCode)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                    Button(connecting ? "Connecting…" : "Connect computer") {
+                        connecting = true
+                        Task { await model.connectComputer(); connecting = false }
+                    }
+                    .buttonStyle(.borderedProminent).foregroundStyle(Color.void)
+                    .disabled(connecting || model.computerCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } else {
+                    Button("Enter a code from Mac or Linux") { manual = true }
+                }
+                if let note = model.computerNote { Text(note).foregroundStyle(Color.amber) }
+                if !connecting {
+                    Button("Check connection") {
+                        Task {
+                            await model.loadComputerStatus()
+                            if !model.needsComputer { model.board?.reload() }
+                            else { model.computerNote = "No connected computer found yet." }
+                        }
+                    }
+                }
             }
-            Text("Connect a computer").font(.title2.weight(.semibold))
-            Text("Run brnrd account connect in your project on the computer, then enter the code it shows.")
-                .foregroundStyle(Color.quiet)
-            TextField("BR-XXXXXXXX", text: $model.computerCode)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            Button("Connect computer") { Task { await model.connectComputer() } }
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(Color.void)
-                .disabled(model.computerCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if let note = model.computerNote { Text(note).foregroundStyle(Color.amber) }
-            Spacer()
+            .frame(maxWidth: 480, alignment: .leading).padding(24)
         }
-        .padding(24)
-        .background(Color.void)
+        .frame(maxWidth: .infinity).background(Color.void)
+        .sheet(isPresented: $scanning) {
+            NavigationStack {
+                MacScanner { code in
+                    model.computerNote = nil
+                    model.computerCode = code
+                    manual = true
+                    scanning = false
+                }
+                .navigationTitle("Scan your Mac")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Type instead") { manual = true; scanning = false } }
+            }
+        }
+    }
+}
+
+private struct MacScanner: UIViewControllerRepresentable {
+    let found: (String) -> Void
+
+    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        let found: (String) -> Void
+        init(_ found: @escaping (String) -> Void) { self.found = found }
+        func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem],
+                         allItems: [RecognizedItem]) {
+            for case .barcode(let item) in items {
+                guard let code = item.payloadStringValue, code.count == 11,
+                      code.range(of: "^BR-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$",
+                                 options: .regularExpression) != nil else { continue }
+                scanner.stopScanning()
+                found(code)
+                return
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(found) }
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
+                                                isHighlightingEnabled: true)
+        scanner.delegate = context.coordinator
+        return scanner
+    }
+    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
+        if !scanner.isScanning { try? scanner.startScanning() }
+    }
+    static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
+        scanner.stopScanning()
     }
 }
 

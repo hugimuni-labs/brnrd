@@ -30,9 +30,15 @@ class Account(Base):
     # in now lives in ``AccountIdentity``. These two stay written for every
     # GitHub sign-in, so a rollback to a revision that reads them finds them
     # filled; they are nullable so an account made by another provider can
-    # exist. Nothing creates such an account yet.
+    # exist. Apple-only accounts use this path.
     github_id: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
     github_login: Mapped[str | None] = mapped_column(String(255), index=True, nullable=True)
+
+    @property
+    def loom_sender(self) -> str:
+        """Keep enrolled GitHub senders. Apple-only accounts have no GitHub login."""
+        return self.github_login or self.id
+
     # w-57 (2026-08-16): dead going forward. brnrd stopped requesting the
     # `user:email` GitHub scope and stopped writing this column
     # (routers/accounts.py::account_for_github_identity); migrations.py

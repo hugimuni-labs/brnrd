@@ -278,3 +278,81 @@ def test_partial_configuration_is_hidden_and_does_not_log_values(tmp_path, caplo
     assert client.post(BASE + "/begin").status_code == 404
     assert "BRNRD_APPLE_PRIVATE_KEY_B64" in caplog.text
     assert "unique-test-value" not in caplog.text
+
+
+def test_mac_first_install_with_iphone(provider, tmp_path, monkeypatch, capfd):
+    """Run real connector processes over loopback. Only the phone approves the Mac."""
+    import importlib.util
+    import sys
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from pathlib import Path
+    from brr.loom.runtime import service, setup_channel
+
+    client, signed, _ = provider
+    headers = start_new(client, signed())
+    approved = []
+
+    class Bridge(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            data = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            auth = self.headers.get('Authorization')
+            response = client.request(self.command, self.path, content=data,
+                                      headers={'Content-Type': 'application/json', **({'Authorization': auth} if auth else {})})
+            if self.path == '/v1/accounts/pair' and response.is_success:
+                code = response.json()['pair_code']
+                answer = client.post('/v1/ios/computer', json={'code': code}, headers=headers)
+                assert answer.status_code == 200, answer.text
+                approved.append(code)
+            self.send_response(response.status_code)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(response.content)
+
+        do_POST = do_GET
+
+    path = Path(__file__).resolve().parents[1] / 'apps/mac/setup.py'
+    spec = importlib.util.spec_from_file_location('desktop_setup', path)
+    desktop = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(desktop)
+    home = tmp_path / 'new'
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('PATH', f'{Path(sys.executable).parent}:/usr/bin:/bin')
+    monkeypatch.setattr(service, '_service_home', lambda flag: (home, 'new'))
+    monkeypatch.setattr(service, '_installed_home', lambda *args: None)
+    monkeypatch.setattr(setup_channel, '_opencode_start', lambda home: True)
+    started = []
+    monkeypatch.setattr(setup_channel, '_run_loom', lambda home, before: started.append(home))
+    monkeypatch.setattr(desktop, 'wait_board', lambda home: desktop.emit('ready 4777'))
+    monkeypatch.setenv('BRNRD_PAIR_TIMEOUT', '5')
+    with ThreadingHTTPServer(('127.0.0.1', 0), Bridge) as server:
+        monkeypatch.setenv('BRNRD_URL', f'http://127.0.0.1:{server.server_port}')
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            assert desktop.main() == 0
+            sent = client.post('/v1/loom/letters', headers=headers, json={'body': 'Hello Mac'})
+            assert sent.status_code == 200, sent.text
+            assert sent.json()['id'].startswith('loom:acc_')
+            import connector_support as relay
+            from brr.loom.runtime.ledger import read_facts
+            from brr.loom.runtime.connector import drain
+            drop, state = relay.directories(started[0])
+            relay.input_module.pull_once(drop, state, relay.RelayClient(home / 'loom'), 0)
+            drain(started[0], 'relay', drop)
+            letter, = [f for f in read_facts(started[0]) if f.kind == 'letter' and f.data.get('body') == 'Hello Mac']
+            assert letter.data['from'].startswith('person:')
+            assert letter.data['to'] == 'thread:inbox'
+        finally:
+            server.shutdown()
+            thread.join()
+    assert len(approved) == len(started) == 1
+    events = [line for line in capfd.readouterr().out.splitlines() if line.startswith('MAC ')]
+    assert events == ['MAC ai', 'MAC pair', 'MAC code ' + approved[0], 'MAC starting', 'MAC ready 4777']
+    assert client.get('/v1/ios/computer', headers=headers).json()['connected']
+    assert not (home / 'loom/mac-setup-pending').exists()
+    assert desktop.main() == 1
+    assert len(started) == 1

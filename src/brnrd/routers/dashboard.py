@@ -1465,7 +1465,7 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
     if repo_id is None:
         return JSONResponse({"detail": "connect a repo first: the loom's relay inbox is repo-scoped"}, status_code=409)
     if payload.wish and payload.verdict and not payload.from_draft:
-        again = _same_verdict(db, repo_id, account.github_login, payload.wish, payload.verdict, payload.delivery_id)
+        again = _same_verdict(db, repo_id, account.loom_sender, payload.wish, payload.verdict, payload.delivery_id)
         if again is not None:
             return again
     pointers = []
@@ -1486,7 +1486,7 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
         "thread": payload.thread,
         "message_id": ask_id or (send_id(payload.from_draft, payload.text) if payload.from_draft
                                  else ids.loom_letter_id()),
-        "user_id": account.github_login,
+        "user_id": account.loom_sender,
     }
     if payload.body:
         reply_to["body"] = payload.body
