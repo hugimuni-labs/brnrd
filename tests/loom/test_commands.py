@@ -1057,7 +1057,8 @@ def test_named_wake_reports_an_active_login_block(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("signed_out", [True, False], ids=["sign-in", "startup"])
-def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypatch, signed_out):
+@pytest.mark.parametrize("continued", [False, True], ids=["seat", "continued"])
+def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypatch, signed_out, continued):
     from brr.loom.runtime import loom as runtime, usage
     from test_lifecycle import _parked_home
 
@@ -1091,6 +1092,12 @@ def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypat
 
     monkeypatch.setattr(usage, "reading", reading)
     loom = Loom(home.root)
+    if continued:
+        from brr.loom.runtime.ledger import append
+
+        append(loom.home, Fact(kind="letter.disposed", by="loom:aaaa", id="letter.disposed:cmd", data={
+            "dispositions": [{"id": "cmd", "outcome": "done", "thread": "inbox",
+                              "body": "claude/echo", "continuation": "claude/echo"}]}))
     loom.start()
     try:
         def ended():
@@ -1108,7 +1115,7 @@ def test_pin_uses_funded_body_without_a_finished_alternative(tmp_path, monkeypat
             assert sum("claude auth login" in m["body"] for m in home.sent) == 1
             restored.touch()
             assert adapters.resolve_seat(loom.home, loom.facts(), "inbox")[:3] == (
-                "claude", "echo", adapters.SEAT_PIN)
+                "claude", "echo", "continue command" if continued else adapters.SEAT_PIN)
             home.person.says("back", "pick up from here")
             wait_until(lambda: len(_leases(loom, "inbox")) >= 4, 15, loom.dump)
             assert _leases(loom, "inbox")[3] == ("claude", "echo")
@@ -1165,3 +1172,24 @@ def test_recovery_requires_success_and_unchanged_pin(tmp_path, monkeypatch, caus
     ]
     assert adapters.resolve_seat(home, facts, "inbox")[:2] == expected
     assert adapters.resolve_seat(home, facts, "inbox", text="body: claude/opus\n")[:2] == ("claude", "opus")
+
+
+def test_failed_collector_with_stale_fuel_allows_real_start_and_retry(tmp_path, monkeypatch):
+    from test_lifecycle import _parked_home
+
+    home = _parked_home(tmp_path, monkeypatch, left="100", run="raise SystemExit('startup failed')")
+    path = home.root / "loom/usage/claude.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"at": time.time() - 86400, "windows": [{"name": "week", "left_pct": 83}]}))
+    (home.root / "loom/bodies/claude/usage").write_text("#!/bin/sh\nexit 1\n")
+    monkeypatch.setattr(adapters, "spend_choice", lambda home, *, paced, exclude="": "spare")
+    loom = Loom(home.root)
+    loom.start()
+    try:
+        wait_until(home.starts.is_file, 25, loom.dump)
+        assert _leases(loom, "inbox")[:3] == [("claude", "echo"), ("claude", "echo"), ("spare", "")]
+        assert json.loads(path.read_text())["failed_at"] > time.time() - 60
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors

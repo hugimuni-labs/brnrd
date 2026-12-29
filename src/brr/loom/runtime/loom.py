@@ -2309,7 +2309,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
 
     from .adapters import PIN_FALLBACK, SEAT_PIN, _pin_fallback, body_pinned, failed_at_start
     source = lease.data.get("body_source") if lease else None
-    pinned = source == SEAT_PIN or (
+    pinned = source in (SEAT_PIN, "continue command") or (
         source == "API credits" and body_pinned(home, thread, lease.data["shell"], lease.data["core"])
     )
     fallback = None

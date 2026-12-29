@@ -184,6 +184,7 @@ def _refresh(path, script, after=0) -> None:
             pass
         try:
             if attempted:
+                attempted_at = at
                 if path.stem == "grok" and error == LOCAL_KEY_EXPIRED:
                     windows = _exhausted_week(path, at)
                     if windows:
@@ -198,6 +199,7 @@ def _refresh(path, script, after=0) -> None:
                 body = {"at": at, "windows": windows, "credits": credits}
                 if error:
                     body["error"] = error
+                    body["failed_at"] = attempted_at
                 elif state == "unmetered":
                     body["state"] = state
                     if reason:
@@ -283,6 +285,13 @@ def _current_reading(payload, after, fresh, *, allow_stale=False):
             if age >= 0 and (allow_stale or age < CACHE_TTL) and (
                     payload["at"] > after or not fresh and not windows):
                 return payload
+            # The display keeps the old windows and their age. A completed
+            # failed probe still releases a start or a post-exit check. Otherwise
+            # every retry looks pending and resets the stuck-probe timer.
+            failed = payload.get("failed_at")
+            if (not allow_stale and collector_failed(payload) and failed is not None
+                    and failed > after and 0 <= now - failed < CACHE_TTL):
+                return {"at": failed, "windows": [], "error": payload["error"]}
     except (ValueError, KeyError, TypeError):
         pass
     return None
