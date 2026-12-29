@@ -636,3 +636,24 @@ def test_resident_body_outcomes_compact_reader_keeps_evidence(tmp_path, monkeypa
     assert shared.body_outcomes == full.body_outcomes
     assert usage.shell_fuels(home, shared) == usage.shell_fuels(home, full)
     assert "last answer 2026-12-19T01:00:06" in usage.shell_fuels(home, shared)["copilot"]
+
+
+def test_failed_refresh_releases_start_and_exit_without_reviving_stale_fuel(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    path = tmp_path / "loom/usage/claude.json"
+    path.parent.mkdir(parents=True)
+    windows = [{"name": "week", "left_pct": 83}]
+    path.write_text(json.dumps({"at": 100, "windows": windows}))
+    script = tmp_path / "usage"
+    script.write_text("#!/bin/sh\nexit 1\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(usage.time, "time", lambda: 1000)
+    usage._refresh(path, script)
+    saved = json.loads(path.read_text())
+    assert saved["at"] == 100 and saved["windows"] == windows
+    for fresh in (False, True):
+        gauge = usage.reading(home, "claude", after=999, fresh=fresh, cached_only=True)
+        assert gauge is not None and gauge["windows"] == [] and usage.collector_failed(gauge)
+    assert usage.reading(home, "claude", after=1001, fresh=True, cached_only=True) is None
+    monkeypatch.setattr(usage.time, "time", lambda: 1000 + usage.CACHE_TTL)
+    assert usage.reading(home, "claude", cached_only=True) is None

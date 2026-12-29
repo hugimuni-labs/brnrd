@@ -1172,3 +1172,24 @@ def test_recovery_requires_success_and_unchanged_pin(tmp_path, monkeypatch, caus
     ]
     assert adapters.resolve_seat(home, facts, "inbox")[:2] == expected
     assert adapters.resolve_seat(home, facts, "inbox", text="body: claude/opus\n")[:2] == ("claude", "opus")
+
+
+def test_failed_collector_with_stale_fuel_allows_real_start_and_retry(tmp_path, monkeypatch):
+    from test_lifecycle import _parked_home
+
+    home = _parked_home(tmp_path, monkeypatch, left="100", run="raise SystemExit('startup failed')")
+    path = home.root / "loom/usage/claude.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"at": time.time() - 86400, "windows": [{"name": "week", "left_pct": 83}]}))
+    (home.root / "loom/bodies/claude/usage").write_text("#!/bin/sh\nexit 1\n")
+    monkeypatch.setattr(adapters, "spend_choice", lambda home, *, paced, exclude="": "spare")
+    loom = Loom(home.root)
+    loom.start()
+    try:
+        wait_until(home.starts.is_file, 25, loom.dump)
+        assert _leases(loom, "inbox")[:3] == [("claude", "echo"), ("claude", "echo"), ("spare", "")]
+        assert json.loads(path.read_text())["failed_at"] > time.time() - 60
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
