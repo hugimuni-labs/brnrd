@@ -167,6 +167,7 @@ def test_campaign_paths_drop_real_pages_and_keep_hi():
     assert campaign_paths_from(None) == ("/hi",)
     assert campaign_paths_from(" /XPost, /pricing, /new, /a-, /nope/two, /hi ") == ("/hi", "/xpost")
     assert campaign_paths_from("/pricing") == ("/hi",)
+    assert campaign_paths_from("mac, /MAC/, /mac-preview") == ("/hi", "/mac-preview")
     assert campaign_paths_from("/x") == ("/hi", "/x")
     assert Settings(campaign_paths=("/pricing", "/xpost")).campaign_paths == ("/hi", "/xpost")
 
