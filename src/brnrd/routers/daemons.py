@@ -387,7 +387,7 @@ def chats(request: Request, principal: Principal = Depends(require_daemon), db: 
                            principal_id=r.paired_principal_id, principal_display=r.paired_user_display,
                            chat_title=r.chat_title, paired_at=r.created_at)
         for r in routes
-    ], login=account.github_login if account is not None else None)
+    ], login=account.loom_sender if account is not None else None)
 
 
 @router.delete("/chats/{route_id}")

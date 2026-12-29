@@ -263,10 +263,10 @@ final class AppModel {
     }
 
     func loadComputerStatus() async {
-        guard let token, let status = try? await API(token: token).computerStatus() else { return }
+        guard let token, let status = try? await API(token: token).computerStatus(), self.token == token else { return }
         appleOnly = status.appleOnly
         appleLinked = status.appleLinked
-        needsComputer = status.appleOnly && !status.connected
+        needsComputer = !status.connected
     }
 
     func connectComputer() async {
@@ -274,9 +274,21 @@ final class AppModel {
         computerNote = nil
         do {
             try await API(token: token).connectComputer(code: computerCode)
+            guard self.token == token else { return }
             computerCode = ""
-            needsComputer = false
-            board?.reload()
+            computerNote = "Approved. Waiting for the computer to start…"
+            // Approval precedes the Mac polling its token and registering the service.
+            for _ in 0..<20 {
+                guard self.token == token, !Task.isCancelled else { return }
+                await loadComputerStatus()
+                if !needsComputer {
+                    computerNote = nil
+                    board?.reload()
+                    return
+                }
+                try await Task.sleep(for: .seconds(2))
+            }
+            computerNote = "Approved. Finish setup on the computer, then tap Check connection."
         } catch {
             computerNote = (error as? API.Failure)?.text ?? "Could not connect the computer."
         }
@@ -476,6 +488,8 @@ final class AppModel {
         appleOnly = false
         appleLinked = false
         needsComputer = false
+        computerCode = ""
+        computerNote = nil
         accountNote = nil
         pairing = nil
         board = nil
