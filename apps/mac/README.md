@@ -4,6 +4,10 @@ The [iPhone app](../ios/README.md) shares a public setup URL. It contains no acc
 
 The Mac shows a short-lived proof as a QR and text. Scanning fills the field. Only tapping Connect approves it. The poll secret and daemon credential stay on the Mac. The local service starts at login and the app opens its loopback board. Approving a Mac does not grant cloud board consent. A running local board reopens without another setup. The helper declines to adopt an unrelated existing home.
 
+## Availability
+
+“Keep awake while plugged in” is off by default. Change it in setup or the Availability menu. Leave the app running and the lid open. The display can sleep. The preference persists across launches, but quitting the app ends the assertion even if the login service continues. No system settings change.
+
 ## Preview
 
 On a Mac with Xcode run `./build.sh` here. Unzip `build/brnrd-mac.zip` locally. This ad hoc preview targets macOS 14+ on Apple silicon and Intel. Do not distribute it. To test a fresh install use a clean Mac account, a server containing the Apple-only sender fix and an updated iPhone build. The phone must use the account you intend to pair. Check that the first letter reaches the board once and the reply reaches the phone. Quit and reopen the Mac app to verify the existing board returns.

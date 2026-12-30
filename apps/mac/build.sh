@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 app="$tmp/brnrd.app"
 mkdir -p "$app/Contents/"{MacOS,Resources} "$tmp/AppIcon.iconset"
 for arch in arm64 x86_64; do
-    xcrun swiftc -O -parse-as-library -target "$arch-apple-macos14.0" Brnrd.swift -o "$tmp/$arch"
+    xcrun swiftc -O -parse-as-library -target "$arch-apple-macos14.0" Brnrd.swift Awake.swift -o "$tmp/$arch"
 done
 lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/brnrd"
 for size in 16 32 128 256 512; do
