@@ -4,12 +4,31 @@ import WebKit
 
 @main
 struct Brnrd: App {
+    @AppStorage("awakeOnPower") private var awakeOnPower = false
+    @State private var awake = Awake()
+    @State private var powerError = false
+
     var body: some Scene {
         Window("brnrd", id: "board") {
-            Welcome().frame(minWidth: 560, minHeight: 550)
+            Welcome(awakeOnPower: $awakeOnPower).frame(minWidth: 560, minHeight: 590)
+                .onChange(of: awakeOnPower, initial: true) {
+                    do { try awake.setEnabled(awakeOnPower) }
+                    catch {
+                        awakeOnPower = false
+                        powerError = true
+                    }
+                }
+                .alert("Couldn’t keep this Mac awake", isPresented: $powerError) {
+                    Button("OK") {}
+                }
         }
         .defaultSize(width: 760, height: 660)
         .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandMenu("Availability") {
+                Toggle("Keep Awake While Plugged In", isOn: $awakeOnPower)
+            }
+        }
     }
 }
 
@@ -124,6 +143,7 @@ final class Setup: ObservableObject {
 }
 
 struct Welcome: View {
+    @Binding var awakeOnPower: Bool
     @StateObject private var setup = Setup()
     private let ink = Color(red: 0.13, green: 0.12, blue: 0.11)
     private let amber = Color(red: 1, green: 0.71, blue: 0.23)
@@ -144,7 +164,12 @@ struct Welcome: View {
                 case .welcome:
                     Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 60))
                     title("Ask from your iPhone.\nWork on your Mac.")
-                    Text("Keep your Mac awake to receive requests. You’ll approve this Mac on your iPhone.")
+                    Text("You’ll approve this Mac on your iPhone.")
+                    VStack(spacing: 5) {
+                        Toggle("Keep awake while plugged in", isOn: $awakeOnPower)
+                        Text("Leave brnrd running and the lid open. The display can sleep.")
+                            .font(.callout)
+                    }
                     action("Set up this Mac")
                     Text("Setup installs brnrd and OpenCode. brnrd starts at login and can work with your files. Requests go through brnrd.dev to your Mac, which uses a free model from OpenCode.")
                         .font(.callout).foregroundStyle(ink.opacity(0.75))
