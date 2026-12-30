@@ -97,6 +97,22 @@ for (const browserType of [chromium, webkit]) {
 			equal(await dialog.locator('iframe').count(), 0);
 		}));
 
+	test(`script-only HTML shows a clear fallback in ${browserType.name()}`, (t) =>
+		check(
+			t,
+			browserType,
+			'script-only.html',
+			Buffer.from(
+				'<main></main><script>document.querySelector("main").textContent = "Generated";</script>'
+			),
+			async (dialog) => {
+				await dialog
+					.getByText('This HTML file has no readable content with scripts disabled.')
+					.waitFor();
+				equal(await dialog.locator('iframe').count(), 0);
+			}
+		));
+
 	if (process.env.BRNRD_PRIVATE_HTML) {
 		test(`local-only attachment smoke test in ${browserType.name()}`, async (t) => {
 			const body = await readFile(process.env.BRNRD_PRIVATE_HTML);

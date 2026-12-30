@@ -9,7 +9,7 @@ const discard = new Set(
 	'script style template iframe object embed noscript button input select textarea'.split(' ')
 );
 
-export function htmlPreview(source: string): string {
+export function htmlPreview(source: string): string | undefined {
 	const template = document.createElement('template');
 	template.innerHTML = source;
 	const output = document.createElement('div');
@@ -45,6 +45,8 @@ export function htmlPreview(source: string): string {
 			parent.append(node.textContent ?? '');
 		}
 	}
+
+	if (!output.textContent?.trim()) return;
 
 	return `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
