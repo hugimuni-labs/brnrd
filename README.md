@@ -23,7 +23,8 @@
 </p>
 
 <p align="center">
-  <strong>Now on iPhone:</strong> <a href="https://link.apple/67Jyj9sYQ9">Download brnrd on the App Store</a>.
+  <strong>Now on iPhone</strong><br>
+  <a href="https://link.apple/67Jyj9sYQ9"><img src="media/brand/app-store-badge.svg" height="48" alt="Download on the App Store"></a>
 </p>
 
 ---
