@@ -2,6 +2,7 @@
 	// BoardHost replays target=_blank in its only WKWebView. An attachment response
 	// can therefore replace the entire board with the native offline screen.
 	import { onMount } from 'svelte';
+	import { htmlPreview } from '../html-preview';
 	import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
 	let { url, name, close }: { url: string; name: string; close: () => void } = $props();
 	let dialog: HTMLDialogElement;
@@ -12,6 +13,8 @@
 	let page = $state(1);
 	let attempt = $state(0);
 	let error = $state('');
+	let retryable = $state(false);
+	let html = $state<string>();
 	let ready = $state(false);
 	let shareError = $state(false);
 	const canShare = $derived(file && navigator.canShare?.({ files: [file] }));
@@ -21,16 +24,26 @@
 		const controller = new AbortController();
 		const { signal } = controller;
 		let task: PDFDocumentLoadingTask | undefined;
+		let fetched = false;
 		const source = url;
 		const filename = name;
 		async function load() {
 			const response = await fetch(source, { signal });
 			if (!response.ok) throw new Error('Attachment unavailable');
 			const blob = await response.blob();
-			// The cloud serves non-images as octet-stream. Never embed arbitrary content.
+			// The cloud serves non-images as octet-stream.
 			const isPDF = (await blob.slice(0, 5).text()) === '%PDF-';
 			if (signal.aborted) return;
-			file = new File([blob], filename, { type: isPDF ? 'application/pdf' : blob.type });
+			fetched = true;
+			const isHTML = !isPDF && (/\.html?$/i.test(filename) || blob.type === 'text/html');
+			file = new File([blob], filename, {
+				type: isPDF ? 'application/pdf' : blob.type
+			});
+			if (isHTML) {
+				const text = await blob.text();
+				if (!signal.aborted) html = htmlPreview(text);
+				return;
+			}
 			if (!isPDF) {
 				error = /\.pdf$/i.test(filename)
 					? 'Could not open this PDF.'
@@ -52,12 +65,16 @@
 		shareError = false;
 		file = undefined;
 		pdf = undefined;
+		html = undefined;
+		retryable = false;
 		page = 1;
 		error = '';
 		ready = false;
 		void load().catch(() => {
-			if (!signal.aborted)
+			if (!signal.aborted) {
+				retryable = !fetched;
 				error = /\.pdf$/i.test(filename) ? 'Could not open this PDF.' : 'Could not open this file.';
+			}
 		});
 		return () => {
 			controller.abort();
@@ -114,7 +131,10 @@
 	</header>
 	{#if shareError}<p role="alert">Could not share this file.</p>{/if}
 	{#if error}<p role="alert">{error}</p>
-		<button onclick={() => attempt++}>Retry</button>
+		{#if retryable}<button onclick={() => attempt++}>Retry</button>{/if}
+	{:else if html !== undefined}
+		<p class="preview-note">Static preview · scripts and external content are disabled.</p>
+		<iframe title={name} sandbox="" referrerpolicy="no-referrer" srcdoc={html}></iframe>
 	{:else}
 		{#if !ready}<p role="status">Opening…</p>{/if}
 		<div class="paper" class:enlarged>
@@ -178,6 +198,15 @@
 	}
 	button:disabled {
 		opacity: 0.5;
+	}
+	.preview-note {
+		margin: 0;
+	}
+	iframe {
+		height: 70dvh;
+		width: 100%;
+		min-height: 0;
+		border: 0;
 	}
 	.paper {
 		overflow: auto;

@@ -190,7 +190,7 @@ private final class Relay: NSObject, WKScriptMessageHandler {
     init(_ host: BoardHost) { self.host = host }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any] else { return }
+        guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
         if body["settings"] as? Bool == true {
             MainActor.assumeIsolated { host?.model?.settings = true }
         } else if let raw = body["open"] as? String, let url = URL(string: raw) {
