@@ -48,6 +48,10 @@ test('a new account sees setup and moves to its hosted board when the computer p
 			const setup = B.page.locator('#setup');
 			assert.equal(new URL(B.page.url()).pathname, '/account');
 			await setup.waitFor();
+			const pending = setup.locator('[data-computer-pending]');
+			await pending.waitFor();
+			assert.match(await pending.innerText(), /Waiting for your computer to connect/);
+			assert.ok(await pending.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
 			await B.page.locator('.boot-glitch').waitFor({ state: 'hidden' });
 			assert.match(await setup.locator('pre').innerText(), /brnrd setup channel --kind relay/);
 			await B.page.getByText('@ada', { exact: true }).waitFor();
@@ -62,6 +66,7 @@ test('a new account sees setup and moves to its hosted board when the computer p
 			failed = true;
 			await B.page.getByRole('button', { name: 'Check again' }).click();
 			await B.page.getByText('Could not check for your computer.').waitFor();
+			assert.equal(await pending.count(), 0);
 			failed = false;
 			state = 'granted';
 			await B.page.locator('[data-consent="waiting"]').waitFor({ timeout: 8000 });

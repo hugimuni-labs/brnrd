@@ -755,19 +755,18 @@ def shell_fuels(home, facts=None) -> dict[str, str]:
     state is ``unmetered``, with no window and no error, is "no usage readout": a
     known gap, not a failure and never "free". A reading older than its newest
     reset that has already passed is kept and marked with ``?``
-    (``grok week 45%?``): dropping it is how a full tank was read as dry. A
-    failed probe that kept its last good windows, or a reading over ten minutes
-    old, shows as stale with its age.
+    (``grok week 45%?``): dropping it is how a full tank was read as dry. A failed probe hides historical percentages but keeps their age.
     """
     from .config import load_config
     config = load_config(home.root)
     now, found = time.time(), {}
     for name, payload, windows in _shell_readings(home):
         parts = [window_text(window) for window in windows]
-        if parts:
+        if parts and collector_failed(payload):
+            found[name] = (error_words(payload) or QUOTA_UNAVAILABLE) + _stale_words(payload, now)
+        elif parts:
             text = " ".join(parts) + ("?" if _past_reset(payload, now) else "")
-            failed = collector_failed(payload)
-            if not failed and on_credits(home, name, payload, config, now):
+            if on_credits(home, name, payload, config, now):
                 text += " (on credits)"
             found[name] = text + _stale_words(payload, now)
         elif gauge_windows(payload) is not None and known_unmetered(payload):

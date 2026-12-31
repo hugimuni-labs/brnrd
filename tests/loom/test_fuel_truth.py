@@ -49,10 +49,10 @@ def test_a_probe_that_exits_non_zero_keeps_last_good_windows_and_their_at(tmp_pa
     assert second["windows"] == first["windows"] and second["at"] == first["at"]
     assert "exited 3" in second["error"]
     words = usage.shell_fuels(home)["probe"]
-    assert words.startswith("session 84% (stale, read ")
+    assert words.startswith("quota unavailable (stale, read ")
     row, = snapshot._fuel(home, {}, 10)
-    assert row["state"] == "stale" and row["error"] == "fails"
-    assert row["gauges"] == [{"window": "session", "left_pct": 84}]
+    assert row["state"] == "error" and row["error"] == "fails"
+    assert row["gauges"] == []
     assert row["read_at"] == snapshot._iso(first["at"])
 
 
@@ -100,7 +100,7 @@ def test_a_reading_over_ten_minutes_old_shows_its_age(tmp_path):
     assert row["state"] == "ok" and row["read_at"] == snapshot._iso(now - 660)
 
 
-def test_failed_probe_row_shows_stale_with_age_on_the_strip(tmp_path):
+def test_failed_probe_hides_retained_percentages_but_keeps_age(tmp_path):
     home = Home(tmp_path)
     now = time.time()
     read_at = now - 900
@@ -109,11 +109,11 @@ def test_failed_probe_row_shows_stale_with_age_on_the_strip(tmp_path):
         "windows": [{"name": "session", "left_pct": 84}, {"name": "week", "left_pct": 4}],
         "error": "probe timed out after 25s",
     })
-    assert usage.shell_fuels(home)["claude"] == "session 84% week 4% (stale, read 15m ago)"
+    assert usage.shell_fuels(home)["claude"] == "quota unavailable (stale, read 15m ago)"
     row, = snapshot._fuel(home, {}, 10)
-    assert row["shell"] == "claude" and row["state"] == "stale"
+    assert row["shell"] == "claude" and row["state"] == "error"
     assert row["error"] == "fails"
-    assert row["gauges"][0] == {"window": "session", "left_pct": 84}
+    assert row["gauges"] == []
     assert row["read_at"] == snapshot._iso(read_at)
 
 

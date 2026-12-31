@@ -877,7 +877,8 @@
 						{:else if narrow && shell.state === 'unmetered' && !shell.error}
 							<span class="dim">no usage readout</span>
 						{:else if shell.error}
-							<span class="fail">{shell.error}</span>
+							<span class="fail">{shell.error === 'fails' ? 'quota unavailable' : shell.error}</span
+							>
 						{/if}
 						{#if age}
 							<span class="dim">{age}</span>
