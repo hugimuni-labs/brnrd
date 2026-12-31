@@ -130,6 +130,39 @@ class Shuttle:
         except subprocess.CalledProcessError:
             return ""
 
+    def _recovery_parent(self, parent: str, tree: str) -> str:
+        """Keep the last published commit if the local ref rolled back."""
+        seen = self.gate.seen.get(self.ref)
+        if seen is None or seen.sha == parent:
+            return ""
+        remote = seen.sha
+        if not self._local_sha(remote):
+            self.gate.git(["fetch", "--no-tags", "--quiet", self.gate.remote, self.ref])
+            if not self._local_sha(remote):
+                raise RuntimeError(f"cannot recover {self.ref}: published commit is unavailable; will retry")
+        if parent and self._is_ancestor(remote, parent):
+            return ""
+        # A power loss can lose a local ref update even after the
+        # remote accepted its push. Keep both histories, but only if this
+        # install owns the published tip and its facts survive in the new tree.
+        if TRAILER + here(self.home) not in self._git("show", "-s", "--format=%B", remote).splitlines():
+            raise RuntimeError(f"cannot recover {self.ref}: published commit has no matching Loom-Host")
+        changes = self._git("diff", "--name-status", "--no-renames", "--diff-filter=DMT", "-z",
+                            remote, tree, "--", "*.jsonl").split("\0")[:-1]
+        for status, name in zip(changes[::2], changes[1::2], strict=True):
+            if status != "M" or not self._blob_bytes(tree, name).startswith(self._blob_bytes(remote, name)):
+                raise RuntimeError(f"cannot recover {self.ref}: {name} is missing published facts")
+        return remote
+
+    def _blob_bytes(self, tree: str, name: str) -> bytes:
+        return subprocess.run(["git", "-C", str(self.gate.repo), "cat-file", "blob", f"{tree}:{name}"],
+                              capture_output=True, check=True).stdout
+
+    def _is_ancestor(self, older: str, newer: str) -> bool:
+        return subprocess.run(["git", "-C", str(self.gate.repo), "merge-base",
+                               "--is-ancestor", older, newer],
+                              capture_output=True).returncode == 0
+
     def _state(self) -> dict:
         try:
             return json.loads(self.state_path.read_text())
@@ -196,14 +229,18 @@ class Shuttle:
             tree = self._tree("")
         if not tree:
             return parent
-        if parent and self._git("rev-parse", parent + "^{tree}") == tree:
+        recovery = self._recovery_parent(parent, tree)
+        if not recovery and parent and self._git("rev-parse", parent + "^{tree}") == tree:
             return parent
+        subject = f"ledger {self.mine}" + (" (recover published history)" if recovery else "")
         args = ["-c", "user.name=brnrd", "-c", "user.email=loom@brnrd.dev",
-                "commit-tree", tree, "-m", f"ledger {self.mine}\n\n{TRAILER}{here(self.home)}"]
+                "commit-tree", tree, "-m", f"{subject}\n\n{TRAILER}{here(self.home)}"]
+        if recovery:
+            args += ["-p", recovery]
         if parent:
             args += ["-p", parent]
         sha = self._git(*args)
-        self._git("update-ref", self.ref, sha)
+        self._git("update-ref", self.ref, sha, parent)
         return sha
 
     def riders(self) -> dict[str, str]:
@@ -316,6 +353,4 @@ class Shuttle:
         done = self._state().get("materialized", {}).get(holder)
         if not done:
             return False
-        return subprocess.run(["git", "-C", str(self.gate.repo), "merge-base",
-                               "--is-ancestor", sha, done],
-                              capture_output=True).returncode == 0
+        return self._is_ancestor(sha, done)
