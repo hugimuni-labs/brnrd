@@ -2154,3 +2154,39 @@ def test_writing_on_a_settled_sheet_assigns_a_body(parts, monkeypatch, landing_r
             assert parts.parts["thread/docs"]["board"]["state"] == "seated"
     finally:
         loom.halt()
+
+
+def test_local_chat_bypasses_the_queue_and_recovers_without_replay(parts, monkeypatch):
+    from brr.loom.runtime.local_chat import Conversation
+    from brr.loom.runtime.recovery import RecoveryWatch
+
+    parts.recovery = RecoveryWatch(parts.home)
+    parts.recovery.sample = (time.monotonic() - 45, 'inbox lease unavailable')
+    observed = []
+
+    def answer(chat, message):
+        observed.append((chat.engine, message, chat.history.copy()))
+        return 'local answer'
+
+    monkeypatch.setattr(Conversation, 'answer', answer)
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        assert json.loads(get(port, '/v1/loom/local')[2]) == {'delayed': True}
+        before = read_facts(parts.home)
+        turn = {'engine': 'codex', 'message': 'hello'}
+        assert post(port, turn, route='local', Origin='https://invalid.example')[0] == 403
+        assert post(port, turn, route='local', **page(port), **{'X-Forwarded-For': '127.0.0.1'})[0] == 403
+        bad = post(port, dict(turn, engine='other'), route='local', **page(port))
+        assert 'failure' in json.loads(bad[1])
+        assert observed == []
+        status, body = post(port, turn, route='local', **page(port))
+        assert status == 200 and json.loads(body) == {'answer': 'local answer'}
+        parts.recovery.sample = (time.monotonic(), 'main loop stalled')
+        assert json.loads(get(port, '/v1/loom/local')[2]) == {'delayed': False}
+        assert observed == [('codex', 'hello', [])]
+        assert read_facts(parts.home) == before
+        assert not list(parts.home.root.glob('loom/connectors/*/state/in/*'))
+    finally:
+        server.shutdown()
+        server.server_close()

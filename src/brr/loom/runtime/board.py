@@ -2027,6 +2027,9 @@ class Parts:
                  clock=None, gate=None):
         from .ledger import shared_reader
         self.home, self.config_of, self.log, self.person = home, config_of, log, person
+        from .local_chat import LocalChat
+        self.local_chat = LocalChat()
+        self.recovery = None
         self.gate = gate
         self.reader, self.cache, self.tape = shared_reader(home), {}, Tools(home)
         self.parts: dict[str, dict] = {}
@@ -2898,6 +2901,9 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             # Before the SPA fallback: an unknown token is 404, not 200.html.
             if url.path.startswith("/p/"):
                 return self._page(url.path.removeprefix("/p/"))
+            if url.path == "/v1/loom/local" and door is None:
+                sample = parts.recovery.sample if parts.recovery else None
+                return self._json({"delayed": bool(sample and time.monotonic() - sample[0] >= 30)})
             if url.path == "/v1/site":
                 from .site import frontend_tree
                 return self._json({"deployment": "loopback", "tree": frontend_tree(spa()), "features": []})
@@ -3042,6 +3048,15 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
                 self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                 return
+            if self.path == "/v1/loom/local" and door is None:
+                try:
+                    size = int(self.headers.get("Content-Length") or 0)
+                    if not 0 < size <= 131072:
+                        raise ValueError("Check message size.")
+                    turn = json.loads(self.rfile.read(size))
+                    return self._json(parts.local_chat.reply(turn))
+                except (ValueError, RecursionError) as exc:
+                    return self._json({"failure": str(exc) if type(exc) is ValueError else "Invalid turn."})
             if self.path not in {"/v1/loom/letters", "/v1/loom/drafts", "/v1/loom/seen"}:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return

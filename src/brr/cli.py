@@ -210,6 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Where this home stands: `brnrd` or `brnrd setup`. "
             "Add or change the AI: `brnrd setup ai`. "
             "Add or mend a channel: `brnrd setup channel`. "
+            "Talk without the shared inbox using brnrd local. "
             "Local board: `brnrd setup channel --kind web --wait 0`. "
             "A body's verbs (send, wish, ask, settle, send-self, publish, lib): "
             "`brnrd runtime --help`."
@@ -1564,6 +1565,9 @@ def main(argv: list[str] | None = None) -> None:
     import sys
 
     raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:1] == ["local"]:
+        from .loom.runtime.local_chat import main as chat
+        sys.exit(chat(raw[1:]))
     # Keep launcher and hook traffic quiet; this diagnostic is for operators.
     if (not raw or raw in (["--help"], ["-h"])
             or raw[:1] == ["setup"]

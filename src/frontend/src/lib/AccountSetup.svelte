@@ -103,6 +103,12 @@
 {#if board === 'missing' && step === 'none'}
 	<section id="setup" class="mb-6 space-y-3" aria-label="Set up brnrd">
 		<h2>Set up brnrd</h2>
+		{#if !connectionFailed}
+			<p role="status" data-computer-pending>
+				<strong>Waiting for your computer to connect.</strong>
+				You’re signed in. Your computer runs brnrd and sends replies.
+			</p>
+		{/if}
 		<p>
 			Open Terminal on the Mac or Linux computer where you want brnrd to run. Sign in to your coding
 			agent there first, then run these commands.
@@ -129,11 +135,9 @@
 
 {#if (board === 'missing' && step === 'none') || connectionFailed}
 	<div class="mb-6 flex flex-wrap items-center gap-3">
-		<p role="status">
-			{connectionFailed
-				? 'Could not check for your computer.'
-				: 'Waiting for your computer to connect.'}
-		</p>
+		{#if connectionFailed}
+			<p role="status">Could not check for your computer.</p>
+		{/if}
 		<button type="button" class="border" onclick={() => void check()}>Check again</button>
 	</div>
 {/if}

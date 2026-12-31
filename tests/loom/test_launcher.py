@@ -276,3 +276,41 @@ def test_repeated_import_failure_without_rollback_opens_recovery(installed):
     record = i.home / 'loom/recovery/requested.json'
     assert json.loads(record.read_text())['reason'] == 'repeated startup failure'
     assert not (record.parent / 'session.log').exists()
+
+
+@pytest.mark.parametrize('engine', ['claude', 'codex'])
+def test_local_chat_survives_broken_package_without_replay(installed, monkeypatch, tmp_path, engine):
+    i = installed
+    binary = tmp_path / engine
+    binary.write_text(f'#!{sys.executable}\n' + """
+import os, sys
+from pathlib import Path
+args = sys.argv
+assert 'SECRET' not in os.environ
+assert 'question' not in str(args)
+assert 'question' in sys.stdin.read()
+if args[0].endswith('codex'):
+    assert '--ephemeral' in args and 'read-only' in args
+    Path(args[args.index('--output-last-message') + 1]).write_text('answer')
+else:
+    assert args[args.index('--tools') + 1] == ''
+    print('answer')
+""")
+    binary.chmod(0o700)
+    monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
+    monkeypatch.setenv('SECRET', 'never export')
+    package = i.source / 'src/brr/__init__.py'
+    good = package.read_bytes()
+    package.write_text("raise RuntimeError('broken')\n")
+    assert i.run()[0] != 0
+    before = i.state.read_bytes()
+    result = subprocess.run([entry.shim(), 'local', '--engine', engine], input='question',
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'answer'
+    assert i.state.read_bytes() == before
+    package.write_bytes(good)
+    i.run(healthy=True)
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger import read_facts
+    assert not any('question' in str(f.data) for f in read_facts(Home(i.home)))
