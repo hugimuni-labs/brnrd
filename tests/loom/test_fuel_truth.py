@@ -51,7 +51,7 @@ def test_a_probe_that_exits_non_zero_keeps_last_good_windows_and_their_at(tmp_pa
     words = usage.shell_fuels(home)["probe"]
     assert words.startswith("quota unavailable (stale, read ")
     row, = snapshot._fuel(home, {}, 10)
-    assert row["state"] == "error" and row["error"] == "fails"
+    assert row["state"] == "stale" and row["error"] == "fails"
     assert row["gauges"] == []
     assert row["read_at"] == snapshot._iso(first["at"])
 
@@ -111,7 +111,7 @@ def test_failed_probe_hides_retained_percentages_but_keeps_age(tmp_path):
     })
     assert usage.shell_fuels(home)["claude"] == "quota unavailable (stale, read 15m ago)"
     row, = snapshot._fuel(home, {}, 10)
-    assert row["shell"] == "claude" and row["state"] == "error"
+    assert row["shell"] == "claude" and row["state"] == "stale"
     assert row["error"] == "fails"
     assert row["gauges"] == []
     assert row["read_at"] == snapshot._iso(read_at)

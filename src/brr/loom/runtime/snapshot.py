@@ -221,11 +221,11 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
             known = {"credits": credits} if credits.get("available") is not None or set(credits) - {"available"} else {}
             failed = collector_failed(payload)
             if failed or not windows:
-                extra = {**known, **({"cores": cores[shell]} if cores.get(shell) else {})}
+                extra = {**({} if failed and windows else known), **({"cores": cores[shell]} if cores.get(shell) else {})}
                 if windows is not None and failed:
                     if windows and payload.get("at"):
                         extra["read_at"] = _iso(float(payload["at"]))
-                    found.append({"shell": shell, "state": "error",
+                    found.append({"shell": shell, "state": "stale" if windows else "error",
                                   "error": error_words(payload) or FAILS, "gauges": [], **extra})
                 elif windows is not None and known_unmetered(payload):
                     row = {"shell": shell, "state": UNMETERED, "gauges": [], **extra}
