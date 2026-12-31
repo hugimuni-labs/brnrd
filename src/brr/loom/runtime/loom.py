@@ -5154,6 +5154,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         if config.board_port or config.reach_port or state_dir(home.root, config):
             from .board import Parts, Pusher
             board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE, gate=router.gate)
+            board.recovery = recovery
             threading.Thread(target=board.run, name="board", daemon=True).start()
             pusher = Pusher(board)
             # brnrd.dev's chat pictures, answered live from blobs/ (board.FileAnswers); the cloud stores none.

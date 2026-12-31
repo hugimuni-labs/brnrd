@@ -22,6 +22,7 @@
 	import { version } from '$app/environment';
 	import { site } from '$lib/site';
 	import './board.css';
+	import LocalChat from './LocalChat.svelte';
 	import { arrange, bst, byThread, SETTLED, sortThreads, wanted } from '../order.ts';
 	import {
 		fuelEntryTitle,
@@ -350,7 +351,16 @@
 	};
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
 	// who is in the seat, after the name in the conversation bar (his 12400)
-	const seat = $derived(seatParts(b.model?.presence));
+	const seat = $derived.by(() => {
+		const current = seatParts(b.model?.presence);
+		if (current.state && current.state !== 'resting') return current;
+		const waiting = (conversationLetters ?? b.pending).find(
+			(l) => l.pendingNote && l.threads?.includes(INBOX)
+		);
+		if (!waiting) return current;
+		const late = waiting.away !== undefined || b.now - Date.parse(waiting.at) >= 30000;
+		return { ...current, state: late ? 'waiting for computer' : 'queued' };
+	});
 	// Closed until he taps. A newer snapshot updates the words and leaves this open.
 	let residentOpen = $state(false);
 	// A newer page (v44hse5kpf, 4912; his steer 4a46d017): never reloaded for him. A tiny `update` mark beside the
@@ -905,6 +915,7 @@
 					{/if}
 				{/if}
 			</span>
+			{#if !demo && $site?.deployment === 'loopback'}<LocalChat />{/if}
 			<!-- only a board that is not live says so -->
 			<span
 				id="live"
@@ -1046,7 +1057,7 @@
 				{#if !demo}{@render seatLine()}{/if}
 				<Face onclick={() => void openChat()} />
 			</div>
-			<ConversationSheet />
+			<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
 			{@render composer(INBOX, undefined, true)}
 		</section>
 	{:else if !desk && (!b.sheet || workView || view !== 'board')}
