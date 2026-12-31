@@ -44,6 +44,7 @@ class Streak:
     count: int = 1
     skip: int = 0
     told: bool = False
+    location: str = ""
 
 
 @dataclass
@@ -308,6 +309,7 @@ class Health:
         else:
             streak.count += 1
             streak.error = error
+        streak.location = where(exc)
         if backoff:
             streak.skip = min(2 ** (streak.count - 1), MAX_BACKOFF)
         if not streak.told and now - _seconds(streak.since) >= NOTICE_AFTER:
