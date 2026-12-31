@@ -77,8 +77,10 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 const ASIDE_SENT = 'aside sent';
 const GATEWAY = new Set([502, 503, 504]);
-// How long a send waits before it tries again: 1 s, doubling, at most 15 s.
-const retryIn = (attempt: number) => Math.min(15_000, 1000 * 2 ** attempt);
+// How long a send waits before it tries again: 1 s, doubling, at most 8 s.
+const retryIn = (attempt: number) => Math.min(8_000, 1000 * 2 ** attempt);
+const OWNER_TIMEOUT_MS = 5000;
+const CONFIRM_TIMEOUT_MS = 8000;
 const local = (k: string, d: string) =>
 	typeof localStorage === 'undefined' ? d : (localStorage.getItem(k) ?? d);
 
@@ -559,7 +561,10 @@ export class Board {
 			}
 		});
 		es.onerror = () => (this.live = 'offline');
-		const shown = () => (this.visible = !document.hidden);
+		const shown = () => {
+			this.visible = !document.hidden;
+			if (this.visible && this.outbox.length && !this.#draining) void this.resumeOutbox();
+		};
 		shown();
 		document.addEventListener('visibilitychange', shown);
 		const poll = setInterval(() => {
@@ -1288,9 +1293,12 @@ export class Board {
 		if (this.demo) return this.#postDemo(body, extra);
 		let r: Response;
 		const { pressed_at, ...fields } = extra;
+		// Only draft-backed sends can safely repeat after an ambiguous acknowledgement.
+		const retryable = !!(owner && extra.from_draft);
 		try {
 			r = await fetch(`${BASE}/letters`, {
 				method: 'POST',
+				signal: retryable ? AbortSignal.timeout(CONFIRM_TIMEOUT_MS) : undefined,
 				headers: {
 					'Content-Type': 'application/json',
 					...(owner ? { 'X-Outbox-Account': owner } : {}),
@@ -1304,6 +1312,8 @@ export class Board {
 		}
 		if (GATEWAY.has(r.status)) throw new Unsent(noAnswer());
 		const j = await r.json().catch(() => ({}));
+		// A truncated body (including timeout after headers) is not confirmation.
+		if (retryable && r.ok && (typeof j?.id !== 'string' || !j.id)) throw new Unsent(noAnswer());
 		if (r.status === 402) this.onRefused?.();
 		if (!r.ok)
 			throw new Refused(
@@ -1403,7 +1413,7 @@ export class Board {
 		try {
 			const r = await fetch(`${BASE}/send-owner`, {
 				cache: 'no-store',
-				signal: AbortSignal.timeout(15000)
+				signal: AbortSignal.timeout(OWNER_TIMEOUT_MS)
 			});
 			if (r.status === 401 || r.status === 403) {
 				keepOwner('');
@@ -1415,7 +1425,7 @@ export class Board {
 			}
 			if (!r.ok) throw new Unsent(noAnswer());
 			const { owner } = await r.json();
-			if (typeof owner !== 'string' || !owner) return;
+			if (typeof owner !== 'string' || !owner) throw new Unsent(noAnswer());
 			if (this.#owner && this.#owner !== owner) {
 				this.outbox = [];
 				this.pending = [];
@@ -1489,11 +1499,13 @@ export class Board {
 				}
 				const identity = await fetch(`${BASE}/send-owner`, {
 					cache: 'no-store',
-					signal: AbortSignal.timeout(15000)
+					signal: AbortSignal.timeout(OWNER_TIMEOUT_MS)
 				});
 				if (identity.status === 401 || identity.status === 403) keepOwner('');
 				if (!identity.ok) throw new Unsent(noAnswer());
-				if ((await identity.json()).owner !== q.owner) {
+				const verified = (await identity.json())?.owner;
+				if (typeof verified !== 'string' || !verified) throw new Unsent(noAnswer());
+				if (verified !== q.owner) {
 					keepOwner('');
 					this.outbox = [];
 					this.pending = [];
