@@ -43,6 +43,12 @@ run_named() {
   "$@" </dev/null || fail "Failed: ${name}. The previous interpreter is retained."
 }
 
+# The Mac app displays only these fixed milestones, never command output.
+mac_step() {
+  if [ "${BRNRD_MAC_INSTALL:-}" = 1 ]; then printf 'MAC install %s\n' "$1"; fi
+}
+
+mac_step packages
 # All collision and checkout checks precede bootstrap, clone or environment writes.
 if command -v pipx >/dev/null 2>&1; then
   packages=$(pipx list --short </dev/null) || fail 'Cannot check pipx installs; run pipx list --short and retry.'
@@ -62,6 +68,7 @@ if command -v npm >/dev/null 2>&1; then
   fi
 fi
 # A machine already running from another checkout keeps it: refuse before any write.
+mac_step checkout
 real_dir() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"; }
 running=''
 if [ -f "${ROOT}/launcher-source" ]; then
@@ -82,7 +89,9 @@ fi
 if [ -n "$running" ] && [ "$(real_dir "$running")" != "$(real_dir "$DEV_DIR")" ]; then
   fail "brnrd already runs from the checkout ${running}. This installer would clone ${DEV_DIR} and move the loom onto it, leaving that checkout and its commits behind; nothing was changed. To keep it, rerun with BRNRD_DEV_DIR=${running}"
 fi
+mac_step git
 git --version >/dev/null 2>&1 || fail 'git is missing (on macOS: xcode-select --install); install it and retry.'
+mac_step source
 if [ -e "$DEV_DIR" ] || [ -L "$DEV_DIR" ]; then
   [ -e "${DEV_DIR}/.git" ] || fail "${DEV_DIR} is not a git checkout; move it aside or set BRNRD_DEV_DIR."
   origin=$(git -C "$DEV_DIR" remote get-url origin) || fail "Cannot read origin in ${DEV_DIR}."
@@ -99,9 +108,11 @@ bootstrap_uv() {
   fi
   tmp=$(mktemp) || fail "Could not create a temporary file; run curl -LsSf https://astral.sh/uv/install.sh | sh by hand."
   trap 'rm -f "$tmp"' EXIT
+  mac_step download
   if ! curl -LsSf -o "$tmp" https://astral.sh/uv/install.sh; then
     fail "Downloading the uv installer failed; run curl -LsSf https://astral.sh/uv/install.sh | sh by hand."
   fi
+  mac_step bootstrap
   if ! sh "$tmp"; then
     fail "The uv installer failed; run curl -LsSf https://astral.sh/uv/install.sh | sh by hand."
   fi
@@ -150,6 +161,7 @@ preflight
 if ! command -v uv >/dev/null 2>&1; then bootstrap_uv; fi
 uvbin=$(command -v uv || printf uv)
 if [ ! -e "$DEV_DIR" ]; then
+  mac_step clone
   run_named "git clone --single-branch --branch ${REF} ${REPO} ${DEV_DIR}" git clone --single-branch --branch "$REF" "$REPO" "$DEV_DIR"
   if [ "$release" = 1 ]; then
     # A tag clone is a detached HEAD; the resident's changes want a branch. The loom follows releases from here.
@@ -164,14 +176,18 @@ fi
 if [ "$dry" = 1 ]; then
   candidate="${ROOT}/envs/new-install"
 else
+  mac_step storage
   mkdir -p "${ROOT}/envs"
   candidate=$(mktemp -d "${ROOT}/envs/install-XXXXXXXX")
 fi
 # brnrd needs Python >= 3.10 (pyproject's requires-python); without the bound uv takes the
 # first python3 on PATH, which on a stock Mac is Xcode's 3.9, and the install below fails.
+mac_step python
 run_named "uv venv ${candidate} --python >=3.10" "$uvbin" venv "$candidate" --python '>=3.10'
+mac_step dependencies
 run_named "uv pip install --python ${candidate}/bin/python --editable ${DEV_DIR}" "$uvbin" pip install --python "${candidate}/bin/python" --editable "$DEV_DIR"
 # -I excludes a shell/body's PYTHONPATH and user site. Never dispatch via PATH.
+mac_step activate
 run_named "${candidate}/bin/python -I -m brr.loom.runtime.install_checkout ${DEV_DIR}" "${candidate}/bin/python" -I -m brr.loom.runtime.install_checkout "$DEV_DIR"
 profiled=0
 if [ "$dry" = 1 ]; then

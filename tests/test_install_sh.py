@@ -489,3 +489,29 @@ def test_the_npm_first_run_says_next_brnrd_setup_only_when_setup_is_not_already_
     assert 'installing v' in result.stderr, result.stderr  # the launcher ran the real installer, dry
     assert 'Add to your shell profile' in result.stdout, result.stdout + result.stderr
     assert ('/bin/brnrd setup' in result.stdout) is next_line, result.stdout
+
+
+@pytest.mark.parametrize('failed,stage', [('venv', 'python'), ('pip', 'dependencies')])
+def test_mac_reports_last_step_without_relaying_tool_errors(room, failed, stage):
+    checkout(room)
+    room[2]['BRNRD_MAC_INSTALL'] = '1'
+    tool(room[1], 'uv', f'''if [ "$1" = "{failed}" ]; then
+    echo "private diagnostic" >&2
+    exit 1
+fi
+exit 0
+''')
+    result = run(room, dry=False)
+    assert result.returncode != 0
+    assert 'private diagnostic' in result.stderr
+    assert 'private diagnostic' not in result.stdout
+    assert result.stdout.splitlines()[-1] == f'MAC install {stage}'
+
+
+def test_mac_milestones_are_opt_in(room):
+    assert 'MAC install' not in run(room).stdout
+    room[2]['BRNRD_MAC_INSTALL'] = '1'
+    result = run(room)
+    assert [line.split()[-1] for line in result.stdout.splitlines()
+            if line.startswith('MAC install ')] == [
+        'packages', 'checkout', 'git', 'source', 'clone', 'python', 'dependencies', 'activate']
