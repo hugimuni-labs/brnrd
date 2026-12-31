@@ -8,6 +8,8 @@ from __future__ import annotations
 import shutil
 import subprocess
 
+import pytest
+
 from brr.daemon2.facts import Fact
 from brr.loom.runtime.gitlease import GitLeaseAuthority
 from brr.loom.runtime.home import Home
