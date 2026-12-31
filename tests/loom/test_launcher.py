@@ -266,3 +266,13 @@ def test_non_start_loom_commands_do_not_change_startup_state(installed, args):
     )
     assert proc.returncode in (0, 2)
     assert i.state.read_text() == prior
+
+
+def test_repeated_import_failure_without_rollback_opens_recovery(installed):
+    i = installed
+    (i.source / 'src/brr/__init__.py').write_text("raise RuntimeError('broken')\n")
+    for _ in range(4):
+        assert i.run()[0] != 0
+    record = i.home / 'loom/recovery/requested.json'
+    assert json.loads(record.read_text())['reason'] == 'repeated startup failure'
+    assert not (record.parent / 'session.log').exists()

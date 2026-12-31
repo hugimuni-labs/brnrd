@@ -71,6 +71,7 @@ class Shuttle:
         self.state_path = home.root / "ledger" / "shuttle.json"
         self._forget()
         self._beat: float | None = None
+        self._checked_restart = False
         self._seeded = False
         self._alive_beat: float | None = None
 
@@ -105,6 +106,41 @@ class Shuttle:
                               for part in (b"blob\ndata %d\n" % len(raw), raw, b"\n"))
             self._git("fast-import", "--quiet", stdin=stream)
         self.pending = {}
+
+    def _check_history(self, previous: str, tree: str) -> None:
+        """Check the first snapshot even when only the working files rolled back."""
+        changes = self._git("diff", "--name-status", "--no-renames", "--diff-filter=DMT", "-z",
+                            previous, tree, "--", "*.jsonl").split("\0")[:-1]
+        checked_segments = False
+        for status, name in zip(changes[::2], changes[1::2], strict=True):
+            if status == "M" and self._snapshot_bytes(tree, name).startswith(self._snapshot_bytes(previous, name)):
+                continue
+            if name.startswith("loom.") and name[5:-6].isdigit():
+                # Compacting legacy heartbeats can move every segment boundary.
+                if not checked_segments:
+                    current = self._durable_lines(tree)
+                    if any(line != next(current, None) for line in self._durable_lines(previous)):
+                        raise RuntimeError(f"cannot recover {self.ref}: missing published facts in loom")
+                    checked_segments = True
+                continue
+            raise RuntimeError(f"cannot recover {self.ref}: {name} is missing published facts")
+
+    def _durable_lines(self, tree: str):
+        from brr.daemon2.facts import Fact
+        from .renewals import replaceable
+
+        names = self._git("ls-tree", "--name-only", tree).splitlines()
+        segments = [n for n in names if n.startswith("loom.") and n.endswith(".jsonl")
+                    and n[5:-6].isdigit()]
+        for name in sorted(segments, key=lambda n: int(n[5:-6])):
+            for line in self._snapshot_bytes(tree, name).splitlines(keepends=True):
+                if b'"router.renewed"' in line and replaceable(Fact.from_row(json.loads(line))):
+                    continue
+                yield line
+
+    def _snapshot_bytes(self, tree, name):
+        return subprocess.check_output(
+            ["git", "-C", str(self.gate.repo), "show", f"{tree}:{name}"], stderr=subprocess.PIPE)
 
     def _tree(self, parent: str) -> str:
         """The folder's tree, every blob stored; "" when the folder is empty."""
@@ -227,6 +263,12 @@ class Shuttle:
         except subprocess.CalledProcessError:
             # The repo lost a blob its last tree names: store every file again.
             tree = self._tree("")
+        if not self._checked_restart:
+            if not tree and (parent or self.gate.seen.get(self.ref)):
+                raise RuntimeError(f"cannot recover {self.ref}: empty folder, missing published facts")
+            if parent:
+                self._check_history(parent, tree)
+            self._checked_restart = True
         if not tree:
             return parent
         recovery = self._recovery_parent(parent, tree)

@@ -6,6 +6,8 @@ No supervisor process stays around: signals and service PIDs keep their meaning.
 """
 from __future__ import annotations
 
+import contextlib
+import time
 import fcntl
 import json
 import os
@@ -87,6 +89,79 @@ def healthy():
             return state.get('rollback')
 
 
+def request_recovery(home, reason):
+    """No brr imports, leases, ledger writes or network calls on the caller."""
+    try:
+        folder = Path(home) / 'loom' / 'recovery'
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (folder / 'lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stamp = folder / 'requested.json'
+            now = time.time()
+            if stamp.exists() and 0 <= now - stamp.stat().st_mtime < 3600:
+                return
+            incident = dict(reason=reason, at=now)
+            save(stamp, incident)
+            print(f'brnrd: {reason}, recovery record in {folder}', file=sys.stderr)
+            # A local opt-in survives a broken config or a failed package import.
+            enabled = folder / 'codex'
+            if not enabled.exists() or enabled.read_text().strip() != 'on':
+                return
+            root = os.environ.get('BRNRD_START_ROOT') or str(Path(__file__).resolve().parents[4])
+            with (folder / 'session.log').open('ab') as log:
+                subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()),
+                                  '--repair-copy', root, reason], cwd=folder,
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                 start_new_session=True, close_fds=True,
+                                 env={k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'TMPDIR')
+                                      if k in os.environ})
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f'brnrd: recovery unavailable ({type(exc).__name__})', file=sys.stderr)
+
+
+def repair_copy(root, reason):
+    """One bounded coding session in an exported source snapshot, never a second inbox."""
+    import tempfile
+    import zipfile
+    import signal
+
+    with open('session.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        work = Path(tempfile.mkdtemp(prefix='attempt-', dir='.')).resolve()
+        print(f'{reason}: {work.name}', flush=True)
+        try:
+            with tempfile.TemporaryFile() as archive:
+                subprocess.run(['git', '-C', root, 'archive', '--format=zip', 'HEAD',
+                                'src/brr/loom', 'tests/loom'], stdout=archive,
+                               check=True, timeout=30)
+                with zipfile.ZipFile(archive) as files:
+                    files.extractall(work)
+        except (OSError, subprocess.SubprocessError, zipfile.BadZipFile):
+            print('Source export unavailable', flush=True)
+        prompt = (
+            f'Loom recovery incident: {reason}. Work only in this offline source snapshot. '
+            'Diagnose the failing path. Implement a minimal repair and regression test here if '
+            'the evidence supports it. Otherwise state exactly what evidence is missing. '
+            'Never access other directories, credentials, accounts or live services. '
+            'Do not start a daemon, take a lease or publish. Summarize evidence and changes.'
+        )
+        if not shutil.which('codex'):
+            save(Path('finished.json'), dict(at=time.time(), attempt=work.name, exit=127))
+            return 127
+        proc = subprocess.Popen(['codex', 'exec', '--ignore-user-config', '--skip-git-repo-check',
+                                 '--sandbox', 'workspace-write', '--output-last-message', 'report.md',
+                                 '--', prompt], cwd=work, start_new_session=True)
+        try:
+            code = proc.wait(timeout=600)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            code = 124
+        save(Path('finished.json'), dict(at=time.time(), attempt=work.name, exit=code))
+        return code
+
+
 def start(root, python, args):
     with locked(root) as path:
         state = read(path)
@@ -113,6 +188,9 @@ def start(root, python, args):
                                  rollback={'from': head, 'to': good, 'ref': rescue})
                     save(path, state)
                     head = good
+        if state.get('failures', 0) >= 3 and '--home' in args[:-1]:
+            os.environ['BRNRD_START_ROOT'] = str(root)
+            request_recovery(args[args.index('--home') + 1], 'repeated startup failure')
         if state.get('reinstall'):
             try:
                 reinstall(root, python)
@@ -130,6 +208,8 @@ def start(root, python, args):
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == '--repair-copy':
+        return repair_copy(sys.argv[2], sys.argv[3])
     layout = Path(__file__).resolve().parent
     python = layout / 'current' / 'bin' / 'python'
     args = sys.argv[1:]

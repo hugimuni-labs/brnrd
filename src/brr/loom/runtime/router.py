@@ -311,7 +311,13 @@ class Router:
                 facts = self._fence(facts, "lost" if result.lease is None else "expired")
             elif self._gate_authorized():
                 facts = self._recovered(facts)
+            self.recovery_reason = 'inbox lease unavailable'
             if result.error is not None:
+                from .health import where
+                if isinstance(result.error, RuntimeError) and 'missing published facts' in str(result.error):
+                    self.recovery_reason = 'ledger snapshot missing published facts'
+                else:
+                    self.recovery_reason = f'lease lane {type(result.error).__name__} {where(result.error)}'
                 from .loom import _log
                 _log(self.home, f"lease lane: {type(result.error).__name__}: {result.error}")
         if self.gate_lease is not None and not self._gate_authorized():
