@@ -52,6 +52,20 @@ final class Setup: ObservableObject {
         if case .working = step { step = .welcome }
     }
 
+    private static let installSteps = [
+        "packages": "Checking for other package installations",
+        "checkout": "Checking for an existing brnrd installation",
+        "git": "Starting Git from Apple’s developer tools",
+        "source": "Checking the existing brnrd source folder",
+        "download": "Downloading the uv installer from astral.sh",
+        "bootstrap": "Installing uv for this Mac account",
+        "clone": "Downloading brnrd from GitHub",
+        "storage": "Creating a local installation folder",
+        "python": "Preparing Python with uv",
+        "dependencies": "Installing brnrd’s Python packages",
+        "activate": "Activating the new installation"
+    ]
+
     func begin() async {
         guard !running else { return }
         running = true
@@ -69,8 +83,10 @@ final class Setup: ObservableObject {
                     return
                 }
                 step = .working("Installing brnrd on this Mac…")
-                guard try await run("/bin/sh", [resource("install.sh")]) else {
-                    step = .failed("The download or installation failed. Check your connection and free space, then try again.")
+                guard try await run("/bin/sh", [resource("install.sh")], installing: true) else {
+                    if case .working(let stage) = step {
+                        step = .failed(stage + " This step failed. Try again or share this message with support.")
+                    }
                     return
                 }
             }
@@ -97,7 +113,7 @@ final class Setup: ObservableObject {
         return url.path
     }
 
-    private func run(_ path: String, _ args: [String], events: Bool = false) async throws -> Bool {
+    private func run(_ path: String, _ args: [String], events: Bool = false, installing: Bool = false) async throws -> Bool {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: path)
         task.arguments = args
@@ -110,6 +126,7 @@ final class Setup: ObservableObject {
         env["BRNRD_SHELL_CHECK"] = "skip"
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["BRNRD_CLI_ENTRY"] = home.appendingPathComponent(".brnrd/bin/brnrd").path
+        if installing { env["BRNRD_MAC_INSTALL"] = "1" }
         task.environment = env
         task.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
@@ -117,7 +134,12 @@ final class Setup: ObservableObject {
         task.standardError = FileHandle.nullDevice
         try task.run()
         var ready: URL?
-        for try await line in pipe.fileHandleForReading.bytes.lines where events {
+        for try await line in pipe.fileHandleForReading.bytes.lines {
+            if installing, line.hasPrefix("MAC install "),
+               let label = Self.installSteps[String(line.dropFirst("MAC install ".count))] {
+                step = .working(label + "…")
+            }
+            guard events else { continue }
             if line == "MAC ai" { step = .working("Preparing OpenCode…") }
             if line == "MAC pair" { step = .working("Requesting a code for your iPhone…") }
             // Existing installations may predate the machine-readable relay event.

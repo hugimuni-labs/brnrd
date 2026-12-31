@@ -221,9 +221,9 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--kind", default=None)
     parser.add_argument("--ref", action=_Wish, default=None, help="after --wish: kind:ref; before: a clean ref")
     parser.add_argument("--attach", metavar="PATH",
-                        help="a letter to a channel carries this file: a picture as a photo, else a document")
+                        help="a letter to a channel carries this file: a picture as a photo, else a document. HTML previews are static")
     parser.add_argument("--page", metavar="PATH",
-                        help="publish this HTML file and put its URL on the letter")
+                        help="publish self-contained HTML and include its link. Anyone with the link can open it")
     parser.add_argument("body", nargs="?")
     # --chatter=<id>,… names the letters; a bare --chatter never eats the body after it.
     args = parser.parse_args([part for arg in argv for part in (

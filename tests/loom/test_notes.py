@@ -315,3 +315,24 @@ def test_scars_cli_reads_without_opening_a_lock(tmp_path, monkeypatch, capsys):
         assert "memory/scars/git/a-merge-gated.md: 1 fired" in capsys.readouterr().out
     finally:
         _kill(read_facts(home))
+
+
+def test_html_advice_at_creation_once_and_on_attachment_in_a_new_session(tmp_path, monkeypatch):
+    home, room = _body(tmp_path, monkeypatch)
+    try:
+        def hint(cmd, session="one"):
+            return "brnrd runtime page" in _context(execute("pre", room, _call(cmd, session=session)))
+
+        assert not hint("cat report.html")
+        assert not hint("echo 'send this as a report.html'")
+        assert hint("cat > report.HTML <<EOF\n<p>hello</p>\nEOF")
+        send = "brnrd runtime send --to channel:cloud/loom:ada --attach report.html hello"
+        assert not hint(send)
+        assert not hint(send.replace("report.html", "image.png"), "two")
+        assert hint(send, "two")
+        assert hint(send.replace("--attach ", "--attach="), "equals")
+        write = json.dumps({"tool_name": "Write", "tool_input": {"file_path": "/tmp/demo.html"},
+                            "session_id": "three", "hook_event_name": "PreToolUse"})
+        assert "static preview" in _context(execute("pre", room, write))
+    finally:
+        _kill(read_facts(home))
