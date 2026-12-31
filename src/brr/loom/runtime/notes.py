@@ -495,12 +495,35 @@ def stamp(note: Note, record: dict, now: float | None = None, shared: frozenset[
     return "; ".join(parts)
 
 
+def _html_delivery(payload: dict, done: Act) -> bool:
+    """Catch the creation of a page before the resident chooses how to send it."""
+    def html(path: str) -> bool:
+        return path.lower().endswith((".html", ".htm"))
+
+    if payload.get("tool_name") in ("Write", "Edit", "MultiEdit") and any(map(html, done.paths)):
+        return True
+    for cmd in done.commands:
+        if cmd.chain == ("brnrd", "runtime", "send") and "--page" not in cmd.words:
+            if any(html(word) and (word.startswith("--attach=") or (i and cmd.words[i - 1] == "--attach"))
+                   for i, word in enumerate(cmd.words)):
+                return True
+        if cmd.chain[0] in ("cp", "mv", "tee") and cmd.words and html(cmd.words[-1]):
+            return True
+        for i, word in enumerate(cmd.words):
+            if word.startswith(">") and html(word):
+                return True
+            if word in (">", ">>") and i + 1 < len(cmd.words) and html(cmd.words[i + 1]):
+                return True
+    return False
+
+
 def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[str]]:
     """The notes this call touches, limiting scar repeats and volume: ``(context, paths shown)``.
 
     Every note shows its line only — path, head and what the loom saw; the body is one Read away."""
     all_notes = load(room)
-    matches = [(note, phrase) for note, phrase in touched(all_notes, act(payload))
+    done = act(payload)
+    matches = [(note, phrase) for note, phrase in touched(all_notes, done)
                if note.path not in already]
     pages, specific, plain, others = [], [], [], []
     for note, phrase in matches:
@@ -513,7 +536,9 @@ def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[st
         else:
             specific.append((note, phrase))
     found = (pages + specific + plain[:1] + others)[:AT_ONCE]
-    if not found:
+    cue = "brnrd:html-delivery"
+    advise = cue not in already and _html_delivery(payload, done)
+    if not found and not advise:
         return "", []
     record = hands(room)
     shared = shared_keys(all_notes)
@@ -522,7 +547,14 @@ def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[st
         where = note.path if note.path.startswith("brnrd:") else f"self/{note.path}"
         said = stamp(note, record, shared=shared)
         lines.append(f"note ({phrase}): {where}: {note.head}" + (f" [{said}]" if said else ""))
-    return "\n".join(lines), [n.path for n, _ in found]
+    paths = [n.path for n, _ in found]
+    if advise:
+        lines.append("HTML on a phone: attachments only show a static preview. For interactive HTML, "
+                     "if link sharing is authorized, use brnrd runtime page file.html, test the live URL "
+                     "at phone width and send the link. Anyone with the link can open it. "
+                     "Keep private or explicitly requested files as attachments.")
+        paths.append(cue)
+    return "\n".join(lines), paths
 
 
 def scar_text(room: Path, path: str) -> list[str]:

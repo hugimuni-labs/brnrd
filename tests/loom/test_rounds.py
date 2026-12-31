@@ -141,3 +141,14 @@ def test_a_shut_wish_takes_no_round_and_does_not_make_the_letter_ambiguous(perso
     assert command(home, seat, "send", "--to", "channel:mine/42", "--re", letter,
                    "--attach", _picture(tmp_path, "late.png"), "a late picture")
     assert [w for w, _r, _l in _rounds(home)] == [open_]
+
+
+def test_private_html_attachment_stays_a_file(person, tmp_path):
+    home, seat = person
+    letter, [wish] = _said(home, seat, "A private interactive file")
+    path = tmp_path / "private.html"
+    path.write_text("<html><button onclick='alert(1)'>Try</button></html>")
+    ident = command(home, seat, "send", "--to", "channel:mine/42", "--re", letter,
+                    "--attach", str(path), "--wish", wish, "Your file")
+    assert _page_facts(home) == []
+    assert _rounds(home) == [(wish, ident, "Your file")]
