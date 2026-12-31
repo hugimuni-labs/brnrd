@@ -43,7 +43,7 @@ jobs:
           terraform -chdir=deploy/aws validate
           terraform -chdir=deploy/aws test
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --frozen --extra dev
+      - run: uv sync --frozen --python 3.12 --extra backend --extra postgres
       - run: |
           if ! compgen -G '/usr/lib/postgresql/*/bin/pg_ctl' >/dev/null; then
             sudo apt-get update
