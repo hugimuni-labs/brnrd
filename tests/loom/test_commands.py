@@ -1193,3 +1193,35 @@ def test_failed_collector_with_stale_fuel_allows_real_start_and_retry(tmp_path, 
         loom.halt()
         kill_bodies(loom)
     assert not loom.errors
+
+
+def test_replayed_inbox_core_fallback_expires_but_manual_choice_sticks(monkeypatch):
+    from types import SimpleNamespace
+    from brr.loom.runtime.ledger import LedgerView
+
+    clock = [100]
+    monkeypatch.setattr(body_limits, "time", SimpleNamespace(time=lambda: clock[0]))
+    facts = []
+
+    def run(gen, core, source, **evidence):
+        attempt = dict(thread="inbox", strand=f"s{gen}", gen=gen)
+        facts.extend([
+            Fact(id=f"lease:{gen}", at=f"2026-01-01T00:0{gen}:00+00:00", kind="lease", by="loom:test", data=dict(
+                attempt, shell="claude", core=core, body_source=source,
+                configured_pin="claude/fable", remember_body=True)),
+            Fact(id=f"end:{gen}", at=f"2026-01-01T00:0{gen}:01+00:00", kind="attempt.ended", by="loom:test", data=dict(
+                attempt, cause="failed" if evidence else "idle", code=int(bool(evidence)), evidence=evidence)),
+        ])
+
+    run(1, "fable", adapters.SEAT_PIN, core_limit=dict(
+        shell="claude", core="fable", refused_at=90, until=110))
+    run(2, "opus", "quota recovery")
+    run(3, "opus", adapters.SEAT_PIN)
+    for history in (facts, LedgerView(facts)):
+        clock[0] = 100
+        assert adapters._working_inbox_body(history, "inbox", "claude/fable") == "claude/opus"
+        clock[0] = 111
+        assert adapters._working_inbox_body(history, "inbox", "claude/fable") == "claude/fable"
+    run(4, "opus", "wake word")
+    run(5, "opus", adapters.SEAT_PIN)
+    assert adapters._working_inbox_body(LedgerView(facts), "inbox", "claude/fable") == "claude/opus"

@@ -1029,13 +1029,26 @@ def _working_inbox_body(facts, thread, configured):
         if data.get("configured_pin") != configured:
             break
         ended = ends.pop(key, None)
+        if (configured and ended and ended.get("evidence", {}).get("core_limit")
+                and parse_choice(configured)[:2] == (data["shell"], data["core"])):
+            # An earlier fallback cannot stand in for recovery from a new refusal.
+            return configured
         if not ended or not data.get("remember_body"):
             continue
         if (ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}
                 and ended.get("code") in (None, 0) and data.get("tank") != "key"):
-            if data.get("body_source") == SEAT_PIN and configured:
-                if parse_choice(configured)[:2] == (data["shell"], data["core"]):
-                    return configured
+            if configured:
+                shell, core, _ = parse_choice(configured)
+                if data.get("body_source") == SEAT_PIN:
+                    if (shell, core) == (data["shell"], data["core"]):
+                        return configured
+                    # A replay inherits the original choice, including its expiry.
+                    continue
+                if (data.get("body_source") == "quota recovery" and shell == data["shell"]
+                        and core and core != data["core"]):
+                    from .body_limits import dry_core
+                    if not dry_core(facts, shell, core):
+                        return configured
             return body_label(data["shell"], data["core"])
     return None
 

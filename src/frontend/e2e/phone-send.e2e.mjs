@@ -502,3 +502,59 @@ test('a persistent HTTP 500 leaves the letter available for Retry and lets the n
 		await B.close();
 	}
 });
+
+test('a stalled confirmation retries the same phone draft and unblocks the next message', async () => {
+	const B = await phone();
+	try {
+		const attempts = [];
+		await B.page.route('**/v1/loom/letters', async (route) => {
+			const req = route.request();
+			const payload = req.postDataJSON();
+			attempts.push([payload.body, payload.from_draft, req.headers()['x-pressed-at']]);
+			if (attempts.length === 1) {
+				// The service accepted the message but the phone never received its response.
+				await route.fetch();
+				return;
+			}
+			await route.continue();
+		});
+		await press(B, 'first stalled message');
+		await eventually(() => B.loom.sent.length === 1, 'server accepted the first attempt');
+		await press(B, 'following message');
+		await B.page.waitForFunction(() => window.__board.outbox.length === 0, null, {
+			timeout: 14500
+		});
+		deepEqual(
+			attempts.map(([text]) => text),
+			['first stalled message', 'first stalled message', 'following message']
+		);
+		ok(attempts[0][1] && attempts[0][2]);
+		deepEqual(attempts[0], attempts[1]);
+		ok(attempts[1][1] !== attempts[2][1]);
+	} finally {
+		await B.close();
+	}
+});
+
+test('incomplete owner and success responses keep the phone draft until a receipt arrives', async () => {
+	const B = await phone();
+	try {
+		await B.page.evaluate(() => window.__board.resumeOutbox());
+		let owners = 0;
+		const ids = [];
+		await B.page.route('**/v1/loom/send-owner', (r) =>
+			++owners === 1 ? r.fulfill({ json: {} }) : r.continue()
+		);
+		await B.page.route('**/v1/loom/letters', (route) => {
+			ok(owners > 1, 'never post without verifying the owner');
+			ids.push(route.request().postDataJSON().from_draft);
+			return ids.length === 1 ? route.fulfill({ status: 200, body: '{"id":' }) : route.continue();
+		});
+		await press(B, 'need a receipt');
+		await eventually(() => B.loom.sent.length === 1, 'a retried request reached the server');
+		await B.page.waitForFunction(() => window.__board.outbox.length === 0);
+		ok(ids[0] && ids.length === 2 && ids[0] === ids[1]);
+	} finally {
+		await B.close();
+	}
+});
