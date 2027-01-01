@@ -18,6 +18,26 @@ export type Entry = {
 	status?: string;
 	goal?: string;
 };
+// Read ownership separately from the diagnostic string in board.why.
+// The latter can contain operator commands and process state.
+function nextMove(t: Thread, items: Entry[], state: string) {
+	if (state === 'Finished') return 'Finished.';
+	const step = t.steps?.find((s) => !s.receipt)?.text;
+	const check = items.find((e) => e.review)?.review;
+	if (check) return check.expect;
+	if (t.work?.kind === 'work') return step || 'Work is underway.';
+	if (t.work?.owner === 'nobody' || t.board?.stall)
+		return 'Work has stopped. The next step needs review.';
+	if (t.work?.owner === 'person') return step;
+	if (t.work?.owner === 'thread') return 'Waiting for an update from another thread.';
+	if (t.work?.owner === 'external' || t.work?.owner === 'date') return t.work.line;
+	if (state === 'Waiting') return t.blocked_on || 'Waiting for an update.';
+	if (t.work?.kind === 'mine' || t.board?.state === 'mine')
+		return step || 'The next step needs review.';
+	if (t.work?.kind === 'hold') return 'No next step recorded.';
+	return step || (t.work?.owner === 'none' ? undefined : t.work?.line);
+}
+
 export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) {
 	const { threads, wishes } = model;
 	const by = byThread(letters);
@@ -85,7 +105,12 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 				label: r.line || w.line,
 				at: r.at ?? '',
 				result: r,
-				status,
+				status:
+					status === 'agree' || status === 'accepted'
+						? 'Accepted'
+						: status === 'correct'
+							? 'Changes requested'
+							: status,
 				call: status ? undefined : row?.call
 			});
 		}
@@ -112,6 +137,27 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 			prev.status ??= 'Replaced';
 		}
 	}
+	const replaced = new Set([...records.values()].map((e) => e.result?.replaces));
+	// Only explicit edges establish a revision number. Independent same-title
+	// deliveries get their own date and, on ties, their own recorded identity.
+	function revision(e: Entry) {
+		if (e.kind !== 'result') return '';
+		let current = e;
+		const seen = new Set<string>();
+		while (current.result?.replaces) {
+			if (seen.has(current.id)) return 'Revision unknown';
+			seen.add(current.id);
+			const previous = records.get(current.result.replaces);
+			if (!previous || previous.wish !== e.wish) return 'Earlier revision unavailable';
+			current = previous;
+		}
+		if (seen.size || replaced.has(e.id)) return 'Revision ' + (seen.size + 1);
+		const when = e.at.replace('T', ' ').replace(/:00Z$/, 'Z');
+		const collision = entries.some(
+			(x) => x !== e && x.kind === 'result' && x.label === e.label && x.at === e.at
+		);
+		return when && !collision ? when : e.id.replace(/^wish\.result:/, '');
+	}
 	const entries = [...records.values()].sort((a, b) => b.at.localeCompare(a.at));
 	const titles = new Map(threads.map((t) => [t.id, t.title || t.id]));
 	const title = (id: string) => titles.get(id) ?? id;
@@ -125,18 +171,15 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 			? 'Open'
 			: bst(t) === 'settled' || t.status === 'settled'
 				? 'Finished'
-				: bst(t) === 'waiting' || t.blocked_on
+				: bst(t) === 'waiting' ||
+					  t.blocked_on ||
+					  ['date', 'thread', 'external'].includes(t.work?.owner ?? '')
 					? 'Waiting'
 					: 'Open';
-		const mine =
-			(t.work?.owner !== 'you' && t.work?.line) ||
-			t.steps?.find((s) => !s.receipt)?.text ||
-			items.find((e) => e.review)?.review?.expect ||
-			t.blocked_on ||
-			t.board?.why;
+		const mine = nextMove(t, items, state);
 		const yours =
 			live.map((e) => (e.kind === 'result' ? 'Review ' + e.label : e.label)).join(' · ') ||
-			(t.work?.owner === 'you' ? t.work.line : '');
+			(t.work?.owner === 'person' ? 'Review the work.' : '');
 		return {
 			t,
 			letters,
@@ -159,7 +202,7 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 				wishes.some((w) => w.thread === 'inbox')
 		)
 		.map(brief);
-	return { entries, records, rows, title, work, brief };
+	return { entries, records, rows, title, work, brief, revision };
 }
 export type Brief = ReturnType<typeof projectDesk>['rows'][number];
 export type Picked = {

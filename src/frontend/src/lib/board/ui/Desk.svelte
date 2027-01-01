@@ -132,7 +132,7 @@
 						thread: e.thread,
 						kind: e.kind,
 						id: e.kind === 'ask' ? e.wish : e.id,
-						label: e.label
+						label: e.kind === 'result' ? e.label.slice(0, 320) + ' · ' + desk.revision(e) : e.label
 					}
 				: { kind: 'thread', thread, id: thread, label: desk.title(thread) }
 		);
@@ -243,7 +243,8 @@
 			><strong>{e.label}</strong><small
 				>{desk.title(e.thread)}{#if e.review}
 					· {e.review.overdue ? 'Overdue · ' : ''}{e.at}{:else if e.kind === 'result'}
-					· {e.result?.kind || 'Delivery'} · {e.status ||
+					· {e.result?.kind || 'Delivery'}{#if e.result?.replaces}
+						· {desk.revision(e)}{/if} · {e.status ||
 						(e.call ? 'Ready for review' : e.at.slice(0, 10))}{:else if e.call?.why}
 					· {e.call.why}{/if}</small
 			></span
@@ -277,11 +278,7 @@
 				calls={x.calls}
 				onclick={() => trace(undefined, x.t.id)}
 			/>
-			<small
-				>{x.yours
-					? 'You · ' + x.yours
-					: x.mine || x.t.work?.plan || x.t.blocked_on || x.state}</small
-			>
+			<small>{x.yours ? 'You · ' + x.yours : x.mine || x.state}</small>
 		</div>
 	{/each}
 	{#if !expanded(name) && items.length > limit}<button
@@ -472,9 +469,9 @@
 					<h4>Thread / {brief.state}</h4>
 					<h2>{desk.title(thread)}</h2>
 					<p>
-						{brief.t.work?.plan ||
-							brief.wishes[0]?.line ||
-							brief.t.board?.why ||
+						{brief.wishes.find((w) => w.line !== desk.title(thread) && w.sender !== 'resident')
+							?.line ||
+							brief.items.find((e) => e.result)?.label ||
 							'No brief recorded.'}
 					</p>
 					<div class="inset">
@@ -496,9 +493,9 @@
 						: undefined}
 					{@const after = desk.entries.find((e) => e.result?.replaces === item.id)}
 					<h4>
-						{item.goal || desk.title(thread)} / {item.at
-							.replace('T', ' · ')
-							.replace(/:(\d\d)Z$/, 'Z')}
+						{item.goal || desk.title(thread)} / {item.kind === 'result'
+							? desk.revision(item)
+							: item.at}
 					</h4>
 					<h2>{item.label}</h2>
 					{#if item.kind === 'ask'}
@@ -552,7 +549,7 @@
 								/>{/if}
 						</div>
 						{#if before}<button type="button" class="link" onclick={() => inspect(before)}
-								>Replaces {before.label} · {before.at}</button
+								>Replaces {before.label} · {desk.revision(before)}</button
 							>
 							<p>{before.result?.ref} → {item.result?.ref}</p>{/if}
 						{#if after}<button type="button" class="link" onclick={() => inspect(after)}
