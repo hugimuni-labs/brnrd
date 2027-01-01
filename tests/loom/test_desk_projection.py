@@ -2,11 +2,12 @@
 import json
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime.board import calls_of, goal_progress, letters_of
+from brr.loom.runtime.board import compute, calls_of, goal_progress, letters_of
+from brr.loom.runtime.config import load_config
 from brr.loom.runtime.connector import ingest
 from brr.loom.runtime.desk import projects
 from brr.loom.runtime.ledger import read_facts
-from brr.loom.runtime.loom import _reply_context
+from brr.loom.runtime.loom import _ingest, _reply_context
 from brr.loom.runtime.wishes import wishes, Wish
 from brr.loom.runtime.wishviews import WishState
 from test_wake import commit
@@ -130,3 +131,27 @@ def test_review_identity_survives_replay_but_changes_on_reschedule(ledger):
             [review] = row["trying"]
             assert (review["id"], review["by"], review["moved"]) == (ident, due, i)
             assert not review["sent"] and not row["judged"]
+
+
+def test_cross_thread(ledger):
+    home, seat = ledger
+    letter = chat(home, "brief", "Make a reader handbook", desk="{}")
+    assert not wishes(read_facts(home))
+    command(home, seat, "send", "--to", "thread:other", "--re", letter.id,
+            "--wish", "new:Prepare handbook", "Take the handbook.")
+    wid, = wishes(read_facts(home))
+    command(home, seat, "wish", wid, "--thread", "other")
+    _ingest(home)
+    facts = list(read_facts(home))
+    for _ in range(2):
+        data = compute(home, facts, load_config(home.root), {}, {}, person="test")
+        source, = [l for l in data["thread/work"]["letters"] if l["id"] == letter.id]
+        assert source["to"] == "thread:work"
+        assert source["wishes"][0]["wish"] == wid and source["wishes"][0]["thread"] == "other"
+        moved, = data["thread/other"]["wishes"]
+        assert moved["wish"] == wid and moved["says"][0]["id"] == letter.id
+        assert data["thread/work"]["wishes"] == []
+        chat_rows = [l for k, page in data.items() if k.startswith("conversation/") for l in page]
+        assert [l["id"] for l in chat_rows].count(letter.id) == 1
+        assert any(l.get("re") == letter.id and "work" in l["threads"] for l in data["thread/other"]["letters"])
+    assert list(read_facts(home)) == facts
