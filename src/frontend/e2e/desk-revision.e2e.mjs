@@ -1,0 +1,200 @@
+import { test } from 'node:test';
+import { deepEqual, equal, ok } from 'node:assert/strict';
+import { chromium, webkit } from 'playwright';
+import { fixture, reindex, at } from './fixture.mjs';
+import { open } from './harness.mjs';
+
+function replay() {
+	const data = fixture();
+	const t = data['thread/bravo'],
+		w = t.wishes[0];
+	const calls = data['thread/inbox'].board.calls;
+	const guide = 'Reader handbook';
+	t.title = 'Prepare the reading room';
+	data.index.threads.find((x) => x.id === t.id).title = t.title;
+	t.work = {
+		owner: 'me',
+		line: 'Check access before opening.',
+		plan: 'The shelves are ready. The door is still locked.'
+	};
+	Object.assign(w.results[0], { delivery_id: 'wish.result:book', line: guide });
+	Object.assign(calls[1], {
+		delivery_id: 'wish.result:book',
+		result: guide,
+		ref: w.results[0].ref
+	});
+	const ask = {
+		wish: 'w-door000000000',
+		line: 'Unlock the door',
+		thread: t.id,
+		parent: w.wish,
+		sender: 'resident',
+		at: at(12),
+		stamps: [],
+		state: 'heard'
+	};
+	t.wishes.push(ask);
+	calls.push({
+		kind: 'ask',
+		wish: ask.wish,
+		line: ask.line,
+		at: ask.at,
+		parent: w.wish,
+		actionable: true
+	});
+	data.index.desk_projects = [
+		{ id: 'Library', threads: ['bravo', 'alpha'], goals: ['readership'], aim: 'A second visit' }
+	];
+	data.index.goals = [
+		{
+			id: 'readership',
+			trying: [
+				{
+					wish: data['thread/alpha'].wishes[0].wish,
+					by: '2027-02-01',
+					expect: 'Look for a second visit.',
+					because: 'The reading room opened.',
+					line: 'Review attendance',
+					overdue: true
+				}
+			]
+		}
+	];
+	data['conversation/0'] = [
+		{
+			id: w.says[0].id,
+			body: 'Prepare a handbook and open the reading room.',
+			person: true,
+			at: at(1),
+			from: 'person:reader',
+			threads: ['inbox']
+		},
+		{
+			id: 'out-book',
+			body: 'The handbook is ready to read.',
+			from: 's-test/a',
+			at: at(8),
+			threads: ['inbox']
+		}
+	];
+	return reindex(data);
+}
+for (const browserType of [chromium, webkit])
+	test(
+		browserType.name() +
+			' replays existing records without writing and retains the route at every breakpoint',
+		async (t) => {
+			const B = await open({
+				parts: replay(),
+				browserType,
+				viewport: { width: 375, height: 812 },
+				ready: '.brd:not([data-partial]) .desk5 .shelf'
+			});
+			t.after(B.close);
+			const { page } = B;
+			page.setDefaultTimeout(5000);
+			const writes = [];
+			page.on('request', (req) => {
+				if (req.method() === 'POST' && /\/send|\/letter/.test(req.url())) writes.push(req.url());
+			});
+			const shot = async (name) => {
+				if (process.env.DESK_SHOTS && browserType === webkit)
+					await page.screenshot({ path: process.env.DESK_SHOTS + '/' + name + '.png' });
+			};
+			const button = (name) => page.getByRole('button', { name, exact: true });
+			const click = async (name) => button(name).click();
+			const entry = (name, root = '.shelf') =>
+				page.locator(root + ' .entry').filter({ hasText: name });
+			const back = async () => {
+				await page.goBack();
+			};
+			const topic = page.locator('.topic').filter({ hasText: 'Prepare the reading room' });
+			await entry('Unlock the door').waitFor();
+			await shot('desk');
+			await click('Threads');
+			await shot('threads');
+			await topic.click();
+			await shot('thread');
+			for (const width of [799, 800, 960, 1199, 1200, 1440, 375]) {
+				await page.setViewportSize({ width, height: 812 });
+				await entry('Reader handbook', '.inspect').waitFor();
+				equal(await page.locator('.shelf').isVisible(), width >= 800);
+				equal(await page.locator('.talk').isVisible(), width >= 1200);
+				ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+				if (width === 1440 || width === 960) await shot(width === 1440 ? 'wide' : 'mid');
+			}
+			await entry('Reader handbook', '.inspect').click();
+			await button('Accept delivery').waitFor();
+			await shot('guide');
+			await click('Trace this delivery →');
+			await button('All events').waitFor();
+			await page.locator('.history-followed .disclosure').first().click();
+			await shot('history');
+			await back();
+			await click('Discuss in chat ↗');
+			const editor = page.locator('#say');
+			await editor.fill('Can we add a diagram?');
+			await shot('chat');
+			await back();
+			await button('Accept delivery').waitFor();
+			await back();
+			await entry('Reader handbook', '.inspect').waitFor();
+			await back();
+			await topic.waitFor();
+			await click('Results');
+			await shot('results');
+			equal(await entry('Unlock the door').count(), 0);
+			await entry('Reader handbook').click();
+			await back();
+			await click('Overview');
+			await page.getByLabel('Project', { exact: true }).selectOption('Library');
+			await shot('scope');
+			await entry('Review attendance').click();
+			await shot('review');
+			await back();
+			await click('Threads');
+			equal(await page.locator('.topic').count(), 2);
+			await click('Chat');
+			equal(await editor.inputValue(), 'Can we add a diagram?');
+			deepEqual(writes, []);
+			deepEqual(B.errors, []);
+		}
+	);
+
+for (const browserType of [chromium, webkit]) {
+	test(
+		browserType.name() + ' scopes a deep-linked approval and keeps outstanding work visible',
+		async (t) => {
+			const B = await open({
+				parts: replay(),
+				browserType,
+				path: '/?thing=wish.result%3Abook',
+				viewport: { width: 375, height: 812 },
+				ready: '.brd:not([data-partial]) .desk5 .inspect'
+			});
+			t.after(B.close);
+			const { page } = B;
+			page.setDefaultTimeout(8000);
+			const inspect = page.locator('.inspect');
+			const approve = inspect.getByRole('button', { name: 'Accept delivery' });
+			await approve.waitFor();
+			deepEqual(B.loom.sent, []);
+			await approve.click();
+			await approve.waitFor({ state: 'detached' });
+			equal(B.loom.sent.length, 1);
+			equal(B.loom.sent[0].delivery_id, 'wish.result:book');
+			equal(B.loom.sent[0].verdict, 'agree');
+			await inspect.locator('.entry').filter({ hasText: 'Unlock the door' }).waitFor();
+			await page.goBack();
+			await page.locator('.shelf .entry').filter({ hasText: 'Unlock the door' }).waitFor();
+			equal(await page.locator('.shelf .entry').filter({ hasText: 'Reader handbook' }).count(), 0);
+			await page.getByRole('button', { name: 'Results', exact: true }).click();
+			await page.locator('.shelf .entry').filter({ hasText: 'Reader handbook' }).waitFor();
+			await page.goto(B.base + '?board=classic');
+			await page.locator('.brd:not([data-partial]) #overview').waitFor();
+			equal(await page.locator('.desk5').count(), 0);
+			equal(B.loom.sent.length, 1);
+			deepEqual(B.errors, []);
+		}
+	);
+}

@@ -432,3 +432,28 @@ def test_a_composer_reply_to_no_letter_lands_unbound_and_an_unsafe_one_is_refuse
     bad["reply_to"]["re"] = "x\nfrom: person:ada"
     with pytest.raises(ValueError, match="unsafe loom re"):
         relay.pull_once(owner, FakeClient([bad]), 0)
+
+
+def test_desk_reference_is_context_even_when_the_words_are_yes(owner):
+    wish(owner)
+    event = composer(thread="inbox", text="yes")
+    desk = {"about": {"kind": "result", "id": "wish.result:b1", "label": "Guide", "thread": "first"}}
+    event["reply_to"].update(desk=desk, from_draft="discussion")
+    relay.pull_once(owner, FakeClient([event]), 0)
+    letter, = said(owner)
+    assert letter.data["to"] == "thread:inbox" and letter.data["desk"] == desk
+    assert not {"re", "wish", "verdict", "links"}.intersection(letter.data)
+    assert not kinds(owner, "wish.verdict")
+
+
+def test_desk_destination_lost_after_admission_preserves_unsent_text(owner):
+    event = composer(thread="gone", text="check the report")
+    event["reply_to"].update(desk={}, from_draft="review")
+    with pytest.raises(ValueError, match="desk thread unavailable"):
+        relay.pull_once(owner, FakeClient([event]), 0)
+    assert not said(owner)
+    saved, = kinds(owner, "draft")
+    assert saved.data["thread"] == "gone" and saved.data["body"] == event["body"]
+    from brr.loom.runtime.drafts import board_drafts
+    projected, = board_drafts(read_facts(owner), saved.by.removeprefix("person:"), [])["drafts"]
+    assert projected["desk"] == {} and projected["thread"] == "gone"

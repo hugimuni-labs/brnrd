@@ -941,3 +941,24 @@ def test_press_time_header_reaches_the_relay_without_changing_letter_json(client
     event = client.get('/v1/daemons/inbox', params={'wait': 0}, headers=relay).json()['events'][0]
     assert event['body'] == 'header metadata'
     assert event['reply_to']['pressed_at'] == pressed
+
+
+def test_desk_checks_the_destination_and_carries_context_on_drafts_and_letters(client):
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    assert _push(client, relay).status_code == 200
+    _signed_in(client, session)
+    desk = {"about": {"thread": "web-main", "kind": "result", "id": "wish.result:a", "label": "Guide"}}
+    payload = {"thread": "web-main", "desk": desk, "body": "What changed?"}
+    post = "/v1/loom/letters"
+    assert client.post(post, json={**payload, "thread": "gone"}).status_code == 409
+    assert client.post(post, json={**payload, "desk": {"verdict": "agree"}}).status_code == 400
+    assert client.post("/v1/loom/drafts", json={**payload, "id": "check", "rev": 1}).status_code == 200
+    assert client.post(post, json={**payload, "from_draft": "check"}).status_code == 200
+    assert client.post(post, json={"body": "About the guide", "desk": desk}).status_code == 200
+    events = client.get("/v1/daemons/inbox", params={"wait": 0, "loom_drafts": True}, headers=relay).json()["events"]
+    assert sorted(e["reply_to"]["thread"] for e in events) == ["inbox", "web-main", "web-main"]
+    for event in events:
+        origin = event["reply_to"]
+        assert origin["desk"] == desk
+        assert not {"verdict", "wish", "re"}.intersection(origin)
