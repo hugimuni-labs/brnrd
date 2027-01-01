@@ -2875,15 +2875,22 @@ html.phone-board body {
 	white-space: nowrap;
 }
 .brd .conversation-sheet .chat-head .home {
-	min-width: 34px;
-	min-height: 34px;
-	padding: 0;
+	width: 100%;
+	display: flex;
+	align-items: center;
+	min-height: 44px;
+	padding: 0 4px 0 0;
 	border: 0;
 	background: none;
 	color: inherit;
-	font-size: 21px;
-	line-height: 1;
+	font: inherit;
 	cursor: pointer;
+	touch-action: manipulation;
+}
+.brd .conversation-sheet .chat-head .home::before {
+	content: '‹';
+	width: 38px;
+	font-size: 21px;
 }
 .brd .conversation-sheet .chat-head .face {
 	min-width: 36px;

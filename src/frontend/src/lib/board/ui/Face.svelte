@@ -3,7 +3,7 @@
 	import { board } from './board.svelte.ts';
 	import { awake as isAwake } from '../parts.ts';
 
-	let { onclick }: { onclick: () => void } = $props();
+	let { onclick, back = false }: { onclick: () => void; back?: boolean } = $props();
 	const b = board();
 	const awake = $derived(isAwake(b.model?.presence));
 	const frames = $derived(
@@ -28,6 +28,6 @@
 	class="face"
 	class:awake
 	data-face={awake ? 'awake' : 'quiet'}
-	aria-label={`brnrd is ${awake ? 'working' : 'quiet'}. Open chat`}
+	aria-label={back ? 'Close chat' : `brnrd is ${awake ? 'working' : 'quiet'}. Open chat`}
 	{onclick}>{face}</button
 >

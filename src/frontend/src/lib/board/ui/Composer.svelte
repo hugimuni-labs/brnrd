@@ -14,6 +14,7 @@
 		chatOutbox = false
 	}: { thread?: string; onPull?: () => void; chatOutbox?: boolean } = $props();
 	const b = board();
+	const backFromChat = $derived(chatOutbox && thread === 'inbox');
 	const shelf = $derived(chatOutbox ? b.outbox.filter((q) => !isChatQueued(q)) : b.outbox);
 	const freshCard = $derived(
 		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
@@ -529,8 +530,8 @@
 		}}
 	>
 		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
-		<!-- the face at the left of the box on every screen: a tap opens the brnrd chat -->
-		<Face onclick={() => b.go('inbox')} />
+		<!-- Only the conversation sheet returns to the screen beneath it. -->
+		<Face back={backFromChat} onclick={() => (backFromChat ? b.home() : b.go('inbox'))} />
 		<span class="to-row">
 			<label for="say">to brnrd</label>
 		</span>

@@ -4,20 +4,25 @@ import { at, fixture, reindex } from './fixture.mjs';
 import { open } from './harness.mjs';
 import { webkit } from 'playwright';
 
+function historyParts() {
+	const parts = fixture();
+	parts['conversation/0'] = [];
+	parts['conversation/1'] = Array.from({ length: 30 }, (_, i) => ({
+		id: 's-test-inbox/message-' + i,
+		at: at(i + 100),
+		body: 'Conversation message ' + i,
+		from: 's-test-inbox',
+		threads: ['inbox']
+	}));
+	return parts;
+}
+
 for (const [width, height] of [
 	[375, 812],
 	[1280, 800]
 ]) {
 	test(`chat history announces loading, can retry and accepts an empty page at ${width}px`, async (t) => {
-		const parts = fixture();
-		parts['conversation/0'] = [];
-		parts['conversation/1'] = Array.from({ length: 30 }, (_, i) => ({
-			id: 's-test-inbox/message-' + i,
-			at: at(i + 100),
-			body: 'Conversation message ' + i,
-			from: 's-test-inbox',
-			threads: ['inbox']
-		}));
+		const parts = historyParts();
 		const B = await open({
 			parts: reindex(parts),
 			viewport: { width, height },
@@ -259,5 +264,31 @@ for (const width of [390, 1440]) {
 			true,
 			'arriving content follows the bottom again'
 		);
+	});
+}
+
+for (const target of ['.chat-head h2', '#compose .face']) {
+	test(`phone Back via ${target} keeps the draft while older chat is stalled`, async (t) => {
+		const parts = historyParts();
+		const B = await open({
+			parts: reindex(parts),
+			viewport: { width: 375, height: 812 },
+			hasTouch: true,
+			browserType: webkit,
+			navigationTimeout: 90_000
+		});
+		t.after(() => B.close());
+		const { page } = B;
+		const chat = page.locator('.conversation-sheet');
+		await page.locator('#compose .face').tap();
+		await chat.getByText('Conversation message 29').waitFor();
+		await chat.locator('#say').fill('keep this draft');
+		const pending = page.waitForRequest('**/v1/loom/conversation/0');
+		await page.route('**/v1/loom/conversation/0', () => {});
+		await chat.locator('.conversation-messages').evaluate((pane) => (pane.scrollTop = 0));
+		await pending;
+		await chat.locator(target).tap();
+		await chat.waitFor({ state: 'detached', timeout: 1500 });
+		equal(await page.locator('#say').inputValue(), 'keep this draft');
 	});
 }
