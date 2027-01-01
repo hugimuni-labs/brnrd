@@ -1,6 +1,7 @@
 """Unsent writing and notes, outside the letter and wish projections."""
 
 import hashlib
+import json
 import re
 
 from brr.daemon2.facts import Fact
@@ -11,6 +12,35 @@ from .ledger import append, kind_facts
 ID = r"[A-Za-z0-9_-]{1,64}"
 MAX_REV = 2**53 - 1
 KINDS = {"draft", "draft.dropped"}
+
+
+def desk_fields(value):
+    """The Desk route is inert context. Only an explicit verdict can answer an ask."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or set(value) - {"about", "answering", "armed", "delivery_id", "replying"}:
+        raise ValueError("invalid desk context")
+    for key in ("answering", "armed", "delivery_id"):
+        if key in value and (not isinstance(value[key], str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", value[key])):
+            raise ValueError("invalid draft intent")
+    for key, keys in (("about", {"kind", "id", "thread", "label"}), ("replying", {"id", "line"})):
+        if key not in value:
+            continue
+        row = value[key]
+        if (not isinstance(row, dict) or set(row) != keys
+                or any(not isinstance(v, str) or len(v) > 512 for v in row.values()) or not row["id"]):
+            raise ValueError("invalid draft reference")
+        if key == "about" and (row["kind"] not in {"thread", "wish", "ask", "result", "review", "letter"}
+                               or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", row["thread"])):
+            raise ValueError("invalid discussion reference")
+    return {"desk": json.dumps(value, separators=(",", ":"))}
+
+
+def desk_context(fm):
+    if "desk" not in fm:
+        return {}
+    value = json.loads(fm["desk"])
+    return {"desk": value} if desk_fields(value) else {}
 
 
 def send_id(ident: str, body: str) -> str:
@@ -44,10 +74,11 @@ def ingest(home, fm, sender, facts):
     if kind == "draft.dropped":
         return append(home, Fact(kind=kind, by=sender, id=f"draft.dropped:{ident}", data={"id": ident}))
     thread = fm.get("thread") or home.main_thread()
-    if not home.routable(thread):
+    if "desk" not in fm and not home.routable(thread):
         thread = home.main_thread()
     return append(home, Fact(kind=kind, by=sender, id=f"draft:{ident}:{rev}",
-                             data={"id": ident, "rev": rev, "body": fm["body"], "thread": thread, "from": sender}))
+                             data={"id": ident, "rev": rev, "body": fm["body"], "thread": thread, "from": sender,
+                                   **desk_context(fm)}))
 
 
 def _project(facts, by=None):

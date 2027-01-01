@@ -167,6 +167,8 @@ def _wish_arguments(parser):
     parser.add_argument("--same-as", dest="same_as", metavar="W-ID",
                         help="merge this wish into W-ID: its letters move there, and it closes as the same")
     parser.add_argument("--deliver", action="store_true")
+    parser.add_argument("--replaces", metavar="DELIVERY-ID",
+                        help="with --result --deliver, the previous revision on this wish")
     parser.add_argument("--ref")
     parser.add_argument("--wait", help="the condition that reopens the park: " + GRAMMAR)
     parser.add_argument("--until", help="when the park re-asks its thread if nothing resolved")
@@ -304,6 +306,8 @@ def cmd_wish(args):
     try:
         home, by, thread = _context(args)
         facts = SeekFacts(home)
+        if args.replaces is not None and not (args.result and args.deliver):
+            raise ValueError("--replaces goes with --result and --deliver")
         if args.default_at is not None or args.default is not None or args.more:
             return _set_default(home, facts, args, by, thread)
         if args.id is None and not args.needs:
@@ -429,6 +433,13 @@ def cmd_wish(args):
                     data.update(store_host_file(home, ref))
                 if args.deliver:
                     from .needs import refuse_held
+                    if args.replaces is not None:
+                        results = found[args.id].results
+                        if not any(r.get("delivery_id") == args.replaces and r.get("delivered") for r in results):
+                            raise ValueError("--replaces must name a delivery on this wish")
+                        if any(r.get("replaces") == args.replaces and r.get("delivered") for r in results):
+                            raise ValueError("--replaces must name the current revision")
+                        data["replaces"] = args.replaces
                     named = refuse_held(found[args.id], args.not_yet)
                     if named:
                         data["not_yet"] = [r["n"] for r in named]

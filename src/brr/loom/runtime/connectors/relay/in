@@ -19,7 +19,7 @@ FETCH_MAX = 20 * 2**20
 from brr.gates.relay_lock import RelayLock
 from brr.loom.runtime.port import _front
 from brr.loom.runtime.wake import poke_drop
-from brr.loom.runtime.drafts import ID, KINDS, fields as draft_fields
+from brr.loom.runtime.drafts import ID, KINDS, desk_fields, fields as draft_fields
 
 
 def cursor_at(state):
@@ -122,6 +122,7 @@ def pull_once(drop, state, client, cursor, failures=None):
             if origin.get('reply_to_message_id') is not None:
                 fields['re'] = message_id(platform, chat, origin['reply_to_message_id'])
             if platform == "loom":
+                fields.update(desk_fields(origin.get("desk")))
                 kind = origin.get("kind")
                 if kind in KINDS:
                     fields.update(draft_fields(kind, origin.get("draft_id"), int(origin.get("rev", "0")),

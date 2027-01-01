@@ -365,8 +365,6 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
     data = await _json_body(request)
     if not isinstance(data, dict):
         return JSONResponse({"error": "a JSON object"}, status_code=400)
-    # Any well-formed thread id is accepted here: the cloud does not know the loom's threads. The loom's connector
-    # reroutes a thread it does not have to its main thread, the conversation (connector.ingest, home.routable).
     draft = None
     try:
         saving = request.url.path.endswith("/drafts")
@@ -377,6 +375,7 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
             draft = dict(fields(kind, data.get("id"), data.get("rev"), data.get("body")), kind=kind)
         payload = schemas.LoomLetterPost(
             thread=data.get("thread") or MAIN_THREAD,
+            desk=data.get("desk"),
             text="drop draft" if dropping else str(data.get("body") or ""),
             wish=None if saving else data.get("wish") or None,
             verdict=None if saving else data.get("verdict") or None,
@@ -406,6 +405,14 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
         return JSONResponse({"error": message}, status_code=400)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+    # Desk sends name an explicit recipient. Refuse an unavailable one before taking files or
+    # acknowledging a queued send. The connector checks again in case the index was stale.
+    if payload.desk is not None and not saving and payload.thread != MAIN_THREAD:
+        row = _part(db, account_id, "index")
+        threads = json.loads(gzip.decompress(row.body)).get("threads", []) if row else []
+        if not any(t.get("id") == payload.thread for t in threads):
+            return JSONResponse({"error": "thread unavailable. Keep this draft or choose another recipient."},
+                                status_code=409)
     # The admission reads and the commit off the event loop, as the parts push is (10099).
     queued = await asyncio.to_thread(enqueue_loom_letter, request, db, account, payload, draft=draft)
     if isinstance(queued, JSONResponse):

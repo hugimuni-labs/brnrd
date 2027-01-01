@@ -160,17 +160,32 @@ def ingest(home, name, fm, attachments, authorize=None):
         to = (f"thread:{fm['thread']}" if fm.get('thread') and not (binding and fm['thread'] == home.main_thread()) else
               route_bare(facts, f'{platform}/{chat}', binding[1] if binding else None,
                          home.main_thread()))
+        context = drafts.desk_context(fm) if sender.startswith("person:") else {}
+        if context:
+            to = f"thread:{fm.get('thread') or home.main_thread()}"
         # A bare yes is the agree or the answer it can only mean, the newest when it is safe to guess (oks.py).
-        if sender.startswith('person:'):
+        if sender.startswith('person:') and not context:
             from .oks import ok_of
             placed = ok_of(home, facts, sender, binding[0] if binding else None, fm)
             if 'verdict' in placed:
                 fm = dict(fm, verdict=placed['verdict'], wish=placed['wish'])
         # A verdict belongs to the thread that owns its wish, wherever it was given.
         owner = wishes(facts).get(fm.get('wish')) if fm.get('verdict') and sender.startswith('person:') else None
+        if context and owner is not None and to != f'thread:{owner.thread}':
+            raise ValueError('decision recipient changed')
         if owner is not None and home.routable(owner.thread):
             to = f'thread:{owner.thread}'
         if not home.routable(to.removeprefix('thread:')):
+            if context:
+                # The relay may already have acknowledged the press. Preserve the refused envelope
+                # (including files) and make the text available on the person's draft shelf.
+                ident = fm.get('from_draft')
+                if ident and fm['body'].strip():
+                    rev = max((f.data['rev'] for f in facts if f.kind == 'draft' and f.data['id'] == ident), default=0)
+                    if not any(f.kind == 'draft' and f.data['id'] == ident and f.data['rev'] == rev
+                               and f.data['thread'] == fm['thread'] and f.data['body'] == fm['body'] for f in facts):
+                        drafts.ingest(home, dict(fm, kind='draft', draft_id=ident, rev=rev + 1), sender, facts)
+                raise ValueError('desk thread unavailable')
             to = f'thread:{home.main_thread()}'
         # An aside skips the inbox: its own small thread, opened by the person (aside.py).
         aside, refused = None, None
@@ -198,6 +213,7 @@ def ingest(home, name, fm, attachments, authorize=None):
                     **{'from': sender}, text=fm['body'], blobs=blobs, to=to,
                     label=dict(taint=not clean and not guard_off(home.root / 'self') and (sender.startswith('stranger:') or
                                is_stranger(sender, home.root / 'self')), audience=['self']))
+        data.update(context)
         if (draft_id := fm.get("from_draft")) and sender.startswith("person:"):
             if not re.fullmatch(drafts.ID, draft_id):
                 raise ValueError("invalid from_draft")
@@ -253,7 +269,7 @@ def ingest(home, name, fm, attachments, authorize=None):
             data = {k: v for k, v in data.items() if k != 'verdict'}
         if binding:
             fields['re'] = str(binding[0].data.get('id') or binding[0].id)
-        for key in ('clean', 'refs', 'links', 'wake', 'wish', 'verdict', 'delivery_id', 'pressed_at'):
+        for key in ('clean', 'refs', 'links', 'wake', 'wish', 'verdict', 'delivery_id', 'pressed_at', 'desk'):
             if key in data:
                 fields[key] = data[key]
         if data.get('channel'):
@@ -323,8 +339,13 @@ def ingest(home, name, fm, attachments, authorize=None):
             and not any(f.id == verdict_id for f in facts)):
         wish = wishes(facts).get(source.data.get('wish'))
         if wish is not None and wish.state in {'delivered', 'expired'}:
+            from .needs import waiting
+            # A scoped press approves the offered revision. Outstanding requirements
+            # still need their own evidence, including ones predating the delivery.
+            limited = scope and wish.sender == 'person' and waiting(wish)
             append(home, Fact(kind='wish.verdict', by=source.data['from'], id=verdict_id,
                               data={'wish': wish.id, 'as': 'accepted', 'evidence': 'word', 'ref': letter_id,
+                                    **({'delivery_only': True} if limited else {}),
                                     **({'delivery_id': scope} if scope else {})}))
     if current_delivery and source.data.get('verdict') and source.data['from'].startswith('person:'):
         heard(home, letter_id, source.data)

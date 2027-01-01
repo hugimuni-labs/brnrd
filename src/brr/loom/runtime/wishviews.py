@@ -17,7 +17,7 @@ from datetime import datetime
 from brr.daemon2.facts import Fact
 
 from .factcodec import encoded
-from .wishes import RELAYS, Say, Wish, _person, boot_install, delivery_id, fold_ask, read_says
+from .wishes import RELAYS, Say, Wish, _person, answer_edges, boot_install, delivery_id, fold_ask, read_says
 
 VERSION = 3
 TRIMMED_VERSION = 4
@@ -368,8 +368,7 @@ class WishState:
             self.place_counter += 1
         place = self._places[cid]
         meta = _letter_meta(fact)
-        re_ = str(d.get("re") or "")
-        links = [str(link) for link in d.get("links") or ()]
+        re_, links = answer_edges(fact)
         if self.capture:
             self._seen[cid] = meta
             self._seen_re[cid] = re_

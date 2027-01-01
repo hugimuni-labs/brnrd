@@ -5,6 +5,7 @@ import type { View } from '../views.gen.ts';
 
 export type Stamp = { stamp: string; at: string; ref?: string; line?: string; by?: string };
 type Verdict = {
+	delivery_only?: boolean;
 	as: string;
 	at: string;
 	evidence?: string;
@@ -14,6 +15,9 @@ type Verdict = {
 	delivery_id?: string;
 };
 export type Result = {
+	replaces?: string;
+	decision_at?: string;
+	decision?: 'agree' | 'correct';
 	audience?: 'person' | `thread:${string}`;
 	delivery_id?: string;
 	ref?: string;
@@ -97,7 +101,21 @@ export type Wish = {
 };
 
 export type DraftComment = { id: string; body: string; at: string };
+export type DeskReference = {
+	kind: 'thread' | 'ask' | 'result' | 'letter' | 'review' | 'wish';
+	id: string;
+	thread: string;
+	label: string;
+};
+export type DeskContext = {
+	about?: DeskReference;
+	answering?: string;
+	armed?: string;
+	delivery_id?: string;
+	replying?: { id: string; line: string };
+};
 export type Draft = {
+	desk?: DeskContext;
 	id: string;
 	rev: number;
 	body: string;
@@ -123,6 +141,7 @@ export type DailyTiming = {
 };
 
 export type Letter = {
+	desk?: DeskContext;
 	from_draft?: string;
 	timing?: MessageTiming;
 	draft_comments?: DraftComment[];
@@ -342,6 +361,7 @@ type GoalDelivery = {
 // An attempt: work linked to a goal with what it expects before it starts (board.py _attempt_rows).
 // `sent` is when its work was delivered, empty until then; a delivery is shown, never counted.
 export type GoalAttempt = {
+	id?: string;
 	wish: string;
 	line: string;
 	expect: string;
@@ -398,11 +418,19 @@ export type Activity = {
 	thread?: string;
 };
 
+export type Project = {
+	id: string;
+	threads: string[];
+	aim?: string;
+	resources?: string[];
+	goals: string[];
+};
 export type Index = {
 	ios_alerts?: Record<string, { kind: 'ask' | 'delivery'; thread: string; wish: string }>;
 	reply_times?: DailyTiming[];
 	drafts?: Draft[];
 	closed_drafts?: string[];
+	desk_projects?: Project[];
 	goals?: Goal[];
 	activity?: Activity[];
 	v: number;
@@ -457,6 +485,7 @@ export type Model = {
 	closed_drafts?: string[];
 	// Painted from a cold sync before its last part arrived: some threads are still missing.
 	partial?: boolean;
+	desk_projects?: Project[];
 	goals?: Goal[];
 	activity?: Activity[];
 	conversation?: [string, string][];
