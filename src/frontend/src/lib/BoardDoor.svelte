@@ -190,8 +190,8 @@
 {:else if mode === 'refused'}
 	<main class="mx-auto max-w-xl p-6"><HomeAccess refused /></main>
 {:else if mode === 'bare'}
-	<main class="brd mx-auto max-w-xl p-6" data-no-computer>
-		<section class="panel space-y-4 p-5">
+	<main class="brd max-w-xl p-6" data-no-computer>
+		<section class="first-computer space-y-4 p-5">
 			<h1 class="text-xl font-semibold">Connect your first computer</h1>
 			<p>Your computer runs brnrd. Its board and replies appear here once it’s connected.</p>
 			{#if connecting}
@@ -226,3 +226,15 @@
 {:else if mode === 'error'}
 	<BoardRecovery message={renderError} />
 {/if}
+
+<style>
+	[data-no-computer] {
+		margin-inline: auto;
+	}
+
+	.first-computer {
+		border: 1px solid #d5ccbd;
+		border-top: 4px solid #d9a441;
+		background: #fffaf0;
+	}
+</style>

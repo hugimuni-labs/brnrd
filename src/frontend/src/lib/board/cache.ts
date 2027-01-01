@@ -62,8 +62,13 @@ const store = async () => {
 	}
 };
 
-export const cached = () =>
-	typeof localStorage !== 'undefined' && localStorage.getItem(FLAG) === '1';
+export function cached(): boolean {
+	try {
+		return typeof localStorage !== 'undefined' && localStorage.getItem(FLAG) === '1';
+	} catch {
+		return false;
+	}
+}
 
 // What the cache holds, with each record's size and write time. A record written before the headers existed is
 // measured from its body once, and with `stampLegacy` rewritten with its age (0, the oldest) and size, so later

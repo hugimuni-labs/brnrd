@@ -8,6 +8,7 @@
 		ConnectAuthError,
 		approvalProofFromHash,
 		approveConnect,
+		beginIPhoneApproval,
 		canApprove,
 		codeInFlight,
 		connectPhase,
@@ -73,9 +74,11 @@
 	// --- done phase state ---
 	let messengerDoors = $state<MessengerDoor[] | null>(null);
 
-	let phoneProof = $state('');
+	let phoneLink = $state(false);
+	let closedPhoneLink = $state(false);
 	// Derived from context + hash, same semantics as [code]/+page.svelte
-	let approveProof = $derived(phoneProof || approvalProofFromHash(hash));
+	let approveProof = $derived(approvalProofFromHash(hash));
+	let iphoneHandoff = $derived(context?.iphone_handoff === true);
 	let linkIncomplete = $derived(context ? missingApprovalProof(context, hash) : false);
 	let notice = $derived(context ? statusNotice(context) : null);
 	let suggested = $derived(context?.suggested_repo_full_name || '');
@@ -83,7 +86,6 @@
 	// A loom pairs its self repo: the person approves this computer, and
 	// the repository is the loom's storage, never shown or picked.
 	let loomPair = $derived(isLoomPair(context));
-	let phoneLink = $derived(Boolean(phoneProof));
 	let iosPair = $derived(context?.kind === 'ios' || (context === null && phoneLink));
 	let approvedLoom = $state(false);
 	// The board box on a loom pair: always starts unticked, whatever the
@@ -91,27 +93,13 @@
 	// The approve click with it ticked by the person is the yes.
 	let showBoard = $state(false);
 
-	// The shipped app opens /connect/<code>#<proof>. Hold its proof in this
-	// browser tab so provider and terms redirects only carry the return path.
-	function phoneProofFor(code: string, hash: string): string {
-		const proof = approvalProofFromHash(hash);
-		if (!/^[A-Za-z0-9_-]{43}$/.test(proof) && hash) return '';
-		try {
-			const key = 'brnrd-iphone-proof:' + code;
-			if (proof) {
-				sessionStorage.setItem(key, proof);
-				history.replaceState(history.state, '', location.pathname + location.search);
-				return proof;
-			}
-			return sessionStorage.getItem(key) ?? '';
-		} catch {
-			return proof;
-		}
-	}
-
 	function phoneSignIn(code: string, switchAccount = false): string {
 		const next = encodeURIComponent(connectNextUrl(code, ''));
 		return '/auth/github/start?next=' + next + (switchAccount ? '&switch=1' : '');
+	}
+
+	function stripPhoneFragment() {
+		history.replaceState(history.state, '', location.pathname + location.search);
 	}
 
 	async function loadContext(c: string, fragment: string, signal: AbortSignal): Promise<void> {
@@ -121,10 +109,21 @@
 		result = null;
 		approved = false;
 		showBoard = false;
-		phoneProof = phoneProofFor(c, fragment);
+		phoneLink = false;
+		closedPhoneLink = false;
+		let freshPhoneLink = false;
 		try {
+			const entry = await beginIPhoneApproval(c, approvalProofFromHash(fragment), signal);
+			if (signal.aborted) return;
+			phoneLink = entry !== 'other';
+			if (entry === 'closed') {
+				closedPhoneLink = true;
+				return;
+			}
+			freshPhoneLink = entry === 'ready';
 			const loaded = await fetchConnectContext(c);
 			if (signal.aborted) return;
+			if (loaded.iphone_handoff && freshPhoneLink) stripPhoneFragment();
 			if (loaded.kind === 'ios' && loaded.status === 'pending' && loaded.terms_url) {
 				location.replace(loaded.terms_url);
 				return;
@@ -135,19 +134,17 @@
 		} catch (e) {
 			if (signal.aborted) return;
 			if (e instanceof ConnectAuthError) {
-				if (phoneProof) {
-					try {
-						const key = 'brnrd-iphone-auth:' + c;
-						if (!sessionStorage.getItem(key) && sessionStorage.getItem('brnrd-iphone-proof:' + c)) {
-							sessionStorage.setItem(key, '1');
-							location.replace(phoneSignIn(c));
-							return;
-						}
-					} catch {
-						contextError = 'Could not keep this sign-in open. Return to the app and try again.';
-						return;
-					}
+				if (freshPhoneLink && e.iphoneHandoff) {
+					stripPhoneFragment();
+					location.replace(phoneSignIn(c));
+					return;
 				}
+				if (freshPhoneLink && !e.iphoneHandoff) {
+					contextError =
+						'Allow browser cookies, then return to the iPhone app and start sign-in again.';
+					return;
+				}
+				phoneLink = e.iphoneHandoff;
 				unauthenticated = true;
 			} else {
 				contextError = 'Could not check the pairing. Check your connection and try again.';
@@ -199,25 +196,17 @@
 			result = await approveConnect(
 				code,
 				useSuggested ? '' : repoId,
-				approveProof,
+				iphoneHandoff ? '' : approveProof,
 				fetch,
-				loomPair ? showBoard : null
+				loomPair ? showBoard : null,
+				iphoneHandoff
 			);
 			if (result.ok) {
 				approvedLoom = loomPair;
 				approved = true;
 				// The app opened this page in its own Safari sheet (apps/ios, ASWebAuthenticationSession), which closes when
 				// it is sent to the app's scheme; the app then reads its key. In plain Safari the link below does the same.
-				if (iosPair) {
-					try {
-						sessionStorage.removeItem('brnrd-iphone-proof:' + code);
-						sessionStorage.removeItem('brnrd-iphone-auth:' + code);
-					} catch {
-						// The server has already consumed the approval.
-					}
-					location.href = IOS_RETURN;
-					return;
-				}
+				if (iosPair) return void (location.href = IOS_RETURN);
 				try {
 					const repos = await fetchRepos(fetch, { accountOnly: true });
 					messengerDoors = repos.messenger_doors ?? null;
@@ -227,6 +216,7 @@
 			}
 		} catch (e) {
 			if (e instanceof ConnectAuthError) {
+				phoneLink = e.iphoneHandoff;
 				context = null;
 				unauthenticated = true;
 			} else contextError = 'Could not reach brnrd.dev. Check your connection and try again.';
@@ -332,7 +322,7 @@
 						·
 						<a
 							class="text-amber-200 underline"
-							href={iosPair ? phoneSignIn(code, true) : loginUrlForConnect(code, hash, true)}
+							href={iphoneHandoff ? phoneSignIn(code, true) : loginUrlForConnect(code, hash, true)}
 							rel="external">Switch GitHub account</a
 						>
 					</p>
@@ -343,6 +333,11 @@
 					<button type="button" class="mt-3 underline" onclick={() => location.reload()}
 						>Try again</button
 					>
+				{:else if closedPhoneLink}
+					<p class="text-sm text-stone-400">
+						This sign-in link has expired or was already used. Return to the iPhone app and start
+						sign-in again.
+					</p>
 				{:else if unauthenticated && phoneLink}
 					<a class="text-sky-400 underline" href={phoneSignIn(code)} rel="external"
 						>Try GitHub sign-in again</a
@@ -367,10 +362,10 @@
 					<button
 						type="button"
 						class="mt-3 cursor-pointer border border-amber-700 bg-amber-950/40 px-4 py-2 font-mono text-sm disabled:cursor-not-allowed disabled:opacity-50"
-						disabled={posting || !approveProof || context.status !== 'pending'}
+						disabled={posting || !(iphoneHandoff || approveProof) || context.status !== 'pending'}
 						onclick={() => approve(true)}>Connect iPhone</button
 					>
-					{#if context.status !== 'pending' || !approveProof}
+					{#if context.status !== 'pending' || !(iphoneHandoff || approveProof)}
 						<p class="mt-3 text-sm text-stone-400">
 							{context.status === 'expired' ? 'This sign-in link expired. ' : ''}
 							Return to the iPhone app and start sign-in again.

@@ -13,6 +13,7 @@ export type PairCodeStatus = 'pending' | 'approved' | 'consumed' | 'expired' | '
 export interface ConnectContext {
 	github_login?: string | null;
 	terms_url?: string;
+	iphone_handoff?: boolean;
 	code: string;
 	status: PairCodeStatus;
 	repos: ConnectRepo[];
@@ -70,7 +71,37 @@ export interface ApproveResult {
 	telegram: TelegramPair | null;
 }
 
-export class ConnectAuthError extends Error {}
+export class ConnectAuthError extends Error {
+	readonly iphoneHandoff: boolean;
+
+	constructor(iphoneHandoff: boolean) {
+		super('not signed in');
+		this.iphoneHandoff = iphoneHandoff;
+	}
+}
+
+// The current iPhone proof is a 32-byte URL-safe token. Its shape only
+// selects the preflight; the server verifies both kind and proof.
+const iphoneProofCandidate = /^[A-Za-z0-9_-]{43}$/;
+
+export async function beginIPhoneApproval(
+	code: string,
+	proof: string,
+	signal: AbortSignal
+): Promise<'ready' | 'other' | 'closed'> {
+	if (!iphoneProofCandidate.test(proof)) return 'other';
+	const response = await fetch(`/v1/connect/${encodeURIComponent(code)}/iphone-entry`, {
+		method: 'POST',
+		credentials: 'include',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ approve_secret: proof }),
+		signal
+	});
+	if (response.ok) return 'ready';
+	if (response.status === 404) return 'other';
+	if (response.status === 409 || response.status === 410) return 'closed';
+	throw new Error('iPhone pairing unavailable');
+}
 
 // The approval proof the pairing daemon minted, read off the URL fragment
 // (`/connect/BR-XXXX#<secret>`). It rides the fragment and not the query
@@ -83,13 +114,15 @@ export function approvalProofFromHash(hash: string): string {
 	return hash.startsWith('#') ? hash.slice(1) : hash;
 }
 
-// The sign-in detour has to carry the proof with it. `next=` is consumed
+// A computer sign-in detour has to carry the code fragment with it. `next=` is consumed
 // server-side (cookie -> 303 Location), and a fragment dropped at the login
 // hop lands the reader back on the approval page with nothing to present.
 // Encoded as one whole value so the `#` survives the query string it rides
 // in; the backend's `_safe_next` passes it through unchanged.
 export function connectNextUrl(code: string, hash: string): string {
-	return `/connect/${encodeURIComponent(code)}${approvalProofFromHash(hash) ? hash : ''}`;
+	const proof = approvalProofFromHash(hash);
+	const computerHash = proof && !iphoneProofCandidate.test(proof) ? hash : '';
+	return `/connect/${encodeURIComponent(code)}${computerHash}`;
 }
 
 export function loginUrlForConnect(code: string, hash: string, switchAccount = false): string {
@@ -103,7 +136,10 @@ export async function fetchConnectContext(
 	const res = await fetchImpl(`/v1/connect/${encodeURIComponent(code)}`, {
 		credentials: 'include'
 	});
-	if (res.status === 401) throw new ConnectAuthError('not signed in');
+	if (res.status === 401) {
+		const body = (await res.json().catch(() => ({}))) as { iphone_handoff?: boolean };
+		throw new ConnectAuthError(body.iphone_handoff === true);
+	}
 	if (!res.ok) throw new Error(`connect context fetch failed: ${res.status}`);
 	return (await res.json()) as ConnectContext;
 }
@@ -121,11 +157,13 @@ export async function approveConnect(
 	repoId: string = '',
 	approveProof: string = '',
 	fetchImpl: typeof fetch = fetch,
-	board: boolean | null = null
+	board: boolean | null = null,
+	iphoneHandoff = false
 ): Promise<ApproveResult> {
 	const sent: Record<string, string | boolean> = {};
 	if (repoId) sent.repo_id = repoId;
 	if (approveProof) sent.approve_secret = approveProof;
+	if (iphoneHandoff) sent.iphone_handoff = true;
 	// A loom pair's board box; absent for every other pair.
 	if (board !== null) sent.board = board;
 	const res = await fetchImpl(`/v1/connect/${encodeURIComponent(code)}`, {
@@ -134,7 +172,7 @@ export async function approveConnect(
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify(sent)
 	});
-	if (res.status === 401) throw new ConnectAuthError('not signed in');
+	if (res.status === 401) throw new ConnectAuthError(iphoneHandoff);
 	const body = (await res.json().catch(() => ({}))) as Partial<ApproveResult>;
 	return {
 		ok: body.ok === true && res.ok,

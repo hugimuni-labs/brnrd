@@ -311,11 +311,18 @@ def test_github_callback_gates_login_on_the_general_terms(client, monkeypatch):
 def test_github_sign_in_from_iphone_requires_terms_and_explicit_approval(client, monkeypatch):
     pair = client.post("/v1/accounts/pair", json={"kind": "ios"}).json()
     destination = urlparse(pair["pair_url"]).path
+    context_url = destination.replace("/connect/", "/v1/connect/", 1)
+    entry = client.post(context_url + "/iphone-entry", json={"approve_secret": pair["approve_secret"]})
+    assert entry.status_code == 200
+    assert "HttpOnly" in entry.headers["set-cookie"]
+    assert client.get(context_url).json()["iphone_handoff"] is True
+
     start, callback, _seen = _login_web(client, monkeypatch, next=destination)
     assert urlparse(start.headers["location"]).netloc == "github.example"
     assert callback.headers["location"] == f"/terms?next={destination}"
 
-    context_url = destination.replace("/connect/", "/v1/connect/", 1)
+    blocked = client.post(context_url, json={"iphone_handoff": True})
+    assert blocked.status_code == 403
     pending = client.get(context_url).json()
     assert pending["kind"] == "ios"
     assert pending["status"] == "pending"
@@ -328,11 +335,23 @@ def test_github_sign_in_from_iphone_requires_terms_and_explicit_approval(client,
     poll_url = f"/v1/accounts/pair/{pair['pair_code']}/poll"
     poll = {"poll_secret": pair["poll_secret"]}
     assert client.post(poll_url, json=poll).json()["status"] == "pending"
-    assert client.post(context_url, json={"approve_secret": pair["approve_secret"]}).status_code == 200
+    assert client.post(context_url, json={"iphone_handoff": True}).status_code == 200
+    assert client.get(context_url).json()["iphone_handoff"] is False
     phone = client.post(poll_url, json=poll).json()
     assert phone["status"] == "paired"
     headers = {"Authorization": f"Bearer {phone['app_token']}"}
     assert client.get("/v1/ios/computer", headers=headers).json()["connected"] is False
+
+
+
+
+def test_iphone_entry_rejects_even_a_valid_computer_proof(client):
+    pair = client.post("/v1/accounts/pair", json={"kind": "loom"}).json()
+    path = f"/v1/connect/{pair['pair_code']}"
+    entry = client.post(path + "/iphone-entry", json={"approve_secret": pair["approve_secret"]})
+    assert entry.status_code == 404
+    assert "set-cookie" not in entry.headers
+    assert client.get(path).json() == {"detail": "unauthenticated"}
 
 
 

@@ -7,7 +7,14 @@ import { open } from './harness.mjs';
 const path = '/connect/BR-TESTCODE';
 const proof = 'P'.repeat(43);
 
-function backend({ signedIn = false, accepted = false, expired = false, cancel = false } = {}) {
+function backend({
+	signedIn = false,
+	accepted = false,
+	expired = false,
+	cancel = false,
+	kind = 'ios'
+} = {}) {
+	let handoff = false;
 	const state = { providerVisits: 0, approvals: 0 };
 	state.respond = async (req, res, url) => {
 		const json = (body, status = 200) => {
@@ -42,25 +49,36 @@ function backend({ signedIn = false, accepted = false, expired = false, cancel =
 			case '/v1/terms/accept':
 				accepted = true;
 				return json({ ok: true });
-			case '/v1' + path:
-				if (!signedIn) return json({}, 401);
+			case '/v1' + path + '/iphone-entry': {
+				if (kind !== 'ios') return json({}, 404);
+				if (expired) return json({}, 410);
+				const chunks = [];
+				for await (const chunk of req) chunks.push(chunk);
+				assert.ok(JSON.parse(Buffer.concat(chunks).toString()).approve_secret === proof);
+				handoff = true;
+				return json({ ok: true });
+			}
+			case '/v1' + path: {
+				if (!signedIn) return json({ iphone_handoff: handoff }, 401);
 				if (req.method === 'POST') {
 					const chunks = [];
 					for await (const chunk of req) chunks.push(chunk);
-					const valid = JSON.parse(Buffer.concat(chunks).toString()).approve_secret === proof;
-					assert.ok(valid, 'only the approval POST receives the phone proof');
+					const payload = JSON.parse(Buffer.concat(chunks).toString());
+					assert.ok(payload.iphone_handoff && !payload.approve_secret && handoff);
 					assert.ok(accepted, 'approval follows terms acceptance');
 					state.approvals++;
 					return json({ ok: true });
 				}
 				return json({
-					kind: 'ios',
+					kind,
+					iphone_handoff: handoff,
 					status: expired ? 'expired' : 'pending',
 					github_login: 'phone-review',
 					repos: [],
 					suggested_repo_full_name: '',
 					terms_url: accepted ? '' : '/terms?next=' + path
 				});
+			}
 			default:
 				return false;
 		}
@@ -69,25 +87,39 @@ function backend({ signedIn = false, accepted = false, expired = false, cancel =
 }
 
 async function checkWidthAndCapture(page, name) {
+	await page.locator('[data-boot]').waitFor({ state: 'detached' });
 	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 	assert.ok(!(await page.locator('body').innerText()).includes(proof));
 	const directory = process.env.BRNRD_VIEWPORT_SHOTS;
 	if (directory) await page.screenshot({ path: join(directory, name + '.png') });
 }
 
-function start(state) {
-	return open({
+async function start(state, withoutStorage = false) {
+	const B = await open({
 		browserType: webkit,
 		viewport: { width: 375, height: 812 },
-		path: path + '#' + proof,
+		path: withoutStorage ? '/connect' : path + '#' + proof,
 		ready: 'h1',
 		respond: state.respond
 	});
+	if (withoutStorage) {
+		await B.page.addInitScript(() => {
+			for (const key of ['localStorage', 'sessionStorage']) {
+				Object.defineProperty(window, key, {
+					get() {
+						throw new DOMException('Storage disabled', 'SecurityError');
+					}
+				});
+			}
+		});
+		await B.page.goto(new URL(path + '#' + proof, B.base).href);
+	}
+	return B;
 }
 
-test('shipped iPhone link goes through GitHub, terms and an explicit phone approval', async () => {
+test('shipped iPhone link goes through GitHub, terms and explicit approval without browser storage', async () => {
 	const state = backend();
-	const B = await start(state);
+	const B = await start(state, true);
 	try {
 		const { page } = B;
 		const accept = page.getByRole('button', { name: 'accept and continue' });
@@ -134,8 +166,8 @@ test('an expired iPhone link asks for a fresh sign-in', async () => {
 	const state = backend({ signedIn: true, accepted: true, expired: true });
 	const B = await start(state);
 	try {
-		await B.page.getByText('This sign-in link expired.', { exact: false }).waitFor();
-		assert.ok(await B.page.getByRole('button', { name: 'Connect iPhone' }).isDisabled());
+		await B.page.getByText('This sign-in link has expired', { exact: false }).waitFor();
+		assert.equal(await B.page.getByRole('button', { name: 'Connect iPhone' }).count(), 0);
 		assert.equal(state.approvals, 0);
 	} finally {
 		await B.close();
@@ -169,6 +201,20 @@ test('an unavailable pairing service offers a retry', async () => {
 			.getByText(/Check your connection/)
 			.waitFor();
 		await B.page.getByRole('button', { name: 'Try again' }).waitFor();
+	} finally {
+		await B.close();
+	}
+});
+
+test('a phone-shaped fragment on a computer link cannot start GitHub automatically', async () => {
+	const state = backend({ kind: 'loom' });
+	const B = await start(state);
+	try {
+		const login = B.page.getByRole('link', { name: 'log in' });
+		await login.waitFor();
+		assert.ok(!(await login.getAttribute('href')).includes(proof));
+		assert.equal(state.providerVisits, 0);
+		assert.equal(state.approvals, 0);
 	} finally {
 		await B.close();
 	}
