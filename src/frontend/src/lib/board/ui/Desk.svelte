@@ -503,7 +503,7 @@
 					</h4>
 					<h2>{item.label}</h2>
 					{#if item.kind === 'wish'}
-						{#each w?.says ?? [] as source}
+						{#each w?.says ?? [] as source (source)}
 							<p>{source.quote}</p>
 						{/each}
 						{#each w?.needs?.rows.filter((n) => n.state === 'open' || n.state === 'proposed') ?? [] as need (need.n)}
