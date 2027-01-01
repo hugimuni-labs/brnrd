@@ -152,7 +152,21 @@ test('in the app, an account with no computer is told so and stays signed in', a
 		await page.reload();
 		const told = page.locator('[data-no-computer]');
 		await told.waitFor();
-		ok((await told.innerText()).includes('brnrd.dev/account'), 'it says where to connect one');
+		await told.getByRole('button', { name: 'Connect a computer' }).click();
+		equal(
+			await told.getByRole('link', { name: 'Enter a pairing code' }).getAttribute('href'),
+			'/connect'
+		);
+		equal(await told.getByRole('link', { name: 'brnrd.dev/mac' }).getAttribute('href'), '/mac');
+		await page.evaluate(() => {
+			Object.defineProperty(navigator, 'share', {
+				value: ({ url }) => {
+					window.setupShared = url;
+				}
+			});
+		});
+		await told.getByRole('button', { name: 'Share setup link' }).click();
+		equal(await page.evaluate(() => window.setupShared), 'https://brnrd.dev/mac');
 		equal(new URL(page.url()).pathname, '/', 'the app is not sent to the sign-in page');
 		await told.getByRole('button', { name: 'Settings' }).click();
 		equal(await page.evaluate(() => window.settingsOpened), 1, 'sign-out stays in reach');

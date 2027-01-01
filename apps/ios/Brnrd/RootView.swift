@@ -105,9 +105,6 @@ struct RootView: View {
             Text("brnrd").font(.title.weight(.semibold))
             Text(model.pairing ?? "The coding agent on your own computer, from your phone. Sign in with your brnrd.dev account.")
                 .foregroundStyle(Color.quiet)
-            if let code = model.pairCode {
-                Text(code).font(.title3.monospaced()).foregroundStyle(Color.amber)
-            }
             if let note = model.note {
                 Text(note).foregroundStyle(Color.amber)
             }
@@ -115,7 +112,7 @@ struct RootView: View {
                 if AppleSignInControl.visible(for: model) {
                     AppleSignInControl(model: model)
                 }
-                Button(AppleSignInControl.visible(for: model) ? "Sign in with GitHub" : "Sign in") {
+                Button("Sign in with GitHub") {
                     Task { await model.signIn(with: webAuthenticationSession) }
                 }
                 .buttonStyle(.borderedProminent)

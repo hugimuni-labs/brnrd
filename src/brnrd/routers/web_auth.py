@@ -447,6 +447,35 @@ def _pair_code_status(db: Session, code: str, pair: PairRequest | None = None) -
     return pair.status
 
 
+_IPHONE_PROOF_COOKIE = "brnrd_iphone_approval"
+_PAIR_NO_STORE = {"Cache-Control": "no-store"}
+
+
+@router.post("/v1/connect/{code}/iphone-entry")
+def iphone_entry(
+    code: str, request: Request, payload: dict[str, object] = Body(...), db: Session = Depends(get_db),
+) -> JSONResponse:
+    """Hold verified iPhone proof across browser sign-in without a return fragment."""
+    attempt_key = _pair_attempt_key(request, "iphone-entry")
+    if not _pair_attempt_allowed(attempt_key):
+        return JSONResponse({}, status_code=429, headers=_PAIR_NO_STORE)
+    proof = str(payload.get("approve_secret") or "")
+    pair = _get_pair_row(db, code)
+    if pair is None or pair_kind(pair) != "ios" or not initiator_proof_ok(pair, proof):
+        _record_pair_failure(attempt_key)
+        return JSONResponse({}, status_code=404, headers=_PAIR_NO_STORE)
+    status = _pair_code_status(db, code, pair)
+    if status != "pending":
+        return JSONResponse({}, status_code=410 if status == "expired" else 409, headers=_PAIR_NO_STORE)
+    response = JSONResponse({"ok": True}, headers=_PAIR_NO_STORE)
+    response.set_cookie(
+        _IPHONE_PROOF_COOKIE, proof, path=f"/v1/connect/{quote(code, safe='')}",
+        httponly=True, secure=_cookie_secure(request), samesite="strict",
+        max_age=request.app.state.settings.pair_ttl_s,
+    )
+    return response
+
+
 @router.get("/v1/connect/{code}")
 def connect_context_api(code: str, request: Request, db: Session = Depends(get_db)) -> JSONResponse:
     """Context for the SPA /connect/[code] page (#327 Jinja-removal, /connect slice).
@@ -459,7 +488,10 @@ def connect_context_api(code: str, request: Request, db: Session = Depends(get_d
     """
     account_id = _account_id(request, db)
     if account_id is None:
-        return JSONResponse({"detail": "unauthenticated"}, status_code=401)
+        body: dict[str, object] = {"detail": "unauthenticated"}
+        if request.cookies.get(_IPHONE_PROOF_COOKIE):
+            body["iphone_handoff"] = True
+        return JSONResponse(body, status_code=401, headers=_PAIR_NO_STORE)
     attempt_key = _pair_attempt_key(request, account_id)
     if not _pair_attempt_allowed(attempt_key):
         return JSONResponse({"detail": "too many pairing attempts — wait a minute"}, status_code=429)
@@ -477,6 +509,12 @@ def connect_context_api(code: str, request: Request, db: Session = Depends(get_d
     # unchanged from before this existed.
     suggested = pair_suggested_repo_full_name(pair) if pair is not None else ""
     suggested_forge = pair_suggested_forge(pair) if pair is not None else ""
+    kind = pair_kind(pair) if pair is not None else ""
+    terms_url = (
+        _general_terms_accept_url(f"/connect/{quote(code, safe='')}")
+        if kind == "ios" and account and _needs_terms(db, account, terms.DOC_TOS)
+        else ""
+    )
     return JSONResponse(
         {
             "code": code,
@@ -485,10 +523,15 @@ def connect_context_api(code: str, request: Request, db: Session = Depends(get_d
             "repos": [{"id": repo.id, "repo_full_name": repo.repo_full_name} for repo in repos],
             "suggested_repo_full_name": suggested,
             "suggested_forge": suggested_forge,
-            "kind": pair_kind(pair) if pair is not None else "",
+            "kind": kind,
+            "terms_url": terms_url,
+            "iphone_handoff": (
+                kind == "ios" and initiator_proof_ok(pair, request.cookies.get(_IPHONE_PROOF_COOKIE, ""))
+            ),
             "board": pair_board(pair) if pair is not None else False,
             "requester": pair_requester(pair) if pair is not None else {"hostname": "", "os_user": ""},
-        }
+        },
+        headers=_PAIR_NO_STORE,
     )
 
 
@@ -528,18 +571,30 @@ def approve_computer(
     repo_id = str((payload or {}).get("repo_id") or "")
     approve_secret = str((payload or {}).get("approve_secret") or "")
     pair_for_attempt = _get_pair_row(db, code)
+    is_iphone = pair_for_attempt is not None and pair_kind(pair_for_attempt) == "ios"
+    use_handoff = is_iphone and not phone and (payload or {}).get("iphone_handoff") is True
+    if use_handoff and not approve_secret:
+        approve_secret = request.cookies.get(_IPHONE_PROOF_COOKIE, "")
     if pair_for_attempt is None or not initiator_proof_ok(pair_for_attempt, approve_secret):
         _record_pair_failure(attempt_key)
     from fastapi import HTTPException
 
-    if pair_for_attempt is not None and pair_kind(pair_for_attempt) == "ios":
+    if is_iphone:
         if phone:
             return JSONResponse({"ok": False, "notice": "Enter a computer’s pairing code."}, status_code=404)
+        if use_handoff and _needs_terms(db, db.get(Account, account_id), terms.DOC_TOS):
+            return JSONResponse({"ok": False, "notice": _ACCEPT_NOTICE[terms.DOC_TOS]}, status_code=403)
         try:
             approve_ios(db, account_id, code, approve_secret)
         except HTTPException as exc:
             return JSONResponse({"ok": False, "notice": str(exc.detail)}, status_code=exc.status_code)
-        return JSONResponse({"ok": True, "notice": "Your iPhone is connected. Return to the app."})
+        response = JSONResponse({"ok": True, "notice": "Your iPhone is connected. Return to the app."})
+        if use_handoff:
+            response.delete_cookie(
+                _IPHONE_PROOF_COOKIE, path=f"/v1/connect/{quote(code, safe='')}",
+                httponly=True, secure=_cookie_secure(request), samesite="strict",
+            )
+        return response
 
     if not repo_id:
         # No explicit pick — the reader clicked the primary "connect <repo>"
