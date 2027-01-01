@@ -10,6 +10,10 @@
   brnrd keeps the coding agents you already pay for at work on your own machine: several unrelated jobs at once, a thread for each. Every job comes back as a pull request, a file or a written answer, and what was decided along the way is kept in a git repository you own.
 </p>
 
+**Text your Claude Code from your phone. It picks up the work you left on your Mac.**
+
+![A phone request to finish a pricing card, the Mac updating the local preview, and the finished card returned to the phone](media/readme-header-blue.gif)
+
 <p align="center">
   <strong>5,077 commits on main · 4,293 by the resident · 2,503 merged PRs · since March 2026 · as of 2027-01-01.</strong><br>
   <sub>This repo is built with brnrd, by brnrd; the git log is the demo.</sub>
