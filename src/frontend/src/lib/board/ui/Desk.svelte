@@ -57,6 +57,7 @@
 			.filter((e) => e.kind === 'ask' && e.call)
 			.sort((a, b) => (a.call?.rank ?? Infinity) - (b.call?.rank ?? Infinity))
 	);
+	const inboxWork = $derived(records.filter((e) => e.kind === 'wish'));
 	const checks = $derived(records.filter((e) => e.review).reverse());
 	const todo = $derived(records.filter((e) => e.kind === 'result' && e.call));
 	const waiting = $derived(
@@ -236,7 +237,7 @@
 
 {#snippet row(e: Entry)}
 	<button type="button" class="entry" class:chosen={p?.id === e.id} onclick={() => inspect(e)}>
-		{#if e.kind === 'review'}<Mark m={{ kind: 'wish', state: 'work' }} />
+		{#if e.kind === 'review' || e.kind === 'wish'}<Mark m={{ kind: 'wish', state: 'work' }} />
 		{:else if e.kind === 'ask'}<Mark m={{ kind: 'ask', state: e.call ? 'open' : 'done' }} />
 		{:else}<Mark m={{ kind: 'delivery', state: e.call ? 'open' : 'done' }} />{/if}
 		<span
@@ -404,9 +405,10 @@
 				{@render group('Ready to review', todo)}
 				{@render group('Your next move', requests)}
 				{@render group('My next move', checks)}
+				{@render group('Open work in Inbox', inboxWork)}
 				{@render threads('In progress', open, 3)}
 				{@render threads('Waiting on others', waiting, 3)}
-				{#if !todo.length && !requests.length && !checks.length && !open.length && !waiting.length}<p
+				{#if !inboxWork.length && !todo.length && !requests.length && !checks.length && !open.length && !waiting.length}<p
 					>
 						No pending items in this view.
 					</p>{/if}
@@ -480,7 +482,9 @@
 						<h4>My part</h4>
 						{brief.mine || (brief.state === 'Finished' ? 'Finished.' : 'No next move recorded.')}
 					</div>
-					{#each brief.items.filter((e) => e.call || e.review) as e (e.id)}{@render row(e)}{/each}
+					{#each brief.items.filter((e) => e.call || e.review || e.kind === 'wish') as e (e.id)}{@render row(
+							e
+						)}{/each}
 					<button type="button" class="link" onclick={() => trace()}
 						>History &amp; requirements →</button
 					>
@@ -498,7 +502,14 @@
 							: item.at}
 					</h4>
 					<h2>{item.label}</h2>
-					{#if item.kind === 'ask'}
+					{#if item.kind === 'wish'}
+						{#each w?.says ?? [] as source}
+							<p>{source.quote}</p>
+						{/each}
+						{#each w?.needs?.rows.filter((n) => n.state === 'open' || n.state === 'proposed') ?? [] as need (need.n)}
+							<p>Still open · {need.words}</p>
+						{/each}
+					{:else if item.kind === 'ask'}
 						<p>
 							{item.call?.why ||
 								item.status ||
@@ -572,7 +583,11 @@
 							type="button"
 							class="link"
 							onclick={() => trace(item?.kind === 'review' ? item.wish : item?.id)}
-							>Trace this {item.kind === 'result' ? 'delivery' : item.kind} →</button
+							>Trace this {item.kind === 'result'
+								? 'delivery'
+								: item.kind === 'wish'
+									? 'work'
+									: item.kind} →</button
 						>
 					</div>
 					<button type="button" class="link" onclick={() => discuss(item)}>Discuss in chat ↗</button

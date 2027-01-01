@@ -1,12 +1,12 @@
 import { allCalls, answered, callsForThread } from './calls.ts';
-import { deliveries, isAsk } from './item.ts';
+import { deliveries, isAsk, wishState } from './item.ts';
 import { threadWishes } from './ledger.ts';
 import { bst, byThread, sortThreads } from './order.ts';
 import { timelineWishes, withWishAncestors } from './timeline.ts';
 import type { Call, GoalAttempt, Letter, Model, Result, Thread, Wish } from './types.ts';
 
 export type Entry = {
-	kind: 'ask' | 'result' | 'review';
+	kind: 'ask' | 'result' | 'review' | 'wish';
 	id: string;
 	thread: string;
 	wish: string;
@@ -137,6 +137,28 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 			prev.status ??= 'Replaced';
 		}
 	}
+	// Give each open item in the shared inbox its own discussion target.
+	const represented = new Set(
+		[...records.values()].filter((e) => e.call || e.review).map((e) => e.wish)
+	);
+	for (const w of wishes) {
+		if (
+			home(w) !== 'inbox' ||
+			isAsk(w) ||
+			w.internal_assignment ||
+			wishState(w) === 'done' ||
+			represented.has(w.wish)
+		)
+			continue;
+		records.set(w.wish, {
+			kind: 'wish',
+			thread: 'inbox',
+			wish: w.wish,
+			id: w.wish,
+			label: w.line,
+			at: w.at ?? ''
+		});
+	}
 	const replaced = new Set([...records.values()].map((e) => e.result?.replaces));
 	// Only explicit edges establish a revision number. Independent same-title
 	// deliveries get their own date and, on ties, their own recorded identity.
@@ -206,7 +228,7 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 }
 export type Brief = ReturnType<typeof projectDesk>['rows'][number];
 export type Picked = {
-	kind: 'thread' | 'history' | 'original' | 'result' | 'ask' | 'review';
+	kind: 'thread' | 'history' | 'original' | 'result' | 'ask' | 'review' | 'wish';
 	thread: string;
 	id?: string;
 };
