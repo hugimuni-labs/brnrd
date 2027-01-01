@@ -1053,8 +1053,11 @@
 		<section class="as-sheet conversation-sheet" data-sheet="conversation" aria-label="brnrd">
 			{@render grip()}
 			<div class="chat-head">
-				<button type="button" class="home" aria-label="Back" onclick={() => b.home()}>‹</button>
-				<h2>brnrd</h2>
+				<h2 aria-label="brnrd">
+					<button type="button" class="home" aria-label="Back" onclick={() => b.home()}
+						>brnrd</button
+					>
+				</h2>
 				{#if !demo}{@render seatLine()}{/if}
 				<Face onclick={() => void openChat()} />
 			</div>
