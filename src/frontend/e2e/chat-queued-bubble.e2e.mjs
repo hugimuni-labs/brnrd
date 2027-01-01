@@ -5,6 +5,7 @@ import { open } from './harness.mjs';
 
 test('a queued attachment is one chat bubble through offline retry, acknowledgement and echo', async (t) => {
 	const parts = fixture();
+	parts.index.presence = { state: 'empty' };
 	parts['conversation/0'] = [
 		{
 			id: 's-test-inbox/hello',
@@ -32,7 +33,9 @@ test('a queued attachment is one chat bubble through offline retry, acknowledgem
 	let posted;
 	await page.route('**/v1/loom/letters', async (route) => {
 		posted = route.request().postDataJSON();
-		await route.fulfill({ json: { id: posted.body === body ? id : fastId, thread: 'inbox' } });
+		await route.fulfill({
+			json: { id: posted.body === body ? id : fastId, thread: 'inbox', machine: { online: false } }
+		});
 	});
 	await chat.locator('input[type=file]').setInputFiles({
 		name: 'proof.txt',
@@ -68,6 +71,10 @@ test('a queued attachment is one chat bubble through offline retry, acknowledgem
 	equal(JSON.stringify(await look()), JSON.stringify(style));
 	equal(await bubble.getByText('proof.txt', { exact: true }).isVisible(), true);
 	equal(await bubble.locator('.chat-queue').count(), 0);
+	await chat
+		.locator('.seat-state')
+		.filter({ hasText: 'waiting for computer' })
+		.waitFor({ timeout: 5000 });
 	ok(posted.files.length === 1);
 	equal(B.loom.uploads[0].body.toString(), 'proof');
 
@@ -84,6 +91,7 @@ test('a queued attachment is one chat bubble through offline retry, acknowledgem
 	});
 	B.loom.set(reindex(parts));
 	await bubble.locator('.quote-line').waitFor();
+	await chat.locator('.seat-state').filter({ hasText: 'resting' }).waitFor({ timeout: 5000 });
 	equal(await bubble.count(), 1);
 	equal(await bubble.evaluate((el, prior) => el === prior, original), true);
 	equal(await editor.inputValue(), '');

@@ -36,11 +36,14 @@ def current() -> Path:
 
 def script() -> str:
     python = shlex.quote(str(current() / "bin" / "python"))
+    local = shlex.quote(str(root() / "local_chat.py"))
     guard = shlex.quote(str(root() / "launcher.py"))
     source = shlex.quote(str(root() / "launcher-source"))
     return (
         "#!/bin/sh\n"
         f"python={python}\n"
+        f'if [ "$1" = local ]; then shift; [ -x "$python" ] || python=python3; '
+        f'exec "$python" -I {local} "$@"; fi\n'
         '[ -x "$python" ] || { echo "brnrd: $python is missing; run brnrd loom install" >&2; exit 127; }\n'
         'export BRNRD_CLI_ENTRY="$0"\n'
         f'[ "$1 $2" = "runtime loom" ] && [ -f {source} ] && exec "$python" -I {guard} "$@"\n'
@@ -63,6 +66,11 @@ def write_shim() -> bool:
     wrote_guard = not guard.exists() or guard.read_text() != guard_text
     if wrote_guard:
         atomic_write(guard, guard_text)
+    local = root() / "local_chat.py"
+    chat_text = Path(__file__).with_name("local_chat.py").read_text()
+    if not local.exists() or local.read_text() != chat_text:
+        atomic_write(local, chat_text)
+        wrote_guard = True
     if (source / ".git").exists():
         atomic_write(root() / "launcher-source", json.dumps({"source": str(source.resolve()),
                                                             "prefix": str(prefix().resolve())}))
@@ -81,7 +89,9 @@ def sound() -> bool:
     """The shim is the one we write and ``current`` has a python to run."""
     path = shim()
     guard = root() / "launcher.py"
-    return (path.is_file() and path.read_text() == script() and os.access(path, os.X_OK)
+    local = root() / "local_chat.py"
+    return (local.is_file() and local.read_text() == Path(__file__).with_name("local_chat.py").read_text()
+            and path.is_file() and path.read_text() == script() and os.access(path, os.X_OK)
             and guard.is_file() and guard.read_text() == Path(__file__).with_name("launcher.py").read_text()
             and os.access(current() / "bin" / "python", os.X_OK))
 

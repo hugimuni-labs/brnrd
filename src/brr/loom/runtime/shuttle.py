@@ -71,6 +71,7 @@ class Shuttle:
         self.state_path = home.root / "ledger" / "shuttle.json"
         self._forget()
         self._beat: float | None = None
+        self._checked_restart = False
         self._seeded = False
         self._alive_beat: float | None = None
 
@@ -106,6 +107,41 @@ class Shuttle:
             self._git("fast-import", "--quiet", stdin=stream)
         self.pending = {}
 
+    def _check_history(self, previous: str, tree: str) -> None:
+        """Check the first snapshot even when only the working files rolled back."""
+        changes = self._git("diff", "--name-status", "--no-renames", "--diff-filter=DMT", "-z",
+                            previous, tree, "--", "*.jsonl").split("\0")[:-1]
+        checked_segments = False
+        for status, name in zip(changes[::2], changes[1::2], strict=True):
+            if status == "M" and self._snapshot_bytes(tree, name).startswith(self._snapshot_bytes(previous, name)):
+                continue
+            if name.startswith("loom.") and name[5:-6].isdigit():
+                # Compacting legacy heartbeats can move every segment boundary.
+                if not checked_segments:
+                    current = self._durable_lines(tree)
+                    if any(line != next(current, None) for line in self._durable_lines(previous)):
+                        raise RuntimeError(f"cannot recover {self.ref}: missing published facts in loom")
+                    checked_segments = True
+                continue
+            raise RuntimeError(f"cannot recover {self.ref}: {name} is missing published facts")
+
+    def _durable_lines(self, tree: str):
+        from brr.daemon2.facts import Fact
+        from .renewals import replaceable
+
+        names = self._git("ls-tree", "--name-only", tree).splitlines()
+        segments = [n for n in names if n.startswith("loom.") and n.endswith(".jsonl")
+                    and n[5:-6].isdigit()]
+        for name in sorted(segments, key=lambda n: int(n[5:-6])):
+            for line in self._snapshot_bytes(tree, name).splitlines(keepends=True):
+                if b'"router.renewed"' in line and replaceable(Fact.from_row(json.loads(line))):
+                    continue
+                yield line
+
+    def _snapshot_bytes(self, tree, name):
+        return subprocess.check_output(
+            ["git", "-C", str(self.gate.repo), "show", f"{tree}:{name}"], stderr=subprocess.PIPE)
+
     def _tree(self, parent: str) -> str:
         """The folder's tree, every blob stored; "" when the folder is empty."""
         try:
@@ -129,6 +165,39 @@ class Shuttle:
             return self._git("rev-parse", "--verify", "-q", ref + "^{commit}")
         except subprocess.CalledProcessError:
             return ""
+
+    def _recovery_parent(self, parent: str, tree: str) -> str:
+        """Keep the last published commit if the local ref rolled back."""
+        seen = self.gate.seen.get(self.ref)
+        if seen is None or seen.sha == parent:
+            return ""
+        remote = seen.sha
+        if not self._local_sha(remote):
+            self.gate.git(["fetch", "--no-tags", "--quiet", self.gate.remote, self.ref])
+            if not self._local_sha(remote):
+                raise RuntimeError(f"cannot recover {self.ref}: published commit is unavailable; will retry")
+        if parent and self._is_ancestor(remote, parent):
+            return ""
+        # A power loss can lose a local ref update even after the
+        # remote accepted its push. Keep both histories, but only if this
+        # install owns the published tip and its facts survive in the new tree.
+        if TRAILER + here(self.home) not in self._git("show", "-s", "--format=%B", remote).splitlines():
+            raise RuntimeError(f"cannot recover {self.ref}: published commit has no matching Loom-Host")
+        changes = self._git("diff", "--name-status", "--no-renames", "--diff-filter=DMT", "-z",
+                            remote, tree, "--", "*.jsonl").split("\0")[:-1]
+        for status, name in zip(changes[::2], changes[1::2], strict=True):
+            if status != "M" or not self._blob_bytes(tree, name).startswith(self._blob_bytes(remote, name)):
+                raise RuntimeError(f"cannot recover {self.ref}: {name} is missing published facts")
+        return remote
+
+    def _blob_bytes(self, tree: str, name: str) -> bytes:
+        return subprocess.run(["git", "-C", str(self.gate.repo), "cat-file", "blob", f"{tree}:{name}"],
+                              capture_output=True, check=True).stdout
+
+    def _is_ancestor(self, older: str, newer: str) -> bool:
+        return subprocess.run(["git", "-C", str(self.gate.repo), "merge-base",
+                               "--is-ancestor", older, newer],
+                              capture_output=True).returncode == 0
 
     def _state(self) -> dict:
         try:
@@ -194,16 +263,26 @@ class Shuttle:
         except subprocess.CalledProcessError:
             # The repo lost a blob its last tree names: store every file again.
             tree = self._tree("")
+        if not self._checked_restart:
+            if not tree and (parent or self.gate.seen.get(self.ref)):
+                raise RuntimeError(f"cannot recover {self.ref}: empty folder, missing published facts")
+            if parent:
+                self._check_history(parent, tree)
+            self._checked_restart = True
         if not tree:
             return parent
-        if parent and self._git("rev-parse", parent + "^{tree}") == tree:
+        recovery = self._recovery_parent(parent, tree)
+        if not recovery and parent and self._git("rev-parse", parent + "^{tree}") == tree:
             return parent
+        subject = f"ledger {self.mine}" + (" (recover published history)" if recovery else "")
         args = ["-c", "user.name=brnrd", "-c", "user.email=loom@brnrd.dev",
-                "commit-tree", tree, "-m", f"ledger {self.mine}\n\n{TRAILER}{here(self.home)}"]
+                "commit-tree", tree, "-m", f"{subject}\n\n{TRAILER}{here(self.home)}"]
+        if recovery:
+            args += ["-p", recovery]
         if parent:
             args += ["-p", parent]
         sha = self._git(*args)
-        self._git("update-ref", self.ref, sha)
+        self._git("update-ref", self.ref, sha, parent)
         return sha
 
     def riders(self) -> dict[str, str]:
@@ -316,6 +395,4 @@ class Shuttle:
         done = self._state().get("materialized", {}).get(holder)
         if not done:
             return False
-        return subprocess.run(["git", "-C", str(self.gate.repo), "merge-base",
-                               "--is-ancestor", sha, done],
-                              capture_output=True).returncode == 0
+        return self._is_ancestor(sha, done)

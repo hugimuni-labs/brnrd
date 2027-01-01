@@ -5083,12 +5083,15 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
     held = _hold_loop(home, stop)
     if held is None:
         return
+    from .recovery import RecoveryWatch
+    recovery = RecoveryWatch(home)
     inputs = board = shell = reach = audit_writer = ear = router = None
     ledger_writer = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
             return
+        recovery.start()
         if reaped := _reap_inherited():
             _log(home, f"reaped {reaped} exited children an earlier image left")
         home.install_id()
@@ -5151,6 +5154,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         if config.board_port or config.reach_port or state_dir(home.root, config):
             from .board import Parts, Pusher
             board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE, gate=router.gate)
+            board.recovery = recovery
             threading.Thread(target=board.run, name="board", daemon=True).start()
             pusher = Pusher(board)
             # brnrd.dev's chat pictures, answered live from blobs/ (board.FileAnswers); the cloud stores none.
@@ -5249,13 +5253,15 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 # Inputs, publisher, mirror and reap pace their own retries; only the tick backs off.
                 # Connectors run only on the router lease's holder: a second
                 # install ingesting too would answer every letter twice.
-                if router.armed():
+                armed = router.armed()
+                if armed:
                     health.guard("inputs", inputs.step, backoff=False)
                 else:
                     inputs.close()
                 health.guard("tick_once", tick_once, home, bodies, adapter, core, router,
                              overrun=router.config.router_ttl,
                              about=lambda: {"bodies": len(bodies)})
+                health.guard("recovery", recovery.observe, router, armed, health.streaks)
                 health.guard("publisher", publisher.step, config, router, backoff=False)
                 if pusher is not None:
                     health.guard("parts", pusher.step, config, backoff=False)
@@ -5300,6 +5306,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             if _pause(stop, tick, ear, breath):
                 break
     finally:
+        recovery.stop.set()
         lane = getattr(router, "start_lane", None)
         if lane is not None:
             lane.close(bodies)

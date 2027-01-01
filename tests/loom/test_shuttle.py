@@ -8,6 +8,8 @@ from __future__ import annotations
 import shutil
 import subprocess
 
+import pytest
+
 from brr.daemon2.facts import Fact
 from brr.loom.runtime.gitlease import GitLeaseAuthority
 from brr.loom.runtime.home import Home
@@ -174,6 +176,47 @@ def test_a_blob_the_repo_lost_is_stored_again(tmp_path):
     _tree_of(shuttle, sha)
 
 
+@pytest.mark.parametrize("lost_facts", [False, True])
+def test_restart_after_local_ledger_ref_rollback(tmp_path, lost_facts):
+    remote = _remote(tmp_path)
+    home = _home(tmp_path, "aaaa", remote)
+    first = _router(home, 100)
+    _note(home, 1)
+    first.begin_tick(read_facts(home))
+    shuttle = first.shuttle
+    before_push = shuttle._local_sha(shuttle.ref)
+    _note(home, 2)
+    assert first.gate.renew(first.gate_lease, GATE_MIN_TTL)
+    published = shuttle._local_sha(shuttle.ref)
+    assert before_push != published
+
+    # GitHub has the commit, but a reboot rolled the local ref back. The
+    # restarted process can already have an unpublished commit of its own.
+    shuttle._git("update-ref", shuttle.ref, before_push, published)
+    _note(home, 3)
+    restarted = _router(home, 1000)
+    local = restarted.shuttle.pack()
+    assert not shuttle._is_ancestor(published, local)
+    if lost_facts:
+        # Keep the published commit intact while simulating a missing local row.
+        facts_file = home.facts_dir() / "loom.jsonl"
+        lines = facts_file.read_bytes().splitlines(keepends=True)
+        facts_file.write_bytes(b"".join(line for line in lines if b'"id":"note:aaaa:2"' not in line))
+        restarted = _router(home, 1000)
+        with pytest.raises(RuntimeError, match="missing published facts"):
+            restarted.begin_tick(read_facts(home))
+        assert not restarted.armed()
+        assert shuttle._local_sha(shuttle.ref) == local
+        return
+
+    restarted.begin_tick(read_facts(home))
+    recovered = shuttle._local_sha(shuttle.ref)
+    assert restarted.armed()
+    assert shuttle._is_ancestor(published, recovered)
+    assert shuttle._is_ancestor(local, recovered)
+    assert subprocess.check_output(["git", "-C", str(remote), "rev-parse", shuttle.ref], text=True).strip() == recovered
+
+
 def test_a_peers_folder_arrives_and_then_grows_in_place(tmp_path):
     remote = _remote(tmp_path)
     a_home, b_home = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
@@ -275,6 +318,8 @@ def test_renewal_state_and_compacted_segments_replace_the_peers_old_tree(tmp_pat
     folder = b_home.root / "ledger/facts/aaaa"
     assert len(list(folder.glob("loom.*.jsonl"))) > 1
     compact(a_home)
+    a = _router(a_home, 1000)
+    a.shuttle.size = 1024
     after = a.shuttle.pack()
     assert after != before
     a.shuttle.gate.git(["push", "--quiet", str(remote), f"{after}:{a.shuttle.ref}"])
@@ -428,3 +473,37 @@ def test_late_install_history_preserves_the_original_inbox_reply(tmp_path):
         load_shared(home)
     checkpointer.step(force=True)
     assert not mail_by_thread(load_shared(home), main).get("inbox")
+
+
+@pytest.mark.parametrize("wiped", [False, True])
+def test_restart_truncated_current_tip(tmp_path, wiped):
+    remote = _remote(tmp_path)
+    home = _home(tmp_path, "aaaa", remote)
+    first = _router(home, 100)
+    _note(home, 1)
+    first.begin_tick(read_facts(home))
+    _note(home, 2)
+    assert first.gate.renew(first.gate_lease, GATE_MIN_TTL)
+    published = subprocess.check_output(["git", "-C", str(remote), "rev-parse", first.shuttle.ref])
+    if wiped:
+        shutil.rmtree(home.root / "ledger/git")
+    facts_file = home.facts_dir() / "loom.jsonl"
+    lines = facts_file.read_bytes().splitlines(keepends=True)
+    facts_file.write_bytes(b"".join(line for line in lines if b'"id":"note:aaaa:2"' not in line))
+    restarted = _router(home, 1000)
+    with pytest.raises(RuntimeError, match="missing published facts"):
+        restarted.begin_tick(read_facts(home))
+    assert not restarted.armed()
+    assert subprocess.check_output(["git", "-C", str(remote), "rev-parse", first.shuttle.ref]) == published
+
+
+def test_restart_empty_snapshot_cannot_claim_current_history(tmp_path):
+    home = _home(tmp_path, "aaaa", _remote(tmp_path))
+    router = _router(home, 100)
+    _note(home, 1)
+    router.begin_tick(read_facts(home))
+    folder = home.facts_dir()
+    folder.rename(tmp_path / 'saved')
+    folder.mkdir()
+    with pytest.raises(RuntimeError, match="empty folder"):
+        _router(home, 1000).shuttle.pack()

@@ -220,10 +220,12 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
             credits = credit_reading(payload)
             known = {"credits": credits} if credits.get("available") is not None or set(credits) - {"available"} else {}
             failed = collector_failed(payload)
-            if not windows:
-                extra = {**known, **({"cores": cores[shell]} if cores.get(shell) else {})}
+            if failed or not windows:
+                extra = {**({} if failed and windows else known), **({"cores": cores[shell]} if cores.get(shell) else {})}
                 if windows is not None and failed:
-                    found.append({"shell": shell, "state": "error",
+                    if windows and payload.get("at"):
+                        extra["read_at"] = _iso(float(payload["at"]))
+                    found.append({"shell": shell, "state": "stale" if windows else "error",
                                   "error": error_words(payload) or FAILS, "gauges": [], **extra})
                 elif windows is not None and known_unmetered(payload):
                     row = {"shell": shell, "state": UNMETERED, "gauges": [], **extra}
@@ -239,12 +241,11 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
             pace = session_pace_line(session_pace(payload))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        state = ("stale" if failed or _past_reset(payload, now)
+        state = ("stale" if _past_reset(payload, now)
                  else "credits" if on_credits(home, shell, payload, config, now, facts=facts)
                  else "dry" if any(tanks.below_seat_floor(g, floor) for g in gauges) else "ok")
         share = initiative_share(home.root, shell)
         found.append({"shell": shell, "state": state, "gauges": gauges, **known,
-                      **({"error": error_words(payload) or FAILS} if failed else {}),
                       **({"read_at": _iso(float(payload["at"]))} if payload.get("at") else {}),
                       **({"pace": pace} if pace else {}),
                       **({"initiative_share": share} if share != 100 else {}),

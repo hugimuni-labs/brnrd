@@ -499,9 +499,10 @@ sys.stdin.buffer.read()
         usage._refresh(path, BODY / "usage")
         stale, = snapshot._fuel(home, {}, 3)
         assert stale["state"] == "stale"
-        assert stale["gauges"] == row["gauges"]
+        assert stale["gauges"] == []
+        assert json.loads(path.read_text())["windows"] == reading["windows"]
         assert stale["read_at"] == row["read_at"]
-        assert f"≈{2 * left_pct} / 200 AI credits left" in usage.shell_fuels(home)["copilot"]
+        assert usage.shell_fuels(home)["copilot"].startswith("quota unavailable (stale, read ")
 
 
 @pytest.mark.parametrize("override", [

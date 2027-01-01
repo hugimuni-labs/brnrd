@@ -81,7 +81,8 @@ struct AppleComputerSetup: View {
                 Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 46))
                     .foregroundStyle(Color.amber).padding(.top, 18)
                 Text("Set up your Mac").font(.largeTitle.bold())
-                Text("Your Mac does the work. Send it this link with AirDrop or Messages, then open brnrd there.")
+                Text("Waiting for your computer to connect.").font(.headline)
+                Text("You’re signed in. Your Mac runs brnrd and sends replies. Share this link with your Mac, then open brnrd there.")
                     .foregroundStyle(Color.quiet)
                 ShareLink(item: link) {
                     Label("Share brnrd.dev/mac", systemImage: "square.and.arrow.up")
