@@ -28,6 +28,7 @@ docker build --build-arg "BRNRD_BUILD_COMMIT=$(git rev-parse HEAD)" -t brnrd-aws
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj "/CN=$host" \
   -addext "subjectAltName=DNS:$host" -keyout "$scratch/server.key" \
   -out "$scratch/eu-west-3-bundle.pem" 2>/dev/null
+chmod 644 "$scratch/eu-west-3-bundle.pem"
 cp deploy/aws/{Dockerfile,start.py} "$scratch/"
 docker build --build-arg BASE_IMAGE=brnrd-aws-smoke:base -t brnrd-aws-smoke:wrapper "$scratch"
 
@@ -37,14 +38,17 @@ docker network create --internal "$network" >/dev/null
 docker run -d --name "$db" --network "$network" --network-alias "$host" \
   -e POSTGRES_PASSWORD=synthetic-admin -v "$scratch:/fixture:ro" postgres:17-bookworm \
   bash -ec 'install -o postgres -g postgres -m 0600 /fixture/server.key /tmp/server.key
-    exec docker-entrypoint.sh postgres -c ssl=on -c ssl_key_file=/tmp/server.key -c ssl_cert_file=/fixture/eu-west-3-bundle.pem' >/dev/null
+    install -o postgres -g postgres -m 0644 /fixture/eu-west-3-bundle.pem /tmp/server.crt
+    exec docker-entrypoint.sh postgres -c ssl=on -c ssl_key_file=/tmp/server.key -c ssl_cert_file=/tmp/server.crt' >/dev/null
 
 for attempt in {1..45}; do
+  [[ "$(docker inspect --format="{{.State.Running}}" "$db")" == true ]]
   if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then
     break
   fi
   sleep 2
 done
+docker exec "$db" pg_isready -h 127.0.0.1 -U postgres
 docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c "CREATE ROLE brnrd_app LOGIN PASSWORD 'synthetic-app'"
 docker exec "$db" createdb -U postgres -O brnrd_app backend
 docker exec "$db" createdb -U postgres -O brnrd_app rehearsal
