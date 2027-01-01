@@ -21,6 +21,24 @@
 	// handles missing parts. Cloud and older backends retain the index/sign-in/consent flow. The last page's cached
 	// parts paint independently of the declaration; a cloud 401 still forgets them.
 	let { view = 'board' }: { view?: 'board' | 'topics' } = $props();
+	let connecting = $state(false);
+	let shareNote = $state('');
+	const setupUrl = 'https://brnrd.dev/mac';
+
+	async function shareSetup() {
+		shareNote = '';
+		try {
+			if (navigator.share) await navigator.share({ title: 'Set up brnrd', url: setupUrl });
+			else {
+				await navigator.clipboard.writeText(setupUrl);
+				shareNote = 'Setup link copied.';
+			}
+		} catch (error) {
+			if (!(error instanceof DOMException && error.name === 'AbortError')) {
+				shareNote = 'Copy brnrd.dev/mac and open it on your computer.';
+			}
+		}
+	}
 	let renderError = $state('');
 	let mode = $state<'?' | 'anon' | 'board' | 'refused' | 'error' | 'account' | 'bare'>('?');
 	// Inside the iPhone app (apps/ios BoardWeb.swift) the key opens /v1/loom only: the account page has no sign-in
@@ -172,20 +190,38 @@
 {:else if mode === 'refused'}
 	<main class="mx-auto max-w-xl p-6"><HomeAccess refused /></main>
 {:else if mode === 'bare'}
-	<main class="mx-auto max-w-xl space-y-4 p-6" data-no-computer>
-		<h1 class="text-lg font-bold">No computer is connected yet</h1>
-		<p>
-			brnrd works on your own Mac or Linux computer. On that computer, open brnrd.dev/account in a
-			browser, sign in with the same account and follow the steps there. Your board then shows here.
-		</p>
-		<p class="flex gap-3">
-			<button type="button" class="border px-4 py-2" onclick={() => location.reload()}
-				>Look again</button
-			>
-			<button type="button" class="border px-4 py-2" onclick={() => app?.settings()}
-				>Settings</button
-			>
-		</p>
+	<main class="brd mx-auto max-w-xl p-6" data-no-computer>
+		<section class="panel space-y-4 p-5">
+			<h1 class="text-xl font-semibold">Connect your first computer</h1>
+			<p>Your computer runs brnrd. Its board and replies appear here once it’s connected.</p>
+			{#if connecting}
+				<div class="space-y-4" id="computer-setup">
+					<p class="text-sm">Have a pairing code from a computer you control?</p>
+					<a class="underline" href={resolve('/connect')} rel="external">Enter a pairing code</a>
+					<p class="text-sm">
+						Need to install brnrd? Open <a class="underline" href={resolve('/mac')}>brnrd.dev/mac</a
+						>
+						on your Mac or Linux computer to get started.
+					</p>
+					<button type="button" class="border px-4 py-2" onclick={shareSetup}
+						>Share setup link</button
+					>
+					{#if shareNote}<p class="text-sm" role="status">{shareNote}</p>{/if}
+				</div>
+			{:else}
+				<button
+					type="button"
+					class="border border-amber-700 px-4 py-2 font-semibold"
+					onclick={() => (connecting = true)}>Connect a computer</button
+				>
+			{/if}
+			<div class="flex flex-wrap gap-4 text-sm">
+				<button type="button" class="underline" onclick={() => location.reload()}
+					>Check connection</button
+				>
+				<button type="button" class="underline" onclick={() => app?.settings()}>Settings</button>
+			</div>
+		</section>
 	</main>
 {:else if mode === 'error'}
 	<BoardRecovery message={renderError} />

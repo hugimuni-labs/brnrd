@@ -12,6 +12,7 @@ export type PairCodeStatus = 'pending' | 'approved' | 'consumed' | 'expired' | '
 
 export interface ConnectContext {
 	github_login?: string | null;
+	terms_url?: string;
 	code: string;
 	status: PairCodeStatus;
 	repos: ConnectRepo[];

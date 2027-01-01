@@ -1,4 +1,5 @@
 import AuthenticationServices
+import AVFoundation
 import VisionKit
 import SwiftUI
 
@@ -64,10 +65,26 @@ struct AppleAccountChoice: View {
 
 struct AppleComputerSetup: View {
     @Bindable var model: AppModel
+    @State private var setupOpen = false
     @State private var scanning = false
     @State private var connecting = false
     @State private var manual = false
-    private let link = URL(string: "https://brnrd.dev/mac")!
+    private let link = API.host.appendingPathComponent("mac")
+
+    private func scan() async {
+        if await AVCaptureDevice.requestAccess(for: .video), DataScannerViewController.isAvailable {
+            scanning = true
+        } else {
+            manual = true
+            model.computerNote = "Camera unavailable. Enter the pairing code instead."
+        }
+    }
+
+    private var canScan: Bool {
+        DataScannerViewController.isSupported
+            && AVCaptureDevice.authorizationStatus(for: .video) != .denied
+            && AVCaptureDevice.authorizationStatus(for: .video) != .restricted
+    }
 
     var body: some View {
         ScrollView {
@@ -80,41 +97,32 @@ struct AppleComputerSetup: View {
                 }
                 Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 46))
                     .foregroundStyle(Color.amber).padding(.top, 18)
-                Text("Set up your Mac").font(.largeTitle.bold())
-                Text("Waiting for your computer to connect.").font(.headline)
-                Text("You’re signed in. Your Mac runs brnrd and sends replies. Share this link with your Mac, then open brnrd there.")
+                Text("Connect your first computer").font(.largeTitle.bold())
+                Text("Your computer runs brnrd. Its board and replies appear here once it’s connected.")
                     .foregroundStyle(Color.quiet)
-                ShareLink(item: link) {
-                    Label("Share brnrd.dev/mac", systemImage: "square.and.arrow.up")
-                }.buttonStyle(.bordered)
-                Divider()
-                Text("Back on your iPhone").font(.headline)
-                Text("Only connect a computer you control. Scan the square on your Mac, check the code, then confirm.")
-                if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                    Button { scanning = true } label: {
-                        Label("Scan Mac code", systemImage: "qrcode.viewfinder")
-                    }.buttonStyle(.borderedProminent).foregroundStyle(Color.void)
-                }
-                if manual || !model.computerCode.isEmpty {
-                    TextField("BR-XXXXXXXX", text: $model.computerCode)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                    Button(connecting ? "Connecting…" : "Connect computer") {
-                        connecting = true
-                        Task { await model.connectComputer(); connecting = false }
-                    }
-                    .buttonStyle(.borderedProminent).foregroundStyle(Color.void)
-                    .disabled(connecting || model.computerCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if setupOpen {
+                    pairingOptions
+                    Divider()
+                    Text("Need to install brnrd?").font(.headline)
+                    Text("Open the setup link on your Mac or Linux computer and follow the steps.")
+                        .foregroundStyle(Color.quiet)
+                    ShareLink(item: link) {
+                        Label("Share setup link", systemImage: "square.and.arrow.up")
+                    }.buttonStyle(.bordered)
                 } else {
-                    Button("Enter a code from Mac or Linux") { manual = true }
+                    Button("Connect a computer") { setupOpen = true }
+                        .buttonStyle(.borderedProminent).foregroundStyle(Color.void)
                 }
                 if let note = model.computerNote { Text(note).foregroundStyle(Color.amber) }
                 if !connecting {
                     Button("Check connection") {
                         Task {
-                            await model.loadComputerStatus()
-                            if !model.needsComputer { model.board?.reload() }
-                            else { model.computerNote = "No connected computer found yet." }
+                            if await model.loadComputerStatus() {
+                                if !model.needsComputer { model.board?.reload() }
+                                else { model.computerNote = "No connected computer found yet." }
+                            } else {
+                                model.computerNote = "Could not check the connection. Try again when online."
+                            }
                         }
                     }
                 }
@@ -130,12 +138,43 @@ struct AppleComputerSetup: View {
                     manual = true
                     scanning = false
                 }
-                .navigationTitle("Scan your Mac")
+                .navigationTitle("Scan computer code")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Type instead") { manual = true; scanning = false } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { scanning = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Type instead") { manual = true; scanning = false }
+                    }
+                }
             }
         }
     }
+
+    @ViewBuilder private var pairingOptions: some View {
+        Text("Only connect a computer you control. Check that the pairing codes match.")
+        if canScan {
+            Button { Task { await scan() } } label: {
+                Label("Scan code", systemImage: "qrcode.viewfinder")
+            }.buttonStyle(.bordered)
+        }
+        if manual || !canScan || !model.computerCode.isEmpty {
+            TextField("BR-XXXXXXXX", text: $model.computerCode)
+                .accessibilityLabel("Computer pairing code")
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled().textFieldStyle(.roundedBorder)
+            Button(connecting ? "Connecting…" : "Approve computer") {
+                connecting = true
+                Task { await model.connectComputer(); connecting = false }
+            }
+            .buttonStyle(.borderedProminent).foregroundStyle(Color.void)
+            .disabled(connecting || model.computerCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } else {
+            Button("Enter a code") { manual = true }
+        }
+    }
+
 }
 
 private struct MacScanner: UIViewControllerRepresentable {

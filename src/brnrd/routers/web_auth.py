@@ -477,6 +477,12 @@ def connect_context_api(code: str, request: Request, db: Session = Depends(get_d
     # unchanged from before this existed.
     suggested = pair_suggested_repo_full_name(pair) if pair is not None else ""
     suggested_forge = pair_suggested_forge(pair) if pair is not None else ""
+    kind = pair_kind(pair) if pair is not None else ""
+    terms_url = (
+        _general_terms_accept_url(f"/connect/{quote(code, safe='')}")
+        if kind == "ios" and account and _needs_terms(db, account, terms.DOC_TOS)
+        else ""
+    )
     return JSONResponse(
         {
             "code": code,
@@ -485,7 +491,8 @@ def connect_context_api(code: str, request: Request, db: Session = Depends(get_d
             "repos": [{"id": repo.id, "repo_full_name": repo.repo_full_name} for repo in repos],
             "suggested_repo_full_name": suggested,
             "suggested_forge": suggested_forge,
-            "kind": pair_kind(pair) if pair is not None else "",
+            "kind": kind,
+            "terms_url": terms_url,
             "board": pair_board(pair) if pair is not None else False,
             "requester": pair_requester(pair) if pair is not None else {"hostname": "", "os_user": ""},
         }

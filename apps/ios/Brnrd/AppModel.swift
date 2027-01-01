@@ -15,7 +15,8 @@ final class AppModel {
     var note: String?
     var pushNote: String?
     var pairing: String?
-    var pairCode: String?
+    private var pairCode: String?
+    private var githubBusy = false
     var appleChallenge: API.AppleChallenge?
     private var appleSheetOpen = false
     private var applePreparing = false
@@ -107,11 +108,15 @@ final class AppModel {
     /// The Connect page in an in-app Safari sheet that shares his brnrd.dev sign-in. Approving the phone sends the
     /// sheet to `brnrd://paired`, which closes it; the poll then reads the key. Closing the sheet by hand asks once more.
     func signIn(with session: WebAuthenticationSession) async {
-        guard !appleBusy else { return }
+        guard !appleBusy, !githubBusy, token == nil else { return }
+        githubBusy = true
+        defer { githubBusy = false }
         poll?.cancel()
         note = nil
+        pairing = "Opening GitHub sign-in…"
         do {
             let started = try await API(token: "").startPair(label: UIDevice.current.name)
+            guard pairing != nil else { return }
             guard let url = URL(string: started.pairURL) else {
                 throw API.Failure(unauthorized: false, text: "the server sent no sign-in page")
             }
@@ -128,7 +133,7 @@ final class AppModel {
                 await pollOnce(code: started.pairCode, secret: started.pollSecret)
             } catch {
                 if await pollOnce(code: started.pairCode, secret: started.pollSecret) { return }
-                if token == nil { cancelPair() }
+                if pairCode == started.pairCode { cancelPair() }
             }
         } catch let failure as API.Failure {
             pairing = nil
@@ -152,7 +157,7 @@ final class AppModel {
     }
 
     private var canRefreshApple: Bool {
-        token == nil && pairing == nil && !appleChoice && !appleBusy && !appleSheetOpen
+        token == nil && pairing == nil && !githubBusy && !appleChoice && !appleBusy && !appleSheetOpen
     }
 
     func requestApple(_ request: ASAuthorizationAppleIDRequest) {
@@ -262,11 +267,13 @@ final class AppModel {
 
     }
 
-    func loadComputerStatus() async {
-        guard let token, let status = try? await API(token: token).computerStatus(), self.token == token else { return }
+    @discardableResult
+    func loadComputerStatus() async -> Bool {
+        guard let token, let status = try? await API(token: token).computerStatus(), self.token == token else { return false }
         appleOnly = status.appleOnly
         appleLinked = status.appleLinked
         needsComputer = !status.connected
+        return true
     }
 
     func connectComputer() async {
@@ -290,7 +297,9 @@ final class AppModel {
             }
             computerNote = "Approved. Finish setup on the computer, then tap Check connection."
         } catch {
-            computerNote = (error as? API.Failure)?.text ?? "Could not connect the computer."
+            guard self.token == token else { return }
+            computerNote = (error as? API.Failure)?.text
+                ?? "Could not reach brnrd.dev. Check your connection and try again."
         }
     }
 
@@ -320,10 +329,12 @@ final class AppModel {
     @discardableResult
     private func pollOnce(code: String, secret: String) async -> Bool {
         if token != nil { return true }
+        guard pairCode == code else { return false }
         guard let answer = try? await API(token: "").poll(code: code, secret: secret),
               answer.status == "paired", let raw = answer.appToken
         else { return false }
         guard token == nil else { return true }
+        guard pairCode == code else { return false }
         Session.save(raw)
         token = raw
         pairing = nil

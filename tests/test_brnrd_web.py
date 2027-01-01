@@ -307,6 +307,35 @@ def test_github_callback_gates_login_on_the_general_terms(client, monkeypatch):
     assert client.get("/v1/dashboard/terms-status").json()["documents"]["tos"]["needs_accept"] is True
 
 
+
+def test_github_sign_in_from_iphone_requires_terms_and_explicit_approval(client, monkeypatch):
+    pair = client.post("/v1/accounts/pair", json={"kind": "ios"}).json()
+    destination = urlparse(pair["pair_url"]).path
+    start, callback, _seen = _login_web(client, monkeypatch, next=destination)
+    assert urlparse(start.headers["location"]).netloc == "github.example"
+    assert callback.headers["location"] == f"/terms?next={destination}"
+
+    context_url = destination.replace("/connect/", "/v1/connect/", 1)
+    pending = client.get(context_url).json()
+    assert pending["kind"] == "ios"
+    assert pending["status"] == "pending"
+    assert pending["terms_url"] == callback.headers["location"]
+
+    accepted = client.post("/v1/terms/accept", json={"document": "tos", "accept_terms": "yes"})
+    assert accepted.status_code == 200
+    assert client.get(context_url).json()["terms_url"] == ""
+    assert client.post(context_url, json={"approve_secret": "invalid"}).status_code == 403
+    poll_url = f"/v1/accounts/pair/{pair['pair_code']}/poll"
+    poll = {"poll_secret": pair["poll_secret"]}
+    assert client.post(poll_url, json=poll).json()["status"] == "pending"
+    assert client.post(context_url, json={"approve_secret": pair["approve_secret"]}).status_code == 200
+    phone = client.post(poll_url, json=poll).json()
+    assert phone["status"] == "paired"
+    headers = {"Authorization": f"Bearer {phone['app_token']}"}
+    assert client.get("/v1/ios/computer", headers=headers).json()["connected"] is False
+
+
+
 def test_github_callback_does_not_gate_login_on_hosted_terms(client, monkeypatch):
     """#664: the hosted-execution beta terms are not an authentication gate.
 

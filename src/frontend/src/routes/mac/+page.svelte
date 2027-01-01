@@ -1,20 +1,21 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { INSTALL_LINE } from '$lib/install';
 	// Set only after notarizing and verifying the public release asset.
 	const release = import.meta.env.VITE_MAC_RELEASE;
 	const ready = typeof release === 'string' && /^mac-v\d+\.\d+\.\d+$/.test(release);
 </script>
 
 <svelte:head>
-	<title>Set up brnrd on your Mac</title>
+	<title>Set up brnrd on your computer</title>
 	<meta name="description" content="Connect your iPhone to brnrd on your Mac." />
 </svelte:head>
 <main>
 	<header><a href={resolve('/')}>brnrd</a><a href={resolve('/support')}>Help</a></header>
 	<section>
 		<div class="mark" aria-hidden="true">b<span>•‿•</span>d</div>
-		<h1>Meet on your Mac.</h1>
-		<p>Use your iPhone to ask. Your Mac does the work while it’s awake.</p>
+		<h1>Set up your computer</h1>
+		<p>Use your iPhone to ask. Your computer does the work while it’s awake.</p>
 		{#if ready}
 			<a
 				class="get"
@@ -29,21 +30,25 @@
 					Install.
 				</li>
 				<li>
-					In brnrd on your iPhone, tap <strong>Scan Mac code</strong>. Check the codes match, then
-					tap <strong>Connect computer</strong>.
+					On your iPhone, open <strong>Connect a computer</strong> and scan or enter the code. Check that
+					the codes match, then confirm.
 				</li>
 			</ol>
 			<small
 				>First setup installs brnrd and OpenCode, then starts brnrd at login. Keep your pairing code
 				private.</small
 			>
-		{:else}
-			<p class="notice">The Mac app is in testing. The signed download will appear here.</p>
-			<p>
-				Already have a computer code? Enter it in brnrd on your iPhone. Only approve a computer you
-				control.
-			</p>
 		{/if}
+		<h2>Set up in Terminal on Mac or Linux</h2>
+		<ol>
+			<li>Open Terminal on the computer and run <code>{INSTALL_LINE}</code></li>
+			<li>Run <code>brnrd setup</code> and follow the prompts.</li>
+			<li>
+				Open the approval link or enter the pairing code on your iPhone. Use the same GitHub account
+				you chose in the app. If you want this computer’s board on your iPhone, allow it when you
+				approve the computer.
+			</li>
+		</ol>
 	</section>
 </main>
 
@@ -66,6 +71,9 @@
 		font: bold 24px monospace;
 		letter-spacing: -0.07em;
 	}
+	code {
+		overflow-wrap: anywhere;
+	}
 	section {
 		max-width: 530px;
 		margin: clamp(54px, 9vh, 106px) auto;
@@ -87,11 +95,6 @@
 	p {
 		margin: 18px 0;
 		max-width: 440px;
-	}
-	.notice {
-		border-left: 3px solid #ee9d28;
-		padding-left: 16px;
-		margin: 32px 0;
 	}
 	.get {
 		display: inline-block;

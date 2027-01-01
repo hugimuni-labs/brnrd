@@ -27,18 +27,8 @@
 	// The iPhone app's scheme (apps/ios Info.plist): its sign-in sheet closes on it, and plain Safari opens the app.
 	const IOS_RETURN = 'brnrd://paired';
 
-	// The merged single-screen connect flow. Handles three phases in-place:
-	//
-	//   entry   — BR- code input form (/connect, or reload before submit)
-	//   confirm — "Pairing code accepted" + repo + approve button
-	//   done    — connected notice + MessengerDoors
-	//
-	// Deep-link entry (/connect/<code>#<code>) starts at confirm directly;
-	// the [code] route passes initialCode + initialHash. When both are absent,
-	// the component starts at entry (/connect route).
-	//
-	// URL is updated to /connect/<code>#<code> on phase-1 submit so a reload
-	// lands on a working approval page — history.replaceState, not a navigate.
+	// Manual entry, explicit approval, then the connected screen. An incoming
+	// link starts at approval and the server supplies the device and status.
 
 	interface Props {
 		// Code from the URL (deep-link / [code] route). Empty ⇒ start at entry.
@@ -50,20 +40,8 @@
 
 	type Phase = 'entry' | 'confirm' | 'done';
 
-	// The code in flight has two possible owners and they never overlap: the
-	// URL owns it on `/connect/<code>` (this component never submits a form
-	// there), and the form owns it on `/connect` (where the prop stays `''`
-	// for the component's whole life, because phase 2 arrives by
-	// `replaceState`, not by navigation).
-	//
-	// Derived, not copied, and that is not style. Copying a prop into `$state`
-	// captures its *initial* value — the compiler names it,
-	// `state_referenced_locally` — and SvelteKit keeps this component mounted
-	// across `/connect/A` -> `/connect/B`, so a copied `code` would hold A
-	// while the reader looks at B and the approve would post the wrong one.
-	// The warning went unheard upstream because the authoring worktree had no
-	// `.svelte-kit/`, so `svelte-check` failed on every file at once and its
-	// output read as environment noise.
+	// A deep link owns the code via props. In manual entry the form owns it
+	// because replaceState updates the address without changing the route.
 	let submitted = $state<{ code: string; hash: string } | null>(null);
 	let approved = $state(false);
 
@@ -95,8 +73,9 @@
 	// --- done phase state ---
 	let messengerDoors = $state<MessengerDoor[] | null>(null);
 
+	let phoneProof = $state('');
 	// Derived from context + hash, same semantics as [code]/+page.svelte
-	let approveProof = $derived(approvalProofFromHash(hash));
+	let approveProof = $derived(phoneProof || approvalProofFromHash(hash));
 	let linkIncomplete = $derived(context ? missingApprovalProof(context, hash) : false);
 	let notice = $derived(context ? statusNotice(context) : null);
 	let suggested = $derived(context?.suggested_repo_full_name || '');
@@ -104,52 +83,85 @@
 	// A loom pairs its self repo: the person approves this computer, and
 	// the repository is the loom's storage, never shown or picked.
 	let loomPair = $derived(isLoomPair(context));
-	let iosPair = $derived(context?.kind === 'ios');
+	let phoneLink = $derived(Boolean(phoneProof));
+	let iosPair = $derived(context?.kind === 'ios' || (context === null && phoneLink));
 	let approvedLoom = $state(false);
 	// The board box on a loom pair: always starts unticked, whatever the
 	// terminal asked, since a pre-ticked box is no consent in the EU (Planet49).
 	// The approve click with it ticked by the person is the yes.
 	let showBoard = $state(false);
 
-	async function loadContext(c: string): Promise<void> {
-		contextError = null;
-		unauthenticated = false;
-		context = null;
+	// The shipped app opens /connect/<code>#<proof>. Hold its proof in this
+	// browser tab so provider and terms redirects only carry the return path.
+	function phoneProofFor(code: string, hash: string): string {
+		const proof = approvalProofFromHash(hash);
+		if (!/^[A-Za-z0-9_-]{43}$/.test(proof) && hash) return '';
 		try {
-			context = await fetchConnectContext(c);
-			repoId = context.repos[0]?.id ?? '';
-			showPicker = context.suggested_repo_full_name === '';
-		} catch (e) {
-			if (e instanceof ConnectAuthError) unauthenticated = true;
-			else contextError = e instanceof Error ? e.message : 'connect context fetch failed';
+			const key = 'brnrd-iphone-proof:' + code;
+			if (proof) {
+				sessionStorage.setItem(key, proof);
+				history.replaceState(history.state, '', location.pathname + location.search);
+				return proof;
+			}
+			return sessionStorage.getItem(key) ?? '';
+		} catch {
+			return proof;
 		}
 	}
 
-	// One fetch per code, whichever owner supplied it — deep-link mount, form
-	// submit, or a navigation that swapped the prop under a mounted component.
-	// `onMount` covered only the first of those three.
+	function phoneSignIn(code: string, switchAccount = false): string {
+		const next = encodeURIComponent(connectNextUrl(code, ''));
+		return '/auth/github/start?next=' + next + (switchAccount ? '&switch=1' : '');
+	}
+
+	async function loadContext(c: string, fragment: string, signal: AbortSignal): Promise<void> {
+		contextError = null;
+		unauthenticated = false;
+		context = null;
+		result = null;
+		approved = false;
+		showBoard = false;
+		phoneProof = phoneProofFor(c, fragment);
+		try {
+			const loaded = await fetchConnectContext(c);
+			if (signal.aborted) return;
+			if (loaded.kind === 'ios' && loaded.status === 'pending' && loaded.terms_url) {
+				location.replace(loaded.terms_url);
+				return;
+			}
+			context = loaded;
+			repoId = context.repos[0]?.id ?? '';
+			showPicker = context.suggested_repo_full_name === '';
+		} catch (e) {
+			if (signal.aborted) return;
+			if (e instanceof ConnectAuthError) {
+				if (phoneProof) {
+					try {
+						const key = 'brnrd-iphone-auth:' + c;
+						if (!sessionStorage.getItem(key) && sessionStorage.getItem('brnrd-iphone-proof:' + c)) {
+							sessionStorage.setItem(key, '1');
+							location.replace(phoneSignIn(c));
+							return;
+						}
+					} catch {
+						contextError = 'Could not keep this sign-in open. Return to the app and try again.';
+						return;
+					}
+				}
+				unauthenticated = true;
+			} else {
+				contextError = 'Could not check the pairing. Check your connection and try again.';
+			}
+		}
+	}
+
 	$effect(() => {
 		const inFlight = code;
-		if (inFlight) loadContext(inFlight);
-	});
-
-	// SvelteKit keeps this component mounted across `/connect/A` → `/connect/B`,
-	// so the props change while `code`/`hash` still hold A's values and
-	// `onMount` never fires again — the approve would post the previous code.
-	// The compiler says so out loud (`state_referenced_locally`); it went
-	// unheard because the strand's worktree had no `.svelte-kit/`, so
-	// `svelte-check` failed on every file and its warnings were read as
-	// environment. Never fires on mount: `code` is initialised to
-	// `initialCode`, so the guard is false exactly once.
-	$effect(() => {
-		if (initialCode && initialCode !== code) {
-			code = initialCode;
-			hash = initialHash;
-			phase = 'confirm';
-			result = null;
-			showPicker = false;
-			loadContext(initialCode);
-		}
+		const fragment = hash;
+		if (!inFlight) return;
+		const controller = new AbortController();
+		void loadContext(inFlight, fragment, controller.signal);
+		return () => controller.abort();
 	});
 
 	function normalize(raw: string): string {
@@ -196,7 +208,16 @@
 				approved = true;
 				// The app opened this page in its own Safari sheet (apps/ios, ASWebAuthenticationSession), which closes when
 				// it is sent to the app's scheme; the app then reads its key. In plain Safari the link below does the same.
-				if (iosPair) return void (location.href = IOS_RETURN);
+				if (iosPair) {
+					try {
+						sessionStorage.removeItem('brnrd-iphone-proof:' + code);
+						sessionStorage.removeItem('brnrd-iphone-auth:' + code);
+					} catch {
+						// The server has already consumed the approval.
+					}
+					location.href = IOS_RETURN;
+					return;
+				}
 				try {
 					const repos = await fetchRepos(fetch, { accountOnly: true });
 					messengerDoors = repos.messenger_doors ?? null;
@@ -205,8 +226,10 @@
 				}
 			}
 		} catch (e) {
-			if (e instanceof ConnectAuthError) unauthenticated = true;
-			else contextError = e instanceof Error ? e.message : 'approve failed';
+			if (e instanceof ConnectAuthError) {
+				context = null;
+				unauthenticated = true;
+			} else contextError = 'Could not reach brnrd.dev. Check your connection and try again.';
 		} finally {
 			posting = false;
 		}
@@ -222,7 +245,9 @@
 			: phase === 'confirm'
 				? iosPair
 					? 'approve this iPhone'
-					: 'approve this computer'
+					: context
+						? 'approve this computer'
+						: 'connect your device'
 				: 'connect a computer'} · brnrd</title
 	>
 </svelte:head>
@@ -230,7 +255,7 @@
 <!-- The done phase renders the two-column messenger-door grid; the entry and
      confirm phases are a single column and read better narrow. -->
 <main class="brd connect">
-	<div class="sheet mx-auto w-full p-6 {phase === 'done' ? 'max-w-2xl' : 'max-w-xl'}">
+	<div class="sheet mx-auto w-full wrap-anywhere p-6 {phase === 'done' ? 'max-w-2xl' : 'max-w-xl'}">
 		<div class="flex items-start justify-between gap-4">
 			<p>Setup</p>
 			{#if phase !== 'entry'}
@@ -241,10 +266,6 @@
 				>
 			{/if}
 		</div>
-		<!-- The heading does not change between entry and confirm, deliberately.
-	     A panel whose title renames itself under the reader is a second
-	     screen wearing the first one's URL — and the second screen is the
-	     thing this flow exists to have deleted. -->
 		<h1 class="mt-1 font-mono text-2xl font-semibold tracking-tight text-amber-100">
 			{iosPair
 				? phase === 'done'
@@ -252,7 +273,9 @@
 					: 'Connect your iPhone'
 				: phase === 'done'
 					? 'Computer connected'
-					: 'Connect your computer'}
+					: phase === 'entry' || context
+						? 'Connect your computer'
+						: 'Connect your device'}
 		</h1>
 
 		<section class="mt-6">
@@ -293,22 +316,6 @@
 				</form>
 				{#if entryError}<p class="mt-3 text-sm text-red-400">{entryError}</p>{/if}
 			{:else if phase === 'confirm'}
-				<!-- Phase 2 sits *below* phase 1's own field rather than replacing
-			     it: the code stays on screen, accepted, and the repository
-			     appears under it. One panel that grows, not two panels that
-			     swap. -->
-				<div class="flex items-baseline justify-between gap-3">
-					<p class="font-mono text-[11px] tracking-wide text-amber-200/80 uppercase">
-						pairing code
-					</p>
-					<p class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase">accepted</p>
-				</div>
-				<p
-					class="mt-2 w-full border border-stone-800 bg-stone-950/60 px-3 py-3 font-mono text-lg tracking-wider text-ink-quiet"
-					data-testid="accepted-code"
-				>
-					{code}
-				</p>
 				{#if context && requesterLabel(context)}
 					<p class="mt-2 text-sm text-stone-300" data-testid="requester">
 						asked by <span class="font-mono text-amber-200">{requesterLabel(context)}</span>
@@ -325,17 +332,24 @@
 						·
 						<a
 							class="text-amber-200 underline"
-							href={loginUrlForConnect(code, hash, true)}
+							href={iosPair ? phoneSignIn(code, true) : loginUrlForConnect(code, hash, true)}
 							rel="external">Switch GitHub account</a
 						>
 					</p>
 				{/if}
 
 				{#if contextError}
-					<p class="text-sm text-red-400">{contextError}</p>
+					<p class="text-sm text-red-400" role="alert">{contextError}</p>
+					<button type="button" class="mt-3 underline" onclick={() => location.reload()}
+						>Try again</button
+					>
+				{:else if unauthenticated && phoneLink}
+					<a class="text-sky-400 underline" href={phoneSignIn(code)} rel="external"
+						>Try GitHub sign-in again</a
+					>
 				{:else if unauthenticated}
 					<p class="text-sm text-stone-400">
-						Sign in to approve this computer — <a
+						Sign in to continue — <a
 							class="text-sky-400 underline"
 							href={loginUrlForConnect(code, hash)}
 							rel="external">log in</a
@@ -352,12 +366,15 @@
 					</p>
 					<button
 						type="button"
-						class="mt-3 underline"
+						class="mt-3 cursor-pointer border border-amber-700 bg-amber-950/40 px-4 py-2 font-mono text-sm disabled:cursor-not-allowed disabled:opacity-50"
 						disabled={posting || !approveProof || context.status !== 'pending'}
 						onclick={() => approve(true)}>Connect iPhone</button
 					>
 					{#if context.status !== 'pending' || !approveProof}
-						<p class="text-sm text-stone-400">Open a fresh pairing link from the iPhone app.</p>
+						<p class="mt-3 text-sm text-stone-400">
+							{context.status === 'expired' ? 'This sign-in link expired. ' : ''}
+							Return to the iPhone app and start sign-in again.
+						</p>
 					{/if}
 					{#if result && !result.ok}
 						{#if result.refused}<HomeAccess refused />{:else}<p class="mt-3 text-sm text-red-400">

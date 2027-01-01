@@ -55,6 +55,11 @@
 			// A full navigation, not the client router: `next` can be a
 			// backend-owned path (e.g. /connect/BR-123).
 			window.location.assign(next);
+		} catch {
+			result = {
+				level: 'error',
+				message: 'Could not reach brnrd.dev. Check your connection and try again.'
+			};
 		} finally {
 			posting = false;
 		}
@@ -69,7 +74,7 @@
 			<input
 				bind:checked
 				type="checkbox"
-				class="mt-1 h-4 w-4 accent-amber-500"
+				class="mt-1 h-4 w-4 shrink-0 accent-amber-500"
 				aria-describedby="accept-copy"
 			/>
 			<span id="accept-copy">{@render attestation()}</span>
@@ -81,7 +86,6 @@
 				disabled={posting}
 				onclick={accept}>{posting ? 'accepting…' : 'accept and continue'}</button
 			>
-			<span class="font-mono text-[11px] text-ink-mute">next {next}</span>
 		</div>
 		<p class="mt-3 font-mono text-[10px] break-all text-ink-mute">
 			version {status.version} · sha256 {status.sha256}
@@ -102,6 +106,11 @@
 			Your account does not need a {name} update.
 		{/if}
 	</p>
+	{#if next !== '/'}
+		<button type="button" class="mt-4 underline" onclick={() => window.location.assign(next)}
+			>Continue</button
+		>
+	{/if}
 {:else if !authenticated}
 	<p class="mt-6 text-sm text-stone-400">
 		This page is readable signed out. To record acceptance, <a

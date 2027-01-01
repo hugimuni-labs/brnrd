@@ -131,8 +131,6 @@ def pair_computer(payload: ComputerPair, request: Request,
                   principal: Principal = Depends(require_ios), db: Session = Depends(get_db)):
     from .web_auth import approve_computer
 
-    if request.app.state.apple_client is None:
-        raise HTTPException(404, "Computer pairing unavailable")
     home_access.refuse_session(db, request.app.state.settings, principal.account_id)
     code = payload.code.strip().upper()
     return approve_computer(request, db, principal.account_id, code, {"approve_secret": code}, phone=True)
