@@ -250,7 +250,12 @@ test('on a phone a picked letter opens the wish to its rows and stays in sight a
 // his draft-5c4ef2e4: a row whose letter lives in another thread drew no line and showed the letter's raw id
 test('a row whose letter is in another thread names it in place; a row whose letter is here draws its line', async () => {
 	await B?.close();
-	B = await open({ viewport: { width: 1440, height: 900 }, parts: parts(REWORDED, true) });
+	B = await open({
+		viewport: { width: 1440, height: 900 },
+		parts: parts(REWORDED, true),
+		timezoneId: 'UTC',
+		fixedTime: new Date('2026-12-31T12:00:00Z')
+	});
 	const top = await show(B.page);
 	await top.locator('.wish-pin').click();
 	const lines = B.page.locator('[data-column="bravo"] .trace-lines path.ancestor');
@@ -262,10 +267,12 @@ test('a row whose letter is in another thread names it in place; a row whose let
 	const steps = await texts(top.locator('li[data-row="6"] .row-story > li'));
 	assert.equal(steps.length, 2, steps.join(' | '));
 	assert.match(steps[0], /^asked .* · on it: thread bravo\b/);
-	assert.match(
-		steps[1],
-		/^reworded 26 Oct \d\d:12 · Ada: You are right, I was logged in as the test account$/
-	);
+	const reply = '· Ada: You are right, I was logged in as the test account';
+	assert.equal(steps[1], `reworded 26 Oct 09:12 ${reply}`);
+	await B.page.clock.setFixedTime(new Date('2027-01-01T12:00:00Z'));
+	const crossYear = `reworded 26 Oct 2026 09:12 ${reply}`;
+	await top.getByText(crossYear, { exact: true }).waitFor();
+	assert.equal((await texts(top.locator('li[data-row="6"] .row-story > li')))[1], crossYear);
 	assert.doesNotMatch(steps.join(' '), /letter:|telegram/);
 	assert.equal(await top.locator('li[data-row="6"] .row-letter').count(), 1);
 	await lines.first().waitFor({ state: 'attached' });

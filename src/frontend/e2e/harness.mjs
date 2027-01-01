@@ -27,6 +27,8 @@ export async function open({
 	respond = null,
 	persistent = false,
 	hasTouch = false,
+	timezoneId,
+	fixedTime,
 	// A desktop opens on the brnrd chat beside the places; `opened` names a thread to open first, as a row tap does.
 	opened = null
 } = {}) {
@@ -44,7 +46,7 @@ export async function open({
 	// WebKit's ephemeral contexts discard Cache API entries on navigation; restoration needs a profile.
 	const profile = persistent ? await mkdtemp(join(tmpdir(), 'board-e2e-')) : null;
 	const launch = profile
-		? browserType.launchPersistentContext(profile, { viewport, hasTouch })
+		? browserType.launchPersistentContext(profile, { viewport, hasTouch, timezoneId })
 		: browserType.launch();
 	const browser = await launch.catch(async (e) => {
 		await vite.close();
@@ -53,7 +55,9 @@ export async function open({
 		if (profile) await rm(profile, { recursive: true, force: true });
 		throw e;
 	});
-	const page = profile ? await browser.newPage() : await browser.newPage({ viewport, hasTouch });
+	const page = profile
+		? await browser.newPage()
+		: await browser.newPage({ viewport, hasTouch, timezoneId });
 	const closeBrowser = async () => {
 		await browser.close();
 		if (profile) await rm(profile, { recursive: true, force: true });
@@ -84,6 +88,7 @@ export async function open({
 	});
 	page.on('request', (r) => requests.push(new URL(r.url()).pathname));
 	try {
+		if (fixedTime) await page.clock.setFixedTime(fixedTime);
 		await page.goto(new URL(path, base).href, { timeout: navigationTimeout });
 		await page.waitForSelector(ready, {
 			timeout: 60_000,
