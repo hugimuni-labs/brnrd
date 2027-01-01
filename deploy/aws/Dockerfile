@@ -2,5 +2,5 @@
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 COPY eu-west-3-bundle.pem /etc/brnrd/rds-ca.pem
-COPY start.py /usr/local/bin/brnrd-aws-start.py
-CMD ["python", "/usr/local/bin/brnrd-aws-start.py"]
+COPY start.py /usr/local/bin/brnrd_aws_start.py
+CMD ["python", "/usr/local/bin/brnrd_aws_start.py"]

@@ -24,6 +24,8 @@ data "aws_availability_zones" "available" {
 }
 
 locals {
+  shadow  = var.deployment_mode == "shadow"
+  public  = local.shadow ? {} : local.subnets
   subnets = { for index, az in slice(data.aws_availability_zones.available.names, 0, 2) : tostring(index) => az }
 }
 
@@ -34,11 +36,12 @@ resource "aws_vpc" "service" {
 }
 
 resource "aws_internet_gateway" "service" {
-  vpc_id = aws_vpc.service.id
+  for_each = local.shadow ? {} : { active = true }
+  vpc_id   = aws_vpc.service.id
 }
 
 resource "aws_subnet" "public" {
-  for_each          = local.subnets
+  for_each          = local.public
   vpc_id            = aws_vpc.service.id
   availability_zone = each.value
   cidr_block        = cidrsubnet(aws_vpc.service.cidr_block, 8, tonumber(each.key))
@@ -52,20 +55,22 @@ resource "aws_subnet" "database" {
 }
 
 resource "aws_route_table" "public" {
-  vpc_id = aws_vpc.service.id
+  for_each = local.shadow ? {} : { active = true }
+  vpc_id   = aws_vpc.service.id
   route {
     cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.service.id
+    gateway_id = aws_internet_gateway.service["active"].id
   }
 }
 
 resource "aws_route_table_association" "public" {
   for_each       = aws_subnet.public
   subnet_id      = each.value.id
-  route_table_id = aws_route_table.public.id
+  route_table_id = aws_route_table.public["active"].id
 }
 
 resource "aws_security_group" "edge" {
+  for_each    = local.shadow ? {} : { active = true }
   name_prefix = "${var.name}-edge-"
   vpc_id      = aws_vpc.service.id
 }
@@ -81,8 +86,8 @@ resource "aws_security_group" "database" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "https" {
-  for_each          = var.ingress_ipv4_cidrs
-  security_group_id = aws_security_group.edge.id
+  for_each          = local.shadow ? toset([]) : var.ingress_ipv4_cidrs
+  security_group_id = aws_security_group.edge["active"].id
   cidr_ipv4         = each.value
   ip_protocol       = "tcp"
   from_port         = 443
@@ -90,7 +95,8 @@ resource "aws_vpc_security_group_ingress_rule" "https" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "edge_to_task" {
-  security_group_id            = aws_security_group.edge.id
+  for_each                     = local.shadow ? {} : { active = true }
+  security_group_id            = aws_security_group.edge["active"].id
   referenced_security_group_id = aws_security_group.task.id
   ip_protocol                  = "tcp"
   from_port                    = 8000
@@ -98,14 +104,16 @@ resource "aws_vpc_security_group_egress_rule" "edge_to_task" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "edge_to_task" {
+  for_each                     = local.shadow ? {} : { active = true }
   security_group_id            = aws_security_group.task.id
-  referenced_security_group_id = aws_security_group.edge.id
+  referenced_security_group_id = aws_security_group.edge["active"].id
   ip_protocol                  = "tcp"
   from_port                    = 8000
   to_port                      = 8000
 }
 
 resource "aws_vpc_security_group_egress_rule" "task_to_https" {
+  for_each          = local.shadow ? {} : { active = true }
   security_group_id = aws_security_group.task.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
@@ -181,10 +189,11 @@ resource "aws_ecr_repository" "service" {
 }
 
 resource "aws_lb" "service" {
+  for_each                   = local.shadow ? {} : { active = true }
   name                       = var.name
   internal                   = false
   load_balancer_type         = "application"
-  security_groups            = [aws_security_group.edge.id]
+  security_groups            = [aws_security_group.edge["active"].id]
   subnets                    = values(aws_subnet.public)[*].id
   idle_timeout               = 60
   drop_invalid_header_fields = true
@@ -193,6 +202,7 @@ resource "aws_lb" "service" {
 }
 
 resource "aws_lb_target_group" "service" {
+  for_each             = local.shadow ? {} : { active = true }
   name                 = var.name
   port                 = 8000
   protocol             = "HTTP"
@@ -205,13 +215,59 @@ resource "aws_lb_target_group" "service" {
 }
 
 resource "aws_lb_listener" "https" {
-  load_balancer_arn = aws_lb.service.arn
+  for_each          = local.shadow ? {} : { active = true }
+  load_balancer_arn = aws_lb.service["active"].arn
   port              = 443
   protocol          = "HTTPS"
   certificate_arn   = var.certificate_arn
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.service.arn
+    target_group_arn = aws_lb_target_group.service["active"].arn
   }
+}
+
+moved {
+  from = aws_internet_gateway.service
+  to   = aws_internet_gateway.service["active"]
+}
+
+moved {
+  from = aws_route_table.public
+  to   = aws_route_table.public["active"]
+}
+
+moved {
+  from = aws_security_group.edge
+  to   = aws_security_group.edge["active"]
+}
+
+moved {
+  from = aws_vpc_security_group_egress_rule.edge_to_task
+  to   = aws_vpc_security_group_egress_rule.edge_to_task["active"]
+}
+
+moved {
+  from = aws_vpc_security_group_ingress_rule.edge_to_task
+  to   = aws_vpc_security_group_ingress_rule.edge_to_task["active"]
+}
+
+moved {
+  from = aws_vpc_security_group_egress_rule.task_to_https
+  to   = aws_vpc_security_group_egress_rule.task_to_https["active"]
+}
+
+moved {
+  from = aws_lb.service
+  to   = aws_lb.service["active"]
+}
+
+moved {
+  from = aws_lb_target_group.service
+  to   = aws_lb_target_group.service["active"]
+}
+
+moved {
+  from = aws_lb_listener.https
+  to   = aws_lb_listener.https["active"]
 }

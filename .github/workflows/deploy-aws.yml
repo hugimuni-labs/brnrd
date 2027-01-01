@@ -10,6 +10,11 @@ on:
       source_sha:
         description: Full commit SHA of an image already published by the backend workflow
         required: true
+      deployment_mode:
+        description: Select the protected AWS stack
+        type: choice
+        options: ['shadow', 'production']
+        default: 'shadow'
       desired_count:
         description: Start the service or stop it for maintenance
         type: choice
@@ -44,6 +49,9 @@ jobs:
           terraform -chdir=deploy/aws test
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen --python 3.12 --extra backend --extra postgres
+      - run: .venv/bin/python -m unittest discover -s deploy/aws -p test_start.py
+      - name: Smoke-test backend and shadow images with disposable TLS PostgreSQL
+        run: deploy/aws/smoke-image.sh
       - run: |
           if ! compgen -G '/usr/lib/postgresql/*/bin/pg_ctl' >/dev/null; then
             sudo apt-get update
@@ -55,13 +63,14 @@ jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: aws-backend
+    environment: ${{ inputs.deployment_mode == 'shadow' && 'aws-backend-shadow' || 'aws-backend' }}
     defaults:
       run:
         shell: bash
         working-directory: deploy/aws
     env:
       AWS_REGION: eu-west-3
+      DEPLOYMENT_MODE: ${{ inputs.deployment_mode }}
       SOURCE_SHA: ${{ inputs.source_sha }}
       TF_VAR_desired_count: ${{ inputs.desired_count }}
       TF_IN_AUTOMATION: 'true'
@@ -94,6 +103,9 @@ jobs:
             -backend-config="bucket=$TF_BACKEND_BUCKET" \
             -backend-config="key=$TF_BACKEND_KEY" \
             -backend-config="region=$AWS_REGION"
+          jq -e --arg mode "$DEPLOYMENT_MODE" \
+            '(.deployment_mode // "production") == $mode' "$RUNNER_TEMP/backend.tfvars.json" >/dev/null
+          [[ "$(terraform output -raw deployment_mode)" == "$DEPLOYMENT_MODE" ]]
           terraform output -raw registry > "$RUNNER_TEMP/registry"
 
       - uses: docker/login-action@v3
@@ -108,7 +120,8 @@ jobs:
           ECR_REPOSITORY=$(cat "$RUNNER_TEMP/registry")
           registry="${ECR_REPOSITORY%%/*}"
           repository="${ECR_REPOSITORY#*/}"
-          tag="sha-$SOURCE_SHA"
+          recipe=$(sha256sum Dockerfile start.py | sha256sum | cut -c1-16)
+          tag="sha-$SOURCE_SHA-$recipe"
           read_digest() {
             aws ecr batch-get-image --repository-name "$repository" \
               --image-ids "imageTag=$tag" --query 'images[0].imageId.imageDigest' --output text
@@ -170,3 +183,13 @@ jobs:
           actual=$(aws ecs describe-task-definition --task-definition "$task" \
             --query 'taskDefinition.containerDefinitions[0].image' --output text)
           [[ "$actual" == "$ECR_REPOSITORY@$IMAGE_DIGEST" ]]
+          if [[ "$DEPLOYMENT_MODE" == shadow && "$desired" == 1 ]]; then
+            tasks=$(aws ecs list-tasks --cluster "$service" --service-name "$service" \
+              --desired-status RUNNING --query 'taskArns' --output text)
+            read -ra task_arns <<< "$tasks"
+            [[ "${#task_arns[@]}" == 1 && "${task_arns[0]}" == arn:* ]]
+            health=$(aws ecs describe-tasks --cluster "$service" --tasks "${task_arns[0]}" \
+              --query 'tasks[0].[lastStatus,healthStatus,taskDefinitionArn]' --output text)
+            read -r status healthy revision <<< "$health"
+            [[ "$status" == RUNNING && "$healthy" == HEALTHY && "$revision" == "$task" ]]
+          fi

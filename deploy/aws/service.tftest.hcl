@@ -60,3 +60,74 @@ run "reject_public_origin" {
   }
   expect_failures = [var.ingress_ipv4_cidrs]
 }
+
+run "private_shadow" {
+  command = plan
+  variables {
+    deployment_mode    = "shadow"
+    name               = "synthetic-shadow"
+    certificate_arn    = null
+    ingress_ipv4_cidrs = []
+    environment        = {}
+    desired_count      = 1
+    image_digest       = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    secret_arns = {
+      BRNRD_DATABASE_URL = "arn:aws:secretsmanager:eu-west-3:123456789012:secret:synthetic-shadow/db-AbCdEf"
+    }
+  }
+
+  assert {
+    condition = (
+      output.origin == null &&
+      length(aws_lb.service) == 0 &&
+      length(aws_lb_listener.https) == 0 &&
+      length(aws_internet_gateway.service) == 0 &&
+      length(aws_vpc_security_group_ingress_rule.https) == 0 &&
+      length(aws_vpc_security_group_ingress_rule.edge_to_task) == 0 &&
+      length(aws_vpc_security_group_egress_rule.task_to_https) == 0 &&
+      !aws_db_instance.service.publicly_accessible
+    )
+    error_message = "The shadow must have no internet route, public edge or public database."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.service.desired_count == 1 &&
+      !aws_ecs_service.service.network_configuration[0].assign_public_ip &&
+      length(aws_ecs_service.service.load_balancer) == 0 &&
+      length(aws_subnet.shadow) == 2 &&
+      length(aws_vpc_endpoint.shadow) == 4 &&
+      length(aws_vpc_endpoint.shadow_layers) == 1
+    )
+    error_message = "Run one private task with image, logging and secret endpoints."
+  }
+}
+
+run "reject_shadow_with_provider_secret" {
+  command = plan
+  variables {
+    deployment_mode    = "shadow"
+    name               = "synthetic-shadow"
+    certificate_arn    = null
+    ingress_ipv4_cidrs = []
+    environment        = {}
+    secret_arns = {
+      BRNRD_DATABASE_URL       = "arn:aws:secretsmanager:eu-west-3:123456789012:secret:synthetic-shadow/db-AbCdEf"
+      BRNRD_TELEGRAM_BOT_TOKEN = "arn:aws:secretsmanager:eu-west-3:123456789012:secret:synthetic-shadow/bot-AbCdEf"
+    }
+  }
+  expect_failures = [aws_ecs_task_definition.service]
+}
+
+run "reject_shadow_with_production_edge" {
+  command = plan
+  variables {
+    deployment_mode = "shadow"
+    name            = "synthetic-shadow"
+    environment     = {}
+    secret_arns = {
+      BRNRD_DATABASE_URL = "arn:aws:secretsmanager:eu-west-3:123456789012:secret:synthetic-shadow/db-AbCdEf"
+    }
+  }
+  expect_failures = [aws_ecs_task_definition.service]
+}

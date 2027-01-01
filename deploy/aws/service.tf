@@ -66,8 +66,18 @@ resource "aws_ecs_task_definition" "service" {
     essential    = true
     portMappings = [{ containerPort = 8000, protocol = "tcp" }]
     stopTimeout  = 60
-    environment  = [for name, value in var.environment : { name = name, value = value }]
-    secrets      = [for name, arn in var.secret_arns : { name = name, valueFrom = arn }]
+    environment = [for name, value in merge(var.environment, {
+      BRNRD_AWS_MODE    = var.deployment_mode
+      BRNRD_AWS_DB_HOST = local.shadow ? aws_db_instance.service.address : ""
+    }) : { name = name, value = value }]
+    healthCheck = local.shadow ? {
+      command     = ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=4).close()"]
+      interval    = 30
+      timeout     = 5
+      retries     = 3
+      startPeriod = 120
+    } : null
+    secrets = [for name, arn in var.secret_arns : { name = name, valueFrom = arn }]
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -81,6 +91,23 @@ resource "aws_ecs_task_definition" "service" {
   lifecycle {
     create_before_destroy = true
 
+    precondition {
+      condition = local.shadow ? (
+        endswith(var.name, "-shadow") &&
+        var.certificate_arn == null &&
+        length(var.ingress_ipv4_cidrs) == 0 &&
+        length(var.environment) == 0 &&
+        length(var.secret_arns) == 1 &&
+        can(regex(":secret:${var.name}/db-[a-zA-Z0-9]{6}$", var.secret_arns["BRNRD_DATABASE_URL"]))
+        ) : (
+        !endswith(var.name, "-shadow") &&
+        var.certificate_arn != null &&
+        length(var.ingress_ipv4_cidrs) > 0 &&
+        length(setintersection(keys(var.environment), ["BRNRD_AWS_MODE", "BRNRD_AWS_DB_HOST"])) == 0 &&
+        length(setintersection(keys(var.secret_arns), ["BRNRD_AWS_MODE", "BRNRD_AWS_DB_HOST"])) == 0
+      )
+      error_message = "Shadow requires a -shadow stack, only its own DB secret, and no public edge or extra settings. Production requires a certificate and ingress and reserves launcher settings."
+    }
     precondition {
       condition     = length(setintersection(keys(var.environment), keys(var.secret_arns))) == 0
       error_message = "A runtime variable cannot be declared as both plain configuration and a secret reference."
@@ -110,18 +137,26 @@ resource "aws_ecs_service" "service" {
   }
 
   network_configuration {
-    assign_public_ip = true
-    subnets          = values(aws_subnet.public)[*].id
+    assign_public_ip = !local.shadow
+    subnets          = local.shadow ? values(aws_subnet.shadow)[*].id : values(aws_subnet.public)[*].id
     security_groups  = [aws_security_group.task.id]
   }
-  load_balancer {
-    target_group_arn = aws_lb_target_group.service.arn
-    container_name   = "app"
-    container_port   = 8000
+  dynamic "load_balancer" {
+    for_each = aws_lb_target_group.service
+    content {
+      target_group_arn = load_balancer.value.arn
+      container_name   = "app"
+      container_port   = 8000
+    }
   }
 
   depends_on = [
     aws_lb_listener.https,
+    aws_vpc_endpoint.shadow,
+    aws_vpc_endpoint.shadow_layers,
+    aws_vpc_security_group_ingress_rule.shadow_endpoints,
+    aws_vpc_security_group_egress_rule.shadow_endpoints,
+    aws_vpc_security_group_egress_rule.shadow_layers,
     aws_iam_role_policy.execution,
     aws_vpc_security_group_egress_rule.task_to_https,
     aws_vpc_security_group_ingress_rule.edge_to_task,

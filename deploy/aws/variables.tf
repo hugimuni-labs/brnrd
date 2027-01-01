@@ -1,3 +1,12 @@
+variable "deployment_mode" {
+  type    = string
+  default = "production"
+  validation {
+    condition     = contains(["production", "shadow"], var.deployment_mode)
+    error_message = "Use production or shadow."
+  }
+}
+
 variable "name" {
   type = string
   validation {
@@ -7,17 +16,19 @@ variable "name" {
 }
 
 variable "certificate_arn" {
-  type = string
+  type    = string
+  default = null
   validation {
-    condition     = can(regex("^arn:aws:acm:eu-west-3:[0-9]{12}:certificate/", var.certificate_arn))
+    condition     = var.certificate_arn == null || can(regex("^arn:aws:acm:eu-west-3:[0-9]{12}:certificate/", var.certificate_arn))
     error_message = "Provide an issued Paris ACM certificate."
   }
 }
 
 variable "ingress_ipv4_cidrs" {
-  type = set(string)
+  type    = set(string)
+  default = []
   validation {
-    condition = length(var.ingress_ipv4_cidrs) > 0 && alltrue([
+    condition = alltrue([
       for cidr in var.ingress_ipv4_cidrs : can(cidrnetmask(cidr)) && !endswith(cidr, "/0")
     ])
     error_message = "Provide IPv4 CIDRs for the edge and authorized probes."

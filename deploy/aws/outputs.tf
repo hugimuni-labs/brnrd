@@ -3,7 +3,7 @@ output "registry" {
 }
 
 output "origin" {
-  value = aws_lb.service.dns_name
+  value = try(aws_lb.service["active"].dns_name, null)
 }
 
 output "database_endpoint" {
@@ -16,4 +16,8 @@ output "database_security_group_id" {
 
 output "vpc_id" {
   value = aws_vpc.service.id
+}
+
+output "deployment_mode" {
+  value = var.deployment_mode
 }
