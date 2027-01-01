@@ -1,0 +1,195 @@
+name: Deploy backend to AWS
+
+on:
+  pull_request:
+    paths:
+      - deploy/aws/**
+      - .github/workflows/deploy-aws.yml
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit SHA of an image already published by the backend workflow
+        required: true
+      deployment_mode:
+        description: Select the protected AWS stack
+        type: choice
+        options: ['shadow', 'production']
+        default: 'shadow'
+      desired_count:
+        description: Start the service or stop it for maintenance
+        type: choice
+        options: ['1', '0']
+        default: '1'
+
+permissions:
+  contents: read
+  packages: read
+  id-token: write
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+      - run: |
+          terraform -chdir=deploy/aws fmt -check
+          terraform -chdir=deploy/aws init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=deploy/aws validate
+          terraform -chdir=deploy/aws test
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --python 3.12 --extra backend --extra postgres
+      - run: .venv/bin/python -m unittest discover -s deploy/aws -p test_start.py
+      - name: Smoke-test backend and shadow images with disposable TLS PostgreSQL
+        run: deploy/aws/smoke-image.sh
+      - run: |
+          if ! compgen -G '/usr/lib/postgresql/*/bin/pg_ctl' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql
+          fi
+          pg_ctl_bin=$(find /usr/lib/postgresql -name pg_ctl -print -quit)
+          env -i PATH="$PWD/.venv/bin:$(dirname "$pg_ctl_bin"):/usr/bin:/bin" deploy/aws/rehearse-restore.sh
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.deployment_mode == 'shadow' && 'aws-backend-shadow' || 'aws-backend' }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: deploy/aws
+    env:
+      AWS_REGION: eu-west-3
+      DEPLOYMENT_MODE: ${{ inputs.deployment_mode }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      TF_VAR_desired_count: ${{ inputs.desired_count }}
+      TF_IN_AUTOMATION: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-west-3
+
+      - name: Load protected configuration and verify existing stack
+        env:
+          TF_BACKEND_BUCKET: ${{ vars.TF_BACKEND_BUCKET }}
+          TF_BACKEND_KEY: ${{ vars.TF_BACKEND_KEY }}
+          STACK_CONFIGURATION: ${{ secrets.AWS_BACKEND_TFVARS_JSON }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          : "${TF_BACKEND_BUCKET:?}" "${TF_BACKEND_KEY:?}" "${STACK_CONFIGURATION:?}"
+          umask 077
+          printf '%s' "$STACK_CONFIGURATION" > "$RUNNER_TEMP/backend.tfvars.json"
+          terraform init -input=false -lockfile=readonly \
+            -backend-config="bucket=$TF_BACKEND_BUCKET" \
+            -backend-config="key=$TF_BACKEND_KEY" \
+            -backend-config="region=$AWS_REGION"
+          jq -e --arg mode "$DEPLOYMENT_MODE" \
+            '(.deployment_mode // "production") == $mode' "$RUNNER_TEMP/backend.tfvars.json" >/dev/null
+          [[ "$(terraform output -raw deployment_mode)" == "$DEPLOYMENT_MODE" ]]
+          terraform output -raw registry > "$RUNNER_TEMP/registry"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve AWS image by digest
+        id: image
+        run: |
+          ECR_REPOSITORY=$(cat "$RUNNER_TEMP/registry")
+          registry="${ECR_REPOSITORY%%/*}"
+          repository="${ECR_REPOSITORY#*/}"
+          recipe=$(sha256sum Dockerfile start.py | sha256sum | cut -c1-16)
+          tag="sha-$SOURCE_SHA-$recipe"
+          read_digest() {
+            aws ecr batch-get-image --repository-name "$repository" \
+              --image-ids "imageTag=$tag" --query 'images[0].imageId.imageDigest' --output text
+          }
+          digest=$(read_digest)
+          if [[ "$digest" == None ]]; then
+            base="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${SOURCE_SHA:0:7}"
+            docker pull --platform linux/amd64 "$base"
+            [[ "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$base")" == "$SOURCE_SHA" ]]
+            base_digest=$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$base")
+            context=$(mktemp -d)
+            trap 'rm -rf "$context"' EXIT
+            cp Dockerfile start.py "$context/"
+            curl --fail --silent --show-error --retry 3 \
+              https://truststore.pki.rds.amazonaws.com/eu-west-3/eu-west-3-bundle.pem \
+              -o "$context/eu-west-3-bundle.pem"
+            openssl crl2pkcs7 -nocrl -certfile "$context/eu-west-3-bundle.pem" -out /dev/null
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null 2>&1
+            docker build --platform linux/amd64 --build-arg "BASE_IMAGE=$base_digest" \
+              --tag "$ECR_REPOSITORY:$tag" "$context"
+            docker push "$ECR_REPOSITORY:$tag" > "$RUNNER_TEMP/ecr-push.log" 2>&1
+            digest=$(read_digest)
+          fi
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Apply reviewed service configuration and verify ECS revision
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          terraform plan -input=false -lock-timeout=5m -out="$RUNNER_TEMP/backend.tfplan" \
+            -var-file="$RUNNER_TEMP/backend.tfvars.json" \
+            -var="image_digest=$IMAGE_DIGEST" -var="desired_count=$TF_VAR_desired_count" \
+            > "$RUNNER_TEMP/backend-plan.log" 2>&1 || {
+              echo "::error::Plan failed. Review from a private operator session."
+              exit 1
+            }
+          terraform show -json "$RUNNER_TEMP/backend.tfplan" | jq -e '
+            all(.resource_changes[]?;
+              .change.actions == ["no-op"] or
+              ( .address == "aws_ecs_service.service" and .change.actions == ["update"] ) or
+              ( .address == "aws_ecs_task_definition.service" and
+                (.change.actions | sort) == ["create", "delete"] )
+            )' >/dev/null || {
+              echo "::error::Plan changes infrastructure outside the service release. Review privately."
+              exit 1
+            }
+          terraform apply -input=false -lock-timeout=5m "$RUNNER_TEMP/backend.tfplan" \
+            > "$RUNNER_TEMP/backend-apply.log" 2>&1 || {
+              echo "::error::Apply failed. Inspect ECS rollout and Terraform state privately."
+              exit 1
+            }
+          ECR_REPOSITORY=$(cat "$RUNNER_TEMP/registry")
+          service="${ECR_REPOSITORY#*/}"
+          active=$(aws ecs describe-services --cluster "$service" --services "$service" \
+            --query 'services[0].[taskDefinition,runningCount,desiredCount]' --output text)
+          read -r task running desired <<< "$active"
+          [[ "$running" == "$TF_VAR_desired_count" && "$desired" == "$TF_VAR_desired_count" ]]
+          actual=$(aws ecs describe-task-definition --task-definition "$task" \
+            --query 'taskDefinition.containerDefinitions[0].image' --output text)
+          [[ "$actual" == "$ECR_REPOSITORY@$IMAGE_DIGEST" ]]
+          if [[ "$DEPLOYMENT_MODE" == shadow && "$desired" == 1 ]]; then
+            tasks=$(aws ecs list-tasks --cluster "$service" --service-name "$service" \
+              --desired-status RUNNING --query 'taskArns' --output text)
+            read -ra task_arns <<< "$tasks"
+            [[ "${#task_arns[@]}" == 1 && "${task_arns[0]}" == arn:* ]]
+            health=$(aws ecs describe-tasks --cluster "$service" --tasks "${task_arns[0]}" \
+              --query 'tasks[0].[lastStatus,healthStatus,taskDefinitionArn]' --output text)
+            read -r status healthy revision <<< "$health"
+            [[ "$status" == RUNNING && "$healthy" == HEALTHY && "$revision" == "$task" ]]
+          fi
