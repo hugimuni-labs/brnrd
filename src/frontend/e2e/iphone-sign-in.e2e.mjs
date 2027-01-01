@@ -28,6 +28,7 @@ function backend({ signedIn = false, accepted = false, expired = false, cancel =
 			case '/auth/test-provider':
 				state.providerVisits++;
 				if (cancel) {
+					res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
 					res.end('<h1>GitHub authorization canceled</h1>');
 					return true;
 				}
