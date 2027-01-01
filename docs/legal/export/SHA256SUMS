@@ -3,7 +3,7 @@ bbf16df63b52bdf49b8793223047a5fa6177fe7720bc092bcc56489892d32a99  SECURITY.md
 001772b9056df7f6db354e70dc2b214abe0fef3ccbcad87393467a8a47c85f4e  LICENSE-OVERVIEW.md
 d3ad362a277b633b646d22824894504b2e5d0516467435ce9138ba48efad6139  docs/legal/dpa.md
 fc4c65c6268111701a52d40fc5fe3eeb1a327ade763504ad1da973e78b2c4954  docs/legal/art-30-record.md
-5863162b3911af6a45fd31bf6853b496c8e70d80abb0f0668bd5784b7f4cc35d  src/frontend/src/routes/terms/+page.svelte
+6fa5f190e8b3dc24dcc540fb946dd1e7a6de361950d513babcd556a7f75864cf  src/frontend/src/routes/terms/+page.svelte
 3a752022d307f241f07a3cc0ff8401b0f66d06124e1bc9d50e9d003db311760b  src/brnrd/legal/tos-2026-07-24-r3.txt
 c4d1b6fbd6f6537ff6b0df82ab6bb30a767e2ad8279ef1f0cc678e9a88cbb24c  src/frontend/src/routes/beta-hosted-execution/+page.svelte
 4c6b86ba299b9f37b5b1ec5eabe1632919f8a359fea7b6e83408bad70260d94e  src/brnrd/legal/hosted-execution-2026-07-08.txt
