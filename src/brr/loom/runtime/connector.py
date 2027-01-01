@@ -334,15 +334,19 @@ def ingest(home, name, fm, attachments, authorize=None):
     # A person's agree on a delivered wish is its acceptance; a correct is the letter.
     verdict_id = f'wish.verdict:{letter_id}'
     scope = source.data.get('delivery_id')
-    current_delivery = not scope or delivery_id(wishes(facts).get(source.data.get('wish'))) == scope
+    found = wishes(facts) if scope or source.data.get('verdict') == 'agree' else {}
+    current_delivery = not scope or delivery_id(found.get(source.data.get('wish'))) == scope
     if (current_delivery and source.data.get('verdict') == 'agree' and source.data['from'].startswith('person:')
             and not any(f.id == verdict_id for f in facts)):
-        wish = wishes(facts).get(source.data.get('wish'))
+        wish = found.get(source.data.get('wish'))
         if wish is not None and wish.state in {'delivered', 'expired'}:
             from .needs import waiting
             # A scoped press approves the offered revision. Outstanding requirements
             # still need their own evidence, including ones predating the delivery.
-            limited = scope and wish.sender == 'person' and waiting(wish)
+            limited = scope and wish.sender == 'person' and (
+                waiting(wish) or (wish.left and wish.left['steps'])
+                or any(child.parent == wish.id and child.open for child in found.values())
+            )
             append(home, Fact(kind='wish.verdict', by=source.data['from'], id=verdict_id,
                               data={'wish': wish.id, 'as': 'accepted', 'evidence': 'word', 'ref': letter_id,
                                     **({'delivery_only': True} if limited else {}),

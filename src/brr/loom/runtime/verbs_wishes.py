@@ -193,7 +193,7 @@ def _wish_arguments(parser):
     parser.add_argument("--answer", choices=ANSWERS,
                         help="how the person answered this ask: took the rec, changed it, or said never")
     parser.add_argument("--left", action="append", default=[],
-                        help="a step still to do; repeat for each, the whole list (or: same)")
+                        help="a step still to do; repeat for each, the whole list (same to repeat, none with --deliver to clear)")
     parser.add_argument("--need", action="append", default=[],
                         help='a requirement row: "<words>", <n>:"<new words>" to replace row n, '
                              "or <n> with --met or --dropped")
@@ -544,6 +544,9 @@ def cmd_wish(args):
             return 1
         if actions and kind == "wish.result" and by.startswith("strand:"):
             if args.deliver:
+                if left is None and (delivering.left or {}).get("steps"):
+                    print("Previous steps remain open. To clear completed steps, include --left none "
+                          "with the final delivery.", file=sys.stderr)
                 _tell_delivered(home, args, wishes(facts)[args.id], data, thread, fact.id)
             _declare(args, "result")
         elif actions and kind == "wish.read" and by.startswith("strand:") and "wait" in data:
@@ -972,7 +975,11 @@ def _held_left(args, facts, by, held: str, left):
     """A held delivery's left: its fact first, then the steps the body wrote beside it."""
     if not by.startswith("strand:"):
         return left
-    steps = [held, *(left.data["steps"] if left is not None else ())]
+    steps = left.data["steps"] if left is not None else []
+    if left is not None and not steps:
+        # A failed handoff cannot clear the existing plan.
+        steps = (wishes(facts)[args.id].left or {}).get("steps", [])
+    steps = [held, *steps]
     strand = by.removeprefix("strand:")
     return Fact(kind="wish.left", by=by, id="wish.left:" + mint(12),
                 data={"wish": args.id, "steps": steps, "gen": _gen(facts, strand)})
@@ -1274,7 +1281,9 @@ def _left_fact(args, facts, by):
     steps = [" ".join(step.split()) for step in args.left]
     if any(not step for step in steps):
         raise ValueError("--left: a step is empty")
-    if steps == ["none"]:
+    if steps == ["none"] and args.deliver and args.result:
+        steps = []
+    elif steps == ["none"]:
         raise ValueError("--left none: nothing left is a delivery: --result <kind>:<ref> --line … --deliver")
     data = {"wish": args.id, "steps": [] if steps == ["same"] else steps,
             "gen": _gen(facts, by.removeprefix("strand:"))}
