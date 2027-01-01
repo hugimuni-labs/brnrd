@@ -2,8 +2,8 @@ import { allCalls, answered, callsForThread } from './calls.ts';
 import { deliveries, isAsk, wishState } from './item.ts';
 import { threadWishes } from './ledger.ts';
 import { bst, byThread, sortThreads } from './order.ts';
-import { timelineWishes, withWishAncestors } from './timeline.ts';
-import type { Call, GoalAttempt, Letter, Model, Result, Thread, Wish } from './types.ts';
+import { timelineLetters, timelineWishes, withWishAncestors } from './timeline.ts';
+import type { Call, GoalAttempt, Letter, Model, Project, Result, Thread, Wish } from './types.ts';
 
 export type Entry = {
 	kind: 'ask' | 'result' | 'review' | 'wish';
@@ -36,6 +36,54 @@ function nextMove(t: Thread, items: Entry[], state: string) {
 		return step || 'The next step needs review.';
 	if (t.work?.kind === 'hold') return 'No next step recorded.';
 	return step || (t.work?.owner === 'none' ? undefined : t.work?.line);
+}
+
+// Project the inputs once so lists, thread details, and search use the same
+// membership. Inbox also carries calls and letters from unrelated work.
+export function scopeDesk(model: Model, letters: Letter[], project?: Project) {
+	if (!project) return { model, letters };
+	const whole = new Set(project.whole_threads ?? project.threads);
+	const selected = new Set(project.wishes);
+	for (const t of model.threads)
+		if (whole.has(t.id)) {
+			for (const o of t.opened_for ?? []) selected.add(o.wish);
+		}
+	const wishes = model.wishes.filter((w) => selected.has(w.wish) || whole.has(w.thread ?? 'inbox'));
+	for (const w of wishes) selected.add(w.wish);
+	const member = (row: { wish: string }) => selected.has(row.wish);
+	const threads = model.threads.map((t) => {
+		const calls = t.board?.calls
+			?.filter(
+				(c) =>
+					member(c) ||
+					!!(c.parent && selected.has(c.parent)) ||
+					(whole.has(t.id) && t.id !== 'inbox')
+			)
+			.map((c) => ({ ...c, meanwhile: c.meanwhile?.filter(member) }));
+		const base = whole.has(t.id)
+			? t
+			: {
+					id: t.id,
+					title: t.title,
+					status: t.status,
+					steps: t.steps?.filter((s) => s.wishes.some((id) => selected.has(id))),
+					opened_for: t.opened_for?.filter(member)
+				};
+		return { ...base, board: { ...(whole.has(t.id) ? t.board : {}), calls } };
+	});
+	const calls = allCalls(threads);
+	const sources = new Set(timelineLetters(wishes, [], model.byId, calls).map((l) => l.id));
+	const deliveries = new Set(wishes.flatMap((w) => (w.results ?? []).map((r) => r.delivery_id)));
+	const linked = (l: Letter) =>
+		sources.has(l.id) ||
+		l.threads?.some((id) => whole.has(id)) ||
+		!!(l.wish && selected.has(l.wish)) ||
+		l.wishes?.some(member) ||
+		!!(l.delivery_receipt && deliveries.has(l.delivery_receipt));
+	const visible = letters.filter(linked);
+	const byId = new Map([...model.byId].filter(([, l]) => linked(l)));
+	const goals = model.goals?.map((g) => ({ ...g, trying: g.trying?.filter(member) }));
+	return { model: { ...model, threads, wishes, goals, byId, letters: visible }, letters: visible };
 }
 
 export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) {

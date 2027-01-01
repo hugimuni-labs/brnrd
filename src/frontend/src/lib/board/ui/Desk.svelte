@@ -3,7 +3,14 @@
 	import { pushState, replaceState } from '$app/navigation';
 	import { onMount, tick, untrack } from 'svelte';
 	import { board } from './board.svelte.ts';
-	import { projectDesk, type DeskRoute, type Picked, type Brief, type Entry } from '../desk.ts';
+	import {
+		scopeDesk,
+		projectDesk,
+		type DeskRoute,
+		type Picked,
+		type Brief,
+		type Entry
+	} from '../desk.ts';
 	import type { Call, DeskReference } from '../types.ts';
 	import type { TimelineNode } from '../timeline.ts';
 	import DeskNecklace from './DeskNecklace.svelte';
@@ -21,21 +28,22 @@
 	let { liveWords, online }: { liveWords: string; online: boolean } = $props();
 	const b = board();
 	const m = $derived(b.model!);
-	const desk = $derived(projectDesk(m, b.letters, b.pending));
 	const tabs = ['Overview', 'Threads', 'Results'] as const;
 	const r = $derived<DeskRoute>(page.state.desk ?? { tab: 'Overview' });
-	const p = $derived(r.pick);
+	const projects = $derived(m.desk_projects ?? []);
+	const project = $derived(projects.find((x) => x.id === r.scope));
+	const scoped = (id: string) => !r.scope || project?.threads.includes(id);
+	const view = $derived(scopeDesk(m, b.letters, project));
+	const desk = $derived(projectDesk(view.model, view.letters, b.pending));
+	const p = $derived(r.pick && scoped(r.pick.thread) ? r.pick : undefined);
 	const item = $derived(p?.id ? desk.records.get(p.id) : undefined);
 	const thread = $derived(p?.thread ?? 'inbox');
 	const brief = $derived(
 		desk.rows.find((row) => row.t.id === thread) ??
 			(thread === 'inbox'
-				? desk.brief(m.threads.find((t) => t.id === thread) ?? { id: thread })
+				? desk.brief(view.model.threads.find((t) => t.id === thread) ?? { id: thread })
 				: undefined)
 	);
-	const projects = $derived(m.desk_projects ?? []);
-	const project = $derived(projects.find((x) => x.id === r.scope));
-	const scoped = (id: string) => !r.scope || project?.threads.includes(id);
 	const matches = (...words: (string | undefined)[]) =>
 		!r.search || words.join(' ').toLowerCase().includes(r.search.trim().toLowerCase());
 	const records = $derived(
@@ -227,7 +235,7 @@
 		if (!b.draft && !b.proposed && !b.sendError) b.typeDraft(words + ' (' + target + ')');
 		plan = '';
 	}
-	const original = $derived(p?.id ? m.byId.get(p.id) : undefined);
+	const original = $derived(p?.id ? view.model.byId.get(p.id) : undefined);
 	const classic = $derived.by(() => {
 		const url = new URL(page.url);
 		url.searchParams.set('board', 'classic');
@@ -356,7 +364,7 @@
 					>{/if}
 			</div>
 			{#if r.search}
-				{#each b.letters.filter((l) => l.threads?.some(scoped) && matches(l.body, ...(l.blobs?.map((f) => f.name) ?? []))) as l (l.id)}
+				{#each view.letters.filter((l) => l.threads?.some(scoped) && matches(l.body, ...(l.blobs?.map((f) => f.name) ?? []))) as l (l.id)}
 					<button
 						type="button"
 						class="link"
@@ -447,6 +455,7 @@
 							t={brief.t}
 							letters={brief.letters}
 							wishes={brief.wishes}
+							projectWishes={view.model.wishes}
 							calls={brief.calls}
 							desk
 							provenance
@@ -460,7 +469,7 @@
 					{/key}
 				{:else if p.kind === 'original'}
 					{#if original}<h4>{original.person ? 'You' : original.from} · {original.at}</h4>
-						<p class="full">{original.body}</p>
+						<p class="original-letter">{original.body}</p>
 						<Thumbs letter={original} /><button
 							type="button"
 							class="link"

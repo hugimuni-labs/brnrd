@@ -40,6 +40,7 @@
 		calls,
 		provenance = false,
 		desk = false,
+		projectWishes,
 		focus = null,
 		oninspect,
 		ontrace,
@@ -53,6 +54,7 @@
 		calls: Call[];
 		provenance?: boolean;
 		desk?: boolean;
+		projectWishes?: Wish[];
 		focus?: string | null;
 		oninspect?: (node: TimelineNode) => void;
 		ontrace?: (id: string | null) => void;
@@ -65,10 +67,11 @@
 		(!!n.letter && b.replying?.id === n.letter.id) ||
 		(!!n.call && (b.answering === n.call.wish || b.armed === n.call.wish));
 	// a wish's requirement rows ride on the board's wish, whatever shape the timeline was handed
+	const available = $derived(projectWishes ?? b.model?.wishes ?? []);
 	const needsOf = $derived(
-		new Map((b.model?.wishes ?? []).filter((w) => w.needs?.total).map((w) => [w.wish, w]))
+		new Map(available.filter((w) => w.needs?.total).map((w) => [w.wish, w]))
 	);
-	const wishOf = $derived(new Map((b.model?.wishes ?? []).map((w) => [w.wish, w])));
+	const wishOf = $derived(new Map(available.map((w) => [w.wish, w])));
 	// a handoff: a sub-wish handed to a thread, named by its thread and linked up to the parent wish it hangs from
 	const handoffLabel = (h: { thread?: string }) => (h.thread ? `handoff → ${h.thread}` : 'handoff');
 	const parentLine = (id: string) => {
@@ -76,7 +79,7 @@
 		return line ? (line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line) : id;
 	};
 	// what each letter changed on a wish: its rows, the rows it rewrote, a new headline (12798)
-	const changes = $derived(letterChanges(b.model?.wishes ?? []));
+	const changes = $derived(letterChanges(available));
 	// the thread's own wishes on top, always open as their rows (12809); never on the conversation
 	const tops = $derived(
 		t.id === 'inbox'
