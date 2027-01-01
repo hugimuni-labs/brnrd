@@ -419,6 +419,8 @@ export type Activity = {
 };
 
 export type Project = {
+	whole_threads?: string[];
+	wishes?: string[];
 	id: string;
 	threads: string[];
 	aim?: string;

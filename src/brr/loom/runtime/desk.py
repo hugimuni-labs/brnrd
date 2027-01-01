@@ -58,18 +58,39 @@ def projects(home, threads, wishes, goals) -> list[dict]:
     for t in threads:
         for link in t.get("opened_for") or ():
             assignments.setdefault(link["wish"], set()).add(t["id"])
+    children = {}
     members = {}
     for wish in wishes.values():
+        if wish.parent:
+            children.setdefault(wish.parent, []).append(wish.id)
         if wish.goal:
-            group = members.setdefault(wish.goal, set())
-            group.update(assignments.get(wish.id, ()))
-            if wish.thread in known:
-                group.add(wish.thread)
+            members.setdefault(wish.goal, []).append(wish.id)
     for goal in goals:
         ident = goal["id"]
         if ident not in grouped and ident not in pages:
-            out.append({"id": ident, "goals": [ident], "threads": sorted(members.get(ident, ())),
-                        "aim": goal["next"]})
+            out.append({"id": ident, "threads": [], "goals": [ident], "aim": goal["next"]})
+
+    for project in out:
+        if not project["goals"]:
+            continue
+        # A goal locates individual wishes in a thread. Only explicit page
+        # membership includes the whole thread, including unlinked letters.
+        project["whole_threads"] = project["threads"]
+        places = set(project["threads"])
+        pending = [wid for goal in project["goals"] for wid in members.get(goal, ())]
+        selected = set()
+        while pending:
+            wid = pending.pop()
+            if wid in selected:
+                continue
+            selected.add(wid)
+            pending.extend(children.get(wid, ()))
+            places.update(assignments.get(wid, ()))
+            thread = wishes[wid].thread or "inbox"
+            if thread in known or thread == "inbox":
+                places.add(thread)
+        project["wishes"] = sorted(selected)
+        project["threads"] = sorted(places)
     return out
 
 
