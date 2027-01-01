@@ -17,7 +17,21 @@ function replay() {
 		line: 'Check access before opening.',
 		plan: 'The shelves are ready. The door is still locked.'
 	};
-	Object.assign(w.results[0], { delivery_id: 'wish.result:book', line: guide });
+	Object.assign(w.results[0], {
+		delivery_id: 'wish.result:book',
+		line: guide,
+		replaces: 'wish.result:earlier'
+	});
+	w.results.unshift({
+		...w.results[0],
+		at: at(4),
+		delivery_id: 'wish.result:earlier',
+		replaces: undefined,
+		decision: 'correct'
+	});
+	w.line = 'Make the handbook available before opening the doors.';
+	data['thread/echo'].title = 'Reading group';
+	data.index.threads.find((x) => x.id === 'echo').title = 'Reading group';
 	Object.assign(calls[1], {
 		delivery_id: 'wish.result:book',
 		result: guide,
@@ -43,7 +57,12 @@ function replay() {
 		actionable: true
 	});
 	data.index.desk_projects = [
-		{ id: 'Library', threads: ['bravo', 'alpha'], goals: ['readership'], aim: 'A second visit' }
+		{
+			id: 'Library',
+			threads: ['bravo', 'alpha', 'echo'],
+			goals: ['readership'],
+			aim: 'A second visit'
+		}
 	];
 	data.index.goals = [
 		{
@@ -71,6 +90,7 @@ function replay() {
 		},
 		{
 			id: 'out-book',
+			delivery_receipt: 'wish.result:book',
 			body: 'The handbook is ready to read.',
 			from: 's-test/a',
 			at: at(8),
@@ -111,8 +131,10 @@ for (const browserType of [chromium, webkit])
 			const topic = page.locator('.topic').filter({ hasText: 'Prepare the reading room' });
 			await entry('Unlock the door').waitFor();
 			await shot('desk');
+			ok(!/no body|wake or settle/i.test(await page.locator('.shelf').innerText()));
 			await click('Threads');
 			await shot('threads');
+			ok(!/no body|wake or settle/i.test(await page.locator('.shelf').innerText()));
 			await topic.click();
 			await shot('thread');
 			for (const width of [799, 800, 960, 1199, 1200, 1440, 375]) {
@@ -133,6 +155,11 @@ for (const browserType of [chromium, webkit])
 			await back();
 			await click('Discuss in chat ↗');
 			const editor = page.locator('#say');
+			await page
+				.getByText('About Reader handbook · Revision 2', { exact: true })
+				.filter({ visible: true })
+				.first()
+				.waitFor();
 			await editor.fill('Can we add a diagram?');
 			await shot('chat');
 			await back();
@@ -143,17 +170,27 @@ for (const browserType of [chromium, webkit])
 			await topic.waitFor();
 			await click('Results');
 			await shot('results');
+			equal(await entry('Reader handbook').count(), 1);
 			equal(await entry('Unlock the door').count(), 0);
 			await entry('Reader handbook').click();
+			await page.getByRole('button', { name: /Replaces Reader handbook · Revision 1/ }).click();
+			equal(await button('Accept delivery').count(), 0);
+			await back();
+			await button('Accept delivery').waitFor();
 			await back();
 			await click('Overview');
 			await page.getByLabel('Project', { exact: true }).selectOption('Library');
 			await shot('scope');
+			await page
+				.locator('.shelf .undertaking')
+				.filter({ hasText: 'Reading group' })
+				.filter({ hasText: 'Waiting' })
+				.waitFor();
 			await entry('Review attendance').click();
 			await shot('review');
 			await back();
 			await click('Threads');
-			equal(await page.locator('.topic').count(), 2);
+			equal(await page.locator('.topic').count(), 3);
 			await click('Chat');
 			equal(await editor.inputValue(), 'Can we add a diagram?');
 			deepEqual(writes, []);
@@ -190,6 +227,13 @@ for (const browserType of [chromium, webkit]) {
 			equal(await page.locator('.shelf .entry').filter({ hasText: 'Reader handbook' }).count(), 0);
 			await page.getByRole('button', { name: 'Results', exact: true }).click();
 			await page.locator('.shelf .entry').filter({ hasText: 'Reader handbook' }).waitFor();
+			await page.getByRole('button', { name: 'Overview', exact: true }).click();
+			await page.locator('.shelf .entry').filter({ hasText: 'Review attendance' }).click();
+			await page.getByRole('button', { name: 'Review now' }).click();
+			await page.getByRole('button', { name: 'Draft request ↗' }).click();
+			await page.locator('#say').waitFor();
+			ok((await page.locator('#say').inputValue()).includes('Keep the scheduled report'));
+			equal(B.loom.sent.length, 1);
 			await page.goto(B.base + '?board=classic');
 			await page.locator('.brd:not([data-partial]) #overview').waitFor();
 			equal(await page.locator('.desk5').count(), 0);
