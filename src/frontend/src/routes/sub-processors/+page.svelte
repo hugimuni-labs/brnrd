@@ -11,7 +11,7 @@
 	// again — this time because it is true, not because it was never checked.
 	// `docs/legal/dpa.md` §14 and Annex III carry the same fact; keep the two
 	// in step.
-	const LAST_UPDATED = '2026-12-15';
+	const LAST_UPDATED = '2026-12-26';
 </script>
 
 <svelte:head>
@@ -178,12 +178,14 @@
 									Notification service
 								</td>
 								<td class="border-r border-stone-700 px-3 py-3">
-									Device push token; the kind of notice with a generic sentence; letter and
-									reference identifiers. Never the text of a message.
+									Only if the user turns alerts on: device push token, a generic sentence, whether a
+									question or finished work is waiting, and an identifier for it. Never the text of
+									a message.
 								</td>
 								<td class="px-3 py-3">
-									No transfer basis is in place yet. Push notifications stay off until one is
-									(pending legal review). Contract:
+									Alerts are off by default. No EU adequacy decision or standard contractual clauses
+									cover this transfer; it rests on the user's explicit consent, given by turning
+									alerts on (GDPR Article 49(1)(a)). Contract:
 									<a
 										href="https://developer.apple.com/support/terms/apple-developer-program-license-agreement/"
 										class="text-sky-400 underline"

@@ -53,7 +53,7 @@
 	//     one standing.
 	// No duration changed, and no new commitment was made: every sentence
 	// added states a mechanism that already exists in the code.
-	const LAST_UPDATED = '2026-12-14';
+	const LAST_UPDATED = '2026-12-26';
 </script>
 
 <svelte:head>
@@ -415,20 +415,21 @@
 						with, use the GitHub gate or a self-hosted daemon instead.
 					</li>
 					<li>
-						<strong class="text-stone-200">Apple</strong> — push notifications for the iPhone app. No
-						basis for transferring this data to the United States is in place yet, so push notifications
-						stay off until one is (pending legal review). Once on, and only if you allow notifications,
-						we would send Apple Inc.'s push service your device's push token and a short notice saying
-						what kind of thing is waiting, with letter and reference identifiers, never the text of a
-						message. The app keeps a sign-in key in the phone's Keychain. Pictures you choose to attach
-						or share are uploaded as part of your message.
+						<strong class="text-stone-200">Apple</strong> — alerts from the iPhone app, off by default.
+						Only if you turn them on do we send Apple Inc.'s push service your device's push token, a
+						generic sentence, whether a question or finished work is waiting, and an identifier for it,
+						never the text of a message. Apple Inc. is in the United States, and no EU adequacy decision
+						or standard contractual clauses cover this transfer. It rests on the explicit consent you
+						give by turning alerts on (GDPR Article 49(1)(a)). Turn them off in the app's settings at
+						any time and we delete the push registration. The app keeps a sign-in key in the phone's Keychain.
+						Pictures you choose to attach or share are uploaded as part of your message.
 					</li>
 				</ul>
 				<p class="mt-2">
 					Notably absent, and deliberately so: no analytics provider, no email delivery service, no
 					advertising network, no customer-data platform, and no AI model provider. The only
-					external hosts the backend contacts at all are GitHub's, Stripe's, Telegram's and, once
-					push notifications are on, Apple's push service.
+					external hosts the backend contacts at all are GitHub's, Stripe's, Telegram's and, if you
+					turn on iPhone alerts, Apple's push service.
 				</p>
 			</section>
 
