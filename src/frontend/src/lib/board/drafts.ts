@@ -1,4 +1,5 @@
-import type { Draft } from './types.ts';
+export type { DeskReference } from './types.ts';
+import type { Draft, DeskContext } from './types.ts';
 import { BASE } from './parts.ts';
 
 export const DRAFTS_KEY = 'board.drafts';
@@ -6,6 +7,7 @@ export const DRAFT_PAUSE_MS = 5000;
 
 export type LocalDraft = Draft & { queued?: boolean };
 export type ComposerDraft = {
+	desk?: DeskContext;
 	id?: string;
 	thread?: string;
 	body: string;
@@ -41,11 +43,28 @@ export function readDrafts(): DraftCache {
 	return { items: [], closed: [] };
 }
 
+// The relay may re-order object keys. Comparing raw JSON would then save a new revision
+// after every sync, even though neither the text nor the route changed.
+export function sameDesk(a?: DeskContext, b?: DeskContext) {
+	if (!a || !b) return a === b;
+	return (
+		a.armed === b.armed &&
+		a.delivery_id === b.delivery_id &&
+		a.answering === b.answering &&
+		a.replying?.id === b.replying?.id &&
+		a.replying?.line === b.replying?.line &&
+		a.about?.kind === b.about?.kind &&
+		a.about?.id === b.about?.id &&
+		a.about?.thread === b.about?.thread &&
+		a.about?.label === b.about?.label
+	);
+}
+
 export async function postDraft(draft: { id: string; drop: true } | Draft) {
 	const body =
 		'drop' in draft
 			? draft
-			: { id: draft.id, rev: draft.rev, body: draft.body, thread: draft.thread };
+			: { id: draft.id, rev: draft.rev, body: draft.body, thread: draft.thread, desk: draft.desk };
 	const response = await fetch(`${BASE}/drafts`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },

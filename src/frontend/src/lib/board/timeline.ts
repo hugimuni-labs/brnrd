@@ -35,13 +35,28 @@ export function withWishAncestors(own: Wish[], wishes: Wish[]): Wish[] {
 	return [...chain.values()];
 }
 
-export function timelineLetters(wishes: Wish[], letters: Letter[], byId: Map<string, Letter>) {
+export function timelineLetters(
+	wishes: Wish[],
+	letters: Letter[],
+	byId: Map<string, Letter>,
+	calls: Call[] = []
+) {
 	const known = new Map(letters.map((l) => [l.id, byId.get(l.id) ?? l]));
 	for (const w of wishes) {
-		for (const id of [...(w.letters ?? []), ...(w.says ?? []).map((s) => s.id)]) {
+		for (const id of [
+			...(w.letters ?? []),
+			...(w.says ?? []).map((s) => s.id),
+			...(w.versions ?? []).flatMap((v) => v.letters),
+			...(w.needs?.rows ?? []).map((r) => r.letter)
+		]) {
+			if (!id) continue;
 			const l = byId.get(id);
 			if (l && !known.has(id)) known.set(id, l);
 		}
+	}
+	for (const c of calls) {
+		const l = c.letter && byId.get(c.letter);
+		if (l) known.set(l.id, l);
 	}
 	return [...known.values()];
 }
@@ -113,12 +128,11 @@ export function timeline(
 					c.wish === w.wish &&
 					(result.delivery_id
 						? result.delivery_id === c.delivery_id
-						: c.ref
-							? c.ref === result.ref
-							: i === 0)
+						: i === 0 && (!c.ref || c.ref === result.ref))
 			);
 			const item =
 				result.delivery_id ?? call?.delivery_id ?? (i === 0 ? w.wish + ':delivery' : undefined);
+			if (item && shownDeliveries.has(item)) continue;
 			if (item) shownDeliveries.add(item);
 			const answer = call && answered(call, pending);
 			const mark = answer ? verdictOf(answer.verdict) : verdictMark(delivery);

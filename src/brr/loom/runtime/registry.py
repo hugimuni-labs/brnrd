@@ -59,7 +59,7 @@ SCOPES = ("global", "machine")
 
 REGISTRY = (
     _kind("view.checkpoint", "view", "view version counts digests frontier? max_order? missing? views? wishes_zlib? wishes_index? wishes_rows? wishes_state? wishes_small? projections_zlib? startup_zlib? router_zlib? next_check? count? digest? threads?", "loom", "global"),
-    _kind("draft",         "draft", "id rev body thread from", "person", "global"),
+    _kind("draft",         "draft", "id rev body thread from desk?", "person", "global"),
     _kind("draft.sent",    "draft", "id letter",              "person", "global"),
     _kind("draft.dropped", "draft", "id",                     "person", "global"),
     _kind("draft.read",    "draft", "draft",                  "strand", "global"),
@@ -85,10 +85,10 @@ REGISTRY = (
     _kind("ask.told",          "wish",    "wish touched strand gen",                         "strand",      "global"),
     _kind("ask.answer",        "wish",    "wish as ref",                                      "strand person loom", "global"),
     _kind("wish.read",         "wish",    "wish reading by wait? thread?",                             "strand person loom", "global"),
-    _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet? cost? ios_alert?", "strand loom", "global"),
+    _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet? cost? ios_alert? replaces?", "strand loom", "global"),
     _kind("wish.delivery.grant", "wish",  "thread wishes",                                    "strand",        "global"),
     _kind("wish.reopened",     "wish",    "wish close",                                          "loom",        "global"),
-    _kind("wish.verdict",      "wish",    "wish as evidence ref delivery_id? same_as?",                              "strand person loom", "global"),
+    _kind("wish.verdict",      "wish",    "wish as evidence ref delivery_id? delivery_only? same_as?",                              "strand person loom", "global"),
     _kind("wish.need",         "wish",    "wish n state words? source? of? replaces? ref? why? verified? word?", "strand person", "global"),
     _kind("wish.left",         "wish",    "wish steps gen same?",                              "strand",        "global"),
     _kind("wish.top",          "wish",    "wish ref",                                          "strand person", "global"),

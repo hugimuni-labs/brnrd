@@ -1502,6 +1502,8 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
         reply_to["re"] = payload.re
     if draft:
         reply_to.update(draft)
+    if payload.desk is not None:
+        reply_to["desk"] = payload.desk
     if payload.from_draft:
         reply_to["from_draft"] = payload.from_draft
     if payload.pressed_at:

@@ -619,6 +619,7 @@ class LoomLetterPost(BaseModel):
     wish: str | None = Field(default=None, pattern=r"^w-[A-Za-z0-9]{1,32}$")
     verdict: Literal["agree", "correct"] | None = None
     delivery_id: str | None = Field(default=None, pattern=r"^wish\.result:[A-Za-z0-9_.:-]{1,128}$")
+    desk: dict | None = None
     from_draft: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     pressed_at: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$", max_length=24)
     # Held send, aside: the loom opens a small thread of its own for it, never the inbox (brr aside.py).
@@ -638,6 +639,8 @@ class LoomLetterPost(BaseModel):
 
     @model_validator(mode="after")
     def _verdict_names_its_wish(self) -> "LoomLetterPost":
+        from brr.loom.runtime.drafts import desk_fields
+        desk_fields(self.desk)
         if not self.text.strip() and not self.files:
             raise ValueError("text must not be blank")
         if self.files and self.ask_action:

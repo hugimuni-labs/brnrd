@@ -1,0 +1,340 @@
+.brd .desk5 {
+	--ink: #29251d;
+	--sub: #5f5547;
+	--action: #a33411;
+	--rule: #d8cebb;
+	--paper: #f9f3e7;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	height: 100%;
+	min-height: 0;
+	background: var(--paper);
+	color: var(--ink);
+	font:
+		16px/1.39 -apple-system,
+		BlinkMacSystemFont,
+		'Helvetica Neue',
+		Arial,
+		sans-serif;
+	overflow-wrap: anywhere;
+}
+.desk5 > section {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	border-right: 1px solid var(--rule);
+}
+.desk5 .bar,
+.desk5 nav,
+.desk5 .title,
+.desk5 .topic {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.desk5 .bar,
+.desk5 nav {
+	flex: none;
+	padding-inline: 17px;
+	border-bottom: 1px solid var(--ink);
+	min-height: 55px;
+}
+.desk5 .bar.bottom {
+	border: 0;
+	border-top: 1px solid var(--rule);
+	padding-block: 10px calc(10px + env(safe-area-inset-bottom));
+	min-height: 66px;
+}
+.desk5 nav {
+	min-height: 44px;
+	border-color: var(--rule);
+}
+.brd .desk5 .paper,
+.brd .desk5 .talk > .messages {
+	flex: 1;
+	overflow-y: auto;
+	min-height: 0;
+	padding: 16px 18px;
+	overscroll-behavior: contain;
+	background: transparent;
+}
+.desk5 .paper.messages {
+	display: block;
+	max-height: none;
+	margin: 0;
+	width: 100%;
+	font: inherit;
+	color: inherit;
+}
+.desk5 :is(.bar, nav, .title) button,
+.desk5 .link,
+.desk5 .followed,
+.desk5 select,
+.desk5 .entry,
+.desk5 .topic {
+	font: inherit;
+	font-weight: 650;
+	color: var(--action);
+	border: 0;
+	background: transparent;
+	padding: 0;
+	cursor: pointer;
+	min-height: 42px;
+}
+.desk5 .bar button {
+	max-width: 48%;
+	text-overflow: ellipsis;
+	overflow: hidden;
+	white-space: nowrap;
+}
+.desk5 .bar > div {
+	display: flex;
+	gap: 12px;
+}
+.desk5 .bar .face {
+	max-width: none;
+	font-family: monospace;
+}
+.desk5 .bar .brand {
+	color: var(--ink);
+	font-size: 21px;
+	font-weight: 750;
+	text-decoration: none;
+}
+.desk5 select {
+	max-width: 47%;
+	appearance: none;
+	text-align: center;
+	font-size: 15px;
+}
+.brd .desk5 nav button {
+	color: var(--sub);
+	border-bottom: 3px solid transparent;
+}
+.brd .desk5 nav button[aria-pressed='true'] {
+	color: var(--action);
+	border-color: currentColor;
+}
+.desk5 .bar button.primary {
+	background: var(--action);
+	color: white;
+	border-radius: 5px;
+	padding: 0 15px;
+	min-height: 44px;
+	max-width: 59%;
+}
+.desk5 button:disabled {
+	opacity: 0.55;
+}
+.desk5 button:hover,
+.desk5 .brand:hover {
+	text-decoration: underline;
+}
+.desk5 .link,
+.desk5 .followed {
+	display: inline-block;
+	text-align: left;
+	margin-right: 14px;
+}
+.brd .desk5 .paper h2 {
+	color: inherit;
+	font:
+		normal 33px/1.08 Georgia,
+		serif;
+	letter-spacing: -0.043em;
+	margin: 4px 0 14px;
+}
+.desk5 .title {
+	margin-bottom: 10px;
+}
+.desk5 .title h2 {
+	margin-bottom: 4px;
+}
+.desk5 h3,
+.desk5 h4,
+.desk5 .topic span {
+	font:
+		650 12px/1.4 ui-monospace,
+		Menlo,
+		monospace;
+	text-transform: uppercase;
+	letter-spacing: 0.045em;
+	color: var(--sub);
+	margin: 0 0 8px;
+}
+.desk5 h3 {
+	margin-top: 24px;
+}
+.desk5 .title + h3 {
+	margin-top: 12px;
+}
+.desk5 .inset {
+	background: #eee6d6;
+	border-radius: 5px;
+	padding: 15px;
+	margin-block: 12px;
+}
+.desk5 .inset h4:not(:first-child) {
+	margin-top: 12px;
+}
+.desk5 p {
+	margin: 10px 0;
+}
+.desk5 .original-letter {
+	white-space: pre-wrap;
+}
+.desk5 small {
+	display: block;
+	color: var(--sub);
+	font:
+		400 15px/1.35 -apple-system,
+		BlinkMacSystemFont,
+		Arial,
+		sans-serif;
+	margin-top: 3px;
+}
+.desk5 .entry {
+	display: grid;
+	grid-template-columns: 20px 1fr 10px;
+	gap: 9px;
+	align-items: start;
+	text-align: left;
+	padding: 12px 0;
+	width: 100%;
+}
+.brd .desk5 .entry strong,
+.brd .desk5 .topic strong {
+	font-weight: 650;
+	color: var(--ink);
+	letter-spacing: -0.024em;
+	font-size: 17px;
+	line-height: 1.2;
+}
+.desk5 .entry svg {
+	margin-top: 3px;
+	width: 16px;
+	height: 16px;
+}
+.desk5 .entry + .entry,
+.desk5 .undertaking {
+	border-top: 1px solid var(--rule);
+}
+.desk5 .undertaking {
+	padding-block: 6px;
+}
+.desk5 .topic {
+	width: 100%;
+	text-align: left;
+	min-height: 30px;
+}
+.desk5 .topic span {
+	margin: 0;
+	font-size: 11px;
+}
+.desk5 .chosen {
+	background: #f4dfca;
+	box-shadow: inset 3px 0 var(--action);
+	padding-left: 9px;
+}
+.desk5 input[type='search'],
+.desk5 input[type='date'] {
+	margin: 8px 16px;
+	padding: 9px;
+	border: 1px solid var(--rule);
+}
+.brd .desk5 .talk .write-area,
+.brd .desk5 .talk #compose,
+.brd .desk5 .talk textarea,
+.brd .desk5 .talk .you {
+	background: var(--paper);
+	color: var(--ink);
+	font-family: inherit;
+}
+.brd .desk5 .talk .write-area {
+	flex: none;
+	position: relative;
+	max-height: 65%;
+	overflow-y: auto;
+}
+.brd .desk5 .talk .you article {
+	border-inline-start: 2px solid #786e5e;
+	padding-left: 13px;
+	margin: 12px 0;
+}
+.brd .desk5 .talk .you article.his {
+	border-color: var(--action);
+}
+@media (max-width: 799px) {
+	.desk5:is(.reading, .talking) .shelf,
+	.desk5.talking .inspect,
+	.desk5:not(.talking) .talk {
+		display: none;
+	}
+}
+@media (min-width: 800px) {
+	.brd .desk5 {
+		grid-template-columns: minmax(295px, 37%) minmax(0, 1fr);
+	}
+}
+@media (min-width: 800px) and (max-width: 1199px) {
+	.desk5.reading .talk,
+	.desk5.talking .inspect {
+		display: none;
+	}
+}
+@media (min-width: 1200px) {
+	.brd .desk5 {
+		grid-template-columns: 355px minmax(0, 1fr);
+	}
+	.brd .desk5:has(.inspect) {
+		grid-template-columns: 355px minmax(365px, 400px) minmax(0, 1fr);
+	}
+}
+
+.brd .desk5 .inspect .inset .result-strip {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+	color: var(--ink);
+	font: inherit;
+	text-align: left;
+}
+.brd .desk5 .inspect .inset .rs-kind {
+	display: none;
+}
+.brd .desk5 .inspect .inset .rs-line {
+	font-weight: 650;
+}
+.brd .desk5 .inspect .inset .rs-go {
+	color: var(--action);
+	font-weight: 650;
+	margin-top: 8px;
+}
+.brd .desk5 .paper .ask-buttons button {
+	color: var(--action);
+	background: transparent;
+	font: inherit;
+	font-weight: 650;
+	text-transform: capitalize;
+	border: none;
+}
+.brd .desk5 .paper .ask-buttons button:hover {
+	text-decoration: underline;
+}
+.brd .desk5 .paper .undertaking .necklace {
+	min-height: 34px;
+	margin: -3px 0;
+}
+.brd .desk5 .paper .undertaking .necklace:focus-visible {
+	outline: 2px solid currentColor;
+}
+.brd .desk5 .paper .topic {
+	min-height: 32px;
+}
+.brd .desk5 .paper .inset .ref {
+	color: var(--action);
+}

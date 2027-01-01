@@ -14,10 +14,12 @@
 
 	let {
 		w,
+		desk = false,
 		picked = $bindable(null),
 		lit,
 		here
 	}: {
+		desk?: boolean;
 		w: Wish;
 		picked: Pick | null;
 		lit: (w: Wish, row: Need) => boolean;
@@ -141,7 +143,13 @@
 	</li>
 {/snippet}
 
-<section class="wish-top" class:open data-wish={w.wish} aria-label="The wish, now">
+<section
+	class="wish-top"
+	class:desk-history={desk}
+	class:open
+	data-wish={w.wish}
+	aria-label="The wish, now"
+>
 	<button
 		type="button"
 		class="wish-pin"
@@ -150,8 +158,11 @@
 		onclick={() => (open = !open)}
 	>
 		<Mark m={wishMark(w)} />
-		{#if w.needs?.total}<span class="pin-count">{w.needs.met}/{w.needs.total}</span>{/if}
-		<span class="pin-line">{w.line}</span>
+		{#if desk}
+			{#if w.needs?.total}Requirements · {w.needs.checked ?? 0} of {w.needs.total} checked{:else}Headline
+				history{/if}
+		{:else}{#if w.needs?.total}<span class="pin-count">{w.needs.met}/{w.needs.total}</span>{/if}
+			<span class="pin-line">{w.line}</span>{/if}
 	</button>
 	{#if open}
 		<div class="wish-body" id={'wish-top-' + w.wish}>
@@ -200,3 +211,21 @@
 		</div>
 	{/if}
 </section>
+
+<style>
+	section.wish-top.desk-history {
+		margin-top: 6px;
+		border: none;
+		background: none;
+	}
+	section.wish-top.desk-history .wish-pin {
+		padding: 4px 0;
+		color: #a43817;
+		font-weight: 650;
+	}
+	section.wish-top.desk-history.open {
+		background: #eee7d8;
+		border-radius: 5px;
+		padding: 4px 10px;
+	}
+</style>

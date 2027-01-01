@@ -52,6 +52,19 @@ class Say:
         return body[self.offset:] if self.size is None else body[self.offset:self.offset + self.size]
 
 
+def answer_edges(letter: Fact) -> tuple[str, list[str]]:
+    """Only explicit Desk answers count. A quoted reply or About is context.
+
+    Preserve the ordinary links on the letter for provenance. A later
+    assistant stamp may still identify a real answer after reading it.
+    """
+    data = letter.data
+    links = [str(link) for link in data.get("links") or ()]
+    if "desk" in data and _person(letter):
+        return "", [link for link in links if link == data.get("wish")]
+    return str(data.get("re") or ""), links
+
+
 def read_says(rows) -> list[Say]:
     """Every say a row holds that can be read; a bad one is left out, never raised."""
     found = []
@@ -162,6 +175,10 @@ class Wish:
     @property
     def state(self) -> str:
         if self.verdict:
+            # Old verdicts explicitly closed the wish. A new delivery-only
+            # verdict remains on the result even while its wish needs work.
+            if self.verdict.get("delivery_only"):
+                return "granting"
             return self.verdict["as"]
         if self.answer:
             return "answered"
@@ -403,18 +420,18 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
     # The latest lease names the thread a strand writes for.
     writers = {str(f.data.get("strand")): str(f.data.get("thread")) for f in ordered if f.kind == "lease"}
     raised: dict[str, set[str]] = {}
+    replies_to: dict[str, list[str]] = {}
     for ident, letter in letters.items():
-        for link in letter.data.get("links") or ():
-            raised.setdefault(ident, set()).add(str(link))
+        re, links = answer_edges(letter)
+        replies_to.setdefault(re, []).append(ident)
+        if links:
+            raised[ident] = set(links)
     closed = {letter.data["closes_ask"]: ident for ident, letter in letters.items()
               if letter.by.startswith("loom:") and letter.data.get("closes_ask")}
     # Only a letter that replies to the ask, replies to a letter linking it, or
     # links it can answer it: index those, so each ask reads its own few letters
     # and never every letter (asks x letters was the snapshot's largest cost).
     place = {ident: at for at, ident in enumerate(letters)}
-    replies_to: dict[str, list[str]] = {}
-    for ident, letter in letters.items():
-        replies_to.setdefault(str(letter.data.get("re") or ""), []).append(ident)
     linking: dict[str, list[str]] = {}
     for ident, links in raised.items():
         for link in links:
@@ -432,14 +449,14 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
         def answers(letter) -> bool:
             if letter.at < ask.born:
                 return False
-            re = str(letter.data.get("re") or "")
+            re, links = answer_edges(letter)
             replies = re == ask.id or ask.id in raised.get(re, ())
             if _person(letter):
                 # A reminder can carry several existing asks. Its reply is
                 # evidence to review, and a stamp (above) is what answers one.
                 if ask.id in raised.get(re, ()) and letters[re].data.get("review_asks"):
                     return False
-                return replies or ask.id in (letter.data.get("links") or ())
+                return replies or ask.id in links
             # A thread asked onward answers only by replying: a mention is not an answer.
             # The home thread relays to the person and never answers for them.
             writer = writers.get(letter.by.removeprefix("strand:"))

@@ -8,6 +8,7 @@ declare global {
 		// a row tap on a phone leaves one shallow entry, so back returns (Board.svelte).
 		// sheet: the entry is a thread rolled up over the first screen, not a column scrolled into place.
 		interface PageState {
+			desk?: import('./lib/board/desk.ts').DeskRoute;
 			overview?: string;
 			sheet?: boolean;
 			conversation?: boolean;

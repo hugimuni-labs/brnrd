@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Desk from './Desk.svelte';
 	import AttachmentReader from './AttachmentReader.svelte';
 	import { iosApp } from '$lib/iosApp';
 	import type { Letter } from '../types.ts';
@@ -70,6 +71,16 @@
 		onRefused?: () => void;
 	} = $props();
 	const b = provide(untrack(() => new Board(get, held, onRefused, demo)));
+	// Old snapshots remain readable. The capability arrives with the complete project index.
+	const useDesk = $derived(
+		view === 'board' &&
+			!demo &&
+			!!b.model?.desk_projects &&
+			page.url.searchParams.get('board') !== 'classic'
+	);
+	$effect.pre(() => {
+		b.deskMode = useDesk;
+	});
 	let demoDialog: HTMLDialogElement | undefined = $state();
 	const demoArtifact = $derived(b.demoResult ? demoArtifacts?.[b.demoResult] : undefined);
 	$effect(() => {
@@ -688,7 +699,7 @@
 	let linkedThing = false;
 	$effect(() => {
 		const id = page.url.searchParams.get('thing');
-		if (view !== 'board' || linkedThing || !id || !b.model || b.model.partial) return;
+		if (useDesk || view !== 'board' || linkedThing || !id || !b.model || b.model.partial) return;
 		linkedThing = true;
 		untrack(() => void b.openThing(id));
 	});
@@ -724,14 +735,16 @@
 			settleScreen();
 		};
 		resized();
-		void b.load().then(resumePhone);
+		void b.load().then(() => {
+			if (!useDesk) return resumePhone();
+		});
 		phone.addEventListener('change', resized);
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
 		const hide = () => document.hidden && remember();
 		// The desktop's keyboard (desk-flow §3, deskKeys.ts); a phone has none
 		const escape = (e: KeyboardEvent) => {
-			if (b.attachment || narrow || view !== 'board' || workView) return;
+			if (useDesk || b.attachment || narrow || view !== 'board' || workView) return;
 			// Esc drops the box's dot before it closes anything (board-lens, his rule 2)
 			if (e.key === 'Escape' && b.about) {
 				e.preventDefault();
@@ -833,257 +846,263 @@
 	class:sheet-open={conversationOpen || (!!b.sheet && !workView)}
 	data-partial={b.model?.partial ? '1' : undefined}
 >
-	<header>
-		{#if demo}
-			<b>Demo</b>
-			<span>Bicycle repair shop</span>
-			<a class="topics-link ml-auto" href={resolve('/login')} data-sveltekit-reload>Exit demo</a>
-		{:else}
-			{#if view === 'board'}
-				<a class="topics-link" href={resolve('/topics')}>topics</a>
+	{#if useDesk}<Desk {liveWords} {online} />{:else}
+		<header>
+			{#if demo}
+				<b>Demo</b>
+				<span>Bicycle repair shop</span>
+				<a class="topics-link ml-auto" href={resolve('/login')} data-sveltekit-reload>Exit demo</a>
 			{:else}
-				<a class="topics-link" href={resolve('/')}>‹ board</a>
-			{/if}
-			<b>fuel</b>
-			<span id="fuel" title={headerFuel(b.model?.fuel)}>
-				{#each b.model?.fuel ?? [] as shell (shell.shell)}
-					{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
-					{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
-					<span
-						class="shell"
-						data-shell={shell.shell}
-						data-bar={bar?.window ?? ''}
-						title={narrow
-							? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
-							: fuelEntryTitle(shell, fuelNow)}
-					>
-						<span class="name">{shell.shell}</span>
-						{#if shell.state === 'credits'}
-							<span class="dim">on credits</span>
-						{/if}
-						{#if shell.tank === 'key'}
-							<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
-						{:else if shell.gauges?.length}
-							<FuelMarks
-								gauges={shell.gauges}
-								now={fuelNow}
-								share={shell.initiative_share}
-								compact={!narrow}
-								gauge={bar}
-							/>
-							{#if shell.state === 'stale'}
-								<span class="dim">stale</span>
-							{/if}
-						{:else if narrow && shell.state === 'unmetered' && !shell.error}
-							<span class="dim">no usage readout</span>
-						{:else if shell.error}
-							<span class="fail">{shell.error === 'fails' ? 'quota unavailable' : shell.error}</span
-							>
-						{/if}
-						{#if age}
-							<span class="dim">{age}</span>
-						{/if}
-					</span>
-				{/each}
-			</span>
-			{#if b.model?.update_offer}
-				<span class="dim" title={b.model.update_offer.new}
-					>{offerAge(b.model.update_offer, fuelNow)}</span
-				>
-			{/if}
-			{#if leadName(b.model?.machines)}
-				<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
-					>leads <b>{leadName(b.model?.machines)}</b></span
-				>
-			{/if}
-			<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
-		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
-			<span id="me">
-				<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
-				{#if app}
-					<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
-						>account</button
-					>
-				{:else if cloud}
-					<a id="account" class="topics-link" href={resolve('/account')}>account</a>
-				{/if}
-				{#if cloud}
-					<HomeAccess compact />
+				{#if view === 'board'}
+					<a class="topics-link" href={resolve('/topics')}>topics</a>
 				{:else}
-					<span class="dim" id="at">{loomLine}</span>
-					{#if roomLine(b.model?.rooms)}
-						<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
-					{/if}
+					<a class="topics-link" href={resolve('/')}>‹ board</a>
 				{/if}
-			</span>
-			{#if !demo && $site?.deployment === 'loopback'}<LocalChat />{/if}
-			<!-- only a board that is not live says so -->
-			<span
-				id="live"
-				class="dim"
-				class:off={b.live === 'offline' || !!b.error}
-				title={b.error || undefined}
-				hidden={!b.error && b.live === 'live'}>{liveWords}</span
-			>
-			{#if b.newer}<button
-					id="update"
-					class:loud={!!b.error}
-					title="load the newer page (your message stays)"
-					onclick={update}>update</button
-				>{/if}
-			{#if !cloud}<label id="internal" class="dim"
-					><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
-				>{/if}
-		{/if}
-	</header>
-	{#if view === 'board' && narrow}
-		<!-- the phone's seat line; a desktop has the chat's own column instead (desk-flow §4) -->
-		<div id="resident" class:bare={!resident.length}>
-			<button
-				type="button"
-				class="seat-conversation"
-				aria-label="Open brnrd"
-				aria-expanded={conversationOpen}
-				onclick={openConversation}
-			>
-				<span class="seat-face" aria-hidden="true">{tick % 12 === 8 ? 'b^n^d' : 'brnrd'}</span>
-				<span class="seat-line" class:working={b.model?.presence?.state === 'working'}
-					>{b.model?.presence?.now || closed.who || 'brnrd'}</span
-				>
-			</button>
-			{#if !demo && resident.length}<button
-					type="button"
-					class="closed"
-					aria-expanded={residentOpen}
-					title={closed.line}
-					onclick={() => (residentOpen = !residentOpen)}
-				>
-					<span class="who">{closed.who}</span>
-					{#if closed.plan}<span class="plan">{closed.plan}</span>{/if}
-					{#if closed.pace}<span class="pace">{closed.pace}</span>{/if}
-				</button>{/if}
-			{#if residentOpen && resident.length}
-				<div class="open">
-					{#each resident as line, i (i)}<span>{line}</span>{/each}
-				</div>
-			{/if}
-		</div>
-	{/if}
-	{#if view === 'board'}
-		{#if b.alertNotice}
-			<div role="status">{b.alertNotice}</div>
-		{/if}
-		<WorkViews bind:this={workViews} bind:view={workView} {openConversation} />
-		<div hidden={!!workView} class="board-columns">
-			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
-				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
-						name="Overview"
-						><Overview
-							onCalls={(v) => (workView = v)}
-							onDecision={() => workViews?.openCurrentDecision()}
-						/></RenderScope
-					>{#if lensShown}<section
-							class="desk-lens inbox-history"
-							class:as-sheet={narrow}
-							data-sheet={narrow ? 'inspector' : undefined}
-							bind:this={lensPane}
-							aria-label={inspectorGoal
-								? inspectorGoal.id + ' timeline'
-								: 'Main conversation timeline'}
-							style:--h={threadColour(INBOX)}
+				<b>fuel</b>
+				<span id="fuel" title={headerFuel(b.model?.fuel)}>
+					{#each b.model?.fuel ?? [] as shell (shell.shell)}
+						{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
+						{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
+						<span
+							class="shell"
+							data-shell={shell.shell}
+							data-bar={bar?.window ?? ''}
+							title={narrow
+								? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
+								: fuelEntryTitle(shell, fuelNow)}
 						>
-							<header>
-								<h2>{inspectorGoal?.id ?? 'Main conversation'}</h2>
-								{#if b.inspected}
-									<button
-										type="button"
-										class="inspector-close"
-										onclick={closeInspector}
-										aria-label="Close inspector">×</button
-									>
+							<span class="name">{shell.shell}</span>
+							{#if shell.state === 'credits'}
+								<span class="dim">on credits</span>
+							{/if}
+							{#if shell.tank === 'key'}
+								<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
+							{:else if shell.gauges?.length}
+								<FuelMarks
+									gauges={shell.gauges}
+									now={fuelNow}
+									share={shell.initiative_share}
+									compact={!narrow}
+									gauge={bar}
+								/>
+								{#if shell.state === 'stale'}
+									<span class="dim">stale</span>
 								{/if}
-							</header>
-							{#if inspectorGoal}<p>{inspectorGoal.stands || inspectorGoal.now}</p>{/if}
-							<ThreadTimeline
-								t={inbox}
-								letters={inspectorGoal ? [] : (conversationLetters ?? by.get(INBOX) ?? [])}
-								provenance
-								wishes={historyWishes}
-								calls={historyCalls}
-							/>
-						</section>{/if}{/if}
-				{#each slots as id (id)}
-					<div
-						class="slot"
-						class:opened={id === shown}
-						class:conv={id === INBOX}
-						class:as-sheet={b.sheet === id}
-						data-sheet={b.sheet === id ? id : undefined}
+							{:else if narrow && shell.state === 'unmetered' && !shell.error}
+								<span class="dim">no usage readout</span>
+							{:else if shell.error}
+								<span class="fail"
+									>{shell.error === 'fails' ? 'quota unavailable' : shell.error}</span
+								>
+							{/if}
+							{#if age}
+								<span class="dim">{age}</span>
+							{/if}
+						</span>
+					{/each}
+				</span>
+				{#if b.model?.update_offer}
+					<span class="dim" title={b.model.update_offer.new}
+						>{offerAge(b.model.update_offer, fuelNow)}</span
 					>
-						{#if b.sheet === id}{@render grip()}{/if}
-						{#if id === INBOX}<RenderScope name="Column"
-								><Column t={inbox} inbox letters={by.get(INBOX) ?? []} /></RenderScope
-							>
-						{:else if id === SETTLED}<RenderScope name="Stack"><Stack {settled} {by} /></RenderScope
-							>
-						{:else if byId.get(id)}<RenderScope name="Column"
-								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
-							>{/if}
-						{#if b.sheet === id && !workView && !conversationOpen}{@render composer(id)}{/if}
-						{#if desk && !conversationOpen && !chatShown && id === shown}{@render composer(id)}{/if}
-					</div>
-				{/each}
-				{#if b.model && chatShown}
-					<section class="desk-chat" aria-label="brnrd">
-						<div class="chat-head">
-							<Face onclick={face} />
-							<h2>brnrd</h2>
-							{#if !demo}{@render seatLine()}{/if}
-						</div>
-						<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
-						{#if desk && !conversationOpen}{@render composer(undefined, undefined, true)}{/if}
-					</section>
 				{/if}
-			</main>
-		</div>
-	{:else}
-		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
-	{/if}
-	{#if conversationOpen}
-		<section class="as-sheet conversation-sheet" data-sheet="conversation" aria-label="brnrd">
-			{@render grip()}
-			<div class="chat-head">
-				<h2 aria-label="brnrd">
-					<button type="button" class="home" aria-label="Back" onclick={() => b.home()}
-						>brnrd</button
+				{#if leadName(b.model?.machines)}
+					<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
+						>leads <b>{leadName(b.model?.machines)}</b></span
 					>
-				</h2>
-				{#if !demo}{@render seatLine()}{/if}
-				<Face onclick={() => void openChat()} />
-			</div>
-			<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
-			{@render composer(INBOX, undefined, true)}
-		</section>
-	{:else if !desk && (!b.sheet || workView || view !== 'board')}
-		{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}
-	{/if}
-	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
-	{#if !demo}<footer>
-			{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
-			<span data-page-version>{version.slice(0, 8)}</span>
-			{#if $site?.tree && $site.tree !== version}
-				/
-				<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->
-				<a
-					href={page.url.href}
-					onclick={(e) => {
-						e.preventDefault();
-						window.location.reload();
-					}}>newer page on the server, reload</a
+				{/if}
+				<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
+		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
+				<span id="me">
+					<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
+					{#if app}
+						<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
+							>account</button
+						>
+					{:else if cloud}
+						<a id="account" class="topics-link" href={resolve('/account')}>account</a>
+					{/if}
+					{#if cloud}
+						<HomeAccess compact />
+					{:else}
+						<span class="dim" id="at">{loomLine}</span>
+						{#if roomLine(b.model?.rooms)}
+							<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
+						{/if}
+					{/if}
+				</span>
+				{#if !demo && $site?.deployment === 'loopback'}<LocalChat />{/if}
+				<!-- only a board that is not live says so -->
+				<span
+					id="live"
+					class="dim"
+					class:off={b.live === 'offline' || !!b.error}
+					title={b.error || undefined}
+					hidden={!b.error && b.live === 'live'}>{liveWords}</span
 				>
-				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+				{#if b.newer}<button
+						id="update"
+						class:loud={!!b.error}
+						title="load the newer page (your message stays)"
+						onclick={update}>update</button
+					>{/if}
+				{#if !cloud}<label id="internal" class="dim"
+						><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
+					>{/if}
 			{/if}
-		</footer>{/if}
+		</header>
+		{#if view === 'board' && narrow}
+			<!-- the phone's seat line; a desktop has the chat's own column instead (desk-flow §4) -->
+			<div id="resident" class:bare={!resident.length}>
+				<button
+					type="button"
+					class="seat-conversation"
+					aria-label="Open brnrd"
+					aria-expanded={conversationOpen}
+					onclick={openConversation}
+				>
+					<span class="seat-face" aria-hidden="true">{tick % 12 === 8 ? 'b^n^d' : 'brnrd'}</span>
+					<span class="seat-line" class:working={b.model?.presence?.state === 'working'}
+						>{b.model?.presence?.now || closed.who || 'brnrd'}</span
+					>
+				</button>
+				{#if !demo && resident.length}<button
+						type="button"
+						class="closed"
+						aria-expanded={residentOpen}
+						title={closed.line}
+						onclick={() => (residentOpen = !residentOpen)}
+					>
+						<span class="who">{closed.who}</span>
+						{#if closed.plan}<span class="plan">{closed.plan}</span>{/if}
+						{#if closed.pace}<span class="pace">{closed.pace}</span>{/if}
+					</button>{/if}
+				{#if residentOpen && resident.length}
+					<div class="open">
+						{#each resident as line, i (i)}<span>{line}</span>{/each}
+					</div>
+				{/if}
+			</div>
+		{/if}
+		{#if view === 'board'}
+			{#if b.alertNotice}
+				<div role="status">{b.alertNotice}</div>
+			{/if}
+			<WorkViews bind:this={workViews} bind:view={workView} {openConversation} />
+			<div hidden={!!workView} class="board-columns">
+				<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
+					{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
+							name="Overview"
+							><Overview
+								onCalls={(v) => (workView = v)}
+								onDecision={() => workViews?.openCurrentDecision()}
+							/></RenderScope
+						>{#if lensShown}<section
+								class="desk-lens inbox-history"
+								class:as-sheet={narrow}
+								data-sheet={narrow ? 'inspector' : undefined}
+								bind:this={lensPane}
+								aria-label={inspectorGoal
+									? inspectorGoal.id + ' timeline'
+									: 'Main conversation timeline'}
+								style:--h={threadColour(INBOX)}
+							>
+								<header>
+									<h2>{inspectorGoal?.id ?? 'Main conversation'}</h2>
+									{#if b.inspected}
+										<button
+											type="button"
+											class="inspector-close"
+											onclick={closeInspector}
+											aria-label="Close inspector">×</button
+										>
+									{/if}
+								</header>
+								{#if inspectorGoal}<p>{inspectorGoal.stands || inspectorGoal.now}</p>{/if}
+								<ThreadTimeline
+									t={inbox}
+									letters={inspectorGoal ? [] : (conversationLetters ?? by.get(INBOX) ?? [])}
+									provenance
+									wishes={historyWishes}
+									calls={historyCalls}
+								/>
+							</section>{/if}{/if}
+					{#each slots as id (id)}
+						<div
+							class="slot"
+							class:opened={id === shown}
+							class:conv={id === INBOX}
+							class:as-sheet={b.sheet === id}
+							data-sheet={b.sheet === id ? id : undefined}
+						>
+							{#if b.sheet === id}{@render grip()}{/if}
+							{#if id === INBOX}<RenderScope name="Column"
+									><Column t={inbox} inbox letters={by.get(INBOX) ?? []} /></RenderScope
+								>
+							{:else if id === SETTLED}<RenderScope name="Stack"
+									><Stack {settled} {by} /></RenderScope
+								>
+							{:else if byId.get(id)}<RenderScope name="Column"
+									><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
+								>{/if}
+							{#if b.sheet === id && !workView && !conversationOpen}{@render composer(id)}{/if}
+							{#if desk && !conversationOpen && !chatShown && id === shown}{@render composer(
+									id
+								)}{/if}
+						</div>
+					{/each}
+					{#if b.model && chatShown}
+						<section class="desk-chat" aria-label="brnrd">
+							<div class="chat-head">
+								<Face onclick={face} />
+								<h2>brnrd</h2>
+								{#if !demo}{@render seatLine()}{/if}
+							</div>
+							<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
+							{#if desk && !conversationOpen}{@render composer(undefined, undefined, true)}{/if}
+						</section>
+					{/if}
+				</main>
+			</div>
+		{:else}
+			<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
+		{/if}
+		{#if conversationOpen}
+			<section class="as-sheet conversation-sheet" data-sheet="conversation" aria-label="brnrd">
+				{@render grip()}
+				<div class="chat-head">
+					<h2 aria-label="brnrd">
+						<button type="button" class="home" aria-label="Back" onclick={() => b.home()}
+							>brnrd</button
+						>
+					</h2>
+					{#if !demo}{@render seatLine()}{/if}
+					<Face onclick={() => void openChat()} />
+				</div>
+				<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
+				{@render composer(INBOX, undefined, true)}
+			</section>
+		{:else if !desk && (!b.sheet || workView || view !== 'board')}
+			{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}
+		{/if}
+		{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
+		{#if !demo}<footer>
+				{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
+				<span data-page-version>{version.slice(0, 8)}</span>
+				{#if $site?.tree && $site.tree !== version}
+					/
+					<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->
+					<a
+						href={page.url.href}
+						onclick={(e) => {
+							e.preventDefault();
+							window.location.reload();
+						}}>newer page on the server, reload</a
+					>
+					<!-- eslint-enable svelte/no-navigation-without-resolve -->
+				{/if}
+			</footer>{/if}
+	{/if}
 </div>
 
 <style>

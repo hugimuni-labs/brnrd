@@ -1965,6 +1965,7 @@ def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dic
     from .dispositions import is_person, letter_index
     from .home import home_of_room
     from .people import person_of
+    from .desk import chat_context
     from .raises import ask_lines, recent_by_person, unsettled
     from .reads import reads_line
     from .wishes import wishes
@@ -1990,7 +1991,7 @@ def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dic
         carried = {ask.id for ask in asks}
         raised = [row for row in recent.get("person:" + person, ()) if row.split()[0] not in carried]
         joined = "\n".join(part for part in (
-            reads, context.get(ident, ""), provenance(letter, owner),
+            reads, context.get(ident, ""), provenance(letter, owner), chat_context(letter),
             *obligations, *(raised if len(raised) > 1 else ()),
         ) if part)
         if joined:

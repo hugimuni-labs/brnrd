@@ -467,6 +467,7 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 			if (dated(letter) && !byId.has(letter.id)) byId.set(letter.id, letter);
 	return {
 		goals: index.goals,
+		desk_projects: index.desk_projects,
 		reply_times: index.reply_times,
 		activity: index.activity,
 		conversation: Object.entries(index.parts)

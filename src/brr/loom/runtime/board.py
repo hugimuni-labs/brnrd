@@ -948,7 +948,14 @@ def _letters_of(facts, typed: dict | None = None, told: dict | None = None, root
     index = letter_index(kind_facts(facts, "letter"))
     heard = {}
     audiences = {}
-    for f in kind_facts(facts, "wish", "letter"):
+    decisions = {}
+    for f in kind_facts(facts, "wish", "letter", "wish.verdict"):
+        if (scope := f.data.get("delivery_id")):
+            key = (f.data.get("wish"), scope)
+            if f.kind == "wish.verdict" and f.data.get("as") == "accepted":
+                decisions[key] = {"decision": "agree", "decision_at": _iso(f.at)}
+            elif f.kind == "letter" and _person(f) and f.data.get("verdict") in {"agree", "correct"}:
+                decisions[key] = {"decision": f.data["verdict"], "decision_at": _iso(f.at)}
         if f.kind == "wish":
             heard.setdefault(f.data["wish"], f.at)
         elif f.kind == "letter" and (delivery_id := f.data.get("delivery_receipt")):
@@ -992,11 +999,12 @@ def _letters_of(facts, typed: dict | None = None, told: dict | None = None, root
                                        if o in told and told[o].open]} if w.same and w.open else {}),
                           **({"versions": [dict(v, at=_iso(v["at"])) for v in w.lines]} if len(w.lines) > 1 else {}),
                           results=[{k: _iso(v) if k == "at" else v for k, v in r.items()
-                                    if k in {"kind", "ref", "line", "delivered", "held", "at", "delivery_id", "not_yet", "cost"}}
+                                    if k in {"kind", "ref", "line", "delivered", "held", "at", "delivery_id", "not_yet", "cost", "replaces"}}
+                                   | decisions.get((w.id, r.get("delivery_id")), {})
                                    | ({"audience": audience} if (audience := audiences.get(r.get("delivery_id"))) else {})
                                    for r in w.results],
                           verdict={k: _iso(v) if k == "at" else v for k, v in w.verdict.items()
-                                   if k in {"as", "evidence", "ref", "at", "delivery_id", "writer", "id", "same_as"}} if w.verdict else None))
+                                   if k in {"as", "evidence", "ref", "at", "delivery_id", "delivery_only", "writer", "id", "same_as"}} if w.verdict else None))
         for ident in dict.fromkeys(s["id"] for s in says):
             answered.setdefault(ident, []).append(entry)
     # Chatter: letters a reply or note cites as wanting nothing (send --chatter).
@@ -1036,7 +1044,7 @@ def _letters_of(facts, typed: dict | None = None, told: dict | None = None, root
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
                "triage": filed.get(ident),
                "typed_by": (typed or {}).get(ident), "blobs": files.get(ident), "pressed_at": d.get("pressed_at"),
-               "from_draft": d.get("from_draft")}
+               "from_draft": d.get("from_draft"), **({"desk": d["desk"]} if "desk" in d else {})}
         page = d.get("page")
         if (isinstance(page, dict) and isinstance(page.get("url"), str) and page.get("url")
                 and isinstance(page.get("name"), str) and page.get("name")):
@@ -1667,7 +1675,7 @@ def _attempt_rows(goal: str, told: dict, linked: list, now: float) -> dict:
                     due = datetime.fromisoformat(a["by"].replace("Z", "+00:00")).timestamp()
                 except ValueError:
                     due = now
-                trying.append({"wish": w.id, "line": w.line, "expect": a["expect"], "by": a["by"],
+                trying.append({"id": a.get("id"), "wish": w.id, "line": w.line, "expect": a["expect"], "by": a["by"],
                                "cost": a["cost"], "because": a["because"], "overdue": now >= due,
                                "moved": sum(1 for b in w.attempts[:i] if not b.get("judged")),
                                "sent": _sent(w, a)})
@@ -1736,7 +1744,7 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict], timi
     direct = {channel for channel in channels if person_dm(home, channel) == sender}
     from .plain import for_person
 
-    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs", "notice", "from_draft", "pressed_at", "wish", "verdict", "delivery_id", "delivery_receipt")
+    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs", "notice", "from_draft", "desk", "pressed_at", "wish", "verdict", "delivery_id", "delivery_receipt")
     wake_notices = ("loom/auth-block-", "loom/parked-", "loom/failed-message-", "loom/wake-refused-",
                     "loom/welcome-")
     rows = [
@@ -1914,6 +1922,8 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     found = told_of(facts)
     owners = {t["id"]: {"opened-by": t.get("opened_by"), "status": t.get("status")} for t in threads}
     index["goals"] = goal_progress(active_goals(home), found, waits_on(found, owners), facts=facts)
+    from .desk import projects
+    index["desk_projects"] = projects(home, threads, found, index["goals"])
     index["ios_alerts"] = ios_alerts(home, threads, raw, facts, main)
     parts["index"] = index
     lap("index")
@@ -2257,7 +2267,7 @@ class Parts:
              verdict: str | None = None, delivery_id: str | None = None,
              thread: str | None = None, from_draft: str | None = None, aside: bool = False, *,
              ask_action: str | None = None, ask_request: str | None = None, files: list[str] | None = None,
-             re_: str | None = None, pressed_at: str | None = None) -> dict:
+             re_: str | None = None, pressed_at: str | None = None, desk: dict | None = None) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
 
         ``re_`` is the ledger id of the letter it answers, written as the envelope's ``re`` (the field a chat's
@@ -2323,17 +2333,19 @@ class Parts:
                 again = self.said.get((wish, verdict, delivery_id))
                 if again and time.monotonic() - again[0] < VERDICT_REPEAT_S:
                     return again[1]
-                sent = self._send(body, typed_by, wish, verdict, delivery_id, thread, files=files, re_=re_)
+                sent = self._send(body, typed_by, wish, verdict, delivery_id, thread, files=files, re_=re_, desk=desk)
                 self.said[(wish, verdict, delivery_id)] = (time.monotonic(), sent)
                 return sent
-        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files, re_=re_, pressed_at=pressed_at)
+        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files, re_=re_,
+                          pressed_at=pressed_at, desk=desk)
 
     def draft(self, data: dict) -> dict:
-        from .drafts import fields as draft_fields
+        from .drafts import desk_fields, fields as draft_fields
 
         kind = "draft.dropped" if data.get("drop") is True else "draft"
         body = "" if kind == "draft.dropped" else data.get("body")
         fields = draft_fields(kind, data.get("id"), data.get("rev"), body)
+        fields.update(desk_fields(data.get("desk")))
         thread = data.get("thread") or self.home.main_thread()
         if not self.home.routable(thread):
             raise ValueError("unknown thread")
@@ -2397,17 +2409,18 @@ class Parts:
               delivery_id: str | None = None, thread: str | None = None,
               from_draft: str | None = None, aside: bool = False, *,
               ask_action: str | None = None, native: str | None = None, files: list[str] | None = None,
-              re_: str | None = None, pressed_at: str | None = None) -> dict:
+              re_: str | None = None, pressed_at: str | None = None, desk: dict | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
-        from .drafts import send_id
+        from .drafts import desk_fields, send_id
 
         native = native or (send_id(from_draft, body) if from_draft else f"board-{mint(10)}")
         ident = f"{user}:{native}"
         drop = self.home.root / "loom/connectors" / instance / "state/in"
         drop.mkdir(parents=True, exist_ok=True)
         fields = {"kind": "letter", "id": ident, "to": user, "from": user, "thread": lands,
+                  **desk_fields(desk),
                   **({"from_draft": from_draft} if from_draft else {}),
                   **({"pressed_at": pressed_at} if pressed_at else {}),
                   **({"aside": "yes"} if aside else {}),
@@ -3073,7 +3086,7 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                                   data.get("delivery_id") or None, data.get("thread") or None,
                                   data.get("from_draft") or None, data.get("aside") is True,
                                   ask_action=data.get("ask_action"), ask_request=data.get("ask_request"),
-                                  files=data.get("files") or None, re_=data.get("re") or None,
+                                  files=data.get("files") or None, re_=data.get("re") or None, desk=data.get("desk"),
                                   pressed_at=self.headers.get("X-Pressed-At") or data.get("pressed_at"))
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
