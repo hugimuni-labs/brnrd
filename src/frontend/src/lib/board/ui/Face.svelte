@@ -28,6 +28,6 @@
 	class="face"
 	class:awake
 	data-face={awake ? 'awake' : 'quiet'}
-	aria-label={back ? 'Back from chat' : `brnrd is ${awake ? 'working' : 'quiet'}. Open chat`}
+	aria-label={back ? 'Close chat' : `brnrd is ${awake ? 'working' : 'quiet'}. Open chat`}
 	{onclick}>{face}</button
 >
