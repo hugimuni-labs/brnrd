@@ -115,7 +115,8 @@ def test_multiple_project_memberships_and_no_implicit_access(ledger):
     wish = Wish("w-test", thread="work", goal="reading")
     assert projects(home, threads, {wish.id: wish}, [{"id": "reading", "next": "One reader"}]) == [
         {"id": "handbook", "threads": ["other", "work"], "goals": [], "resources": ["manual"]},
-        {"id": "reading", "threads": ["other", "work"], "goals": ["reading"], "aim": "One reader"}]
+        {"id": "reading", "threads": ["other", "work"], "goals": ["reading"], "aim": "One reader",
+         "whole_threads": [], "wishes": ["w-test"]}]
 
 
 def test_review_identity_survives_replay_but_changes_on_reschedule(ledger):
@@ -206,3 +207,23 @@ def test_held_delivery_cannot_clear_steps(ledger, monkeypatch):
     command(home, seat, "wish", wid, "--result", f"pr:https://github.com/{REPO}/pull/7",
             "--line", "Room", "--deliver", "--left", "none", ok=False)
     assert wishes(read_facts(home))[wid].left["steps"][-1] == "Unlock the room"
+
+
+def test_shared_inbox_goal_membership_tracks_descendants_and_explicit_threads(ledger):
+    home, _ = ledger
+    repo = home.root / "self"
+    directory = repo / "projects"
+    directory.mkdir(exist_ok=True)
+    (directory / "group.md").write_text("---\nthreads: [work]\ngoals: [a]\n---\n")
+    commit(repo, "Group one goal with a whole thread")
+    rows = [Wish("w-a", goal="a"), Wish("w-b", goal="b"), Wish("w-third"),
+            Wish("w-child", parent="w-a"), Wish("w-ask", parent="w-child", sender="resident")]
+    for w in rows:
+        w.thread = "inbox"
+    groups = projects(home, [{"id": "inbox"}, {"id": "work"}], {w.id: w for w in rows},
+                      [{"id": name, "next": name} for name in ("a", "b")])
+    assert groups == [
+        {"id": "group", "threads": ["inbox", "work"], "goals": ["a"],
+         "whole_threads": ["work"], "wishes": ["w-a", "w-ask", "w-child"]},
+        {"id": "b", "threads": ["inbox"], "goals": ["b"], "aim": "b",
+         "whole_threads": [], "wishes": ["w-b"]}]

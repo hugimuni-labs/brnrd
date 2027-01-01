@@ -296,3 +296,124 @@ for (const browserType of [chromium, webkit])
 		});
 		equal(body.verdict, undefined);
 	});
+
+for (const browserType of [chromium, webkit])
+	test(
+		browserType.name() + ' scopes a shared inbox across search, details, history and results',
+		async (t) => {
+			const data = replay(),
+				inbox = data['thread/inbox'];
+			for (const [id, goal] of [
+				['Cedar', 'a'],
+				['Birch', 'b'],
+				['Fern', undefined]
+			]) {
+				const letter = {
+					id: 'source-' + id,
+					at: at(12),
+					from: 'person:reader',
+					body: id + ' source',
+					person: true,
+					threads: ['inbox']
+				};
+				inbox.letters.push(letter);
+				inbox.wishes.push({
+					wish: 'w-' + id,
+					thread: 'inbox',
+					sender: 'person',
+					state: 'granting',
+					at: at(12),
+					line: id + ' plan',
+					goal,
+					stamps: [],
+					says: [{ id: letter.id, quote: letter.body, cites: 'whole' }],
+					results: [
+						{
+							delivery_id: 'wish.result:' + id,
+							kind: 'url',
+							line: id + ' report',
+							ref: 'https://example.org/' + id,
+							delivered: true,
+							at: at(14),
+							decision: 'agree'
+						}
+					]
+				});
+			}
+			inbox.wishes.push({
+				wish: 'w-child',
+				thread: 'inbox',
+				sender: 'resident',
+				parent: 'w-Cedar',
+				line: 'Approve planting',
+				state: 'heard',
+				at: at(15),
+				stamps: []
+			});
+			inbox.board.calls.push({
+				kind: 'ask',
+				wish: 'w-child',
+				parent: 'w-Cedar',
+				line: 'Approve planting',
+				at: at(15)
+			});
+			data.index.desk_projects.push(
+				{
+					id: 'a',
+					threads: ['inbox'],
+					goals: ['a'],
+					whole_threads: [],
+					wishes: ['w-Cedar', 'w-child']
+				},
+				{ id: 'b', threads: ['inbox'], goals: ['b'], whole_threads: [], wishes: ['w-Birch'] },
+				{ id: 'whole', threads: ['inbox'], goals: [] }
+			);
+			const B = await open({
+				parts: reindex(data),
+				browserType,
+				viewport: { width: 960, height: 812 },
+				ready: '.brd:not([data-partial]) .desk5 .shelf'
+			});
+			t.after(B.close);
+			const { page } = B;
+			page.setDefaultTimeout(5000);
+			const choose = (id) => page.getByLabel('Project', { exact: true }).selectOption(id);
+			const click = (name) => page.getByRole('button', { name, exact: true }).click();
+			const shelf = page.locator('.shelf'),
+				detail = page.locator('.inspect');
+			const check = async (root, word, excluded) => {
+				await root.getByText(word, { exact: false }).first().waitFor();
+				ok(!excluded.test(await root.innerText()), await root.innerText());
+			};
+			await choose('a');
+			await check(shelf, 'Cedar plan', /Birch|Fern/);
+			await check(shelf, 'Approve planting', /Birch|Fern/);
+			await click('Find');
+			const search = page.getByLabel('Find on Desk');
+			await search.fill('source');
+			await check(shelf, 'Cedar source', /Birch|Fern/);
+			await shelf.getByText(/Cedar source/).click();
+			await check(detail, 'Cedar source', /Birch|Fern/);
+			await click('What followed →');
+			await check(detail, 'Cedar', /Birch|Fern/);
+			await page.goBack();
+			await check(detail, 'Cedar source', /Birch|Fern/);
+			await search.fill('Birch');
+			ok(!/Birch|Fern/.test(await shelf.innerText()));
+			await search.fill('');
+			await click('Threads');
+			await shelf.locator('.topic').filter({ hasText: 'inbox' }).click();
+			await check(detail, 'Cedar plan', /Birch|Fern/);
+			await click('Results');
+			await check(shelf, 'Cedar report', /Birch|Fern/);
+			await choose('b');
+			await check(shelf, 'Birch report', /Cedar|Fern|Approve planting/);
+			await click('Overview');
+			await check(shelf, 'Birch plan', /Cedar|Fern|Approve planting/);
+			await choose('whole');
+			await shelf.getByText('Fern plan', { exact: true }).waitFor();
+			await click('Results');
+			for (const name of ['Cedar', 'Birch', 'Fern'])
+				await shelf.getByText(name + ' report', { exact: true }).waitFor();
+		}
+	);
