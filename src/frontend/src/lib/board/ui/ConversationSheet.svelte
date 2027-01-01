@@ -57,6 +57,7 @@
 				person: true,
 				threads: ['inbox'],
 				body: q.body,
+				desk: q.extra.desk,
 				re: q.extra.re,
 				wish: q.extra.wish,
 				verdict: q.extra.verdict

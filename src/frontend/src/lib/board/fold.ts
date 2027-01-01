@@ -7,7 +7,9 @@ export function foldBetween<T>(
 	items: readonly T[],
 	keep: (item: T) => boolean,
 	key: (item: T) => string,
-	open: ReadonlySet<string> = new Set()
+	open: ReadonlySet<string> = new Set(),
+	// A focused Desk trace also folds the unrelated prefix and suffix.
+	includeEnds = false
 ): FoldPiece<T>[] {
 	const first = items.findIndex(keep);
 	const last = items.findLastIndex(keep);
@@ -21,7 +23,7 @@ export function foldBetween<T>(
 		run = [];
 	};
 	items.forEach((item, i) => {
-		if (i > first && i < last && !keep(item)) return void run.push(item);
+		if ((includeEnds || (i > first && i < last)) && !keep(item)) return void run.push(item);
 		flush();
 		pieces.push({ item });
 	});

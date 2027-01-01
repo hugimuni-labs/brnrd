@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { DeskReference } from '../drafts.ts';
 	import { isChatQueued } from '../outbox.ts';
 	import { slashChoices } from '../slash.ts';
 	import { threadColour } from '../text.ts';
@@ -11,8 +12,16 @@
 	let {
 		thread,
 		onPull,
-		chatOutbox = false
-	}: { thread?: string; onPull?: () => void; chatOutbox?: boolean } = $props();
+		chatOutbox = false,
+		desk = false,
+		onInspect
+	}: {
+		thread?: string;
+		onPull?: () => void;
+		chatOutbox?: boolean;
+		desk?: boolean;
+		onInspect?: (ref: DeskReference) => void;
+	} = $props();
 	const b = board();
 	const backFromChat = $derived(chatOutbox && thread === 'inbox');
 	const shelf = $derived(chatOutbox ? b.outbox.filter((q) => !isChatQueued(q)) : b.outbox);
@@ -34,18 +43,27 @@
 	const answering = $derived(b.answering);
 	// Only an explicit target routes the draft away from the conversation.
 	const target = $derived(b.draftThread ?? 'inbox');
+	let changing = $state(false);
+	const unavailable = $derived(
+		desk && target !== 'inbox' && !b.model?.threads.some((t) => t.id === target)
+	);
+	const recipient = $derived(target === 'inbox' ? 'brnrd' : target);
 	const threadTarget = $derived(target !== 'inbox' ? target : null);
 	const callLine = (wish: string | null) =>
 		wish ? b.lists.asks.find(({ call }) => call.wish === wish)?.call.line : undefined;
 	// What the dot is on, in words for a screen reader and the x's title only: never a row on the screen.
 	const about = $derived(
-		b.replying
-			? b.replying.line
-			: answering
-				? callLine(answering) || 'the ask'
-				: b.armed
-					? callLine(b.armed) || 'the delivery'
-					: threadTarget
+		b.reference
+			? b.reference.label
+			: b.replying
+				? b.replying.line
+				: answering
+					? callLine(answering) || 'the ask'
+					: b.armed
+						? callLine(b.armed) || 'the delivery'
+						: desk
+							? null
+							: threadTarget
 	);
 	const aboutColour = $derived(threadColour(target));
 	// A dot that stands on something in the chat (a message, an ask, a delivery), not on a thread's title: its line
@@ -372,6 +390,7 @@
 
 <div
 	class="write-area"
+	class:desk-write={desk}
 	bind:this={area}
 	onpointerdowncapture={press}
 	onfocusout={(e) => {
@@ -382,7 +401,7 @@
 	}}
 >
 	{#if !page}{@render slashMenu('say-slash')}{/if}
-	{#if freshCard && !thread}
+	{#if freshCard && !thread && !desk}
 		<div class="fresh" data-fresh={freshCard.call.wish}>
 			<CallCard
 				call={freshCard.call}
@@ -406,7 +425,11 @@
 						<div class="draft-row">
 							<button type="button" class="draft-pick" onclick={() => b.pickDraft(row)}>
 								<Mark m={{ kind: 'letter', state: 'draft' }} />
-								<span>{row.body.replace(/\s+/g, ' ')}</span>
+								<span
+									>{desk
+										? 'To ' + (row.thread === 'inbox' ? 'brnrd' : row.thread) + ' · '
+										: ''}{row.body.replace(/\s+/g, ' ')}</span
+								>
 								{#if row.comments?.length}
 									<small
 										><Mark m={{ kind: 'letter', state: 'res' }} />
@@ -499,7 +522,11 @@
 	{#if shelf.length}<section class="outbox" aria-label="Messages waiting to send">
 			{#each shelf as q (q.id)}
 				<div class="outbox-message" role="status" data-outbox={q.id}>
-					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
+					<small
+						>{desk ? 'To ' + (q.extra.thread ?? 'brnrd') + ' · ' : ''}pressed {new Date(
+							q.at
+						).toLocaleTimeString()}</small
+					>
 					<p>{q.held || 'not sent yet, kept on this device'}: {q.body}</p>
 					{#if q.blocksQueue && b.outbox.some((entry) => !entry.held && entry.at >= q.at)}
 						<p>the others wait for this one</p>
@@ -517,10 +544,77 @@
 				</div>
 			{/each}
 		</section>{/if}
+	{#if desk}
+		<div class="recipient">
+			<div>
+				<strong>To {recipient}</strong>
+				<button type="button" aria-expanded={changing} onclick={() => (changing = !changing)}
+					>Change</button
+				>
+			</div>
+			{#if changing}
+				<select
+					aria-label="Choose recipient"
+					value={target}
+					onchange={(e) => {
+						if (b.writeTo(e.currentTarget.value)) changing = false;
+						else e.currentTarget.value = target;
+					}}
+				>
+					{#if unavailable}<option value={target} disabled>{target} unavailable</option>{/if}
+					<option value="inbox">brnrd · Main Chat</option>
+					{#each b.model?.threads ?? [] as destination (destination.id)}
+						{#if destination.id !== 'inbox'}<option value={destination.id}
+								>{destination.title ?? destination.id} · {destination.id}</option
+							>{/if}
+					{/each}
+				</select>
+			{/if}
+			{#if unavailable}<div role="alert">
+					Thread unavailable.<button type="button" onclick={() => b.moveToMain()}
+						>Move draft to main Chat</button
+					>
+				</div>{/if}
+			{#if about}
+				<div class="context">
+					{#if b.reference}
+						<button
+							type="button"
+							onclick={() => {
+								if (b.reference) onInspect?.(b.reference);
+							}}>About {about}</button
+						>
+					{:else}<span
+							>{b.answering ? 'Answer' : b.armed ? 'Request changes' : 'Reply'} {about}</span
+						>{/if}
+					<button
+						type="button"
+						aria-label="Remove reference"
+						disabled={b.enqueuing}
+						onclick={() => b.dropAbout()}>×</button
+					>
+				</div>
+			{/if}
+			{#if b.proposed}
+				<p>
+					Use this draft for {b.proposed.about?.label ??
+						b.proposed.replying?.line ??
+						b.proposed.answering ??
+						b.proposed.armed}?
+				</p>
+				<div>
+					<button type="button" onclick={() => b.attachProposed()}
+						>{b.proposed.about ? 'Attach reference' : 'Use this draft'}</button
+					>
+					<button type="button" onclick={() => (b.proposed = undefined)}>Keep unchanged</button>
+				</div>
+			{/if}
+		</div>
+	{/if}
 	<form
 		id="compose"
 		class:multi={multi || pointed}
-		class:about={!!about}
+		class:about={!!about && !desk}
 		class:pointed
 		style:--h={about ? aboutColour : undefined}
 		data-about={about ? target : undefined}
@@ -531,10 +625,13 @@
 	>
 		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
 		<!-- Only the conversation sheet returns to the screen beneath it. -->
-		<Face back={backFromChat} onclick={() => (backFromChat ? b.home() : b.go('inbox'))} />
-		<span class="to-row">
-			<label for="say">to brnrd</label>
-		</span>
+		{#if !desk}<Face
+				back={backFromChat}
+				onclick={() => (backFromChat ? b.home() : b.go('inbox'))}
+			/>
+			<span class="to-row">
+				<label for="say">to brnrd</label>
+			</span>{/if}
 		{#if !b.demo}
 			<input
 				type="file"
@@ -557,7 +654,7 @@
 		{/if}
 		<span class="say-wrap"
 			><!-- what the box answers, on its top edge (a legend, never a row of its own); the line from the chat meets
-			     the box's left edge at the stub -->{#if about}{#if pointed}<span
+			     the box's left edge at the stub -->{#if about && !desk}{#if pointed}<span
 						class="about-stub"
 						aria-hidden="true"
 					></span>{/if}<span class="about-tag"
@@ -576,6 +673,7 @@
 					></span
 				>{/if}<textarea
 				id="say"
+				aria-label={desk ? 'Write to ' + recipient : undefined}
 				aria-autocomplete="list"
 				aria-controls={!page && suggestions.length ? 'say-slash' : undefined}
 				aria-activedescendant={suggestions[slashIndex] && slashIndex >= 0 && !page
@@ -593,7 +691,11 @@
 					// an answer starts with the kept-drafts shelf shut, so the ask stays in view above the box
 					if (!answering) expanded = true;
 				}}
-				placeholder={threadTarget ? `write to ${threadTarget}…` : 'write to brnrd…'}
+				placeholder={desk
+					? 'Write a message'
+					: threadTarget
+						? `write to ${threadTarget}…`
+						: 'write to brnrd…'}
 				oninput={(e) => typed(e.currentTarget.value)}
 				onpaste={paste}
 				onkeydown={(e) => {
@@ -633,7 +735,7 @@
 			><button
 				class="send"
 				aria-label="send"
-				disabled={b.enqueuing}
+				disabled={b.enqueuing || !!b.proposed || unavailable}
 				aria-haspopup={b.demo ? undefined : 'menu'}
 				aria-expanded={menu}
 				title={b.demo ? 'send' : 'send; hold for aside'}
@@ -699,7 +801,9 @@
 			<div class="wp-body">
 				<div class="wp-top">
 					<button type="button" class="wp-back" onclick={closePage}>‹ back</button>
-					<span class="wp-where"><b>to brnrd</b>{about ? ' · about ' + about : ''}</span>
+					<span class="wp-where"
+						><b>to {desk ? recipient : 'brnrd'}</b>{about ? ' · about ' + about : ''}</span
+					>
 					<button type="button" class="wp-send" disabled={b.enqueuing} onclick={pageSend}
 						>send</button
 					>
@@ -743,6 +847,98 @@
 </div>
 
 <style>
+	.desk-write {
+		flex: none;
+		min-width: 0;
+		background: #fffaf0;
+		border-top: 1px solid #c1b6a5;
+		padding: 8px 14px max(8px, env(safe-area-inset-bottom));
+	}
+	.recipient {
+		font-size: 15px;
+		color: #a43516;
+		overflow-wrap: anywhere;
+	}
+	.recipient div {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.recipient button,
+	.desk-write #compose button {
+		background: none;
+		color: inherit;
+		border: 0;
+		font: inherit;
+		font-weight: 650;
+		min-height: 40px;
+		padding: 0 3px;
+		cursor: pointer;
+	}
+	.recipient select {
+		max-width: 100%;
+		font-size: 16px;
+		padding: 6px;
+	}
+	.recipient .context {
+		background: #f4dfca;
+		font-size: 13px;
+		padding-inline: 8px;
+		width: fit-content;
+		max-width: 100%;
+		border-radius: 4px;
+		margin: 4px 0;
+	}
+	.context button:first-child,
+	.context span {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.desk-write #compose {
+		padding: 4px 0;
+		gap: 6px;
+		border: none;
+		background: none;
+		flex-wrap: wrap;
+		align-items: center;
+		color: #a43516;
+	}
+	.desk-write #compose .say-wrap {
+		min-width: 110px;
+		order: 0;
+		flex: 1;
+	}
+	.desk-write #compose textarea {
+		border: 0;
+		background: transparent;
+		color: #27251f;
+		font-size: 16px;
+		padding: 8px 24px 8px 0;
+	}
+	.desk-write #compose .send {
+		color: #a33411;
+	}
+	.desk-write #compose textarea:focus {
+		outline: 1px solid #a33411;
+		outline-offset: 1px;
+	}
+	.desk-write #compose button:disabled {
+		opacity: 0.55;
+	}
+	.desk-write #compose .say-expand {
+		min-height: 0;
+	}
+	.desk-write #compose .attach {
+		margin: 0;
+		min-width: 24px;
+	}
+	.desk-write #compose .err,
+	.desk-write #compose .note {
+		flex-basis: 100%;
+	}
+
 	.slash-menu {
 		max-height: 10rem;
 		overflow: auto;

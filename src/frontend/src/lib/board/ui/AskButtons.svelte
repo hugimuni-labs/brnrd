@@ -7,7 +7,12 @@
 	import { board } from './board.svelte.ts';
 	import type { Call } from '../types.ts';
 
-	let { call, thread, onLater }: { call: Call; thread: string; onLater?: () => void } = $props();
+	let {
+		call,
+		thread,
+		onLater,
+		onReply
+	}: { call: Call; thread: string; onLater?: () => void; onReply?: () => void } = $props();
 	const b = board();
 	const buttons = $derived(askButtons(call).filter((x) => x.kind === 'answer' || call.actionable));
 	const busy = $derived(b.sending.has(call.wish));
@@ -19,7 +24,8 @@
 	}
 </script>
 
-{#if b.demo && b.askReceipt(call.wish)}
+{#if b.deskMode && b.askErrors.get(call.wish)}<p role="alert">{b.askErrors.get(call.wish)}</p>{/if}
+{#if (b.demo || b.deskMode) && b.askReceipt(call.wish)}
 	<p role="status">{b.askReceipt(call.wish)}</p>
 {:else}
 	<div class="ask-buttons">
@@ -29,7 +35,7 @@
 					type="button"
 					data-act="answer"
 					title="Answer (r)"
-					onclick={() => b.startPhoneAnswer(call.wish)}>{x.label}</button
+					onclick={() => (onReply ? onReply() : b.startPhoneAnswer(call.wish))}>{x.label}</button
 				>
 			{:else}
 				<button

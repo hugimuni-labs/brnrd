@@ -17,7 +17,15 @@ import { answeredInLetter, residentClose } from '../item.ts';
 import { getContext, setContext, tick } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { ancestors, BASE, cancelled, getJSON, oneAtATime, Store, type Beads } from '../parts.ts';
-import type { BoardState, Call, Draft, Letter, Model } from '../types.ts';
+import type {
+	BoardState,
+	Call,
+	Draft,
+	Letter,
+	Model,
+	DeskReference,
+	DeskContext
+} from '../types.ts';
 import { normalize, panelIds, resolveRef } from '../bead.ts';
 
 import { allCalls, armedVerdict, callKey, verdictLetter } from '../calls.ts';
@@ -31,7 +39,14 @@ import type { PlaceMark } from '../../marks.ts';
 import { CHAT } from '../replyBox.ts';
 
 import { readFirstAsk, updateFirstAsk } from '../../firstAsk.ts';
-import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
+import {
+	DRAFT_PAUSE_MS,
+	DRAFTS_KEY,
+	postDraft,
+	readDrafts,
+	sameDesk,
+	type LocalDraft
+} from '../drafts.ts';
 import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
 
 const KEY = Symbol('board');
@@ -157,6 +172,7 @@ export class Board {
 	settledOpen = new SvelteSet<string>(JSON.parse(local('board.settledOpen', '[]')));
 	filters = new SvelteSet<BoardState>(readFilters(local('board.filters', '[]')));
 	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
+	deskOpen?: (thread: string, id: string, item?: string) => boolean;
 	home: () => void = () => {};
 	// A send can push a back entry. An item in the inbox opens the timeline instead of the chat.
 	go: (id: string, o?: { push?: boolean; item?: boolean }) => Promise<void> = async () => {};
@@ -292,6 +308,90 @@ export class Board {
 	}
 	draftId = $state<string>();
 	draftThread = $state<string>();
+	deskMode = $state(false);
+	reference = $state.raw<DeskReference>();
+	proposed = $state.raw<DeskContext>();
+	get deskContext(): DeskContext | undefined {
+		if (!this.deskMode && !this.reference) return;
+		return {
+			...(this.reference && { about: this.reference }),
+			...(this.armed && { armed: this.armed, delivery_id: this.armedDelivery }),
+			...(this.answering && { answering: this.answering }),
+			...(this.replying && {
+				replying: { id: this.replying.id, line: this.replying.line.slice(0, 512) }
+			})
+		};
+	}
+	#restoreDesk(context?: DeskContext) {
+		this.reference = context?.about;
+		this.answering = context?.answering ?? null;
+		this.armed = context?.armed ?? null;
+		this.armedDelivery = context?.delivery_id;
+		this.replying = context?.replying ?? null;
+		this.proposed = undefined;
+	}
+	// A different recipient gets their own editor. Never move an attachment or an unsent
+	// message wholesale because someone opened Discuss on another object.
+	writeTo(thread: string) {
+		if (this.enqueuing) return false;
+		this.proposed = undefined;
+		if ((this.draftThread ?? CHAT) !== thread) {
+			if (!this.#canSwitch()) return false;
+			const saved = this.draftItems
+				.filter((d) => d.thread === thread && !this.outbox.some((q) => q.id === d.id))
+				.sort((a, b) => a.at.localeCompare(b.at))
+				.at(-1);
+			if (saved) this.pickDraft(saved);
+			else {
+				void this.saveDraft(true);
+				this.draftThread = thread;
+				this.keep();
+			}
+		}
+		this.sendError = '';
+		this.#focusBox();
+		return true;
+	}
+	#canSwitch() {
+		if (this.enqueuing) return false;
+		if (this.attached.length || this.#firstAsk) {
+			this.sendError = 'Finish the current message or remove its files before switching.';
+			return false;
+		}
+		return true;
+	}
+	#propose(thread: string, context: DeskContext) {
+		if (!this.writeTo(thread)) return;
+		if (this.draft.trim() || this.attached.length || this.about) {
+			this.proposed = context;
+			return;
+		}
+		this.#restoreDesk(context);
+		this.keep();
+	}
+	attachProposed() {
+		if (!this.proposed || this.enqueuing) return;
+		this.#restoreDesk(this.proposed);
+		this.keep();
+		this.#focusBox();
+	}
+	discuss(ref: DeskReference) {
+		const { kind, id, thread, label } = ref;
+		this.#propose(CHAT, { about: { kind, id, thread, label: label.slice(0, 512) } });
+	}
+	replyToAsk(thread: string, wish: string) {
+		this.#propose(thread, { answering: wish });
+	}
+	correctResult(thread: string, wish: string, deliveryId: string) {
+		this.#propose(thread, { armed: wish, delivery_id: deliveryId || undefined });
+	}
+	moveToMain() {
+		if (this.enqueuing || this.outbox.some((q) => q.id === this.draftId)) return;
+		this.draftThread = CHAT;
+		this.dropAbout();
+		this.sendError = '';
+		void this.saveDraft();
+	}
 	draftItems = $state.raw<LocalDraft[]>([]);
 	closedDrafts = $state.raw<string[]>([]);
 	draftsHere = $derived(
@@ -390,6 +490,7 @@ export class Board {
 				this.answering = saved.editor.answering || null;
 				this.draftId = saved.editor.id;
 				this.draftThread = saved.editor.thread;
+				if (saved.editor.desk) this.#restoreDesk(saved.editor.desk);
 			}
 		}
 	}
@@ -766,6 +867,7 @@ export class Board {
 			this.miss(raw);
 			return false;
 		}
+		if (this.deskOpen) return this.deskOpen(col, id, item);
 		await this.go(col, { item: true });
 		if (navigation !== this.#navigation) return false;
 		const thread = this.model?.threads.find((t) => t.id === col);
@@ -880,11 +982,15 @@ export class Board {
 					closed: this.closedDrafts,
 					editor:
 						!this.#firstAsk &&
-						(this.draft || this.answering) &&
+						(this.draft ||
+							this.answering ||
+							(this.deskMode && (this.about || this.draftThread)) ||
+							this.reference) &&
 						!this.outbox.some((q) => q.id === this.draftId)
 							? {
 									id: this.draftId,
 									thread: this.draftThread,
+									desk: this.deskContext,
 									body: this.draft,
 									armed: this.armed,
 									delivery_id: this.armedDelivery,
@@ -963,10 +1069,18 @@ export class Board {
 			const held = rows.get(remote.id);
 			if (!held || remote.rev > held.rev) {
 				rows.set(remote.id, { ...remote, queued: true });
-				if (this.draftId === remote.id && (!held || this.draft === held.body))
+				if (
+					this.draftId === remote.id &&
+					(!held || this.draft === held.body) &&
+					(this.draftThread ?? CHAT) === remote.thread &&
+					sameDesk(this.deskContext, remote.desk)
+				)
 					this.draft = remote.body;
 			} else if (remote.rev === held.rev) {
-				const same = held.body === remote.body && held.thread === remote.thread;
+				const same =
+					held.body === remote.body &&
+					held.thread === remote.thread &&
+					sameDesk(held.desk, remote.desk);
 				rows.set(held.id, {
 					...held,
 					comments: remote.comments,
@@ -987,11 +1101,15 @@ export class Board {
 	}
 	async saveDraft(clear = false) {
 		if (this.#firstAsk) return;
+		if (clear && this.deskMode && this.attached.length) {
+			this.sendError = 'Remove attached files before stashing this draft.';
+			return;
+		}
 		clearTimeout(this.#draftTimer);
 		const body = this.draft.replace(/\n+$/, '');
 		if (this.enqueuing || this.outbox.some((q) => q.id === this.draftId)) return;
 		if (!body.trim()) {
-			if (clear) this.clearDraft();
+			if (clear) this.clearDraft(true);
 			return;
 		}
 		const id = this.draftId ?? crypto.randomUUID();
@@ -1000,7 +1118,9 @@ export class Board {
 		this.draftId = id;
 		this.draftThread = thread;
 		const row =
-			previous?.body === body && previous.thread === thread
+			previous?.body === body &&
+			previous.thread === thread &&
+			sameDesk(previous.desk, this.deskContext)
 				? previous
 				: {
 						id,
@@ -1009,19 +1129,22 @@ export class Board {
 						rev: (previous?.rev ?? 0) + 1,
 						// eslint-disable-next-line svelte/prefer-svelte-reactivity -- an immutable timestamp
 						at: new Date().toISOString(),
+						desk: this.deskContext,
 						comments: previous?.comments
 					};
 		this.#putDraft(row);
-		if (clear) this.clearDraft();
+		if (clear) this.clearDraft(true);
 		await this.#queueDraft(row);
 	}
-	clearDraft() {
+	clearDraft(keepRecipient = false) {
 		if (this.#firstAsk) updateFirstAsk(this.#firstAsk, '');
 		this.#firstAsk = undefined;
 		clearTimeout(this.#draftTimer);
 		this.draft = '';
 		this.draftId = undefined;
-		this.draftThread = undefined;
+		if (!keepRecipient || !this.deskMode) this.draftThread = undefined;
+		this.reference = undefined;
+		this.proposed = undefined;
 		this.armed = null;
 		this.armedDelivery = undefined;
 		this.answering = null;
@@ -1029,12 +1152,13 @@ export class Board {
 		this.keep();
 	}
 	pickDraft(row: Draft) {
-		if (row.id === this.draftId) return;
+		if (row.id === this.draftId || (this.deskMode && !this.#canSwitch())) return;
 		void this.saveDraft();
 		this.clearDraft();
 		this.draftId = row.id;
 		this.draftThread = row.thread;
 		this.draft = row.body;
+		this.#restoreDesk(row.desk);
 		this.focusAsk++;
 		this.keep();
 	}
@@ -1071,6 +1195,17 @@ export class Board {
 	// `from`: the thread the message lives in ('inbox' for a chat message); the letter goes there, as before.
 	startReply(l: Pick<Letter, 'id' | 'body'>, from: string = CHAT) {
 		if (this.enqueuing) return;
+		if (this.deskMode) {
+			this.#propose(from, {
+				replying: {
+					id: l.id,
+					line: String(l.body ?? '')
+						.trim()
+						.slice(0, 512)
+				}
+			});
+			return;
+		}
 		this.#about(from);
 		this.replying = {
 			id: l.id,
@@ -1106,15 +1241,18 @@ export class Board {
 		this.answering = null;
 		this.armed = null;
 		this.armedDelivery = undefined;
-		this.draftThread = 'inbox';
+		this.reference = undefined;
+		this.proposed = undefined;
+		if (!this.deskMode) this.draftThread = 'inbox';
 		this.keep();
 	}
 	get about() {
 		return !!(
+			this.reference ||
 			this.replying ||
 			this.answering ||
 			this.armed ||
-			(this.draftThread && this.draftThread !== 'inbox')
+			(!this.deskMode && this.draftThread && this.draftThread !== 'inbox')
 		);
 	}
 	// the dot's colour: the thread the letter goes to, the conversation's when it goes there
@@ -1130,6 +1268,8 @@ export class Board {
 			?.letter;
 	}
 	startAnswer(wish: string) {
+		if (this.deskMode)
+			return this.replyToAsk(this.model?.wishes.find((w) => w.wish === wish)?.thread ?? CHAT, wish);
 		this.#about(this.onScreen ?? undefined);
 		this.answering = wish;
 		this.focusAsk++;
@@ -1181,6 +1321,7 @@ export class Board {
 	#postDemo(
 		body: string,
 		extra: {
+			desk?: DeskContext;
 			wish?: string;
 			verdict?: string;
 			delivery_id?: string;
@@ -1257,6 +1398,7 @@ export class Board {
 				threads,
 				wish: extra.wish,
 				verdict,
+				desk: extra.desk,
 				delivery_id: extra.delivery_id
 			},
 			{
@@ -1275,6 +1417,7 @@ export class Board {
 	async post(
 		body: string,
 		extra: {
+			desk?: DeskContext;
 			wish?: string;
 			verdict?: string;
 			delivery_id?: string;
@@ -1382,7 +1525,7 @@ export class Board {
 		this.sendingMessage = this.enqueuing || this.outbox.some((q) => !q.held);
 	}
 	#restoreEditor() {
-		if (this.draft || this.attached.length) return;
+		if (this.deskMode || this.draft || this.attached.length) return;
 		const q = this.outbox.findLast((entry) => !isChatQueued(entry));
 		if (!q) return;
 		this.draftId = q.id;
@@ -1402,7 +1545,7 @@ export class Board {
 		this.outbox = this.outbox.filter((x) => x.id !== q.id);
 		this.closeDraft(q.id);
 		if (mirrored) {
-			this.clearDraft();
+			this.clearDraft(true);
 			this.sendError = '';
 			this.attached = this.attached.filter((a) => !q.files.some((f) => f.id === a.id));
 		}
@@ -1654,7 +1797,7 @@ export class Board {
 		this.force = false;
 		this.draftItems = this.draftItems.filter((d) => d.id !== q.id);
 		if (mirrored) {
-			this.clearDraft();
+			this.clearDraft(true);
 			this.sendError = '';
 			this.attached = this.attached.filter((a) => !q.files.some((f) => f.id === a.id));
 			this.draftNote = q.extra.aside ? ASIDE_SENT : 'sent without an offline copy';
@@ -1675,16 +1818,29 @@ export class Board {
 		const firstAsk = this.#firstAsk;
 		const body = this.draft,
 			files = this.attached;
-		if ((!body.trim() && !files.length) || this.enqueuing) return;
+		if ((!body.trim() && !files.length) || this.enqueuing || this.proposed) return;
+		const destination = this.draftThread ?? screen;
+		if (
+			!o?.aside &&
+			destination &&
+			destination !== CHAT &&
+			!this.model?.threads.some((t) => t.id === destination)
+		) {
+			this.sendError = 'Thread unavailable. Your draft is kept.';
+			return;
+		}
+		const desk = this.deskContext;
 		if (this.demo) {
-			const on = this.draftThread ?? screen;
+			const on = destination;
 			const ask = allCalls(this.model?.threads ?? []).find(
 				(call) =>
 					call.kind === 'ask' &&
-					(call.wish === this.answering || (!!call.letter && call.letter === this.replying?.id))
+					(call.wish === this.answering ||
+						(!desk && !!call.letter && call.letter === this.replying?.id))
 			);
 			const verdict = ask ? { wish: ask.wish, verdict: 'answered' } : armedVerdict(this.armed);
 			const sent = await this.post(body, {
+				desk,
 				...verdict,
 				delivery_id: this.armedDelivery,
 				thread: on,
@@ -1711,8 +1867,7 @@ export class Board {
 			re = (answer && this.askLetter(answer)) || (replyWish ? undefined : this.replying?.id),
 			delivery_id = this.armedDelivery;
 		const verdict = aside ? {} : answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
-		const thread =
-			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
+		const thread = on && on !== CHAT ? on : undefined;
 		this.enqueuing = true;
 		this.sendingMessage = true;
 		this.sendError = '';
@@ -1754,6 +1909,7 @@ export class Board {
 						),
 						extra: {
 							from_draft: id,
+							...(!aside && desk && { desk }),
 							...(aside
 								? { aside }
 								: {
@@ -1779,8 +1935,8 @@ export class Board {
 			this.outbox = [...this.outbox.filter((x) => x.id !== q.id), q];
 			this.force = false;
 			this.draftItems = this.draftItems.filter((d) => d.id !== id);
-			if (isChatQueued(q) && this.#mirror(q)) {
-				this.clearDraft();
+			if ((q.extra.desk || isChatQueued(q)) && this.#mirror(q)) {
+				this.clearDraft(true);
 				this.attached = this.attached.filter((a) => !files.includes(a));
 			} else if (this.draftId === id && this.draft !== body) {
 				this.draftId = undefined;
@@ -1800,6 +1956,7 @@ export class Board {
 	// After a send the board shows where the letter went: the conversation at its newest, or the thread with the
 	// letter in view when it is drawn there.
 	async #showSent(col: string, id?: string) {
+		if (this.deskMode) return;
 		await this.go(col, { push: true });
 		if (!id || col === 'inbox' || typeof document === 'undefined') return;
 		await tick();
@@ -1914,6 +2071,12 @@ export class Board {
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {
 		if (act === 'correct') {
+			if (this.deskMode) {
+				const dest = this.model?.wishes.find((w) => w.wish === wish)?.thread ?? CHAT;
+				if (delivery_id) this.correctResult(dest, wish, delivery_id);
+				else this.replyToAsk(dest, wish);
+				return;
+			}
 			// write / correct: the dot goes on the card and nothing is pasted (his rule 2: no id in the box)
 			this.#about(this.onScreen ?? undefined);
 			this.armed = wish;

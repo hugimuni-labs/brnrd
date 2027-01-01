@@ -1,4 +1,5 @@
 // A transaction completing, rather than a request succeeding, is the receipt for keeping a press.
+import type { DeskContext } from './types.ts';
 export type Queued = {
 	id: string;
 	owner: string;
@@ -7,6 +8,7 @@ export type Queued = {
 	at: string;
 	extra: {
 		from_draft: string;
+		desk?: DeskContext;
 		pressed_at?: string;
 		thread?: string;
 		aside?: boolean;

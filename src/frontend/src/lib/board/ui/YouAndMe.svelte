@@ -3,17 +3,18 @@
 	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
-	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
+	import { chatLinks, handedOver, CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { firstWords, routedLine, routedPairs } from '../routed.ts';
 	import { deliveries } from '../item.ts';
 	import { byAt, dated, stepText, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import Fold from './Fold.svelte';
 	import { replyGesture } from './reply.ts';
-	import type { Activity, Letter, Result } from '../types.ts';
+	import type { Activity, Letter, DeskReference } from '../types.ts';
 	import { allCalls, callKey, resultStrip } from '../calls.ts';
 	import { provenanceGraph } from '../provenance.ts';
 	import { timeline, timelineWishes, type TimelineNode } from '../timeline.ts';
+	import Mark from '../../Mark.svelte';
 	import { kindWord } from '../../marks.ts';
 	import TraceLines from './TraceLines.svelte';
 	import Linked from './Linked.svelte';
@@ -106,11 +107,10 @@
 	});
 	// A step noted on the way was never handed to the person: under the wish's own line it read as the finished thing.
 	// It stays a step when its merge later makes it count as delivered (`held`).
-	const handedOver = (r: Result) =>
-		r.audience
-			? r.audience === 'person' && r.delivered !== false
-			: r.delivered !== false && !r.held;
+	// Desk has its own History. Keep each real message in Chat, including the original
+	// question or receipt, without injecting a second copy as a timeline card.
 	const nodes = $derived.by(() => {
+		if (b.deskMode) return [];
 		const internalDeliveries = new Set(
 			(b.model?.wishes ?? []).flatMap(({ results }) =>
 				Array.isArray(results)
@@ -168,7 +168,14 @@
 	// my own words in an ask's letter: older ones open with the ask's id and thread
 	const spoken = (letter: Letter) =>
 		askId(letter) ? (letter.body ?? '').replace(askHeading, '') : letter.body;
-	const routed = $derived(routedPairs(letters));
+	const routed = $derived(routedPairs(b.deskMode ? [] : letters));
+	const links = $derived(chatLinks(b.deskMode ? b.model : null));
+	function inspect(ref: DeskReference) {
+		if (ref.kind === 'thread') return void b.go(ref.thread);
+		const id = ref.kind === 'ask' ? ref.id + ':ask' : ref.id;
+		b.deskOpen?.(ref.thread, id, id);
+	}
+
 	function deliveryLink(ref?: string) {
 		if (!ref) return undefined;
 		try {
@@ -211,7 +218,7 @@
 	// 'n hidden' row that opens on a click, so the dot's rail runs a short way, not across the screen.
 	let folded = $state<string | null>(null);
 	$effect(() => {
-		const id = b.replying?.id;
+		const id = b.deskMode ? undefined : b.replying?.id;
 		untrack(() => {
 			folded = null;
 			if (!id || !list) return;
@@ -359,7 +366,7 @@
 		<!-- what it answers: its first words on the time's line, after a ↩︎, never a row of its own (board-lens
 	     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
 		<span class="at"
-			>{#if letter.re && quoted(letter.re)}{#if stamp}<span class="when"
+			>{#if letter.re && quoted(letter.re)}{#if stamp && !b.deskMode}<span class="when"
 						>{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span
 					>{/if}<button
 					type="button"
@@ -369,15 +376,18 @@
 						e.stopPropagation();
 						goTo(answered(letter.re!)!.id);
 					}}><span class="quote-words">{quoted(letter.re)}</span></button
-				>{:else if stamp}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
+				>{:else if stamp && !b.deskMode}{timeLabel(
+					letter.pressed_at ?? letter.at,
+					b.now
+				)}{/if}</span
 		>
-		{#if letter.body}<span class="body" class:clamp={!open}
+		{#if letter.body}<span class="body" class:clamp={!open && !b.deskMode}
 				>{#if letter.person}<AskLinked text={words} />{:else}<Linked
 						text={words}
 						markdown={true}
 					/>{/if}</span
 			>{/if}
-		{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
+		{#if !b.deskMode && long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
 	</div>
 {/snippet}
 {#snippet facts(letter: Letter)}
@@ -391,6 +401,7 @@
 
 <div
 	class="you"
+	class:desk-messages={b.deskMode}
 	class:traced={phone && trace.hasLinks}
 	bind:this={list}
 	style:--trace-gutter={gutterWidth + 'px'}
@@ -402,7 +413,10 @@
 	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} tag="div" glow />{/if}
 	{#each rows as item, i (item.id)}
 		{#if i === 0 || day(rows[i - 1].at) !== day(item.at)}
-			<div class="day">{dayLabel(item.at, b.now)}</div>
+			<div class="day">
+				{dayLabel(item.at, b.now)}{#if b.deskMode}
+					/ Main Chat{/if}
+			</div>
 		{/if}
 		{#if 'routed' in item && item.routed}
 			{@const pair = item.routed}
@@ -425,14 +439,19 @@
 			{@const letter = item.letter}
 			{@const open = opened.has(item.id)}
 			{@const decision =
-				letter.person && letter.wish && ['agree', 'correct', 'drop'].includes(letter.verdict ?? '')}
+				!b.deskMode &&
+				letter.person &&
+				letter.wish &&
+				['agree', 'correct', 'drop'].includes(letter.verdict ?? '')}
 			{@const decisionWish = decision
 				? b.model?.wishes.find((w) => w.wish === letter.wish)
 				: undefined}
 			{@const words =
 				decision && ['agree', 'done'].some((act) => letter.body === `${act} &${letter.wish}`)
 					? ''
-					: spoken(letter)}
+					: b.deskMode
+						? letter.body
+						: spoken(letter)}
 			{@const queued =
 				letter.id === letter.from_draft ? b.outbox.find((q) => q.id === letter.id) : undefined}
 			<article
@@ -449,6 +468,18 @@
 				data-outbox={queued?.id}
 				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
 			>
+				{#if b.deskMode}
+					<div class="speaker">
+						<Mark
+							m={{
+								kind: 'letter',
+								state: letter.person ? (letter.processed ? 'processed' : 'sent') : 'res'
+							}}
+						/>
+						<strong>{letter.person ? 'You' : letter.notice ? 'Notice' : 'brnrd'}</strong>
+						<time datetime={item.at}>{timeLabel(item.at, b.now)}</time>
+					</div>
+				{/if}
 				{#if b.replying?.id === letter.id}<span
 						class="about-dot"
 						data-about-dot
@@ -478,7 +509,7 @@
 				{#if !decision || words}
 					{@render message(letter, item.id, words, true, open)}
 				{/if}
-				{#if about(letter)}{@const thread = about(letter)!}<button
+				{#if !b.deskMode && about(letter)}{@const thread = about(letter)!}<button
 						type="button"
 						class="thread-dot"
 						style:--dot={threadColour(thread)}
@@ -487,6 +518,34 @@
 						onclick={() => void b.go(thread)}
 					></button>{/if}
 				<Thumbs {letter} files={queued?.files} />
+				{#if b.deskMode}
+					{@const aboutRef = letter.desk?.about}
+					{@const result = links.results.get(letter.delivery_id ?? receiptId(letter) ?? '')}
+					{@const question = links.asks.get(letter.id)}
+					{#if aboutRef}<button type="button" class="followed" onclick={() => inspect(aboutRef)}
+							>About {aboutRef.label} ↗</button
+						>{/if}
+					{#if result}<button type="button" class="followed" onclick={() => inspect(result)}
+							>{result.label} ↗</button
+						>{/if}
+					{#if question}<button type="button" class="followed" onclick={() => inspect(question)}
+							>Open request →</button
+						>{/if}
+					{#each links.following.get(letter.id) ?? [] as [thread, line] (thread)}
+						<button
+							type="button"
+							class="followed"
+							onclick={() => b.deskOpen?.(thread, letter.id, letter.id)}
+							>{line} · What followed →</button
+						>
+					{:else}
+						{#if about(letter) && !aboutRef && !result}<button
+								type="button"
+								class="followed"
+								onclick={() => void b.go(about(letter)!)}>{about(letter)} →</button
+							>{/if}
+					{/each}
+				{/if}
 				{#if queued}
 					<div class="chat-queue">
 						<span role="status"
@@ -525,7 +584,7 @@
 						{/if}
 					</div>
 				{/if}
-				{#if askId(letter)}
+				{#if askId(letter) && (!b.deskMode || !links.asks.has(letter.id))}
 					<p class="ask-status">Status unavailable</p>
 					<button type="button" class="reply ask-reply" onclick={() => b.startReply(letter)}
 						>Reply</button
@@ -692,6 +751,58 @@
 </div>
 
 <style>
+	.you.desk-messages {
+		padding: 0;
+		gap: 0;
+		max-width: none;
+		font-size: 16px;
+	}
+	.desk-messages article,
+	.desk-messages article.his {
+		align-self: stretch;
+		text-align: left;
+		max-width: 100%;
+	}
+	.desk-messages .body,
+	.desk-messages .his .body {
+		padding: 4px 0;
+		background: none;
+		border: 0;
+	}
+	.desk-messages .day,
+	.desk-messages .speaker {
+		font:
+			650 12px/1.35 ui-monospace,
+			Menlo,
+			monospace;
+		text-align: left;
+		color: #645c52;
+		letter-spacing: normal;
+	}
+	.desk-messages .day {
+		margin: 0 0 6px;
+	}
+	.desk-messages .speaker {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+	}
+	.speaker time {
+		margin-left: auto;
+	}
+	.desk-messages .followed {
+		display: block;
+		text-align: left;
+		font-size: 15px;
+	}
+	.desk-messages .reply-to {
+		right: 0;
+		top: 24px;
+	}
+	.desk-messages .at:empty {
+		display: none;
+	}
+
 	.decision-row .say {
 		width: fit-content;
 		max-width: 100%;
