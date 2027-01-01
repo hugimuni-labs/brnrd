@@ -1,6 +1,8 @@
 """Desk reads the same sources on replay and keeps approvals revision-scoped."""
 import json
 
+import pytest
+
 from brr.daemon2.facts import Fact
 from brr.loom.runtime.board import compute, calls_of, goal_progress, letters_of
 from brr.loom.runtime.config import load_config
@@ -155,3 +157,52 @@ def test_cross_thread(ledger):
         assert [l["id"] for l in chat_rows].count(letter.id) == 1
         assert any(l.get("re") == letter.id and "work" in l["threads"] for l in data["thread/other"]["letters"])
     assert list(read_facts(home)) == facts
+
+
+@pytest.mark.parametrize("remaining", ["ask", "left", "with_delivery"])
+def test_acceptance_preserves_linked_work_until_final_delivery(ledger, remaining):
+    home, seat = ledger
+    wid = heard(home, seat, "Write guide and open the reading room")
+    extra = ()
+    if remaining == "ask":
+        ask = command(home, seat, "ask", "Sign in to unlock the room?", "--for", wid)
+    elif remaining == "left":
+        command(home, seat, "wish", wid, "--left", "Unlock the room")
+    else:
+        extra = ("--left", "Unlock the room")
+    command(home, seat, "wish", wid, "--result", "url:https://example.org/guide",
+            "--line", "Guide", "--deliver", *extra)
+    first = wishes(read_facts(home))[wid].results[-1]["delivery_id"]
+    for ident in ("press", "repeat"):
+        chat(home, ident, "agree", wish=wid, delivery_id=first, verdict="agree", desk="{}")
+    facts = read_facts(home)
+    assert len([f for f in facts if f.kind == "wish.verdict"]) == 1
+    parent = wishes(facts)[wid]
+    assert parent.open and parent.verdict["delivery_only"]
+    if remaining == "ask":
+        assert wishes(facts)[ask].open
+        chat(home, "unlock", "Signed in", wish=ask, verdict="agree", desk="{}")
+        assert not wishes(read_facts(home))[ask].open
+        extra = ()
+    else:
+        assert parent.left["steps"] == ["Unlock the room"]
+        extra = ("--left", "none")
+    command(home, seat, "wish", wid, "--result", "url:https://example.org/room",
+            "--line", "Room open", "--deliver", *extra)
+    final = wishes(read_facts(home))[wid].results[-1]["delivery_id"]
+    chat(home, "finish", "agree", wish=wid, delivery_id=final, verdict="agree", desk="{}")
+    facts = read_facts(home)
+    assert wishes(facts)[wid].state == WishState().ingest(facts).to_wishes()[wid].state == "accepted"
+
+
+def test_held_delivery_cannot_clear_steps(ledger, monkeypatch):
+    from brr.loom.runtime import verify
+    from test_done_is_true import FakeForge, REPO
+
+    home, seat = ledger
+    wid = heard(home, seat, "Open the room")
+    command(home, seat, "wish", wid, "--left", "Unlock the room")
+    monkeypatch.setattr(verify, "forge_for", lambda home: FakeForge(merged=False))
+    command(home, seat, "wish", wid, "--result", f"pr:https://github.com/{REPO}/pull/7",
+            "--line", "Room", "--deliver", "--left", "none", ok=False)
+    assert wishes(read_facts(home))[wid].left["steps"][-1] == "Unlock the room"

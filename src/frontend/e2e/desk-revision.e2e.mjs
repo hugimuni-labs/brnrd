@@ -242,3 +242,57 @@ for (const browserType of [chromium, webkit]) {
 		}
 	);
 }
+
+for (const browserType of [chromium, webkit])
+	test(browserType.name() + ' resumes individual open inbox work by identity', async (t) => {
+		const data = replay();
+		const inbox = data['thread/inbox'];
+		for (const [id, line] of [
+			['plants', 'Water the plants'],
+			['lamps', 'Replace the lamps']
+		]) {
+			inbox.wishes.push({
+				wish: 'w-' + id,
+				thread: 'inbox',
+				sender: 'person',
+				state: 'heard',
+				at: at(12),
+				line,
+				stamps: [],
+				says: [{ id: 'letter-' + id, quote: 'Please ' + line, cites: 'whole' }]
+			});
+		}
+		const B = await open({
+			parts: reindex(data),
+			browserType,
+			viewport: { width: 375, height: 812 },
+			ready: '.brd:not([data-partial]) .desk5 .shelf'
+		});
+		t.after(B.close);
+		const { page } = B;
+		page.setDefaultTimeout(5000);
+		const entry = (line) => page.locator('.shelf .entry').filter({ hasText: line });
+		await entry('Water the plants').waitFor();
+		await page.getByRole('button', { name: 'Find', exact: true }).click();
+		await page.getByLabel('Find on Desk').fill('lamps');
+		equal(await entry('Water the plants').count(), 0);
+		await entry('Replace the lamps').click();
+		await page.getByText('Please Replace the lamps', { exact: true }).waitFor();
+		await page.getByRole('button', { name: 'Discuss in chat ↗', exact: true }).click();
+		await page
+			.getByText('About Replace the lamps', { exact: true })
+			.filter({ visible: true })
+			.first()
+			.waitFor();
+		await page.locator('#say').fill('Use warm white bulbs.');
+		const sent = page.waitForRequest('**/v1/loom/letters');
+		await page.locator('#compose .send').click();
+		const body = (await sent).postDataJSON();
+		deepEqual(body.desk.about, {
+			kind: 'wish',
+			thread: 'inbox',
+			id: 'w-lamps',
+			label: 'Replace the lamps'
+		});
+		equal(body.verdict, undefined);
+	});
