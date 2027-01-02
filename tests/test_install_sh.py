@@ -515,3 +515,20 @@ def test_mac_milestones_are_opt_in(room):
     assert [line.split()[-1] for line in result.stdout.splitlines()
             if line.startswith('MAC install ')] == [
         'packages', 'checkout', 'git', 'source', 'clone', 'python', 'dependencies', 'activate']
+
+
+@pytest.mark.parametrize('manager,broken', [('pipx', True), ('pipx', False), ('npm', True), ('npm', False)])
+def test_mac_identifies_package_blocker_before_writing(room, manager, broken):
+    tmp, binary, env = room
+    env['BRNRD_MAC_INSTALL'] = '1'
+    if broken:
+        tool(binary, manager, 'echo "private diagnostic" >&2\nexit 1\n')
+    elif manager == 'pipx':
+        tool(binary, manager, 'echo "brnrd 1.0"\n')
+    else:
+        npm_launcher(room, ships_installer=False)
+    result = run(room, dry=False)
+    assert result.returncode != 0
+    reason = 'check' if broken else 'conflict'
+    assert result.stdout.splitlines() == ['MAC install packages', f'MAC blocked {manager}-{reason}']
+    assert not (Path(env['HOME']) / '.brnrd').exists()

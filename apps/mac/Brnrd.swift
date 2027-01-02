@@ -66,6 +66,13 @@ final class Setup: ObservableObject {
         "activate": "Activating the new installation"
     ]
 
+    private static let packageBlocks = [
+        "pipx-check": "This Mac couldn’t list pipx packages. Check pipx with “pipx list --short” in Terminal, then try again.",
+        "npm-check": "This Mac couldn’t locate npm packages. Check npm with “npm root -g” in Terminal, then try again.",
+        "pipx-conflict": "This Mac already has brnrd installed through pipx. Keep that copy for now. Choose Get help to move it safely.",
+        "npm-conflict": "This Mac has an older npm copy of brnrd. Keep that copy for now. Choose Get help to move it safely."
+    ]
+
     func begin() async {
         guard !running else { return }
         running = true
@@ -135,6 +142,10 @@ final class Setup: ObservableObject {
         try task.run()
         var ready: URL?
         for try await line in pipe.fileHandleForReading.bytes.lines {
+            if installing, line.hasPrefix("MAC blocked "),
+               let message = Self.packageBlocks[String(line.dropFirst("MAC blocked ".count))] {
+                step = .failed(message)
+            }
             if installing, line.hasPrefix("MAC install "),
                let label = Self.installSteps[String(line.dropFirst("MAC install ".count))] {
                 step = .working(label + "…")
