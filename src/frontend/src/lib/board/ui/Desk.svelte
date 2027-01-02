@@ -23,6 +23,8 @@
 	import Ref from './Ref.svelte';
 	import Thumbs from './Thumbs.svelte';
 	import ResultStrip from './ResultStrip.svelte';
+	import { artifact, deadline, requestContext } from '../deskReview.ts';
+	import { forgeHref, selfFileHref } from '../bead.ts';
 	import { resultStrip } from '../calls.ts';
 	import './desk.css';
 	let { liveWords, online }: { liveWords: string; online: boolean } = $props();
@@ -48,7 +50,17 @@
 		!r.search || words.join(' ').toLowerCase().includes(r.search.trim().toLowerCase());
 	const records = $derived(
 		desk.entries.filter(
-			(e) => scoped(e.thread) && matches(e.label, e.result?.ref, desk.title(e.thread), e.wish, e.id)
+			(e) =>
+				scoped(e.thread) &&
+				matches(
+					desk.name(e),
+					e.label,
+					e.call?.choices?.join(' '),
+					e.result?.ref,
+					desk.title(e.thread),
+					e.wish,
+					e.id
+				)
 		)
 	);
 	const rows = $derived(
@@ -59,13 +71,18 @@
 		)
 	);
 	const results = $derived(records.filter((e) => e.kind === 'result'));
-	const shelf = $derived(results.filter((e) => !r.type || e.result?.kind === r.type));
+	const shelf = $derived.by(() => {
+		const filtered = results.filter((e) => !r.type || artifact(e) === r.type);
+		const ids = new Set(filtered.map((e) => e.id));
+		return filtered.filter((e) => !desk.successors.get(e.id)?.some((next) => ids.has(next.id)));
+	});
 	const requests = $derived(
 		records
 			.filter((e) => e.kind === 'ask' && e.call)
 			.sort((a, b) => (a.call?.rank ?? Infinity) - (b.call?.rank ?? Infinity))
 	);
 	const inboxWork = $derived(records.filter((e) => e.kind === 'wish'));
+	const today = $derived(new Date(b.now).toISOString().slice(0, 10));
 	const checks = $derived(records.filter((e) => e.review).reverse());
 	const todo = $derived(records.filter((e) => e.kind === 'result' && e.call));
 	const waiting = $derived(
@@ -141,7 +158,7 @@
 						thread: e.thread,
 						kind: e.kind,
 						id: e.kind === 'ask' ? e.wish : e.id,
-						label: e.kind === 'result' ? e.label.slice(0, 320) + ' · ' + desk.revision(e) : e.label
+						label: e.kind === 'result' ? desk.name(e) + ' · ' + desk.revision(e) : desk.name(e)
 					}
 				: { kind: 'thread', thread, id: thread, label: desk.title(thread) }
 		);
@@ -249,23 +266,32 @@
 		{:else if e.kind === 'ask'}<Mark m={{ kind: 'ask', state: e.call ? 'open' : 'done' }} />
 		{:else}<Mark m={{ kind: 'delivery', state: e.call ? 'open' : 'done' }} />{/if}
 		<span
-			><strong>{e.label}</strong><small
-				>{desk.title(e.thread)}{#if e.review}
-					· {e.review.overdue ? 'Overdue · ' : ''}{e.at}{:else if e.kind === 'result'}
-					· {e.result?.kind || 'Delivery'}{#if e.result?.replaces}
-						· {desk.revision(e)}{/if} · {e.status ||
-						(e.call ? 'Ready for review' : e.at.slice(0, 10))}{:else if e.call?.why}
-					· {e.call.why}{/if}</small
+			><strong>{desk.name(e)}</strong><small
+				>{#if e.review}{e.review.overdue ? 'Overdue · ' : ''}{e.at} · {desk.title(e.thread)}
+				{:else if e.kind === 'result'}{artifact(e)} · {#if desk.previous.has(e.id)}{desk.revision(
+							e
+						)} ·
+					{/if}{e.status || (e.call ? 'Ready for review' : e.at.slice(0, 10))} · {desk.title(
+						e.thread
+					)}
+				{:else}{requestContext(e) || desk.title(e.thread)}{/if}</small
 			></span
 		><b>›</b>
 	</button>
 {/snippet}
-{#snippet group(name: string, entries: Entry[], limit = 3)}
+{#snippet group(name: string, entries: Entry[], limit = 3, total = entries.length)}
 	{#if entries.length}
-		<h3>{name} · {entries.length}</h3>
+		<h3>{name} · {total}</h3>
 		{@const shown = entries.filter(
 			(e, i) =>
-				expanded(name) || i < limit || e.review?.overdue || e.call?.waits || e.call?.rank === 1
+				expanded(name) ||
+				i < limit ||
+				e.review?.overdue ||
+				(e.review && e.at.slice(0, 10) === today) ||
+				deadline(e) ||
+				(e.call?.waits && e.call.kind !== 'ask') ||
+				e.call?.rank === 1 ||
+				/\b(urgent|overdue|today|tomorrow)\b/i.test(e.kind === 'ask' ? e.label : '')
 		)}
 		{#each shown as e (e.id)}{@render row(e)}{/each}
 		{#if shown.length < entries.length}<button type="button" class="link" onclick={() => more(name)}
@@ -356,9 +382,9 @@
 						value={r.type ?? ''}
 						onchange={(e) => replace({ type: e.currentTarget.value, scroll: 0 })}
 						><option value="">All types ▾</option>
-						{#each [...new Set(results
-									.map((e) => e.result?.kind)
-									.filter(Boolean))] as kind (kind)}<option>{kind}</option>{/each}</select
+						{#each [...new Set(results.map(artifact).filter(Boolean))] as kind (kind)}<option
+								>{kind}</option
+							>{/each}</select
 					>
 				{:else if project}<button type="button" onclick={() => more('Context')}>Context ▾</button
 					>{/if}
@@ -381,18 +407,7 @@
 				{#if !visible.length}<p>No matching threads.</p>{/if}
 			{:else if r.tab === 'Results'}
 				<small>Latest version first. Earlier versions stay with the result.</small>
-				{@render group(
-					'Awaiting review',
-					shelf.filter((e) => !!e.call),
-					8
-				)}
-				{@render group(
-					'Earlier results',
-					shelf.filter(
-						(e) => !e.call && !shelf.some((n) => n.result?.replaces === e.id && n.wish === e.wish)
-					),
-					8
-				)}
+				{@render group('Latest results', shelf, 12)}
 				{#if !shelf.length}<p>No matching results.</p>{/if}
 			{:else}
 				{#if project}
@@ -410,12 +425,13 @@
 						{/if}
 					</div>
 				{/if}
-				{@render group('Ready to review', todo)}
-				{@render group('Your next move', requests)}
-				{@render group('My next move', checks)}
+				{@render group('Your next move', requests.slice(0, 2), 2, requests.length)}
 				{@render group('Open work in Inbox', inboxWork)}
-				{@render threads('In progress', open, 3)}
-				{@render threads('Waiting on others', waiting, 3)}
+				{@render threads('In progress', open, 1)}
+				{@render group('My next move', checks, 1)}
+				{@render group('More decisions', requests.slice(2))}
+				{@render threads('Waiting on others', waiting, 1)}
+				{@render group('Ready to review', todo, 1)}
 				{#if !inboxWork.length && !todo.length && !requests.length && !checks.length && !open.length && !waiting.length}<p
 					>
 						No pending items in this view.
@@ -440,12 +456,15 @@
 	{#if p}
 		<section class="inspect" aria-label="Inspector">
 			<div class="bar">
-				<button type="button" onclick={back}>‹ {r.back || r.tab}</button><strong>{heading}</strong
-				><button
-					type="button"
-					onclick={() => (b.wide ? replace({ pick: undefined, chat: false }) : chat())}
-					>{b.wide ? 'Close ×' : 'Chat ↗'}</button
-				>
+				<button type="button" onclick={back}>‹ Back</button><strong>{heading}</strong
+				>{#if item?.kind === 'result'}<button type="button" onclick={() => discuss(item)}
+						>Discuss in chat ↗</button
+					>
+				{:else}<button
+						type="button"
+						onclick={() => (b.wide ? replace({ pick: undefined, chat: false }) : chat())}
+						>{b.wide ? 'Close ×' : 'Chat ↗'}</button
+					>{/if}
 			</div>
 			<div class="paper messages" bind:this={detail}>
 				{#if p.kind === 'history' && brief}
@@ -501,16 +520,18 @@
 				{:else if item}
 					{@const w = desk.work.get(item.wish)}
 					{@const strip = resultStrip(item.result, item.call)}
-					{@const before = item.result?.replaces
-						? desk.records.get(item.result.replaces)
-						: undefined}
-					{@const after = desk.entries.find((e) => e.result?.replaces === item.id)}
-					<h4>
-						{item.goal || desk.title(thread)} / {item.kind === 'result'
-							? desk.revision(item)
-							: item.at}
-					</h4>
-					<h2>{item.label}</h2>
+					{@const before = desk.previous.get(item.id)}
+					<small
+						>{desk.title(thread)} · {item.kind === 'result'
+							? artifact(item) + ' · ' + desk.revision(item)
+							: item.at}</small
+					>
+					<h2>{desk.name(item)}</h2>
+					{#if item.label !== desk.name(item) && item.label !== (item.result?.ref ?? item.call?.ref)}<p
+							class="original-letter"
+						>
+							{item.label}
+						</p>{/if}
 					{#if item.kind === 'wish'}
 						{#each w?.says ?? [] as source (source)}
 							<p>{source.quote}</p>
@@ -559,33 +580,42 @@
 							>
 						{/each}
 					{:else}
-						<div class="inset">
-							<h4>
-								{item.result?.kind || 'Delivery'} / {item.status ||
-									(item.call ? 'Ready for review' : 'Decision unavailable')}
-							</h4>
-							{#if strip}<ResultStrip {strip} onOpen={() => trace(item?.id)} />{:else}<Ref
-									ref={item.result?.ref ?? item.call?.ref}
-								/>{/if}
-						</div>
-						{#if before}<button type="button" class="link" onclick={() => inspect(before)}
-								>Replaces {before.label} · {desk.revision(before)}</button
+						{@const ref = item.result?.ref ?? item.call?.ref}
+						{@const href =
+							ref &&
+							(forgeHref(ref) ||
+								(strip?.kind === 'file' || item.result?.kind === 'box'
+									? selfFileHref(ref, view.model.threads)
+									: null))}
+						{#if b.demo && strip && strip.ref.startsWith('demo/')}
+							<ResultStrip strip={{ ...strip, detail: strip.ref }} />
+						{:else if href && ref}
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- verified external destination -->
+							<a class="evidence" {href} target="_blank" rel="noopener noreferrer"
+								>Open {artifact(item).toLowerCase()} · {ref.startsWith('http')
+									? strip?.host || ref
+									: ref} ↗</a
 							>
-							<p>{before.result?.ref} → {item.result?.ref}</p>{/if}
-						{#if after}<button type="button" class="link" onclick={() => inspect(after)}
-								>New revision · {after.label} →</button
+						{:else if ref && ref !== desk.name(item)}<p><Ref {ref} /></p>{/if}
+						<small>{item.status || (item.call ? 'Ready for review' : 'Decision unavailable')}</small
+						>
+						{#if before}<button type="button" class="link" onclick={() => inspect(before)}
+								>Replaces {desk.name(before)} · {desk.revision(before)}</button
 							>{/if}
+						{#each desk.successors.get(item.id) ?? [] as after (after.id)}
+							<button type="button" class="link" onclick={() => inspect(after)}
+								>New revision · {desk.name(after)} →</button
+							>
+						{/each}
 						{#if item.call && !item.call.delivery_id}<p>
 								Revision ID unavailable. Discuss this delivery before deciding.
 							</p>{/if}
-						<h4>What you accept</h4>
-						<p>This delivery only. Other requests stay open.</p>
+						{#if item.call?.delivery_id}<h4>What you accept</h4>
+							<p>This revision only. Other requests stay open.</p>{/if}
 						{#each w?.needs?.rows.filter((n) => n.state === 'open' || n.state === 'proposed') ?? [] as need (need.n)}
 							<p>Still open · {need.words}</p>
 						{/each}
-						{#each brief?.items.filter((e) => e.call && e.id !== item?.id) ?? [] as e (e.id)}{@render row(
-								e
-							)}{/each}
+						{#each desk.related(item) as e (e.id)}{@render row(e)}{/each}
 					{/if}
 					<div>
 						<button
@@ -599,8 +629,11 @@
 									: item.kind} →</button
 						>
 					</div>
-					<button type="button" class="link" onclick={() => discuss(item)}>Discuss in chat ↗</button
-					>
+					{#if item.kind !== 'result'}<button
+							type="button"
+							class="link"
+							onclick={() => discuss(item)}>Discuss in chat ↗</button
+						>{/if}
 					<button type="button" class="link" onclick={() => pick({ thread, kind: 'thread' })}
 						>{desk.title(thread)} →</button
 					>
@@ -627,7 +660,7 @@
 				{#if b.sendError}<p role="alert">{b.sendError}</p>{/if}
 			</div>
 			<div class="bar bottom">
-				{#if p.kind === 'result' && item?.call?.delivery_id && !desk.entries.some((e) => e.result?.replaces === item?.id)}
+				{#if p.kind === 'result' && item?.call?.delivery_id}
 					{@const call = item.call}
 					<button
 						type="button"
@@ -658,9 +691,11 @@
 					{:else}<button type="button" onclick={() => pick({ thread, kind: 'thread' })}
 							>Overview</button
 						>{/if}
-					<button type="button" class="primary" onclick={() => discuss(item)}
-						>{item ? 'Discuss' : 'Steer in chat'} ↗</button
-					>
+					{#if item?.kind !== 'result'}<button
+							type="button"
+							class="primary"
+							onclick={() => discuss(item)}>{item ? 'Discuss' : 'Steer in chat'} ↗</button
+						>{/if}
 				{/if}
 			</div>
 		</section>
@@ -674,3 +709,70 @@
 		<Composer desk chatOutbox onInspect={follow} />
 	</section>
 </div>
+
+<style>
+	:global(.brd .desk5) .entry:focus-visible,
+	:global(.brd .desk5) .inspect :global(:focus-visible) {
+		outline: 2px solid var(--action);
+		outline-offset: 2px;
+	}
+	:global(.brd .desk5) .inspect .paper h4 {
+		margin-top: 16px;
+	}
+	:global(.brd .desk5) .shelf .entry strong {
+		line-height: 21px;
+	}
+
+	:global(.brd .desk5) .inspect .paper h2 {
+		font:
+			600 22px/27px -apple-system,
+			BlinkMacSystemFont,
+			Arial,
+			sans-serif;
+		letter-spacing: -0.015em;
+		margin-block: 7px 12px;
+	}
+	:global(.brd .desk5) .inspect .paper p {
+		font:
+			400 16px/23px -apple-system,
+			BlinkMacSystemFont,
+			Arial,
+			sans-serif;
+	}
+	:global(.brd .desk5) .shelf .entry small,
+	:global(.brd .desk5) .inspect small {
+		font-size: 14px;
+		line-height: 19px;
+	}
+	:global(.brd .desk5) .shelf .entry strong,
+	:global(.brd .desk5) .shelf .entry small {
+		display: block;
+		overflow: visible;
+	}
+	:global(.brd .desk5) .entry {
+		padding-block: 9px;
+	}
+	:global(.brd .desk5) .entry:active {
+		background: #eadcc5;
+	}
+	:global(.brd .desk5) .inspect .bar button {
+		white-space: normal;
+		overflow: visible;
+		min-height: 44px;
+	}
+	:global(.brd .desk5) .inspect .bar {
+		padding-inline: 12px;
+	}
+	:global(.brd .desk5) .inspect .evidence {
+		display: inline-block;
+		padding-block: 12px;
+		color: var(--action);
+		text-decoration: underline;
+	}
+	:global(.brd .desk5) .inspect :global(.ask-buttons button[data-act]) {
+		min-height: 44px;
+		font-size: 16px;
+		max-width: 100%;
+		white-space: normal;
+	}
+</style>
