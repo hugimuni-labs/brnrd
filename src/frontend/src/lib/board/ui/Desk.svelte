@@ -23,7 +23,7 @@
 	import Ref from './Ref.svelte';
 	import Thumbs from './Thumbs.svelte';
 	import ResultStrip from './ResultStrip.svelte';
-	import { artifact, deadline, requestContext } from '../deskReview.ts';
+	import { artifact, deskDate, urgent, requestContext } from '../deskReview.ts';
 	import { forgeHref, selfFileHref } from '../bead.ts';
 	import { resultStrip } from '../calls.ts';
 	import './desk.css';
@@ -79,7 +79,11 @@
 	const requests = $derived(
 		records
 			.filter((e) => e.kind === 'ask' && e.call)
-			.sort((a, b) => (a.call?.rank ?? Infinity) - (b.call?.rank ?? Infinity))
+			.sort(
+				(a, b) =>
+					Number(urgent(b)) - Number(urgent(a)) ||
+					(a.call?.rank ?? Infinity) - (b.call?.rank ?? Infinity)
+			)
 	);
 	const inboxWork = $derived(records.filter((e) => e.kind === 'wish'));
 	const today = $derived(new Date(b.now).toISOString().slice(0, 10));
@@ -267,35 +271,36 @@
 		{:else}<Mark m={{ kind: 'delivery', state: e.call ? 'open' : 'done' }} />{/if}
 		<span
 			><strong>{desk.name(e)}</strong><small
-				>{#if e.review}{e.review.overdue ? 'Overdue · ' : ''}{e.at} · {desk.title(e.thread)}
+				>{#if e.review}{e.review.overdue ? 'Overdue · ' : ''}{deskDate(e.at)} · {desk.title(
+						e.thread
+					)}
 				{:else if e.kind === 'result'}{artifact(e)} · {#if desk.previous.has(e.id)}{desk.revision(
 							e
 						)} ·
-					{/if}{e.status || (e.call ? 'Ready for review' : e.at.slice(0, 10))} · {desk.title(
-						e.thread
-					)}
+					{/if}{e.status || (e.call ? 'Ready for review' : deskDate(e.at))} · {desk.title(e.thread)}
 				{:else}{requestContext(e) || desk.title(e.thread)}{/if}</small
 			></span
 		><b>›</b>
 	</button>
 {/snippet}
-{#snippet group(name: string, entries: Entry[], limit = 3, total = entries.length)}
+{#snippet group(name: string, entries: Entry[], limit = 3)}
 	{#if entries.length}
-		<h3>{name} · {total}</h3>
+		<h3>{name} · {entries.length}</h3>
 		{@const shown = entries.filter(
 			(e, i) =>
 				expanded(name) ||
 				i < limit ||
 				e.review?.overdue ||
 				(e.review && e.at.slice(0, 10) === today) ||
-				deadline(e) ||
-				(e.call?.waits && e.call.kind !== 'ask') ||
-				e.call?.rank === 1 ||
-				/\b(urgent|overdue|today|tomorrow)\b/i.test(e.kind === 'ask' ? e.label : '')
+				urgent(e)
 		)}
 		{#each shown as e (e.id)}{@render row(e)}{/each}
 		{#if shown.length < entries.length}<button type="button" class="link" onclick={() => more(name)}
-				>All {entries.length} · {entries.length - shown.length} more →</button
+				>{#if name === 'Your next move'}Show {entries.length - shown.length} more {entries.length -
+						shown.length ===
+					1
+						? 'decision'
+						: 'decisions'} ▾{:else}All {entries.length} · {entries.length - shown.length} more →{/if}</button
 			>{/if}
 	{/if}
 {/snippet}
@@ -425,11 +430,10 @@
 						{/if}
 					</div>
 				{/if}
-				{@render group('Your next move', requests.slice(0, 2), 2, requests.length)}
+				{@render group('Your next move', requests, 2)}
 				{@render group('Open work in Inbox', inboxWork)}
 				{@render threads('In progress', open, 1)}
 				{@render group('My next move', checks, 1)}
-				{@render group('More decisions', requests.slice(2))}
 				{@render threads('Waiting on others', waiting, 1)}
 				{@render group('Ready to review', todo, 1)}
 				{#if !inboxWork.length && !todo.length && !requests.length && !checks.length && !open.length && !waiting.length}<p
@@ -457,7 +461,10 @@
 		<section class="inspect" aria-label="Inspector">
 			<div class="bar">
 				<button type="button" onclick={back}>‹ Back</button><strong>{heading}</strong
-				>{#if item?.kind === 'result'}<button type="button" onclick={() => discuss(item)}
+				>{#if item?.kind === 'ask'}<button type="button" onclick={() => discuss(item)}
+						>Discuss this ↗</button
+					>
+				{:else if item?.kind === 'result'}<button type="button" onclick={() => discuss(item)}
 						>Discuss in chat ↗</button
 					>
 				{:else}<button
@@ -524,7 +531,7 @@
 					<small
 						>{desk.title(thread)} · {item.kind === 'result'
 							? artifact(item) + ' · ' + desk.revision(item)
-							: item.at}</small
+							: deskDate(item.at)}</small
 					>
 					<h2>{desk.name(item)}</h2>
 					{#if item.label !== desk.name(item) && item.label !== (item.result?.ref ?? item.call?.ref)}<p
@@ -612,10 +619,14 @@
 							</p>{/if}
 						{#if item.call?.delivery_id}<h4>What you accept</h4>
 							<p>This revision only. Other requests stay open.</p>{/if}
-						{#each w?.needs?.rows.filter((n) => n.state === 'open' || n.state === 'proposed') ?? [] as need (need.n)}
-							<p>Still open · {need.words}</p>
-						{/each}
-						{#each desk.related(item) as e (e.id)}{@render row(e)}{/each}
+						{@const needs =
+							w?.needs?.rows.filter((n) => n.state === 'open' || n.state === 'proposed') ?? []}
+						{@const related = desk.related(item)}
+						{#if needs.length || related.length}
+							<h4>Still open</h4>
+							{#each needs as need (need.n)}<p>{need.words}</p>{/each}
+							{#each related as e (e.id)}{@render row(e)}{/each}
+						{/if}
 					{/if}
 					<div>
 						<button
@@ -629,7 +640,7 @@
 									: item.kind} →</button
 						>
 					</div>
-					{#if item.kind !== 'result'}<button
+					{#if item.kind !== 'result' && item.kind !== 'ask'}<button
 							type="button"
 							class="link"
 							onclick={() => discuss(item)}>Discuss in chat ↗</button
@@ -659,45 +670,45 @@
 				{/if}
 				{#if b.sendError}<p role="alert">{b.sendError}</p>{/if}
 			</div>
-			<div class="bar bottom">
-				{#if p.kind === 'result' && item?.call?.delivery_id}
-					{@const call = item.call}
-					<button
-						type="button"
-						disabled={b.sending.has(call.wish)}
-						onclick={() => {
-							b.correctResult(
-								desk.work.get(call.wish)?.thread || thread,
-								call.wish,
-								call.delivery_id!
-							);
-							chat();
-						}}>Ask for changes</button
-					>
-					<button
-						type="button"
-						class="primary"
-						disabled={b.sending.has(call.wish) || !online}
-						onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>Accept delivery</button
-					>
-				{:else}
-					{#if (p.kind === 'thread' && brief?.state !== 'Finished') || p.kind === 'review'}<button
+			{#if item?.kind !== 'ask'}<div class="bar bottom">
+					{#if p.kind === 'result' && item?.call?.delivery_id}
+						{@const call = item.call}
+						<button
 							type="button"
+							disabled={b.sending.has(call.wish)}
 							onclick={() => {
-								plan = 'Pause';
-								void tick().then(() => detail?.scrollTo(0, detail.scrollHeight));
-							}}>Pause</button
+								b.correctResult(
+									desk.work.get(call.wish)?.thread || thread,
+									call.wish,
+									call.delivery_id!
+								);
+								chat();
+							}}>Ask for changes</button
 						>
-					{:else}<button type="button" onclick={() => pick({ thread, kind: 'thread' })}
-							>Overview</button
-						>{/if}
-					{#if item?.kind !== 'result'}<button
+						<button
 							type="button"
 							class="primary"
-							onclick={() => discuss(item)}>{item ? 'Discuss' : 'Steer in chat'} ↗</button
-						>{/if}
-				{/if}
-			</div>
+							disabled={b.sending.has(call.wish) || !online}
+							onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>Accept delivery</button
+						>
+					{:else}
+						{#if (p.kind === 'thread' && brief?.state !== 'Finished') || p.kind === 'review'}<button
+								type="button"
+								onclick={() => {
+									plan = 'Pause';
+									void tick().then(() => detail?.scrollTo(0, detail.scrollHeight));
+								}}>Pause</button
+							>
+						{:else}<button type="button" onclick={() => pick({ thread, kind: 'thread' })}
+								>Overview</button
+							>{/if}
+						{#if item?.kind !== 'result'}<button
+								type="button"
+								class="primary"
+								onclick={() => discuss(item)}>{item ? 'Discuss' : 'Steer in chat'} ↗</button
+							>{/if}
+					{/if}
+				</div>{/if}
 		</section>
 	{/if}
 	<section class="talk" aria-label="Chat">

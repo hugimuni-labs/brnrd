@@ -7,7 +7,7 @@ import { open } from './harness.mjs';
 const evidence =
 	'The reading room now opens on the public network. The upstairs desk still needs a key, and the staff entrance stays locked until a second check.';
 const question =
-	'Choose a reading room. Confirm by 2027-01-08 16:00Z before the hold expires. Please read the full access instructions and check the accessibility guide first.';
+	'Which reading room? Confirm by 2027-01-08 16:00Z before the hold expires. Please read the full access instructions and check the accessibility guide first.';
 const instruction =
 	'Run the access check and copy the confirmation into the visitor book before leaving the building.';
 
@@ -15,6 +15,8 @@ function busy() {
 	const data = fixture();
 	data.index.desk_projects = [];
 	const inbox = data['thread/inbox'];
+	inbox.title = data.index.threads.find((t) => t.id === 'inbox').title =
+		'Letters with no thread yet';
 	const calls = (inbox.board.calls = []);
 	function work(wish, line, state = 'heard', parent) {
 		const w = {
@@ -81,13 +83,13 @@ function busy() {
 		calls.push(call);
 		return call;
 	}
-	Object.assign(ask('w-roomchoice', question, 'w-room20', 1), {
+	Object.assign(ask('w-roomchoice', question, 'w-room20', 3), {
 		choices: ['North', 'South'],
 		steps: [instruction],
 		rec: 'North has a lift.'
 	});
-	ask('w-key', 'Collect the staff key', 'w-step', 2);
-	ask('w-other', 'brnrd runtime wish w-internal --left same', 'w-room19', 3);
+	ask('w-key', 'Collect the staff key', 'w-step', 1);
+	ask('w-other', 'brnrd runtime wish w-internal --left same', 'w-room19', 2);
 	return reindex(data);
 }
 
@@ -107,7 +109,7 @@ for (const browserType of [chromium, webkit]) {
 			const shelf = page.locator('.shelf');
 			const detail = page.locator('.inspect');
 			const row = (text) => shelf.locator('.entry').filter({ hasText: text });
-			const decision = row('Choose a reading room');
+			const decision = row('Which reading room?');
 			const report = row('Room 21 access');
 			const back = async () => detail.getByRole('button', { name: '‹ Back' }).click();
 			const shot = async (name, width) => {
@@ -133,15 +135,22 @@ for (const browserType of [chromium, webkit]) {
 				ok((await decision.innerText()).includes('16:00Z'));
 				ok((await decision.innerText()).includes('North / South'));
 				ok(!/w-internal|brnrd runtime/.test(await shelf.innerText()));
+				equal(await shelf.locator('.entry strong').first().innerText(), 'Which reading room?');
+				ok(!(await shelf.innerText()).includes('Letters with no thread yet'));
+				await shelf.getByRole('button', { name: /Show 1 more decision/ }).waitFor();
 				await shot('overview', width);
 				await decision.click();
 				await detail.getByText(question, { exact: true }).waitFor();
 				await detail.getByText(instruction, { exact: true }).waitFor();
+				equal(await detail.getByRole('button', { name: /Discuss|Chat/ }).count(), 1);
+				await detail.getByRole('button', { name: /Discuss this/ }).waitFor();
+				ok(!/T[0-9]{2}:[0-9]{2}/.test(await detail.innerText()));
 				await shot('request', width);
 				await back();
 				await report.click();
 				await detail.getByText('Collect the staff key', { exact: true }).waitFor();
 				equal(await detail.locator('.entry').count(), 1);
+				await detail.getByRole('heading', { name: /Still open/i }).waitFor();
 				equal((await detail.innerText()).split(evidence).length, 2);
 				equal(
 					await detail.locator('a.evidence').getAttribute('href'),
@@ -176,6 +185,9 @@ for (const browserType of [chromium, webkit]) {
 				await back();
 				await shelf.getByRole('button', { name: 'Overview', exact: true }).click();
 			}
+			await shelf.getByRole('button', { name: /Show 1 more decision/ }).click();
+			await row('Room 19 access').waitFor();
+			ok(!/w-internal|brnrd runtime/.test(await shelf.innerText()));
 			await shelf.getByRole('button', { name: /All 21/ }).click();
 			equal(
 				await row(/Room \d+ access/)

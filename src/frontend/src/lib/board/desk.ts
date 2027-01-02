@@ -216,7 +216,9 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 	const titles = new Map(
 		threads.map((t) => [
 			t.id,
-			shortName(t.title) || (t.id === 'inbox' ? 'Inbox' : 'Untitled thread')
+			t.id === 'inbox' && (!t.title || t.title.trim() === 'Letters with no thread yet')
+				? 'Inbox'
+				: shortName(t.title) || 'Untitled thread'
 		])
 	);
 	const title = (id: string) => titles.get(id) ?? (id === 'inbox' ? 'Inbox' : 'Untitled thread');

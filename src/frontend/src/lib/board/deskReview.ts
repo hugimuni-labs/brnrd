@@ -29,7 +29,7 @@ export function artifact(e: Entry) {
 export function shortName(line?: string) {
 	const text = line
 		?.trim()
-		.split(/\n|[.!] | — | · /)[0]
+		.split(/\n|[.!] |(?<=\?)\s+| — | · /)[0]
 		?.trim();
 	if (
 		!text ||
@@ -63,4 +63,22 @@ export function requestContext(e: Entry) {
 				? e.call.choices.length + ' choices'
 				: shortName(e.call?.why);
 	return [deadline(e), summary].filter(Boolean).join(' · ');
+}
+
+export function urgent(e: Entry) {
+	return (
+		e.kind === 'ask' &&
+		(!!deadline(e) || /\b(urgent|overdue|today|tomorrow)\b/i.test([e.label, e.call?.why].join(' ')))
+	);
+}
+
+const day = new Intl.DateTimeFormat('en-GB', {
+	day: 'numeric',
+	month: 'short',
+	year: 'numeric',
+	timeZone: 'UTC'
+});
+export function deskDate(at: string) {
+	const time = Date.parse(at);
+	return Number.isFinite(time) ? day.format(time) : '';
 }
