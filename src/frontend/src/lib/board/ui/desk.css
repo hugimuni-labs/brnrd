@@ -294,14 +294,15 @@
 	border-inline-start: 2px solid var(--rule);
 }
 .brd .desk5 .talk .you article:has(.speaker) {
-	margin-inline-start: 8%;
+	margin-inline-end: 8%;
 }
 .brd .desk5 .talk .you article.his:has(.speaker) {
-	margin-inline: 0 8%;
+	margin-inline: 8% 0;
 	background: #f2e7d5;
 }
 .brd .desk5 .talk .you article.his {
-	border-color: var(--action);
+	border-inline-start: 0;
+	border-inline-end: 2px solid var(--action);
 }
 @media (max-width: 799px) {
 	.desk5:is(.reading, .talking) .shelf,

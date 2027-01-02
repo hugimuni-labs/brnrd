@@ -457,7 +457,7 @@ for (const browserType of [chromium, webkit]) {
 				const expand = await page.locator('#compose .say-expand').boundingBox();
 				const a = await mine.boundingBox(),
 					b = await reply.boundingBox();
-				ok(a.x < b.x && b.width <= 860, JSON.stringify({ a, b }));
+				ok(a.x > b.x && a.x + a.width > b.x + b.width && b.width <= 860, JSON.stringify({ a, b }));
 				ok(
 					field.x + field.width <= expand.x &&
 						expand.x + expand.width <= width &&
