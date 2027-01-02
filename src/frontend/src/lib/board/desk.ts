@@ -1,4 +1,5 @@
 import { allCalls, answered, callsForThread } from './calls.ts';
+import { artifact, shortName } from './deskReview.ts';
 import { deliveries, isAsk, wishState } from './item.ts';
 import { threadWishes } from './ledger.ts';
 import { bst, byThread, sortThreads } from './order.ts';
@@ -177,10 +178,14 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 				goal: goal.id
 			});
 		}
-	// A replacement is an explicit relation. Never infer one from a shared title or path.
+	// Only explicit links within the same work connect revisions.
+	const previous = new Map<string, Entry>();
+	const successors = new Map<string, Entry[]>();
 	for (const e of records.values()) {
 		const prev = e.result?.replaces && records.get(e.result.replaces);
-		if (prev && prev.wish === e.wish) {
+		if (prev && prev.kind === 'result' && prev.wish === e.wish && prev !== e) {
+			previous.set(e.id, prev);
+			successors.set(prev.id, [...(successors.get(prev.id) ?? []), e]);
 			prev.call = undefined;
 			prev.status ??= 'Replaced';
 		}
@@ -207,30 +212,65 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 			at: w.at ?? ''
 		});
 	}
-	const replaced = new Set([...records.values()].map((e) => e.result?.replaces));
-	// Only explicit edges establish a revision number. Independent same-title
-	// deliveries get their own date and, on ties, their own recorded identity.
+	const entries = [...records.values()].sort((a, b) => b.at.localeCompare(a.at));
+	const titles = new Map(
+		threads.map((t) => [
+			t.id,
+			t.id === 'inbox' && (!t.title || t.title.trim() === 'Letters with no thread yet')
+				? 'Inbox'
+				: shortName(t.title) || 'Untitled thread'
+		])
+	);
+	const title = (id: string) => titles.get(id) ?? (id === 'inbox' ? 'Inbox' : 'Untitled thread');
+	function name(e: Entry) {
+		const subject = shortName(e.label);
+		if (subject && !subject.endsWith('…')) return subject;
+		const context = shortName(work.get(e.wish)?.line || e.call?.line);
+		const parent = shortName(e.call?.blocks || work.get(e.call?.parent ?? '')?.line);
+		return (
+			(e.kind === 'result' && context && !context.endsWith('…') ? context : subject) ||
+			(e.kind === 'ask' && parent ? parent : '') ||
+			(e.thread !== 'inbox' ? title(e.thread) : '') ||
+			(e.kind === 'result' ? artifact(e) : e.kind === 'ask' ? 'Decision needed' : 'Open work')
+		);
+	}
 	function revision(e: Entry) {
-		if (e.kind !== 'result') return '';
 		let current = e;
 		const seen = new Set<string>();
 		while (current.result?.replaces) {
 			if (seen.has(current.id)) return 'Revision unknown';
 			seen.add(current.id);
-			const previous = records.get(current.result.replaces);
-			if (!previous || previous.wish !== e.wish) return 'Earlier revision unavailable';
-			current = previous;
+			const prior = previous.get(current.id);
+			if (!prior) return 'Earlier revision unavailable';
+			current = prior;
 		}
-		if (seen.size || replaced.has(e.id)) return 'Revision ' + (seen.size + 1);
-		const when = e.at.replace('T', ' ').replace(/:00Z$/, 'Z');
-		const collision = entries.some(
-			(x) => x !== e && x.kind === 'result' && x.label === e.label && x.at === e.at
+		if (seen.size || successors.has(e.id)) return 'Revision ' + (seen.size + 1);
+		const when = e.at.replace('T', ' ').replace(/(\d\d:\d\d):00Z$/, '$1Z');
+		const peers = entries.filter(
+			(x) => x.kind === 'result' && x.at === e.at && name(x) === name(e)
 		);
-		return when && !collision ? when : e.id.replace(/^wish\.result:/, '');
+		return (
+			[when, peers.length > 1 ? 'Item ' + (peers.indexOf(e) + 1) : '']
+				.filter(Boolean)
+				.join(' · ') || 'Date unavailable'
+		);
 	}
-	const entries = [...records.values()].sort((a, b) => b.at.localeCompare(a.at));
-	const titles = new Map(threads.map((t) => [t.id, t.title || t.id]));
-	const title = (id: string) => titles.get(id) ?? id;
+	// Filter after project selection. A thread or a common parent is not a dependency.
+	const parents = new Map(wishes.map((w) => [w.wish, w.parent]));
+	for (const c of calls) if (c.parent && !parents.get(c.wish)) parents.set(c.wish, c.parent);
+	function related(item: Entry) {
+		return entries.filter((e) => {
+			if (!e.call || e.id === item.id) return false;
+			const seen = new Set<string>();
+			let id: string | undefined = e.wish;
+			while (id && !seen.has(id)) {
+				if (id === item.wish) return true;
+				seen.add(id);
+				id = parents.get(id);
+			}
+			return false;
+		});
+	}
 	function brief(t: Thread) {
 		const letters = by.get(t.id) ?? [];
 		const own = threadWishes(t, letters, wishes).W;
@@ -247,9 +287,11 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 					? 'Waiting'
 					: 'Open';
 		const mine = nextMove(t, items, state);
-		const yours =
-			live.map((e) => (e.kind === 'result' ? 'Review ' + e.label : e.label)).join(' · ') ||
-			(t.work?.owner === 'person' ? 'Review the work.' : '');
+		const yours = live.length
+			? name(live[0]) + (live.length > 1 ? ' + ' + (live.length - 1) : '')
+			: t.work?.owner === 'person'
+				? 'Review the work.'
+				: '';
 		return {
 			t,
 			letters,
@@ -272,7 +314,19 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 				wishes.some((w) => w.thread === 'inbox')
 		)
 		.map(brief);
-	return { entries, records, rows, title, work, brief, revision };
+	return {
+		entries,
+		records,
+		rows,
+		title,
+		work,
+		brief,
+		revision,
+		related,
+		previous,
+		successors,
+		name
+	};
 }
 export type Brief = ReturnType<typeof projectDesk>['rows'][number];
 export type Picked = {
