@@ -312,6 +312,22 @@
 		void tick().then(fit);
 	});
 	$effect(() => {
+		if (desk && ta) {
+			// A pane opening or a draft action appearing also changes the available width.
+			let width = 0;
+			let frame = 0;
+			const observer = new ResizeObserver(([entry]) => {
+				if (entry.contentRect.width === width) return;
+				width = entry.contentRect.width;
+				cancelAnimationFrame(frame);
+				if (width) frame = requestAnimationFrame(fit);
+			});
+			observer.observe(ta);
+			return () => {
+				cancelAnimationFrame(frame);
+				observer.disconnect();
+			};
+		}
 		addEventListener('resize', fit);
 		return () => removeEventListener('resize', fit);
 	});
@@ -714,7 +730,16 @@
 				class="say-expand"
 				aria-label="Open the writing page"
 				title="Open the writing page"
-				onclick={openPage}>⤢</button
+				onclick={openPage}
+				>{#if desk}<svg
+						aria-hidden="true"
+						width="18"
+						height="18"
+						viewBox="0 0 20 20"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"><path d="M11 3h6v6M17 3l-6 6M9 17H3v-6m0 6 6-6" /></svg
+					>{:else}⤢{/if}</button
 			></span
 		>
 		{#if count && !expanded}<button
@@ -910,12 +935,23 @@
 		order: 0;
 		flex: 1;
 	}
+	@media (max-width: 799px) {
+		.desk-write #compose.multi .say-wrap {
+			flex-basis: 100%;
+			order: -1;
+		}
+		.desk-write #compose.multi button.attach {
+			margin-right: auto;
+		}
+	}
 	.desk-write #compose textarea {
 		border: 0;
 		background: transparent;
 		color: #27251f;
 		font-size: 16px;
-		padding: 8px 24px 8px 0;
+		padding: 8px;
+		min-width: 0;
+		flex: 1;
 	}
 	.desk-write #compose .send {
 		color: #a33411;
@@ -928,7 +964,18 @@
 		opacity: 0.55;
 	}
 	.desk-write #compose .say-expand {
-		min-height: 0;
+		position: static;
+		flex: 0 0 44px;
+		min-height: 44px;
+		align-self: flex-end;
+		display: grid;
+		place-items: center;
+	}
+	.desk-write #compose .say-expand svg {
+		pointer-events: none;
+	}
+	.desk-write #compose .say-expand::after {
+		content: none;
 	}
 	.desk-write #compose .attach {
 		margin: 0;

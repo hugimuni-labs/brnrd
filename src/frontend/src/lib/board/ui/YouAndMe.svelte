@@ -783,12 +783,28 @@
 		margin: 0 0 6px;
 	}
 	.desk-messages .speaker {
+		min-height: 28px;
+		padding-right: 36px;
 		display: flex;
 		align-items: center;
 		gap: 9px;
 	}
-	.speaker time {
-		margin-left: auto;
+	.desk-messages .speaker strong {
+		font:
+			700 15px/1.35 system-ui,
+			sans-serif;
+		color: var(--ink);
+	}
+	.desk-messages .his .speaker strong {
+		color: var(--action);
+	}
+	.desk-messages .his :global(.thumbs),
+	.desk-messages .his .at {
+		justify-content: flex-start;
+	}
+	.desk-messages article .body {
+		line-height: 1.5;
+		border-radius: 0;
 	}
 	.desk-messages .followed {
 		display: block;
@@ -796,8 +812,9 @@
 		font-size: 15px;
 	}
 	.desk-messages .reply-to {
-		right: 0;
-		top: 24px;
+		right: 10px;
+		top: 10px;
+		border-radius: 3px;
 	}
 	.desk-messages .at:empty {
 		display: none;
