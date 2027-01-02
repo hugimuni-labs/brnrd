@@ -23,7 +23,14 @@
 	import Ref from './Ref.svelte';
 	import Thumbs from './Thumbs.svelte';
 	import ResultStrip from './ResultStrip.svelte';
-	import { artifact, deskDate, urgent, requestContext } from '../deskReview.ts';
+	import {
+		detailText,
+		evidenceLabel,
+		artifact,
+		deskDate,
+		urgent,
+		requestContext
+	} from '../deskReview.ts';
 	import { forgeHref, selfFileHref } from '../bead.ts';
 	import { resultStrip } from '../calls.ts';
 	import './desk.css';
@@ -533,11 +540,11 @@
 							? artifact(item) + ' · ' + desk.revision(item)
 							: deskDate(item.at)}</small
 					>
-					<h2>{desk.name(item)}</h2>
-					{#if item.label !== desk.name(item) && item.label !== (item.result?.ref ?? item.call?.ref)}<p
-							class="original-letter"
-						>
-							{item.label}
+					{@const headingText = desk.name(item)}
+					{@const body = detailText(headingText, item.label)}
+					<h2>{headingText}</h2>
+					{#if body && body !== (item.result?.ref ?? item.call?.ref)}<p class="original-letter">
+							{body}
 						</p>{/if}
 					{#if item.kind === 'wish'}
 						{#each w?.says ?? [] as source (source)}
@@ -599,9 +606,7 @@
 						{:else if href && ref}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- verified external destination -->
 							<a class="evidence" {href} target="_blank" rel="noopener noreferrer"
-								>Open {artifact(item).toLowerCase()} · {ref.startsWith('http')
-									? strip?.host || ref
-									: ref} ↗</a
+								>Open {artifact(item).toLowerCase()} · {evidenceLabel(ref, strip?.host)} ↗</a
 							>
 						{:else if ref && ref !== desk.name(item)}<p><Ref {ref} /></p>{/if}
 						<small>{item.status || (item.call ? 'Ready for review' : 'Decision unavailable')}</small

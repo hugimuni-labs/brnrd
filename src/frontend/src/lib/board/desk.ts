@@ -224,11 +224,18 @@ export function projectDesk(model: Model, letters: Letter[], pending: Letter[]) 
 	const title = (id: string) => titles.get(id) ?? (id === 'inbox' ? 'Inbox' : 'Untitled thread');
 	function name(e: Entry) {
 		const subject = shortName(e.label);
-		if (subject && !subject.endsWith('…')) return subject;
+		// Prefer a short work name to a long report sentence when both are available.
+		if (subject && !subject.endsWith('…') && (e.kind !== 'result' || subject.length <= 46))
+			return subject;
 		const context = shortName(work.get(e.wish)?.line || e.call?.line);
 		const parent = shortName(e.call?.blocks || work.get(e.call?.parent ?? '')?.line);
 		return (
-			(e.kind === 'result' && context && !context.endsWith('…') ? context : subject) ||
+			(e.kind === 'result' &&
+			context &&
+			(!subject || context.length <= 46) &&
+			!context.endsWith('…')
+				? context
+				: subject) ||
 			(e.kind === 'ask' && parent ? parent : '') ||
 			(e.thread !== 'inbox' ? title(e.thread) : '') ||
 			(e.kind === 'result' ? artifact(e) : e.kind === 'ask' ? 'Decision needed' : 'Open work')

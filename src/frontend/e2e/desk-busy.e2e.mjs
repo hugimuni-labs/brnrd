@@ -140,7 +140,10 @@ for (const browserType of [chromium, webkit]) {
 				await shelf.getByRole('button', { name: /Show 1 more decision/ }).waitFor();
 				await shot('overview', width);
 				await decision.click();
-				await detail.getByText(question, { exact: true }).waitFor();
+				const title = await detail.locator('h2').innerText();
+				const rest = await detail.locator('.original-letter').first().innerText();
+				equal(title + ' ' + rest, question);
+				equal((await detail.innerText()).split(title).length, 2);
 				await detail.getByText(instruction, { exact: true }).waitFor();
 				equal(await detail.getByRole('button', { name: /Discuss|Chat/ }).count(), 1);
 				await detail.getByRole('button', { name: /Discuss this/ }).waitFor();
