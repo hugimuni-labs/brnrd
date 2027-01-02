@@ -48,22 +48,26 @@ mac_step() {
   if [ "${BRNRD_MAC_INSTALL:-}" = 1 ]; then printf 'MAC install %s\n' "$1"; fi
 }
 
+package_blocked() {
+  if [ "${BRNRD_MAC_INSTALL:-}" = 1 ]; then printf 'MAC blocked %s\n' "$1"; fi
+  fail "$2"
+}
 mac_step packages
 # All collision and checkout checks precede bootstrap, clone or environment writes.
 if command -v pipx >/dev/null 2>&1; then
-  packages=$(pipx list --short </dev/null) || fail 'Cannot check pipx installs; run pipx list --short and retry.'
+  packages=$(pipx list --short </dev/null) || package_blocked pipx-check 'Cannot check pipx installs; run pipx list --short and retry.'
   if printf '%s\n' "$packages" | grep -E '^brnrd([[:space:]]|$)' >/dev/null; then
-    fail 'pipx brnrd collides with this install. Run: pipx uninstall brnrd; then rerun this installer.'
+    package_blocked pipx-conflict 'pipx brnrd collides with this install. Run: pipx uninstall brnrd; then rerun this installer.'
   fi
 fi
 # The npm launcher that ships install.sh runs this installer and then the shim, so it is no collision;
 # an older one installs its own copy of brnrd from PyPI beside this one.
 npmshim=''
 if command -v npm >/dev/null 2>&1; then
-  npmroot=$(npm root -g </dev/null) || fail 'Cannot check npm installs; run npm root -g and retry.'
+  npmroot=$(npm root -g </dev/null) || package_blocked npm-check 'Cannot check npm installs; run npm root -g and retry.'
   if [ -e "${npmroot}/brnrd/package.json" ]; then
     [ -e "${npmroot}/brnrd/install.sh" ] ||
-      fail 'npm brnrd collides with this install. Run: npm uninstall -g brnrd; then rerun this installer.'
+      package_blocked npm-conflict 'npm brnrd collides with this install. Run: npm uninstall -g brnrd; then rerun this installer.'
     if prefix=$(npm prefix -g </dev/null 2>/dev/null); then npmshim="${prefix}/bin/brnrd"; fi
   fi
 fi
