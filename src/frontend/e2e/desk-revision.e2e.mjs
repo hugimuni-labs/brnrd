@@ -417,3 +417,57 @@ for (const browserType of [chromium, webkit])
 				await shelf.getByText(name + ' report', { exact: true }).waitFor();
 		}
 	);
+
+for (const browserType of [chromium, webkit]) {
+	test(
+		browserType.name() +
+			' separates Desk speakers and keeps the writing page control outside the input',
+		async (t) => {
+			const data = replay();
+			data['conversation/0'].push({
+				id: 'answer',
+				at: at(12),
+				from: 's-test/a',
+				threads: ['inbox'],
+				body: 'I checked the room and the first stack of books is ready. The second stack still needs labels. Let me know if you want to review the list together.'
+			});
+			const B = await open({
+				parts: reindex(data),
+				browserType,
+				viewport: { width: 1829, height: 951 },
+				ready: '.brd:not([data-partial]) .desk5 .shelf'
+			});
+			t.after(B.close);
+			const { page } = B;
+			page.setDefaultTimeout(5000);
+			const mine = page.locator('.desk-messages article.his').first();
+			const reply = page.locator('.desk-messages article').filter({ hasText: 'second stack' });
+			for (const width of [1829, 1200, 820, 375, 320]) {
+				await page.setViewportSize({ width, height: 812 });
+				if (width === 375)
+					await page.locator('.shelf').getByRole('button', { name: 'Chat', exact: true }).click();
+				await reply.waitFor();
+				const input = page.locator('#compose #say');
+				await input.fill('This draft should fit beside the open button.');
+				await page.waitForFunction(() => {
+					const box = document.querySelector('#compose #say');
+					return box && box.scrollHeight <= box.clientHeight + 1;
+				});
+				const field = await input.boundingBox();
+				const expand = await page.locator('#compose .say-expand').boundingBox();
+				const a = await mine.boundingBox(),
+					b = await reply.boundingBox();
+				ok(a.x < b.x && b.width <= 860, JSON.stringify({ a, b }));
+				ok(
+					field.x + field.width <= expand.x &&
+						expand.x + expand.width <= width &&
+						expand.height >= 40,
+					JSON.stringify({ field, expand })
+				);
+				if (process.env.DESK_SHOTS && browserType === webkit)
+					await page.screenshot({ path: process.env.DESK_SHOTS + '/chat-' + width + '.png' });
+			}
+			deepEqual(B.errors, []);
+		}
+	);
+}

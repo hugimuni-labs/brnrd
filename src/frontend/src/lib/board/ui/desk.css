@@ -121,7 +121,7 @@
 .desk5 .bar button.primary {
 	background: var(--action);
 	color: white;
-	border-radius: 5px;
+	border-radius: 3px;
 	padding: 0 15px;
 	min-height: 44px;
 	max-width: 59%;
@@ -129,7 +129,7 @@
 .desk5 button:disabled {
 	opacity: 0.55;
 }
-.desk5 button:hover,
+.desk5 button:not(.entry):hover,
 .desk5 .brand:hover {
 	text-decoration: underline;
 }
@@ -173,7 +173,7 @@
 }
 .desk5 .inset {
 	background: #eee6d6;
-	border-radius: 5px;
+	border-radius: 3px;
 	padding: 15px;
 	margin-block: 12px;
 }
@@ -212,6 +212,27 @@
 	letter-spacing: -0.024em;
 	font-size: 17px;
 	line-height: 1.2;
+}
+.brd .desk5 .shelf .entry:hover {
+	background: #f0e8d9;
+	text-decoration: none;
+}
+.brd .desk5 .shelf .entry strong,
+.brd .desk5 .shelf .entry small {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+.brd .desk5 .shelf .entry strong {
+	font-size: 16px;
+	font-weight: 600;
+	line-height: 1.35;
+	letter-spacing: normal;
+}
+.brd .desk5 .shelf .entry small {
+	font-size: 13px;
+	-webkit-line-clamp: 1;
 }
 .desk5 .entry svg {
 	margin-top: 3px;
@@ -259,10 +280,25 @@
 	max-height: 65%;
 	overflow-y: auto;
 }
+.brd .desk5 .talk .you,
+.brd .desk5 .talk .write-area {
+	box-sizing: border-box;
+	max-width: 860px;
+	width: 100%;
+	margin-inline: auto;
+}
 .brd .desk5 .talk .you article {
-	border-inline-start: 2px solid #786e5e;
-	padding-left: 13px;
-	margin: 12px 0;
+	box-sizing: border-box;
+	padding: 10px 12px;
+	margin: 8px 0;
+	border-inline-start: 2px solid var(--rule);
+}
+.brd .desk5 .talk .you article:has(.speaker) {
+	margin-inline-start: 8%;
+}
+.brd .desk5 .talk .you article.his:has(.speaker) {
+	margin-inline: 0 8%;
+	background: #f2e7d5;
 }
 .brd .desk5 .talk .you article.his {
 	border-color: var(--action);
