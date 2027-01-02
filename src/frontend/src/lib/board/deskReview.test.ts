@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { equal, deepEqual, ok } from 'node:assert/strict';
 import { projectDesk } from './desk.ts';
-import { shortName, deadline, requestContext } from './deskReview.ts';
+import { detailText, evidenceLabel, shortName, deadline, requestContext } from './deskReview.ts';
 import type { Call, Model, Wish } from './types.ts';
 
 function project(wishes: Wish[], calls: Call[] = []) {
@@ -70,5 +70,18 @@ test('historical requests keep details and only quote explicit deadlines', () =>
 			shortName
 		),
 		['', '', '', '']
+	);
+});
+
+test('headings remove only exact opening sentences, preserving the rest and the destination', () => {
+	equal(detailText('Desk appeared', 'Desk appeared. Cause unknown.'), 'Cause unknown.');
+	equal(detailText('Keep it?', 'Keep it? Decide today.'), 'Decide today.');
+	equal(detailText('Room 2', 'Room 21 is open.'), 'Room 21 is open.');
+	equal(detailText('Report…', 'Report text'), 'Report text');
+	equal(evidenceLabel('https://github.com/example/project/pull/42'), 'example/project #42');
+	equal(evidenceLabel('notes/report.md'), 'notes/report.md');
+	equal(
+		shortName('Test the first phone setup on the second laptop'),
+		'Test the first phone setup on the second laptop'
 	);
 });

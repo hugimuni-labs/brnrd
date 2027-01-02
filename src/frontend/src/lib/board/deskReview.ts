@@ -38,7 +38,12 @@ export function shortName(line?: string) {
 		)
 	)
 		return '';
-	return text.length <= 46 ? text : text.slice(0, 43).replace(/\s+\S*$/, '') + '…';
+	return text.length <= 68
+		? text
+		: text
+				.slice(0, 65)
+				.replace(/\s+\S*$/, '')
+				.replace(/\s+(and|or|the|to|a|with|for|on|in|of)$/i, '') + '…';
 }
 
 // Calls have no deadline field on historical boards. Quote only a stated due date,
@@ -81,4 +86,18 @@ const day = new Intl.DateTimeFormat('en-GB', {
 export function deskDate(at: string) {
 	const time = Date.parse(at);
 	return Number.isFinite(time) ? day.format(time) : '';
+}
+
+// Keep the original in History. Only elide a whole sentence already visible in the heading.
+export function detailText(title: string, line: string) {
+	if (line === title) return '';
+	if (!line.startsWith(title) || title.endsWith('…')) return line;
+	const tail = line.slice(title.length);
+	if (title.endsWith('?') && /^\s/.test(tail)) return tail.trimStart();
+	return /^[.!](?:\s|$)/.test(tail) ? tail.slice(1).trimStart() : line;
+}
+
+export function evidenceLabel(ref: string, host?: string) {
+	const pr = ref.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/);
+	return pr ? pr[1] + ' #' + pr[2] : host || ref;
 }
