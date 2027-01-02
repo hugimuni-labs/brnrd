@@ -466,6 +466,24 @@ for (const browserType of [chromium, webkit]) {
 				);
 				if (process.env.DESK_SHOTS && browserType === webkit)
 					await page.screenshot({ path: process.env.DESK_SHOTS + '/chat-' + width + '.png' });
+				if (width === 375) {
+					await page.setViewportSize({ width, height: 407 });
+					await input.fill(
+						'Could we move the line to the other side of the message too? I wonder which way feels more natural when reading a long conversation.'
+					);
+					await page.locator('#compose.multi').waitFor();
+					const tall = await input.boundingBox();
+					ok(tall.width > 0.78 * width && tall.height > field.height, JSON.stringify(tall));
+					for (const selector of ['.keep-draft', '.send']) {
+						const action = await page.locator('#compose ' + selector).boundingBox();
+						ok(
+							action.y >= tall.y + tall.height && action.y + action.height <= 407,
+							JSON.stringify({ action, tall })
+						);
+					}
+					if (process.env.DESK_SHOTS && browserType === webkit)
+						await page.screenshot({ path: process.env.DESK_SHOTS + '/chat-tall.png' });
+				}
 			}
 			deepEqual(B.errors, []);
 		}
