@@ -471,6 +471,10 @@ for (const browserType of [chromium, webkit]) {
 					await input.fill(
 						'Could we move the line to the other side of the message too? I wonder which way feels more natural when reading a long conversation.'
 					);
+					// The short draft can already be multiline before the board receives the resize.
+					await page.waitForFunction(
+						() => document.documentElement.style.getPropertyValue('--phone-height') === '407px'
+					);
 					await page.locator('#compose.multi').waitFor();
 					const tall = await input.boundingBox();
 					ok(tall.width > 0.78 * width && tall.height > field.height, JSON.stringify(tall));
